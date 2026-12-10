@@ -1,0 +1,597 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type {
+  BlockRef,
+  RuntimeDescriptor,
+  StorageChange,
+  WatchPlan,
+} from "../../src/chain/source.ts"
+import { PROTOCOL_VERSION, readMonitorFrames } from "../../src/core/protocol.ts"
+import {
+  openStateRepository,
+  type StateRepository,
+} from "../../src/db/state-repository.ts"
+import {
+  type HeadContext,
+  type MigrationObservation,
+  type ObservationChange,
+  runtimeIdentity,
+  type StagedResult,
+  type StagedRollback,
+} from "../../src/db/state-types.ts"
+import type { Hex } from "../../src/types.ts"
+
+const hash = (value: number): Hex => `0x${value.toString(16).padStart(64, "0")}`
+const genesis = hash(1)
+const base: BlockRef = {
+  hash: genesis,
+  number: 0,
+  parentHash: hash(0),
+  stateRoot: hash(100),
+}
+const next = (parent: BlockRef, id: number): BlockRef => ({
+  hash: hash(id),
+  number: parent.number + 1,
+  parentHash: parent.hash,
+  stateRoot: hash(id + 100),
+})
+const watches: WatchPlan = { keys: [], mainTriePrefixes: ["0x"] }
+const head = (
+  block: BlockRef,
+  watch = watches,
+  runtimes: HeadContext["runtimes"] = [],
+): HeadContext => ({ block, watch, runtimes })
+const row = (
+  key: Hex,
+  value: number[] | null,
+  childTrie: Hex | null = null,
+): StorageChange => ({
+  key,
+  childTrie,
+  value: value === null ? null : Uint8Array.from(value),
+})
+const observation = (started: number | null): MigrationObservation => ({
+  id: "issuance-migration",
+  observation: { state: { started } },
+})
+const result: StagedResult = {
+  checkId: "issuance",
+  revision: "1",
+  runtime: "asset-hub",
+  branch: "stable",
+  observedAt: 12_345,
+  outcome: {
+    kind: "evaluated",
+    status: "warning",
+    message: "Issuance mismatch",
+  },
+}
+
+function edge(
+  from: HeadContext,
+  to: BlockRef,
+  undo: StorageChange[],
+  observations: ObservationChange[] = [],
+  kind: StagedRollback["kind"] = "direct",
+): StagedRollback {
+  return { from, to, undo, observations, kind }
+}
+
+function openFixture() {
+  const directory = mkdtempSync(join(tmpdir(), "agent-fellow-persistence-"))
+  const path = join(directory, "state.sqlite")
+  let repo = openStateRepository(path, genesis)
+  cleanups.push(() => {
+    repo.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  return {
+    path,
+    get repo() {
+      return repo
+    },
+    reopen() {
+      repo.close()
+      repo = openStateRepository(path, genesis)
+      return repo
+    },
+  }
+}
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function load(repo: StateRepository, at: BlockRef, rows: StorageChange[]) {
+  const generation = repo.beginGeneration(at)
+  repo.writeSnapshotBatch(generation, rows)
+  repo.completeGeneration(generation, at.hash)
+  return generation
+}
+
+function coldStart(repo: StateRepository, rows: StorageChange[] = []) {
+  const generation = load(repo, base, rows)
+  return repo.activateGeneration({
+    expected: repo.readCheckpoint(),
+    best: head(base),
+    finalized: base,
+    generation,
+    changes: [],
+    path: [],
+    observations: [],
+    results: [],
+  })
+}
+
+function snapshot(repo: StateRepository): StorageChange[] {
+  const active = repo.readCheckpoint().active
+  if (!active) throw new Error("Fixture has no active generation")
+  return [...repo.iterateState(active.generation)]
+}
+
+function apply(state: StorageChange[], changes: Iterable<StorageChange>) {
+  const key = ({ childTrie, key }: StorageChange) =>
+    `${childTrie ?? "main"}/${key}`
+  const rows = new Map(state.map((entry) => [key(entry), entry]))
+  for (const change of changes) {
+    if (change.value === null) rows.delete(key(change))
+    else rows.set(key(change), change)
+  }
+  return [...rows.values()].sort((a, b) => key(b).localeCompare(key(a)))
+}
+
+async function pending(repo: StateRepository) {
+  async function* bytes() {
+    for (const { frame } of repo.outbox.pending(100)) yield frame
+  }
+  return await Array.fromAsync(readMonitorFrames(bytes(), genesis))
+}
+
+function ack(repo: StateRepository, id: string, chain = genesis) {
+  return repo.outbox.acknowledge({
+    version: PROTOCOL_VERSION,
+    kind: "ack",
+    genesis: chain,
+    id,
+  })
+}
+
+test("restores BLOB identity and removes interrupted imports without changing the active snapshot", () => {
+  const fixture = openFixture()
+  const initial = coldStart(fixture.repo, [
+    row("0xAA", [1]),
+    row("0xaa", []),
+    row("0xaa", [3], "0x44"),
+  ])
+  const loading = fixture.repo.beginGeneration(next(base, 2))
+  fixture.repo.writeSnapshotBatch(loading, [
+    row("0x01", [4]),
+    row("0x11", null),
+  ])
+  expect(() => fixture.repo.completeGeneration(loading, base.hash)).toThrow(
+    "different block",
+  )
+  expect(() =>
+    fixture.repo.writeSnapshotBatch(loading, [
+      row("0x02", [1]),
+      row("0x03", [], "0x"),
+    ]),
+  ).toThrow("Empty child")
+  const staged: StorageChange[] = [...fixture.repo.iterateState(loading)]
+  expect(staged).toEqual([row("0x01", [4])])
+  expect(fixture.repo.cleanup(1, 0)).toBe(0)
+
+  const reopened = fixture.reopen()
+  expect(() => openStateRepository(fixture.path, hash(99))).toThrow(
+    "genesis mismatch",
+  )
+  expect(reopened.readCheckpoint()).toEqual(initial)
+  expect(snapshot(reopened)).toEqual([
+    row("0xaa", []),
+    row("0xaa", [3], "0x44"),
+  ])
+  expect(reopened.cleanup(1, 0)).toBe(1)
+  expect([...reopened.iterateState(loading)]).toEqual([])
+  expect(reopened.cleanup(1, 0)).toBe(1)
+  expect(reopened.cleanup(1, 0)).toBe(0)
+})
+
+test("activation and transition failures preserve the prior durable state, including queued frames", async () => {
+  const fixture = openFixture()
+  const initial = coldStart(fixture.repo, [row("0xaa", [1])])
+  const best = next(base, 2)
+  const generation = load(fixture.repo, best, [row("0xaa", [2])])
+  const invalid = { ...result, checkId: "invalid check ID" }
+  const path = [edge(head(base), best, [row("0xaa", [1])])]
+  expect(() =>
+    fixture.repo.activateGeneration({
+      expected: initial,
+      best: head(best),
+      finalized: base,
+      generation,
+      path,
+      changes: [],
+      results: [result, invalid],
+      observations: [observation(12)],
+    }),
+  ).toThrow("invalid-payload")
+  let repo = fixture.reopen()
+  expect(repo.readCheckpoint()).toEqual(initial)
+  expect(snapshot(repo)).toEqual([row("0xaa", [1])])
+  expect(repo.readObservations()).toEqual([])
+  expect(await pending(repo)).toEqual([])
+
+  const committed = repo.commitTransition({
+    expected: initial,
+    anchor: base,
+    path,
+    best: head(best),
+    finalized: base,
+    changes: [row("0xaa", [2])],
+    observations: [observation(null)],
+    results: [result],
+  })
+  const successor = next(best, 3)
+  const disconnected = { ...successor, parentHash: base.hash }
+  expect(() =>
+    repo.commitTransition({
+      expected: committed,
+      anchor: best,
+      best: head(disconnected),
+      finalized: base,
+      path: [edge(head(best), disconnected, [], [], "net")],
+      changes: [],
+      results: [],
+    }),
+  ).toThrow("conflicts with its block parent")
+  expect(() =>
+    repo.commitTransition({
+      expected: committed,
+      anchor: best,
+      best: head(successor),
+      finalized: base,
+      path: [
+        edge(head(best), successor, [row("0xaa", [2])], [observation(null)]),
+      ],
+      changes: [row("0xaa", null)],
+      observations: [observation(13)],
+      results: [invalid],
+    }),
+  ).toThrow("invalid-payload")
+  repo = fixture.reopen()
+  expect(repo.readCheckpoint()).toEqual(committed)
+  expect(snapshot(repo)).toEqual([row("0xaa", [2])])
+  expect(repo.readObservations()).toEqual([observation(null)])
+  expect(repo.findRollback(successor.hash)).toBeUndefined()
+  expect([...(repo.findRollback(best.hash)?.undo ?? [])]).toEqual([
+    row("0xaa", [1]),
+  ])
+  const replay = await pending(repo)
+  expect(replay).toHaveLength(1)
+  expect(replay[0]).toMatchObject({
+    sequence: committed.sequence,
+    observedAt: result.observedAt,
+  })
+})
+
+test("reopens the WAL after the writer is killed before publishing", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "agent-fellow-wal-"))
+  const path = join(directory, "state.sqlite")
+  const module = new URL("../../src/db/state-repository.ts", import.meta.url)
+    .href
+  try {
+    const writer = Bun.spawn(
+      [
+        process.execPath,
+        "--eval",
+        `
+      import { openStateRepository } from ${JSON.stringify(module)}
+      const repo = openStateRepository(${JSON.stringify(path)}, ${JSON.stringify(genesis)})
+      const block = ${JSON.stringify(base)}
+      const generation = repo.beginGeneration(block)
+      repo.writeSnapshotBatch(generation, [{ childTrie: null, key: "0xaa", value: Uint8Array.of(7) }])
+      repo.completeGeneration(generation, block.hash)
+      repo.activateGeneration({ expected: repo.readCheckpoint(), generation, finalized: block,
+        best: { block, watch: ${JSON.stringify(watches)}, runtimes: [] },
+        changes: [], path: [], observations: [], results: [${JSON.stringify(result)}] })
+      process.kill(process.pid, "SIGKILL")
+    `,
+      ],
+      { stdout: "ignore", stderr: "pipe" },
+    )
+    const exit = await writer.exited
+    if (writer.signalCode !== "SIGKILL") {
+      throw new Error(
+        `Writer exited ${exit}: ${await new Response(writer.stderr).text()}`,
+      )
+    }
+    const repo = openStateRepository(path, genesis)
+    try {
+      expect(repo.readCheckpoint()).toMatchObject({
+        sequence: 1,
+        active: { best: { block: base } },
+      })
+      expect(snapshot(repo)).toEqual([row("0xaa", [7])])
+      expect(await pending(repo)).toEqual([
+        expect.objectContaining({
+          kind: "result",
+          sequence: 1,
+          observedAt: result.observedAt,
+        }),
+      ])
+    } finally {
+      repo.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("same-head watch refresh replaces the final undo and retains the original runtime and observations", () => {
+  const fixture = openFixture()
+  const repo = fixture.repo
+  const original = [row("0xaa", []), row("0xbb", [4])]
+  const metadata: RuntimeDescriptor = {
+    blockHash: base.hash,
+    codeHash: hash(70),
+    metadataHash: hash(71),
+    metadata: Uint8Array.of(0, 1),
+    specName: "test",
+    specVersion: 1,
+  }
+  const oldRuntime = runtimeIdentity(metadata)
+  const generation = load(repo, base, original)
+  const initial = repo.activateGeneration({
+    expected: repo.readCheckpoint(),
+    generation,
+    finalized: base,
+    best: head(base, watches, [oldRuntime]),
+    path: [],
+    changes: [],
+    metadata: [metadata],
+    observations: [observation(null)],
+    results: [],
+  })
+  const best = next(base, 2)
+  const oldHead = head(base, watches, [oldRuntime])
+  const narrowed = head(best, {
+    keys: [{ childTrie: null, key: "0xcc" }],
+    mainTriePrefixes: [],
+  })
+  const narrowedUndo = [row("0xaa", []), row("0xbb", [4]), row("0xcc", null)]
+  const committed = repo.commitTransition({
+    expected: initial,
+    anchor: base,
+    best: narrowed,
+    finalized: base,
+    path: [edge(oldHead, best, narrowedUndo, [observation(null)])],
+    changes: [row("0xaa", null), row("0xbb", null), row("0xcc", [8])],
+    observations: [observation(7)],
+    results: [result],
+  })
+  const expanded = head(best)
+  const refresh = {
+    expected: committed,
+    anchor: best,
+    path: [],
+    best: expanded,
+    finalized: base,
+    changes: [row("0xdd", [6])],
+    results: [result],
+  }
+  expect(() => repo.commitTransition(refresh)).toThrow("replacement undo")
+  const refreshed = repo.commitTransition({
+    ...refresh,
+    anchor: base,
+    path: [
+      edge(
+        oldHead,
+        best,
+        [...narrowedUndo, row("0xdd", null)],
+        [observation(null)],
+      ),
+    ],
+  })
+  expect(refreshed.sequence).toBe(committed.sequence + 1)
+
+  const reopened = fixture.reopen()
+  const rollback = reopened.findRollback(best.hash)
+  if (!rollback) throw new Error("Missing rollback link")
+  expect(rollback.from).toEqual(oldHead)
+  expect(rollback.observations).toEqual([observation(null)])
+  expect(apply(snapshot(reopened), rollback.undo)).toEqual(apply(original, []))
+  expect(reopened.cleanup(5, 0)).toBe(0)
+  expect(reopened.readRuntime(oldRuntime)?.metadata).toEqual(
+    Uint8Array.of(0, 1),
+  )
+  expect(reopened.advanceFinality(refreshed, best).sequence).toBe(
+    refreshed.sequence,
+  )
+  expect(reopened.findRollback(best.hash)).toBeUndefined()
+  while (reopened.cleanup(2, 0)) {
+    /* Drain bounded cleanup. */
+  }
+  expect(reopened.readRuntime(oldRuntime)).toBeUndefined()
+  expect(reopened.outbox.pending(10)).toHaveLength(2)
+})
+
+test("rebases finality inside a net transition with newer undo and can then fork from the rebased boundary", async () => {
+  const fixture = openFixture()
+  let repo = fixture.repo
+  const first = next(base, 2)
+  const inside = next(first, 3)
+  const target = next(inside, 4)
+  const best = next(target, 5)
+  const targetGeneration = load(repo, target, [row("0xaa", [3])])
+  const initial = repo.activateGeneration({
+    expected: repo.readCheckpoint(),
+    generation: targetGeneration,
+    best: head(target),
+    finalized: base,
+    changes: [],
+    observations: [],
+    results: [result],
+    path: [edge(head(base), target, [row("0xaa", null)], [], "net")],
+  })
+  const advanced = repo.commitTransition({
+    expected: initial,
+    best: head(best),
+    anchor: target,
+    finalized: base,
+    path: [edge(head(target), best, [row("0xaa", [3])])],
+    changes: [row("0xaa", [4])],
+    results: [result],
+  })
+  expect(() => repo.advanceFinality(advanced, inside)).toThrow(
+    "rebased rollback",
+  )
+  expect(repo.readCheckpoint()).toEqual(advanced)
+  const rebased = repo.advanceFinality(
+    advanced,
+    inside,
+    edge(head(inside), target, [row("0xaa", [])], [], "direct"),
+  )
+  expect(rebased.sequence).toBe(advanced.sequence)
+  expect(() =>
+    repo.advanceFinality(rebased, { ...inside, hash: hash(99) }),
+  ).toThrow("conflicts")
+  expect(() =>
+    repo.commitTransition({
+      expected: advanced,
+      best: head(best),
+      anchor: best,
+      finalized: base,
+      path: [],
+      changes: [],
+      results: [],
+    }),
+  ).toThrow("checkpoint changed")
+
+  repo = fixture.reopen()
+  expect(repo.readCheckpoint()).toEqual(rebased)
+  const storedNewer = repo.findRollback(best.hash)
+  const storedRebase = repo.findRollback(target.hash)
+  if (!storedNewer || !storedRebase)
+    throw new Error("Expected both rollback links")
+  const targetState = apply(snapshot(repo), storedNewer.undo)
+  expect(targetState).toEqual([row("0xaa", [3])])
+  expect(apply(targetState, storedRebase.undo)).toEqual([row("0xaa", [])])
+  const other = next(inside, 6)
+  const orphans = [...repo.iterateRetractableResults()].map(({ id }) => id)
+  repo.commitTransition({
+    expected: rebased,
+    best: head(other),
+    anchor: inside,
+    finalized: inside,
+    path: [edge(head(inside), other, [row("0xaa", []), row("0xbb", null)])],
+    changes: [row("0xaa", null), row("0xbb", [23])],
+    orphans,
+    results: [result],
+  })
+  expect(snapshot(repo)).toEqual([row("0xbb", [23])])
+  expect(repo.findRollback(best.hash)).toBeUndefined()
+  expect((await pending(repo)).map(({ kind }) => kind)).toEqual([
+    "result",
+    "result",
+    "correction",
+    "correction",
+    "result",
+  ])
+})
+
+test("a replacement generation retracts acknowledged and pending results while keeping the common ancestor", async () => {
+  const fixture = openFixture()
+  let repo = fixture.repo
+  const initial = coldStart(repo)
+  const common = next(base, 2)
+  const left = next(common, 3)
+  const right = next(common, 4)
+  const advance = (
+    from: BlockRef,
+    to: BlockRef,
+    expected: ReturnType<StateRepository["readCheckpoint"]>,
+  ) =>
+    repo.commitTransition({
+      expected,
+      best: head(to),
+      anchor: from,
+      finalized: base,
+      path: [edge(head(from), to, [])],
+      changes: [],
+      results: [result],
+    })
+  const shared = advance(base, common, initial)
+  const original = advance(common, left, shared)
+  const [sharedFrame, firstLeft] = repo.outbox.pending(2)
+  if (!sharedFrame || !firstLeft) throw new Error("Missing pending results")
+  expect(ack(repo, firstLeft.id, hash(77))).toBe(false)
+  expect(ack(repo, firstLeft.id)).toBe(true)
+  expect(ack(repo, firstLeft.id)).toBe(false)
+  const refresh = {
+    expected: original,
+    best: head(left),
+    anchor: left,
+    finalized: base,
+    path: [],
+    changes: [],
+    results: [result],
+  }
+  expect(() =>
+    repo.commitTransition({ ...refresh, orphans: [sharedFrame.id] }),
+  ).toThrow("Invalid orphaned result")
+  const refreshed = repo.commitTransition(refresh)
+  const [secondLeft] = repo.outbox.pending(1, firstLeft)
+  if (!secondLeft) throw new Error("Missing refreshed result")
+  const generation = load(repo, right, [])
+  const switched = repo.activateGeneration({
+    expected: refreshed,
+    best: head(right),
+    finalized: base,
+    generation,
+    path: [edge(head(base), right, [], [], "net")],
+    changes: [],
+    observations: [observation(null)],
+    orphans: [firstLeft.id, secondLeft.id],
+    results: [result],
+    syncEvent: { reason: "fork-rebuild", from: base, to: right },
+  })
+  repo = fixture.reopen()
+  expect(repo.readObservations()).toEqual([observation(null)])
+  while (repo.cleanup(1, 0)) {
+    /* Drain retired generation and diagnostics. */
+  }
+  const replay = await pending(repo)
+  expect(replay.map(({ kind }) => kind)).toEqual([
+    "result",
+    "result",
+    "correction",
+    "correction",
+    "result",
+  ])
+  expect(replay[2]).toMatchObject({ orphanedResultId: firstLeft.id })
+  expect(replay[3]).toMatchObject({ orphanedResultId: secondLeft.id })
+  const [rightFrame] = [...repo.iterateRetractableResults(common.number)]
+  if (!rightFrame) throw new Error("Missing replacement result")
+  expect([...repo.iterateRetractableResults()].map(({ id }) => id)).toEqual([
+    sharedFrame.id,
+    rightFrame.id,
+  ])
+  const restored = repo.commitTransition({
+    expected: switched,
+    best: head(left),
+    anchor: base,
+    finalized: base,
+    path: [edge(head(base), left, [], [], "net")],
+    changes: [],
+    orphans: [rightFrame.id],
+    results: [result],
+  })
+  const [newLeft] = [...repo.iterateRetractableResults(common.number)]
+  if (!newLeft) throw new Error("Missing reselected result")
+  expect(newLeft.id).not.toBe(firstLeft.id)
+  expect(newLeft.id).not.toBe(secondLeft.id)
+  expect(restored.sequence).toBe(switched.sequence + 1)
+})

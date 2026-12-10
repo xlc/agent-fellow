@@ -149,6 +149,16 @@ test("destinations that cannot be passed literally fail before notifying", async
   }
 })
 
+test("a cancelled notification exits before launching the notifier", async () => {
+  const signal = AbortSignal.abort()
+  const notification = notifier(
+    'console.log(JSON.stringify({status:"delivered"}))',
+  )
+  await expect(runScript(notification, send, signal)).rejects.toBe(
+    signal.reason,
+  )
+})
+
 test("a malformed or crashed send remains uncertain and a failed lookup cannot establish non-delivery", async () => {
   const signal = AbortSignal.timeout(3000)
   for (const output of [

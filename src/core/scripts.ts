@@ -188,6 +188,7 @@ async function runNotificationCommand(
   signal: AbortSignal,
   input?: NotificationRequest,
 ): Promise<NotificationResult> {
+  signal.throwIfAborted()
   try {
     const result = await runJsonCommand(invocation, limits, input, signal)
     const parsed = notificationResultSchema.safeParse(result)

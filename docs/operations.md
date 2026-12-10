@@ -234,6 +234,8 @@ notify send <destination> <delivery-id> <message>
 notify reconcile <destination> <delivery-id>
 ```
 
+Update existing custom scripts to read the argument list. For bundled Slack, Telegram, or Matrix notifications, select the corresponding built-in provider kind.
+
 Use the delivery ID to look up an uncertain send. Return one JSON result on stdout. A successful delivery can return `{"status":"delivered"}` and optionally include `"receipt":{"messageId":"provider-id"}`. Return `{"status":"retryable"}` when the provider definitively did not accept the message and another send is safe. An optional `retryAfterMs` sets a minimum wait. Use `{"status":"permanent"}` for a definitive rejection and `{"status":"unknown"}` when acceptance remains uncertain.
 
 ### Send alerts to encrypted Matrix rooms

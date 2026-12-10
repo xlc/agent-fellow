@@ -598,6 +598,25 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
   }
 })
 
+function runBundled(request: NotificationRequest, env: NodeJS.ProcessEnv) {
+  const route: Notification = {
+    id: "ops",
+    destination: request.destination,
+    credentialEnv: Object.keys(env),
+    retry: { attempts: 0, initialDelayMs: 1, maxDelayMs: 1 },
+    command: {
+      runtime: "bun",
+      entry: fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url)),
+      cwd: tmpdir(),
+      args: [],
+      env: [],
+      timeoutMs: 2500,
+      maxOutputBytes: 8192,
+    },
+  }
+  return runNotification(route, request, AbortSignal.timeout(4000), env)
+}
+
 test.each(["slack", "telegram"] as const)(
   "bundled %s notifier sends one bounded message and reports provider outcomes",
   async (platform) => {
@@ -663,23 +682,6 @@ test.each(["slack", "telegram"] as const)(
       platform === "slack"
         ? { SLACK_API_URL: `${base}/`, SLACK_BOT_TOKEN: "fixture" }
         : { TELEGRAM_API_BASE_URL: base, TELEGRAM_BOT_TOKEN: "123:fixture" }
-    const route: Notification = {
-      id: "ops",
-      destination,
-      credentialEnv: Object.keys(env),
-      retry: { attempts: 0, initialDelayMs: 1, maxDelayMs: 1 },
-      command: {
-        runtime: "bun",
-        entry: fileURLToPath(
-          new URL("../../scripts/notify.ts", import.meta.url),
-        ),
-        cwd: tmpdir(),
-        args: [],
-        env: [],
-        timeoutMs: 2500,
-        maxOutputBytes: 8192,
-      },
-    }
     const alert = {
       ...send,
       destination,
@@ -688,8 +690,7 @@ test.each(["slack", "telegram"] as const)(
         message: `<!channel> @everyone ${"word ".repeat(1200)}`,
       },
     }
-    const run = (request: NotificationRequest) =>
-      runNotification(route, request, AbortSignal.timeout(4000), env)
+    const run = (request: NotificationRequest) => runBundled(request, env)
     try {
       expect(await run(alert)).toMatchObject({
         status: "delivered",
@@ -769,26 +770,15 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
     const first = await holder.stdout.getReader().read()
     expect(new TextDecoder().decode(first.value).trim()).toBe("holding")
     const destination = "matrix:!first:local"
-    const route = notifier("")
-    route.destination = destination
-    route.command.entry = fileURLToPath(
-      new URL("../../scripts/notify.ts", import.meta.url),
-    )
     const env = {
       MATRIX_STATE_DIR: root,
       MATRIX_ACCESS_TOKEN: "fixture",
       MATRIX_BASE_URL: base,
     }
-    route.credentialEnv = Object.keys(env)
     for (const room of [destination, "matrix:!second:local"]) {
-      expect(
-        await runNotification(
-          route,
-          { ...send, destination: room },
-          AbortSignal.timeout(6000),
-          env,
-        ),
-      ).toEqual({ status: "retryable" })
+      expect(await runBundled({ ...send, destination: room }, env)).toEqual({
+        status: "retryable",
+      })
     }
     expect(whoami).toBe(2)
     expect(otherRequests).toBe(0)

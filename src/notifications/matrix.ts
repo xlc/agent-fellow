@@ -10,7 +10,11 @@ import {
   SyncState,
   safeGetRetryAfterMs,
 } from "matrix-js-sdk"
-import type { NotificationResult } from "./protocol.ts"
+import {
+  acceptedMessage,
+  type NotificationResult,
+  rateLimited,
+} from "./protocol.ts"
 import { MatrixState } from "./state.ts"
 
 const logger = new ConsoleLogger("silent")
@@ -94,15 +98,10 @@ export async function deliverMatrix(
       adapter.encodeThreadId({ roomID: room }),
       { raw: text },
     )
-    return sent.id
-      ? { status: "delivered", receipt: { messageId: sent.id } }
-      : { status: "unknown" }
+    return acceptedMessage(sent.id)
   } catch (error) {
     if (error instanceof HTTPError && error.isRateLimitError()) {
-      const delay = safeGetRetryAfterMs(error, 0)
-      return Number.isSafeInteger(delay) && delay > 0
-        ? { status: "retryable", retryAfterMs: delay }
-        : { status: "retryable" }
+      return rateLimited(safeGetRetryAfterMs(error, 0))
     }
     if (
       error instanceof MatrixError &&

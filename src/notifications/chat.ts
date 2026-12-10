@@ -1,10 +1,12 @@
 import { createMemoryState } from "@chat-adapter/state-memory"
 import { Chat, ConsoleLogger } from "chat"
 import { z } from "zod"
-import type {
-  NotificationDelivery,
-  NotificationRequest,
-  NotificationResult,
+import {
+  acceptedMessage,
+  type NotificationDelivery,
+  type NotificationRequest,
+  type NotificationResult,
+  rateLimited,
 } from "./protocol.ts"
 
 const logger = new ConsoleLogger("silent")
@@ -46,10 +48,7 @@ function classify(error: unknown, posting: boolean): NotificationResult {
   if (parsed.success) {
     const { code, data, retryAfter } = parsed.data
     if (code === "RATE_LIMITED" || code === "slack_webapi_rate_limited_error") {
-      const ms = (retryAfter ?? 0) * 1000
-      return Number.isSafeInteger(ms) && ms > 0
-        ? { status: "retryable", retryAfterMs: ms }
-        : { status: "retryable" }
+      return rateLimited((retryAfter ?? 0) * 1000)
     }
     if (
       [
@@ -165,10 +164,7 @@ export async function deliverNotification(
     await route.chat.initialize()
     const text = renderNotification(request)
     posting = true
-    const messageId = await route.post(text)
-    return messageId
-      ? { status: "delivered", receipt: { messageId } }
-      : { status: "unknown" }
+    return acceptedMessage(await route.post(text))
   } catch (error) {
     return classify(error, posting)
   } finally {

@@ -79,3 +79,15 @@ export function reconcileRequest(
     attemptId,
   }
 }
+
+export function acceptedMessage(messageId?: string): NotificationResult {
+  return messageId
+    ? { status: "delivered", receipt: { messageId } }
+    : { status: "unknown" }
+}
+
+export function rateLimited(delayMs: number): NotificationResult {
+  return Number.isSafeInteger(delayMs) && delayMs > 0
+    ? { status: "retryable", retryAfterMs: delayMs }
+    : { status: "retryable" }
+}

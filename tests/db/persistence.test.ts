@@ -21,6 +21,7 @@ import {
   type StagedResult,
   type StagedRollback,
 } from "../../src/db/state-types.ts"
+import { planRollback, TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import type { Hex } from "../../src/types.ts"
 
 const hash = (value: number): Hex => `0x${value.toString(16).padStart(64, "0")}`
@@ -545,6 +546,30 @@ test("a replacement generation retracts acknowledged and pending results while k
   const refreshed = repo.commitTransition(refresh)
   const [secondLeft] = repo.outbox.pending(1, firstLeft)
   if (!secondLeft) throw new Error("Missing refreshed result")
+  const ancestry = (tip: BlockRef) =>
+    new TargetAncestry(
+      tip,
+      {
+        async headerAt(hash) {
+          if (hash === common.hash) return common
+          throw new Error("Unexpected historical read")
+        },
+      },
+      AbortSignal.timeout(1000),
+    )
+  if (!refreshed.active) throw new Error("Missing checkpoint")
+  const firstFork = await planRollback(repo, refreshed.active, ancestry(right))
+  expect(firstFork.anchor.block).toEqual(common)
+  expect(firstFork.reverse.map((edge) => edge.to)).toEqual([left])
+  expect(firstFork.orphans).toEqual([firstLeft.id, secondLeft.id])
+  const shorter = await planRollback(repo, refreshed.active, ancestry(common))
+  expect(shorter.anchor.block).toEqual(common)
+  expect(shorter.orphans).toEqual(firstFork.orphans)
+  const foreignBase = { ...base, hash: hash(77) }
+  await expect(
+    planRollback(repo, refreshed.active, ancestry(foreignBase)),
+  ).rejects.toMatchObject({ kind: "incomplete" })
+  expect(repo.readCheckpoint()).toEqual(refreshed)
   const generation = load(repo, right, [])
   const switched = repo.activateGeneration({
     expected: refreshed,
@@ -554,7 +579,7 @@ test("a replacement generation retracts acknowledged and pending results while k
     path: [edge(head(base), right, [], [], "net")],
     changes: [],
     observations: [observation(null)],
-    orphans: [firstLeft.id, secondLeft.id],
+    orphans: firstFork.orphans,
     results: [result],
     syncEvent: { reason: "fork-rebuild", from: base, to: right },
   })
@@ -579,6 +604,11 @@ test("a replacement generation retracts acknowledged and pending results while k
     sharedFrame.id,
     rightFrame.id,
   ])
+  if (!switched.active) throw new Error("Missing switched checkpoint")
+  const secondFork = await planRollback(repo, switched.active, ancestry(left))
+  expect(secondFork.anchor.block).toEqual(base)
+  expect(secondFork.reverse.map((edge) => edge.kind)).toEqual(["net"])
+  expect(secondFork.orphans).toEqual([rightFrame.id])
   const restored = repo.commitTransition({
     expected: switched,
     best: head(left),
@@ -586,7 +616,7 @@ test("a replacement generation retracts acknowledged and pending results while k
     finalized: base,
     path: [edge(head(base), left, [], [], "net")],
     changes: [],
-    orphans: [rightFrame.id],
+    orphans: secondFork.orphans,
     results: [result],
   })
   const [newLeft] = [...repo.iterateRetractableResults(common.number)]

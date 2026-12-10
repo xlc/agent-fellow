@@ -8,11 +8,6 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 - Use `StateSource`, `StateRepository`, `StateStore`, `ReactiveSdk`, and the [monitor protocol](../architecture.md#reliable-monitor-protocol). Use [05](05-runtime-and-invariants.md) for selectors, declarations, and outcomes. Agree with [07](07-core-incidents-and-scripts.md) on replay, correction identity, and current-head readiness. Core owns alert delivery, rules, and signing.
 - Start with fakes for the source, repository, and runner. Drive best, finality, write coverage, and I/O completion independently in the same fixture. Reuse it with the real repository and runner before integrating the production source.
 
-## Session and work loop
-
-1. Exercise a warm restart with undelivered corrections.
-2. Exercise a stalled external pipe while best and finalized heads advance.
-
 ## Establish a checkpoint
 
 Exercise a disconnected interval through the service entry point. Verify that a warm restart with missing rollback history activates a complete pinned generation and delivers outstanding fork corrections before advertising readiness.

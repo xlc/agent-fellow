@@ -1,5 +1,8 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
+import { createWriteStream } from "node:fs"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,8 +10,13 @@ import { fileURLToPath } from "node:url"
 import type { JsonRpcRequest } from "@polkadot-api/substrate-client"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
-import { validateConfig } from "../../src/config.ts"
-import type { DurableFrame } from "../../src/core/protocol.ts"
+import { monitorConfig, validateConfig } from "../../src/config.ts"
+import {
+  type DurableFrame,
+  encodeFrame,
+  type MonitorFrame,
+  readMonitorFrames,
+} from "../../src/core/protocol.ts"
 import { startService } from "../../src/core/service.ts"
 import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
@@ -85,7 +93,7 @@ function deliveredNotifications(db: Database | undefined) {
 }
 
 function waitForCli(
-  child: () => ReturnType<typeof launchCli>,
+  child: () => { exitCode: number | null },
   log: Bun.BunFile,
 ) {
   return async (
@@ -777,3 +785,133 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
     await rm(directory, { recursive: true, force: true })
   }
 }, 12000)
+
+test("a stalled monitor pipe preserves fork evidence, advances finality and replays unacknowledged corrections", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  node.select(left)
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-blocked-pipe-"))
+  const module = join(directory, "large.ts")
+  await writeFile(
+    module,
+    `const watch={keys:[],mainTriePrefixes:[]}
+    export default {id:"large",revision:"1",declare:()=>({controls:watch,data:watch,
+      select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>({
+        kind:"evaluated",status:"warning",message:"x".repeat(900000)
+      }))})})}`,
+  )
+  const cfg = validateConfig(
+    {
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis: node.base.hash,
+          label: "Fixture",
+          rpc: `ws://127.0.0.1:${server.port}`,
+          monitor: { invariants: [{ id: "large", module }] },
+        },
+      ],
+    },
+    directory,
+  )
+  const chain = cfg.chains[0]
+  if (!chain) throw new Error("Missing fixture chain")
+  const config = monitorConfig(cfg, chain)
+  const identity = { version: 1, genesis: node.base.hash } as const
+  const log = Bun.file(join(directory, "monitor.log"))
+  function launch() {
+    const child = spawn(
+      process.execPath,
+      ["--no-env-file", join(root, "src/monitor/main.ts")],
+      { stdio: ["pipe", "pipe", "pipe"], timeout: 7000 },
+    )
+    child.stderr.pipe(
+      createWriteStream(join(directory, "monitor.log"), { flags: "a" }),
+    )
+    const exited = once(child, "exit")
+    child.stdin.write(encodeFrame({ ...identity, kind: "init", config }))
+    return { child, exited }
+  }
+  let proc = launch()
+  const until = waitForCli(() => proc.child, log)
+  let state: Database | undefined
+  const seen: MonitorFrame[] = []
+  async function receiveUntilReady() {
+    for await (const frame of readMonitorFrames(
+      proc.child.stdout,
+      node.base.hash,
+    )) {
+      seen.push(frame)
+      if (frame.kind === "health" && frame.state.kind === "ready") {
+        proc.child.stdin.end(encodeFrame({ ...identity, kind: "shutdown" }))
+      }
+    }
+    expect((await proc.exited)[0]).toBe(0)
+  }
+  try {
+    await until("monitor RPC session", () => node.connections.size === 1)
+    state = new Database(config.statePath, { readonly: true })
+    state.exec("PRAGMA busy_timeout = 2000")
+    await until(
+      "first committed result",
+      () =>
+        !!state?.query("SELECT 1 FROM result_outbox WHERE sequence=1").get(),
+    )
+    // Leave stdout unread. This result exceeds the OS pipe and stream buffers.
+    node.announce(right)
+    node.select(right)
+    node.finalize(right, [left])
+    await until("replacement selected while stdout is blocked", () =>
+      node.requests.some(
+        (req) =>
+          req.method === "chainHead_v1_header" &&
+          req.params?.[1] === right.hash,
+      ),
+    )
+    expect(
+      state?.query("SELECT sequence FROM monitor_checkpoint").get(),
+    ).toEqual({ sequence: 1 })
+    await receiveUntilReady()
+    const result = seen.find((f) => f.kind === "result")
+    expect(result?.block.hash).toBe(left.hash)
+    const correction = seen.find((f) => f.kind === "correction")
+    expect(correction).toMatchObject({
+      orphanedResultId: result?.id,
+      block: { hash: right.hash },
+    })
+    expect(
+      seen.filter((f) => f.kind === "health" && f.state.kind === "ready"),
+    ).toEqual([
+      expect.objectContaining({
+        state: expect.objectContaining({
+          block: { hash: right.hash, number: right.number },
+        }),
+      }),
+    ])
+    expect(inspectState(config.statePath, { limit: 5 })).toMatchObject({
+      best: { hash: right.hash },
+      finalized: { hash: right.hash },
+    })
+    const committed = seen
+      .filter((f) => f.kind === "result" || f.kind === "correction")
+      .map((f) => f.id)
+    expect(committed).toHaveLength(3)
+    seen.length = 0
+    proc = launch()
+    await receiveUntilReady()
+    expect(
+      seen
+        .filter((f) => f.kind === "result" || f.kind === "correction")
+        .slice(0, 3)
+        .map((f) => f.id),
+    ).toEqual(committed)
+  } finally {
+    proc.child.kill("SIGKILL")
+    await proc.exited
+    state?.close()
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 18000)

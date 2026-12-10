@@ -54,8 +54,8 @@ export default defineConfig({
   notifications: [
     {
       id: "ops",
-      destination: "example-destination",
-      credentialEnv: ["NOTIFIER_TOKEN"],
+      destination: "slack:C0123456789",
+      credentialEnv: ["SLACK_BOT_TOKEN"],
       command: {
         runtime: "bun",
         entry: "./scripts/notify.ts",

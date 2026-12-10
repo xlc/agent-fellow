@@ -34,7 +34,7 @@ The monitor commits transitions and result frames through `src/db/state-reposito
 `src/core/service.ts` supervises monitor and executable sessions. `rules.ts` applies owner rules during receipt. `pause-plans.ts` checks current accounting evidence and `governance-attempts.ts` owns durable reservations and settlement. Notification delivery uses `notification-dispatcher.ts`, `actions.ts`, and the bounded runner in `scripts.ts`.
 
 - Connect `src/governance/referenda.ts`, `proposals.ts` and `reconcile.ts` to verified runtime reads, the restricted signer and the executor. See [governance](implementation/08-governance.md).
-- Supply `scripts/notify.ts` and its adapter and state modules under `src/notifications/`. See [notification delivery](implementation/09-notifications.md).
+- Add the Matrix adapter and its persistent state to `scripts/notify.ts`, and verify the shipped Slack and Telegram routes against test destinations. See [notification delivery](implementation/09-notifications.md).
 
 ### Documentation and deployment
 

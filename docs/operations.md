@@ -102,6 +102,12 @@ Configure:
 
 Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
 
+### Send alerts to Slack and Telegram
+
+Configure a notification command with `runtime: "bun"` and `entry: "./scripts/notify.ts"`. Use `slack:<channel ID>` with `SLACK_BOT_TOKEN` in the route's `credentialEnv`, or `telegram:<numeric chat ID>` with `TELEGRAM_BOT_TOKEN`. Telegram forum topics append `:<topic ID>`. Grant the bot access to the designated channel or chat. Retain the same notification account for corrections to earlier alerts.
+
+The bundled notifier uses Chat SDK 4.47.0. Each invocation initializes the selected adapter and sends one bounded text message. It includes the original block, result, incident, and delivery IDs. A fork correction includes the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors a rate-limit retry delay. If acceptance is uncertain, these adapters return `unknown` on reconciliation and the core retains the attempt for operator review. The local HTTP fixtures verify the posted data, receipt and error handling under Bun. Credentialed provider delivery remains to be verified. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
+
 ### Limits and defaults
 
 Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe integers. Positive counts start at 1. Retry counts and diagnostic retention also accept zero.

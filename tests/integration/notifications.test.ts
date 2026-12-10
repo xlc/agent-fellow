@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { type Notification, validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
@@ -596,3 +597,130 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
     core.close()
   }
 })
+
+test.each(["slack", "telegram"] as const)(
+  "bundled %s notifier sends one bounded message and reports provider outcomes",
+  async (platform) => {
+    let response: "ok" | "rate" | "denied" | "ambiguous" = "ok"
+    const posts: Record<string, unknown>[] = []
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname
+        if (path.endsWith("auth.test"))
+          return Response.json({ ok: true, user_id: "U00", user: "fixture" })
+        if (path.endsWith("getMe"))
+          return Response.json({
+            ok: true,
+            result: {
+              id: 9,
+              is_bot: true,
+              first_name: "Fixture",
+              username: "fixture_bot",
+            },
+          })
+        if (!path.endsWith("chat.postMessage") && !path.endsWith("sendMessage"))
+          return new Response(null, { status: 404 })
+        const data = request.headers
+          .get("content-type")
+          ?.includes("application/json")
+          ? ((await request.json()) as Record<string, unknown>)
+          : Object.fromEntries(new URLSearchParams(await request.text()))
+        posts.push(data)
+        if (response === "rate")
+          return Response.json(
+            { ok: false, error_code: 429, parameters: { retry_after: 3 } },
+            { status: 429, headers: { "retry-after": "3" } },
+          )
+        if (response === "denied")
+          return platform === "slack"
+            ? Response.json({ ok: false, error: "channel_not_found" })
+            : Response.json(
+                { ok: false, error_code: 403, description: "Forbidden" },
+                { status: 403 },
+              )
+        if (response === "ambiguous")
+          return new Response("temporary upstream failure", { status: 503 })
+        return Response.json(
+          platform === "slack"
+            ? { ok: true, ts: "55.1" }
+            : {
+                ok: true,
+                result: {
+                  message_id: 9,
+                  date: 1,
+                  chat: { id: -123, type: "supergroup" },
+                  text: data.text,
+                },
+              },
+        )
+      },
+    })
+    const destination = platform === "slack" ? "slack:C123" : "telegram:-123"
+    const base = server.url.origin
+    const env =
+      platform === "slack"
+        ? { SLACK_API_URL: `${base}/`, SLACK_BOT_TOKEN: "fixture" }
+        : { TELEGRAM_API_BASE_URL: base, TELEGRAM_BOT_TOKEN: "123:fixture" }
+    const route: Notification = {
+      id: "ops",
+      destination,
+      credentialEnv: Object.keys(env),
+      retry: { attempts: 0, initialDelayMs: 1, maxDelayMs: 1 },
+      command: {
+        runtime: "bun",
+        entry: fileURLToPath(
+          new URL("../../scripts/notify.ts", import.meta.url),
+        ),
+        cwd: tmpdir(),
+        args: [],
+        env: [],
+        timeoutMs: 2500,
+        maxOutputBytes: 8192,
+      },
+    }
+    const alert = {
+      ...send,
+      destination,
+      notice: {
+        ...send.notice,
+        message: `<!channel> @everyone ${"word ".repeat(1200)}`,
+      },
+    }
+    const run = (request: NotificationRequest) =>
+      runNotification(route, request, AbortSignal.timeout(4000), env)
+    try {
+      expect(await run(alert)).toMatchObject({
+        status: "delivered",
+        receipt: { messageId: expect.any(String) },
+      })
+      const text = String(posts[0]?.text)
+      expect(text).toContain(send.notice.block.hash)
+      expect(text).toContain("Delivery delivery")
+      expect(text).toContain("Branch provisional")
+      expect(text).not.toContain("@everyone")
+      expect(text.length).toBeLessThan(4000)
+      if (platform === "slack") {
+        expect(text).toContain("&lt;!channel&gt;")
+        expect(String(posts[0]?.mrkdwn)).toBe("false")
+      } else expect(posts[0]?.parse_mode).toBeUndefined()
+      expect(await run(reconcileRequest(alert, "lookup"))).toEqual({
+        status: "unknown",
+      })
+      response = "rate"
+      expect(await run(alert)).toEqual({
+        status: "retryable",
+        retryAfterMs: 3000,
+      })
+      response = "denied"
+      expect(await run(alert)).toEqual({ status: "permanent" })
+      response = "ambiguous"
+      expect(await run(alert)).toEqual({ status: "unknown" })
+      expect(posts).toHaveLength(4)
+    } finally {
+      await server.stop(true)
+    }
+  },
+  20000,
+)

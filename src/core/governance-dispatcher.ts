@@ -6,6 +6,7 @@ import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
+  type PreparationRequest,
   type SubmissionClient,
   submitGovernanceStep,
 } from "../governance/executor.ts"
@@ -13,10 +14,10 @@ import { finalizedBlocks } from "../governance/history.ts"
 import {
   type GovernanceView,
   nextGovernanceStep,
+  type ProposalSubmission,
 } from "../governance/proposals.ts"
 import {
   type FinalizedHistory,
-  type Operation,
   reconcileSubmission,
   type SubmissionEvidence,
 } from "../governance/reconcile.ts"
@@ -47,8 +48,7 @@ export type VerifiedTarget = SubmissionClient & {
     proposal: ApprovedProposal
     best: GovernanceView
     finalized: GovernanceView
-    inline: boolean
-    canNotePreimage: boolean
+    submission: ProposalSubmission
     current(): boolean
   }>
 }
@@ -82,8 +82,7 @@ export async function advancePause(
       allowProposal: plan.action.propose,
       vote: plan.action.vote ?? null,
       account: plan.proxyFor,
-      inline: view.inline,
-      canNotePreimage: view.canNotePreimage,
+      submission: view.submission,
     },
     plan.referendumIndex,
     view.best,
@@ -94,7 +93,7 @@ export async function advancePause(
   if (!view.current() || eligible()?.referendumIndex !== plan.referendumIndex)
     return
   if (hasActiveGovernanceAttempt(core, claim.actionId)) return
-  let operation: Operation
+  let request: PreparationRequest
   switch (step.kind) {
     case "selected":
       selectPoll(core, claim.actionId, step.index)
@@ -112,26 +111,31 @@ export async function advancePause(
       )
       return
     case "vote":
-      operation = {
-        kind: "vote",
-        index: step.index,
-        account: plan.proxyFor,
-        vote: step.vote,
+      request = {
+        operation: {
+          kind: "vote",
+          index: step.index,
+          account: plan.proxyFor,
+          vote: step.vote,
+        },
       }
       break
     default: {
       const { hash: callHash, length } = callIdentity(proposal.call)
-      operation =
+      request =
         step.kind === "submit"
           ? {
-              kind: "submit",
-              callHash,
-              length,
-              track: proposal.track,
-              origin: proposal.origin,
-              enactment: proposal.enactment,
+              representation: step.representation,
+              operation: {
+                kind: "submit",
+                callHash,
+                length,
+                track: proposal.track,
+                origin: proposal.origin,
+                enactment: proposal.enactment,
+              },
             }
-          : { kind: "note-preimage", callHash, length }
+          : { operation: { kind: "note-preimage", callHash, length } }
     }
   }
   recordPauseDecision(core, claim, "pending", step)
@@ -140,7 +144,7 @@ export async function advancePause(
     config,
     session,
     claim,
-    operation,
+    request,
     target,
     signal,
     () => view.current(),

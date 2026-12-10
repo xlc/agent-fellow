@@ -775,13 +775,13 @@ test("service restart settles the original proposal while a superseding fork cor
         },
         best: view,
         finalized: view,
-        inline: true,
-        canNotePreimage: false,
+        submission: "inline",
         current: () => true,
       }
     },
-    async prepare(operation) {
-      operations.push(operation.kind)
+    async prepare(request) {
+      expect(request).toHaveProperty("representation", "inline")
+      operations.push(request.operation.kind)
       return {
         evidence: {
           runtime: otherGenesis,

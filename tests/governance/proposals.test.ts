@@ -12,11 +12,10 @@ const proposal = {
   origin: "0x03",
   enactment: { kind: "after", blocks: 1 },
 } as const satisfies ApprovedProposal
-const permissions = {
+const permissions: Parameters<typeof nextGovernanceStep>[1] = {
   allowProposal: true,
   vote: "aye" as const,
-  inline: false,
-  canNotePreimage: false,
+  submission: "existing-preimage",
   account: "public-fixture",
 }
 const ongoing = {
@@ -49,22 +48,32 @@ test("proposal preparation waits for agreeing preimages and reports the operator
     wrong = view({ preimage: async () => "0x4302" })
   const next = (a: GovernanceView, b: GovernanceView, p = permissions) =>
     nextGovernanceStep(proposal, p, null, a, b, signal)
+  const unreadable = view({
+    preimage: async () => {
+      throw new Error("Unexpected preimage read")
+    },
+  })
+  expect(
+    await next(unreadable, unreadable, { ...permissions, submission: null }),
+  ).toEqual({ kind: "blocked", reason: "submission-not-permitted" })
   expect(await next(absent, absent)).toEqual({
     kind: "blocked",
     reason: "operator-preimage",
   })
-  expect(await next(absent, absent, { ...permissions, inline: true })).toEqual({
+  expect(
+    await next(absent, absent, { ...permissions, submission: "inline" }),
+  ).toEqual({
     kind: "submit",
     representation: "inline",
   })
   expect(
-    await next(absent, absent, { ...permissions, canNotePreimage: true }),
+    await next(absent, absent, { ...permissions, submission: "note-preimage" }),
   ).toEqual({ kind: "note-preimage", call: proposal.call })
   expect(
     await next(absent, absent, {
       ...permissions,
       allowProposal: false,
-      canNotePreimage: true,
+      submission: "note-preimage",
     }),
   ).toEqual({ kind: "wait", reason: "vote-only" })
   expect(await next(present, absent)).toEqual({
@@ -100,6 +109,16 @@ test("a selected referendum stays fixed across a closed poll, fork, and opposite
     closed = poll({ kind: "closed" })
   const next = (a: GovernanceView, b: GovernanceView) =>
     nextGovernanceStep(proposal, permissions, 7, a, b, signal)
+  expect(
+    await nextGovernanceStep(
+      proposal,
+      { ...permissions, submission: null },
+      7,
+      open,
+      open,
+      signal,
+    ),
+  ).toMatchObject({ kind: "vote", index: 7 })
   expect(await next(open, open)).toEqual({
     kind: "vote",
     index: 7,

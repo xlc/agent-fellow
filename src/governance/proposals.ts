@@ -30,13 +30,17 @@ export type GovernanceView = ReferendaView & {
   ): Promise<Poll>
 }
 
+/** How the verified proxy can submit this exact call after checking its encoded size and destination. */
+export type ProposalSubmission =
+  | "inline"
+  | "existing-preimage"
+  | "note-preimage"
+  | null
+
 type Permissions = {
   allowProposal: boolean
   vote: Vote | null
-  /** The runtime builder has verified that this exact approved call fits the inline representation. */
-  inline: boolean
-  /** The runtime filter permits this restricted delegate to note the approved preimage. */
-  canNotePreimage: boolean
+  submission: ProposalSubmission
   account: string
 }
 type Decision =
@@ -47,6 +51,7 @@ type Decision =
         | "ambiguous"
         | "preimage-mismatch"
         | "operator-preimage"
+        | "submission-not-permitted"
         | "opposite-vote"
         | "not-votable"
       needsDecisionDeposit?: boolean
@@ -69,7 +74,10 @@ async function proposalStep(
   finalized: GovernanceView,
   signal: AbortSignal,
 ): Promise<Decision> {
-  if (permissions.inline) return { kind: "submit", representation: "inline" }
+  if (permissions.submission === null)
+    return { kind: "blocked", reason: "submission-not-permitted" }
+  if (permissions.submission === "inline")
+    return { kind: "submit", representation: "inline" }
   const call = bytes(proposal.call)
   const identity = callIdentity(call)
   const read = async (view: GovernanceView) => {
@@ -85,7 +93,7 @@ async function proposalStep(
     return { kind: "blocked", reason: "preimage-mismatch" }
   if (current !== settled) return { kind: "wait", reason: "differing-heads" }
   if (current !== null) return { kind: "submit", representation: "lookup" }
-  return permissions.canNotePreimage
+  return permissions.submission === "note-preimage"
     ? { kind: "note-preimage", call }
     : { kind: "blocked", reason: "operator-preimage" }
 }

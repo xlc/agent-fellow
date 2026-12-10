@@ -32,11 +32,18 @@ export type PreparedTransaction = {
   sign(signal: AbortSignal): Promise<Hex>
 }
 
+export type PreparationRequest =
+  | {
+      operation: Extract<Operation, { kind: "submit" }>
+      representation: "inline" | "lookup"
+    }
+  | { operation: Exclude<Operation, { kind: "submit" }> }
+
 export type SubmissionClient = {
   genesis: Hex
   delegate: Hex
   prepare(
-    operation: Operation,
+    request: PreparationRequest,
     target: AuthorizedTarget,
     signal: AbortSignal,
   ): Promise<PreparedTransaction>
@@ -49,11 +56,12 @@ export async function submitGovernanceStep(
   config: Config,
   session: MonitorReadiness,
   claim: PauseEvidence,
-  operation: Operation,
+  request: PreparationRequest,
   client: SubmissionClient,
   shutdown: AbortSignal,
   viewCurrent = () => true,
 ) {
+  const { operation } = request
   shutdown.throwIfAborted()
   const eligible = () =>
     viewCurrent() &&
@@ -77,10 +85,7 @@ export async function submitGovernanceStep(
   if (!id) return null
   let handedToRpc = false
   try {
-    const tx = await abortable(
-      client.prepare(operation, target, signal),
-      signal,
-    )
+    const tx = await abortable(client.prepare(request, target, signal), signal)
     signal.throwIfAborted()
     if (!tx.current() || !eligible()) return null
     const context = transactionContextSchema.parse(tx.evidence)

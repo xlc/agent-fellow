@@ -598,7 +598,7 @@ test.each([
             evidence: result.id,
             revision: result.revision,
           },
-          operation,
+          { operation },
           client,
           AbortSignal.timeout(1000),
         )
@@ -712,12 +712,11 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
           proposal,
           best: view,
           finalized: view,
-          inline: true,
-          canNotePreimage: false,
+          submission: "inline",
           current: () => fresh,
         }
       },
-      async prepare(operation) {
+      async prepare({ operation }) {
         expect(operation).toEqual({
           kind: "vote",
           account: "member",

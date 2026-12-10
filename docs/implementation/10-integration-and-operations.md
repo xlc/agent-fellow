@@ -28,11 +28,10 @@ The [CLI fork test](../../tests/integration/chain.test.ts) compares committed ou
 
 ## Benchmarks
 
-Add repeatable package commands for these three scripts. Reuse the service entry points and timing boundaries. Run synthetic workloads with recorded sizes and seeds, then measure a representative live watch set on the target deployment host.
+Add repeatable package commands for the remaining replication and restart scripts. The [issuance benchmark](../operations.md#measure-incremental-accounting-work) covers incremental work and branch rebuilds. Reuse the service entry points and timing boundaries. Run synthetic workloads with recorded sizes and seeds, then measure a representative live watch set on the target deployment host.
 
 | Script | Workloads and measurements |
 | --- | --- |
-| `benchmarks/issuance.ts` | Measure cold initialization and contribution counts for K changed accounts as total cardinality N grows. Exercise unrelated writes, shared-input fan-out, deletion churn, and a migration rebuild. Check incremental values against independent full calculations outside the timed path. Verify that independent updates perform work proportional to K and that shared changes touch the affected dependents. |
 | `benchmarks/replication.ts` | Measure snapshot throughput, complete feed application, missing-feed recovery, and branch replacement. Report fetch, decode, projection, settlement, and commit times, and end-to-end processing time per block over a representative sequence including unchanged blocks. Compare its mean with the mean observed block interval over the same sequence. Check recovered state against independent pinned reads. |
 | `benchmarks/restart.ts` | Measure warm restore, graph rebuild, catch-up, and time to readiness from an existing checkpoint. Include restart with pending delivery and generation rebuild under representative load. Record peak RSS and database and WAL sizes during steady operation, rebuild, and cleanup. Verify that cached state and graph memory stabilize for a fixed live watch set. Report durable history growth separately. |
 

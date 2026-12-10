@@ -19,6 +19,12 @@ All nodes use warp sync and ParityDB. State and block pruning use the same block
 
 In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover the storage feed and account updates, with full invariant evaluation, durable commits, and notification delivery still to be measured. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
 
+### Measure incremental accounting work
+
+Run `bun run bench:issuance` from the repository root. Pass account counts to change the default 1,000 and 10,000. The synthetic balance map uses seed 1701 and the production reactive storage and settlement code. Each timed phase is followed by an independent full calculation and a check of the exact number of recomputed contributions.
+
+With Bun 1.4.4 on macOS arm64, changing 16 accounts recomputed 16 contributions at both sizes. An unrelated write recomputed zero. Changing an input read by every eighth account recomputed 125 and 1,250 contributions. The output also reports elapsed milliseconds, decoder calls and process RSS for each phase. Use a deployment-host replication run to measure RPC, SQLite and end-to-end block latency. [Synthetic benchmark](../benchmarks/issuance.ts)
+
 ### Verify the chain adapter
 
 From the trusted RPC network, compare pinned snapshots, feed updates, and reconnect recovery with independent RPC reads.

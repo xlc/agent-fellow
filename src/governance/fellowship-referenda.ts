@@ -129,6 +129,14 @@ export async function fellowshipReferenda(
   const originCodec = builder.buildDefinition(origin.id)
   const count = builder.buildStorage(pallet, "ReferendumCount")
   const polls = builder.buildStorage(pallet, "ReferendumInfoFor")
+  async function storageAt(key: string, signal: AbortSignal) {
+    const raw = await client.request(
+      "state_getStorage",
+      [key, blockHash],
+      signal,
+    )
+    return raw === null ? null : fromHex(bytes(raw))
+  }
   async function read(
     pallet: string,
     name: keyof typeof layouts,
@@ -137,17 +145,11 @@ export async function fellowshipReferenda(
   ) {
     checked(pallet, name)
     const entry = builder.buildStorage(pallet, name)
-    const raw = await client.request(
-      "state_getStorage",
-      [entry.keys.enc(...args), blockHash],
-      signal,
-    )
-    return raw === null
-      ? null
-      : decodeStorageValue(entry.value, fromHex(bytes(raw)))
+    const raw = await storageAt(entry.keys.enc(...args), signal)
+    return raw === null ? null : decodeStorageValue(entry.value, raw)
   }
-  function decodePoll(index: number, value: string) {
-    const poll = decodeStorageValue(polls.value, fromHex(bytes(value)))
+  function decodePoll(index: number, raw: Uint8Array) {
+    const poll = decodeStorageValue(polls.value, raw)
     if (poll.type !== "Ongoing") return null
     const { track, origin, proposal, enactment } = poll.value
     if (proposal.type === "Legacy")
@@ -171,14 +173,10 @@ export async function fellowshipReferenda(
     }
   }
   async function readPoll(index: number, signal: AbortSignal) {
-    const raw = await client.request(
-      "state_getStorage",
-      [polls.keys.enc(index), blockHash],
-      signal,
-    )
+    const raw = await storageAt(polls.keys.enc(index), signal)
     if (raw === null)
       throw new ChainError("incomplete", "Selected referendum is absent")
-    return decodePoll(index, bytes(raw))
+    return decodePoll(index, raw)
   }
   return {
     genesis,
@@ -255,15 +253,9 @@ export async function fellowshipReferenda(
       return call
     },
     async *pages(signal) {
-      const encoded = await client.request(
-        "state_getStorage",
-        [count.keys.enc(), blockHash],
-        signal,
-      )
+      const raw = await storageAt(count.keys.enc(), signal)
       const limit: number =
-        encoded === null
-          ? count.fallback
-          : decodeStorageValue(count.value, fromHex(bytes(encoded)))
+        raw === null ? count.fallback : decodeStorageValue(count.value, raw)
       const pageSize = 128
       for (let first = 0; first < limit; first += pageSize) {
         const keys = Array.from(
@@ -274,7 +266,7 @@ export async function fellowshipReferenda(
         const rows: ReferendumCandidate[] = []
         for (const [offset, value] of values.entries()) {
           if (value === null) continue
-          const ongoing = decodePoll(first + offset, value)
+          const ongoing = decodePoll(first + offset, fromHex(bytes(value)))
           if (ongoing) rows.push(ongoing.candidate)
         }
         yield { kind: "ongoing", rows }

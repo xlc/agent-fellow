@@ -4,6 +4,7 @@ import {
   type DurableFrame,
   encodeFrame,
   PROTOCOL_VERSION,
+  ProtocolError,
 } from "../core/protocol.ts"
 import type { Hex } from "../types.ts"
 import { asBytes } from "./bytes.ts"
@@ -17,6 +18,28 @@ export type OutboxCursor = {
 export type PendingFrame = OutboxCursor & {
   readonly id: string
   readonly frame: Uint8Array
+}
+
+function encodeOutboxFrame(frame: DurableFrame) {
+  try {
+    return encodeFrame(frame)
+  } catch (error) {
+    if (
+      frame.kind !== "result" ||
+      !(error instanceof ProtocolError) ||
+      error.reason !== "frame-too-large"
+    )
+      throw error
+    // A check's diagnostic or branch key can exceed the wire limit.
+    return encodeFrame({
+      ...frame,
+      branch: null,
+      outcome: {
+        kind: "execution-error",
+        message: "Invariant result exceeds the monitor frame size limit",
+      },
+    })
+  }
 }
 
 /** Writes use the caller's synchronous transaction on this connection. */
@@ -44,7 +67,7 @@ export class Outbox {
         id: frame.id,
         sequence: frame.sequence,
         ordinal,
-        frame: Buffer.from(encodeFrame(frame)),
+        frame: Buffer.from(encodeOutboxFrame(frame)),
       })
       .run()
   }

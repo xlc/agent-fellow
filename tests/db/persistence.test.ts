@@ -9,7 +9,11 @@ import type {
   StorageChange,
   WatchPlan,
 } from "../../src/chain/source.ts"
-import { PROTOCOL_VERSION, readMonitorFrames } from "../../src/core/protocol.ts"
+import {
+  MAX_FRAME_BYTES,
+  PROTOCOL_VERSION,
+  readMonitorFrames,
+} from "../../src/core/protocol.ts"
 import {
   openStateRepository,
   type StateRepository,
@@ -237,6 +241,48 @@ test("restores BLOB identity and removes interrupted imports without changing th
   expect([...reopened.iterateState(loading)]).toEqual([])
   expect(reopened.cleanup(1, 0)).toBe(1)
   expect(reopened.cleanup(1, 0)).toBe(0)
+})
+
+test("an oversized invariant result commits as an execution error alongside other results", async () => {
+  const fixture = openFixture()
+  const initial = coldStart(fixture.repo, [row("0xaa", [1])])
+  const best = next(base, 2)
+  const oversized: StagedResult = {
+    ...result,
+    checkId: "oversized",
+    outcome: {
+      kind: "evaluated",
+      status: "error",
+      message: "Large diagnostic",
+      details: "é".repeat(MAX_FRAME_BYTES / 2),
+    },
+  }
+  const committed = fixture.repo.commitTransition({
+    expected: initial,
+    anchor: base,
+    best: head(best),
+    finalized: base,
+    path: [edge(head(base), best, [row("0xaa", [1])])],
+    changes: [row("0xaa", [2])],
+    results: [oversized, result],
+  })
+
+  const repo = fixture.reopen()
+  expect(repo.readCheckpoint()).toEqual(committed)
+  expect(snapshot(repo)).toEqual([row("0xaa", [2])])
+  expect(await pending(repo)).toMatchObject([
+    {
+      kind: "result",
+      checkId: oversized.checkId,
+      runtime: oversized.runtime,
+      block: { hash: best.hash, number: best.number },
+      outcome: {
+        kind: "execution-error",
+        message: "Invariant result exceeds the monitor frame size limit",
+      },
+    },
+    { kind: "result", checkId: result.checkId, outcome: result.outcome },
+  ])
 })
 
 test("activation and transition failures preserve the prior durable state, including queued frames", async () => {

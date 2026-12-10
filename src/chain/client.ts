@@ -1,4 +1,4 @@
-import { Blake2256, blockHeader } from "@polkadot-api/substrate-bindings"
+import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import {
   createClient,
   type FollowEventWithoutRuntime,
@@ -12,6 +12,7 @@ import {
   abortable,
   bytes,
   checkSignal,
+  decodeBlockHeader,
   fromHex,
   hash,
   rpcFailure,
@@ -632,27 +633,14 @@ class ChainSource implements StateSource {
               "unavailable",
               "Node returned no pinned header",
             )
-          const encoded = bytes(raw)
-          if (toHex(Blake2256(fromHex(encoded))) !== target) {
-            throw new ChainError(
-              "incomplete",
-              "Pinned header did not match its block hash",
-            )
-          }
-          const header = blockHeader.dec(encoded)
-          const parentHash = hash(header.parentHash)
-          if (pin.parent && pin.parent !== parentHash) {
+          const block = decodeBlockHeader(target, raw)
+          if (pin.parent && pin.parent !== block.parentHash) {
             throw new ChainError(
               "incomplete",
               "Pinned header disagrees with follow ancestry",
             )
           }
-          return {
-            hash: target,
-            parentHash,
-            number: header.number,
-            stateRoot: hash(header.stateRoot),
-          }
+          return block
         })
         .catch((error) => {
           pin.header = undefined

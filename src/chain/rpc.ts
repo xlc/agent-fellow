@@ -1,3 +1,4 @@
+import { Blake2256, blockHeader } from "@polkadot-api/substrate-bindings"
 import {
   OperationInaccessibleError,
   RpcError,
@@ -34,6 +35,22 @@ export function hash(value: unknown): Hex {
   if (!result.success)
     throw new ChainError("incomplete", "Invalid RPC block or state hash")
   return result.data
+}
+
+export function decodeBlockHeader(target: Hex, raw: unknown) {
+  const encoded = fromHex(bytes(raw))
+  if (toHex(Blake2256(encoded)) !== target)
+    throw new ChainError(
+      "incomplete",
+      "Pinned header did not match its block hash",
+    )
+  const header = blockHeader.dec(encoded)
+  return {
+    hash: target,
+    number: header.number,
+    parentHash: hash(header.parentHash),
+    stateRoot: hash(header.stateRoot),
+  }
 }
 
 export function checkSignal(signal: AbortSignal): void {

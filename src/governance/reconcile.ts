@@ -135,6 +135,15 @@ function inclusion(
   }
 }
 
+export function matchingExtrinsics(
+  extrinsics: readonly string[],
+  extrinsicHash: Hex,
+) {
+  return extrinsics.flatMap((raw, index) =>
+    toHex(Blake2256(fromHex(bytes(raw)))) === extrinsicHash ? [index] : [],
+  )
+}
+
 /** Classify immutable broadcast evidence using canonical history; pool and best-chain status are provisional. */
 export async function reconcileSubmission(
   attempt: SubmissionEvidence,
@@ -181,11 +190,7 @@ export async function reconcileSubmission(
         return { status: "unresolved", reason: "conflict" }
       if (body.extrinsics === null) complete = false
       else {
-        const matches = body.extrinsics.flatMap((encoded, index) =>
-          toHex(Blake2256(fromHex(bytes(encoded)))) === extrinsicHash
-            ? [index]
-            : [],
-        )
+        const matches = matchingExtrinsics(body.extrinsics, extrinsicHash)
         const [index] = matches
         if (matches.length > 1)
           return { status: "unresolved", reason: "conflict" }

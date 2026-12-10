@@ -275,6 +275,19 @@ The read-only check on 10 December 2026 found the proposed bot Pause flow unavai
 
 At the Collectives sample, `FellowshipCollective.Members` returned rank 3 for `16a357f5Sxab3V2ne4emGQvqJaCLeYpTMx3TCjnQhmJQ71DX`. Its `Proxy.Proxies` entry contained a single delegation to `13TRAXTALwNp5vApqwiE74fg8G8ypMyaF9TxRfs4RwrCwxUE`, type `Fellowship`, delay 0. These public accounts provide a lookup example. The v2.7.0 proxy filter covers Fellowship referenda, collective, core and other calls, which exceeds the planned bot permissions. A later live deployment needs its own operator-controlled delegate, verified track, enactment origin and destination call. [Runtime proxy filter](https://github.com/polkadot-fellows/runtimes/blob/cec3194db707123041a20ad9105987cf7eec1971/system-parachains/collectives/collectives-polkadot/src/lib.rs#L420-L428) · [Upstream kill-switch rollout](https://github.com/polkadot-fellows/runtimes/pull/1344)
 
+### Inspect a finalized governance extrinsic
+
+Run `bun scripts/inspect-finalized-extrinsic.ts <archive-ws> <expected-genesis> <height> <extrinsic-hash>`. The inspector checks finality and the canonical header, locates the exact extrinsic in the block body and decodes its events using the parent block’s runtime metadata. Output contains only events in that extrinsic’s execution phase. The command has a 30-second deadline. [Inspector](../scripts/inspect-finalized-extrinsic.ts)
+
+Two finalized Collectives transactions on the existing retention track illustrate the evidence for referendum 703.
+
+| Block and extrinsic index | Verified evidence |
+| --- | --- |
+| [10,290,584-2](https://collectives-polkadot.subscan.io/extrinsic/10290584-2) | The submission event contained a 36-byte inline proposal on track 11. The stored poll specified enactment after 100 blocks and a zero submission deposit. A separate decision-deposit call in the same successful batch reserved 50,000,000,000 plancks from the proposer. |
+| [10,303,329-2](https://collectives-polkadot.subscan.io/extrinsic/10303329-2) | Extrinsic `0x2c284baa08a44cefe76be0ee51e28d45050d84f4d1080740d4a4d36449d81397` emitted the member’s aye vote, a successful `Proxy.ProxyExecuted`, and `System.ExtrinsicSuccess`. At its parent, the fee payer held a zero-delay Fellowship delegation for the voting account. The fee was 14,276,943 plancks. |
+
+At the earlier Collectives runtime transition, block 10,264,171 emitted `System.CodeUpdated` and installed spec 2007000. Its two extrinsics used spec 2006000 to execute. The next block’s two extrinsics used spec 2007000. The finalized bodies and phase-scoped success events were available on both sides. Check these reads again for the eventual Pause runtime and the deployment node’s recovery window. [Upgrade block](https://collectives-polkadot.subscan.io/block/0xb43d4199e0d96595e243945357facd860f550c178a74dd35e57517d9fe902003) · [First block executed by the new runtime](https://collectives-polkadot.subscan.io/block/0x496ed628029d9f20b3455ec4385c3bb0e9d574b2792a1008a0f0ac985d07a871)
+
 ## Inspect persisted state
 
 Run the inspection command against the core database or a single chain’s monitor database. Each invocation opens the existing file read-only and reads one SQLite snapshot while the service is running.

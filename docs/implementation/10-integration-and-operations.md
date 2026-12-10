@@ -9,7 +9,7 @@ Run the monitoring dry run on controlled Chopsticks state. Verify RPC and storag
 
 ## Integration harness
 
-The [CLI fork test](../../tests/integration/chain.test.ts) compares committed outcomes and cached rows with independent reads from the Node-hosted Chopsticks overlays. It covers provisional delivery, governance eligibility, fork correction, pruning below a surviving descendant, and restart. Extend the independent reference to migration fixtures and assert the selected layout and outcome before comparing evaluated values.
+The [CLI fork test](../../tests/integration/chain.test.ts) compares committed outcomes and cached rows with independent reads from the Node-hosted Chopsticks overlays. It covers provisional delivery, governance eligibility, fork correction, pruning below a surviving descendant, and restart. A separate CLI fixture disconnects the RPC socket after the first snapshot page and verifies the replacement branch against its two pinned account balances. Extend the independent reference to migration fixtures and assert the selected layout and outcome before comparing evaluated values.
 
 ### Required scenarios
 

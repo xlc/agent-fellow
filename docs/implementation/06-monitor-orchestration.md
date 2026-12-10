@@ -10,7 +10,7 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 
 ## Session and work loop
 
-1. Exercise a lost connection during generation import and a warm restart with undelivered corrections.
+1. Exercise a warm restart with undelivered corrections.
 2. Exercise a stalled external pipe while best and finalized heads advance.
 
 ## Establish a checkpoint

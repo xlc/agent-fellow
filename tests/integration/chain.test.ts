@@ -4,6 +4,7 @@ import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { JsonRpcRequest } from "@polkadot-api/substrate-client"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
 import { validateConfig } from "../../src/config.ts"
@@ -15,7 +16,10 @@ import { RpcFixture } from "../chain/rpc-fixture.ts"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
 
-function loopback(node: RpcFixture) {
+function loopback(
+  node: RpcFixture,
+  disconnect?: (request: JsonRpcRequest<unknown[]>) => boolean,
+) {
   type Socket = { rpc?: ReturnType<RpcFixture["provider"]> }
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -32,7 +36,9 @@ function loopback(node: RpcFixture) {
         })
       },
       message(socket, bytes) {
-        socket.data.rpc?.send(JSON.parse(String(bytes)))
+        const request = JSON.parse(String(bytes))
+        if (disconnect?.(request)) socket.close(1001, "fixture disconnect")
+        else socket.data.rpc?.send(request)
       },
       close(socket) {
         socket.data.rpc?.disconnect()
@@ -665,6 +671,108 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     child.kill("SIGTERM")
     await child.exited
     db?.close()
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 12000)
+
+test("losing RPC between snapshot pages leaves the partial generation unpublished and recovers at the new head", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "fellow-import-"))
+  const node = new RpcFixture()
+  const original = node.block(2, node.base, {
+    "0xaa01": "0x03",
+    "0xaa02": "0x05",
+  })
+  const next = node.block(3, node.base, { "0xaa02": "0xff", "0xaa03": "0x02" })
+  node.select(original)
+  const path = join(directory, "chains", node.base.hash, "state.sqlite")
+  let interrupted: unknown
+  const server = loopback(node, (request) => {
+    if (interrupted || request.method !== "state_getKeysPaged") return false
+    if (request.params?.[2] !== "0xaa01" || request.params[3] !== original.hash)
+      return false
+    const db = new Database(path, { readonly: true })
+    try {
+      interrupted = db
+        .query(`SELECT c.best,c.sequence,g.status,
+        (SELECT count(*) FROM raw_storage r WHERE r.generation=g.id) AS staged
+        FROM monitor_checkpoint c CROSS JOIN state_generations g WHERE g.status='loading'`)
+        .get()
+    } finally {
+      db.close()
+    }
+    if (!interrupted) return false
+    // The disconnected client misses the sibling best-head event.
+    node.best = next
+    return true
+  })
+  const config = join(directory, "config.ts")
+  await writeFile(
+    config,
+    `export default ${JSON.stringify({
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis: node.base.hash,
+          label: "Fixture",
+          rpc: `ws://127.0.0.1:${server.port}`,
+          retry: { attempts: 3, initialDelayMs: 5, maxDelayMs: 20 },
+          connectionTimeoutMs: 1000,
+          monitor: {
+            limits: { snapshotBatchSize: 1, fetchConcurrency: 1 },
+            invariants: [
+              {
+                id: "fixture-accounting",
+                module: join(root, "tests/fixtures/accounting-invariant.ts"),
+              },
+            ],
+          },
+        },
+      ],
+    })}`,
+  )
+  const log = Bun.file(join(directory, "service.log"))
+  const child = launchCli(config, log)
+  const until = waitForCli(() => child, log)
+  try {
+    await until("ready on the replacement head", async () =>
+      (await readLog(log)).some(
+        (row) =>
+          row.msg === "Chain session ready" && row.block.hash === next.hash,
+      ),
+    )
+    expect(interrupted).toEqual({
+      best: null,
+      sequence: 0,
+      status: "loading",
+      staged: 1,
+    })
+    const core = new Database(join(directory, "agent.sqlite"), {
+      readonly: true,
+    })
+    try {
+      expect(
+        core
+          .query(`SELECT block_hash AS hash, json_extract(payload,'$.outcome.status') AS status,
+        json_extract(payload,'$.outcome.message') AS total FROM observations`)
+          .all(),
+      ).toEqual([{ hash: next.hash, status: "error", total: "257" }])
+    } finally {
+      core.close()
+    }
+    expect(inspectState(path, { prefix: "0xaa", limit: 10 })).toMatchObject({
+      best: { hash: next.hash },
+      cached: {
+        rows: [
+          { key: "0xaa02", value: "0xff" },
+          { key: "0xaa03", value: "0x02" },
+        ],
+        truncated: false,
+      },
+    })
+  } finally {
+    child.kill("SIGTERM")
+    await child.exited
     await server.stop(true)
     await rm(directory, { recursive: true, force: true })
   }

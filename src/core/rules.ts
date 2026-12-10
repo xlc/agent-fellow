@@ -3,6 +3,7 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import { type Observation, recordFrame } from "../db/core-repository.ts"
 import type { NotificationDelivery } from "../notifications/protocol.ts"
 import { correctDeliveredAlerts, queueDelivery } from "./alerts.ts"
+import { updatePausePlans } from "./pause-plans.ts"
 import type { DurableFrame } from "./protocol.ts"
 
 function hasSurvivingAlert(
@@ -90,6 +91,7 @@ export function handleResult(
     core,
     frame,
     (observation) => {
+      updatePausePlans(core, config, observation)
       if (frame.kind === "correction") correctDeliveredAlerts(core, frame, now)
       else if (scriptState !== "pending")
         enqueueAlerts(core, config, observation, now)

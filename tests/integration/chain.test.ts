@@ -71,13 +71,22 @@ test("the service CLI records a provisional violation, corrects the orphan and r
             checkId: "fixture-accounting",
             sourceGenesis: node.base.hash,
             status: "error",
-            actions: [{ kind: "notify", notificationId: "fixture" }],
+            actions: [
+              { kind: "notify", notificationId: "fixture" },
+              {
+                kind: "pause",
+                targetGenesis: node.base.hash,
+                propose: true,
+                proposal: { id: "fixture-pause" },
+              },
+            ],
           },
         ],
         chains: [
           {
             genesis: node.base.hash,
             label: "fixture",
+            governance: { track: 19, allowProposal: true },
             retry: { attempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
             rpc: `ws://127.0.0.1:${server.port}`,
             monitor: {
@@ -162,6 +171,15 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           notificationRequestSchema.parse(JSON.parse(row.request)),
         ) ?? []
     await until("provisional delivery", () => deliveries().length === 1)
+    await until(
+      "eligible Pause dry run",
+      () =>
+        !!db
+          ?.query(
+            "SELECT 1 FROM actions WHERE kind='pause' AND status='dry-run' AND evidence=?",
+          )
+          .get(results()[1]?.frame.id ?? ""),
+    )
     const [alert] = deliveries()
     expect(alert).toMatchObject({
       destination: "loopback",

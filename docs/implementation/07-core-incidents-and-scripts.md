@@ -11,7 +11,7 @@ Wire the service CLI to one supervised monitor per monitored genesis hash. Turn 
 ## Startup, supervision, and durable receipt
 
 1. Add governance dispatch to the existing `startService()` lifecycle. Open governance-only connections against their configured genesis.
-2. Connect monitor status to current-checkpoint decisions. Add governance planning to the receipt transaction alongside `handleResult()` and the notification dispatcher.
+2. Pass the live dispatcher’s captured evidence ID and check revision to `eligiblePause()` after asynchronous preparation, immediately before signing, and again before broadcast. Consume completed operation receipts independently of current eligibility.
 3. Treat readiness as session-local. Use the ordered ready marker to reconsider the recorded outcome for its exact checkpoint. A few descendant heads may arrive while a run finishes or its result is delivered. Accept a matching ready checkpoint within the bounded catch-up window and original freshness limit. A superseding evaluation, fork, overflow or session loss requires revalidation. Keep prior results readable and notification dispatch independent of the readiness gate. On shutdown, stop scheduling and claiming work, invalidate readiness, cancel local work, and request monitor shutdown. Bound the wait before terminating and reaping children. Preserve unresolved attempts for recovery and close SQLite after core writers stop.
 
 ## Incidents and forks

@@ -6,6 +6,7 @@ import { openCoreDatabase } from "../db/core-repository.ts"
 import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
+import { recordDryRunDecisions } from "./pause-plans.ts"
 import type { DurableFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
@@ -69,9 +70,16 @@ export const startService: StartService = async ({
         supervise(chain, "monitor", running, (ready) =>
           runMonitorSession(entry, chain.genesis, projected, running, {
             record,
-            status(frame) {
-              if (frame.kind === "health" && frame.state.kind === "ready")
+            status(frame, session) {
+              if (frame.kind === "health" && frame.state.kind === "ready") {
                 ready()
+                recordDryRunDecisions(
+                  core,
+                  config,
+                  session,
+                  frame.state.sequence,
+                )
+              }
             },
           }),
         ),

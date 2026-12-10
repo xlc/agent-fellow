@@ -32,7 +32,7 @@ With Bun 1.4.4 and Node.js 26.12.1 installed, run the fork scenario locally.
 bun test tests/integration/chain.test.ts
 ```
 
-The production CLI starts a monitor on a local WebSocket endpoint backed by Node-hosted Chopsticks storage overlays. A fixture accounting check observes a violation on the selected best block and delivers a provisional alert to a local executable before finality. Switching to a healthy sibling produces a correction referencing the original delivery. The test then restarts the monitor and core using the same temporary databases. Run `bun test tests/integration` for the full integration suite.
+The production CLI starts a monitor on a local WebSocket endpoint backed by Node-hosted Chopsticks storage overlays. A fixture accounting check observes a violation on the selected best block and delivers a provisional alert to a local executable before finality. The core records the matching Pause rule as a dry-run decision after the monitor advertises that checkpoint as ready. Switching to a healthy sibling produces a correction referencing the original delivery. The test then restarts the monitor and core using the same temporary databases. Run `bun test tests/integration` for the full integration suite.
 
 ## Full nodes
 

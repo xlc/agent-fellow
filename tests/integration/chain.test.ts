@@ -66,6 +66,39 @@ async function readLog(file: Bun.BunFile) {
     .map((line) => JSON.parse(line))
 }
 
+function deliveredNotifications(db: Database | undefined) {
+  return (
+    db
+      ?.query<{ request: string }, []>(
+        "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
+      )
+      .all()
+      .map((row) => notificationRequestSchema.parse(JSON.parse(row.request))) ??
+    []
+  )
+}
+
+function waitForCli(
+  child: () => ReturnType<typeof launchCli>,
+  log: Bun.BunFile,
+) {
+  return async (
+    description: string,
+    predicate: () => boolean | Promise<boolean>,
+  ) => {
+    const expires = performance.now() + 5000
+    while (!(await predicate())) {
+      if (child().exitCode !== null)
+        throw new Error(
+          `Service exited while waiting for ${description}: ${await log.text()}`,
+        )
+      if (performance.now() >= expires)
+        throw new Error(`Timed out waiting for ${description}`)
+      await Bun.sleep(10)
+    }
+  }
+}
+
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
   const { node, left, right, tip, reference, close } = chopsticksFork()
   const server = loopback(node)
@@ -139,21 +172,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   await configure(original)
   let child = launchCli(configFile, serviceLog)
   let db: Database | undefined
-  async function until(
-    description: string,
-    predicate: () => boolean | Promise<boolean>,
-  ) {
-    const expires = performance.now() + 5000
-    while (!(await predicate())) {
-      if (child.exitCode !== null)
-        throw new Error(
-          `Service exited while waiting for ${description}: ${await serviceLog.text()}`,
-        )
-      if (performance.now() >= expires)
-        throw new Error(`Timed out waiting for ${description}`)
-      await Bun.sleep(10)
-    }
-  }
+  const until = waitForCli(() => child, serviceLog)
   try {
     // The production core finishes its migrations before it launches this RPC client.
     await until("monitor RPC connection", () => node.connections.size === 1)
@@ -196,16 +215,10 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     node.select(left)
     await until("violation", () => results().length === 2)
     expect(node.finalized.hash).toBe(node.base.hash)
-    const deliveries = () =>
-      db
-        ?.query<{ request: string }, []>(
-          "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
-        )
-        .all()
-        .map((row) =>
-          notificationRequestSchema.parse(JSON.parse(row.request)),
-        ) ?? []
-    await until("provisional delivery", () => deliveries().length === 1)
+    await until(
+      "provisional delivery",
+      () => deliveredNotifications(db).length === 1,
+    )
     await until(
       "eligible Pause dry run",
       () =>
@@ -215,7 +228,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           )
           .get(results()[1]?.frame.id ?? ""),
     )
-    const [alert] = deliveries()
+    const [alert] = deliveredNotifications(db)
     expect(alert).toMatchObject({
       destination: "loopback",
       notice: {
@@ -230,8 +243,11 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await until("replacement", () => results().length === 4)
     expect(results()[1]?.orphaned).toBe(1)
     expect(results()[2]?.frame.kind).toBe("correction")
-    await until("fork correction delivery", () => deliveries().length === 2)
-    expect(deliveries()[1]).toMatchObject({
+    await until(
+      "fork correction delivery",
+      () => deliveredNotifications(db).length === 2,
+    )
+    expect(deliveredNotifications(db)[1]).toMatchObject({
       notice: {
         kind: "correction",
         block: { hash: left.hash },
@@ -304,7 +320,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     })
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
-    const originalDeliveries = deliveries()
+    const originalDeliveries = deliveredNotifications(db)
     db.close()
     db = undefined
     // Copy the entire stopped data directory, including any SQLite sidecars, to a fresh location.
@@ -327,7 +343,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await until("fresh result after restore", () => results().length === 7)
     await checkState(tip, restoredState)
     expect(results().at(-1)?.frame.sequence).toBe(6)
-    expect(deliveries()).toEqual(originalDeliveries)
+    expect(deliveredNotifications(db)).toEqual(originalDeliveries)
     expect(inspectState(path, { limit: 1 })).toMatchObject({
       observations: [{ sequence: 5 }],
     })
@@ -594,29 +610,13 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
   await configure("original")
   let child = launchCli(configPath, log)
   let db: Database | undefined
-  const until = async (predicate: () => boolean) => {
-    const deadline = AbortSignal.timeout(4000)
-    while (!predicate()) {
-      deadline.throwIfAborted()
-      if (child.exitCode !== null) throw new Error(await log.text())
-      await Bun.sleep(10)
-    }
-  }
+  const until = waitForCli(() => child, log)
   try {
-    await until(() => node.connections.size === 1)
+    await until("script RPC connection", () => node.connections.size === 1)
     db = new Database(dbPath, { readonly: true })
     db.exec("PRAGMA busy_timeout = 2000")
-    const deliveries = () =>
-      db
-        ?.query<{ request: string }, []>(
-          "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
-        )
-        .all()
-        .map((row) =>
-          notificationRequestSchema.parse(JSON.parse(row.request)),
-        ) ?? []
-    await until(() => deliveries().length === 1)
-    const [alert] = deliveries()
+    await until("script alert", () => deliveredNotifications(db).length === 1)
+    const [alert] = deliveredNotifications(db)
     expect(alert).toMatchObject({
       destination: "original",
       notice: { kind: "alert", block: { hash: left.hash } },
@@ -626,8 +626,11 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     node.select(right)
     await configure("new")
     child = launchCli(configPath, log)
-    await until(() => deliveries().some((r) => r.notice.kind === "correction"))
+    await until("script fork correction", () =>
+      deliveredNotifications(db).some((r) => r.notice.kind === "correction"),
+    )
     await until(
+      "replacement script result",
       () =>
         !!db
           ?.query(
@@ -635,7 +638,7 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
           )
           .get(right.hash),
     )
-    expect(deliveries()[1]).toMatchObject({
+    expect(deliveredNotifications(db)[1]).toMatchObject({
       destination: "original",
       notice: {
         kind: "correction",

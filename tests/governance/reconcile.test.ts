@@ -122,4 +122,15 @@ test("only complete history through the last mortal height proves expiry", async
     reason: "chain",
   })
   expect(await run(history(9))).toEqual({ status: "pending" })
+  expect(
+    await reconcileSubmission(
+      { ...attempt, birth: 13 },
+      history(12, null, {
+        block: async () => {
+          throw new Error("Before birth")
+        },
+      }),
+      AbortSignal.timeout(2000),
+    ),
+  ).toEqual({ status: "pending" })
 })

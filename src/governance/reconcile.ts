@@ -177,37 +177,36 @@ export async function reconcileSubmission(
     return { status: "unresolved", reason: "conflict" }
   const last = Math.min(history.tip.number, death - 1)
   const first = Math.max(anchor.number + 1, birth)
+  if (last < first) return { status: "pending" }
   let complete = true
-  if (last >= first) {
-    let hash = await canonical(last)
-    for (let height = last; height >= first; height--) {
-      signal.throwIfAborted()
-      if (!hash) return { status: "unresolved", reason: "history" }
-      const body: FinalizedBody | null = await abortable(
-        history.block(hash, signal),
-        signal,
-      )
-      if (!body) return { status: "unresolved", reason: "history" }
-      if (body.block.hash !== hash || body.block.number !== height)
+  let hash = await canonical(last)
+  for (let height = last; height >= first; height--) {
+    signal.throwIfAborted()
+    if (!hash) return { status: "unresolved", reason: "history" }
+    const body: FinalizedBody | null = await abortable(
+      history.block(hash, signal),
+      signal,
+    )
+    if (!body) return { status: "unresolved", reason: "history" }
+    if (body.block.hash !== hash || body.block.number !== height)
+      return { status: "unresolved", reason: "conflict" }
+    if (height === anchor.number + 1 && body.parentHash !== anchor.hash)
+      return { status: "unresolved", reason: "conflict" }
+    if (body.extrinsics === null) complete = false
+    else {
+      const matches = matchingExtrinsics(body.extrinsics, extrinsicHash)
+      const [index] = matches
+      if (matches.length > 1)
         return { status: "unresolved", reason: "conflict" }
-      if (height === anchor.number + 1 && body.parentHash !== anchor.hash)
-        return { status: "unresolved", reason: "conflict" }
-      if (body.extrinsics === null) complete = false
-      else {
-        const matches = matchingExtrinsics(body.extrinsics, extrinsicHash)
-        const [index] = matches
-        if (matches.length > 1)
-          return { status: "unresolved", reason: "conflict" }
-        if (index !== undefined)
-          return inclusion(
-            await abortable(history.receipt(body, index, signal), signal),
-            attempt.operation,
-            body.block,
-            index,
-          )
-      }
-      hash = body.parentHash
+      if (index !== undefined)
+        return inclusion(
+          await abortable(history.receipt(body, index, signal), signal),
+          attempt.operation,
+          body.block,
+          index,
+        )
     }
+    hash = body.parentHash
   }
   if (!complete) return { status: "unresolved", reason: "history" }
   return history.tip.number >= death - 1

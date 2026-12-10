@@ -4,6 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Notification, validateConfig } from "../../src/config.ts"
 import {
+  claimNotification,
+  finishNotification,
+} from "../../src/core/actions.ts"
+import {
   encodeFrame,
   MonitorReadiness,
   receiveMonitor,
@@ -274,6 +278,183 @@ test("reopening after an ACK pipe failure replays the original alert exactly onc
     expect(core.db.select().from(incidents).all()).toMatchObject([
       { opening: result.id, status: "orphaned" },
     ])
+  } finally {
+    core.close()
+  }
+})
+
+const retry = { attempts: 1, initialDelayMs: 100, maxDelayMs: 200 }
+test.each(["before claim", "during send", "after acceptance"] as const)(
+  "fork %s preserves the original delivery and queues only necessary follow-ups",
+  (timing) => {
+    const core = openCoreDatabase(":memory:")
+    const { result, correction } = monitorReplayFixture()
+    const config = alertConfig()
+    const fork = () => {
+      handleResult(core, config, correction, 20)
+      handleResult(
+        core,
+        config,
+        {
+          ...result,
+          id: "replacement",
+          block: correction.block,
+          sequence: correction.sequence,
+        },
+        20,
+      )
+    }
+    try {
+      handleResult(core, config, result, 10)
+      if (timing === "before claim") {
+        // Leave the replacement out of the due queue until the original has been claimed.
+        handleResult(core, config, correction, 20)
+      }
+      const request = claimNotification(core, 20)
+      if (!request) throw new Error("Missing due alert")
+      expect(request.notice).toMatchObject({
+        kind: "alert",
+        resultId: result.id,
+        block: result.block,
+        branch:
+          timing === "before claim"
+            ? { kind: "orphaned", replacement: correction.block }
+            : { kind: "provisional" },
+      })
+      if (timing === "during send") fork()
+      expect(
+        finishNotification(
+          core,
+          request.attemptId,
+          { status: "delivered", receipt: { messageId: "accepted-7" } },
+          retry,
+          21,
+        ),
+      ).toBe(true)
+      expect(
+        finishNotification(
+          core,
+          request.attemptId,
+          { status: "delivered" },
+          retry,
+          22,
+        ),
+      ).toBe(false)
+      if (timing === "after acceptance") fork()
+      const next = claimNotification(core, 25)
+      if (timing === "before claim") expect(next).toBeNull()
+      else {
+        if (!next) throw new Error("Missing correction")
+        expect(next.destination).toBe(request.destination)
+        expect(next.notice).toEqual({
+          kind: "correction",
+          originalDeliveryId: request.deliveryId,
+          resultId: result.id,
+          block: result.block,
+          originalReceipt: { messageId: "accepted-7" },
+          replacement: correction.block,
+        })
+        expect(claimNotification(core, 25)?.notice).toMatchObject({
+          kind: "alert",
+          resultId: "replacement",
+        })
+        expect(claimNotification(core, 25)).toBeNull()
+      }
+    } finally {
+      core.close()
+    }
+  },
+)
+
+test("an uncertain send gets one read-only lookup, even if the source forks or the route changes", () => {
+  const core = openCoreDatabase(":memory:")
+  const { result, correction } = monitorReplayFixture()
+  const config = alertConfig()
+  try {
+    handleResult(core, config, result, 100)
+    const send = claimNotification(core, 100)
+    if (send?.operation !== "send") throw new Error("Missing send")
+    finishNotification(core, send.attemptId, { status: "unknown" }, retry, 101)
+    const route = config.notifications[0]
+    if (!route) throw new Error("Missing route")
+    route.destination = "new-room"
+    handleResult(core, config, correction, 102)
+    const lookup = claimNotification(core, 105)
+    if (!lookup) throw new Error("Missing lookup")
+    expect(lookup).toEqual(reconcileRequest(send, lookup.attemptId))
+    expect(claimNotification(core, 105)).toBeNull()
+    finishNotification(
+      core,
+      lookup.attemptId,
+      { status: "delivered" },
+      retry,
+      106,
+    )
+    const correctionSend = claimNotification(core, 106)
+    if (!correctionSend) throw new Error("Missing follow-up")
+    expect(correctionSend.destination).toBe(send.destination)
+    finishNotification(
+      core,
+      correctionSend.attemptId,
+      { status: "unknown" },
+      retry,
+      107,
+    )
+    const secondLookup = claimNotification(core, 107)
+    if (!secondLookup) throw new Error("Missing follow-up lookup")
+    finishNotification(
+      core,
+      secondLookup.attemptId,
+      { status: "unknown" },
+      retry,
+      108,
+    )
+    expect(claimNotification(core, 5000)).toBeNull()
+    expect(
+      core.db
+        .select()
+        .from(actions)
+        .all()
+        .map((a) => [a.kind, a.status, a.nextAttemptAt]),
+    ).toEqual([
+      ["notify", "done", null],
+      ["correction", "unknown", null],
+    ])
+  } finally {
+    core.close()
+  }
+})
+
+test("a confirmed unsent attempt uses the durable backoff and the same delivery ID", () => {
+  const core = openCoreDatabase(":memory:")
+  const config = alertConfig()
+  try {
+    handleResult(core, config, monitorReplayFixture().result, 100)
+    const first = claimNotification(core, 100)
+    if (!first) throw new Error("Missing alert")
+    finishNotification(
+      core,
+      first.attemptId,
+      { status: "retryable", retryAfterMs: 600 },
+      retry,
+      101,
+    )
+    expect(claimNotification(core, 700)).toBeNull()
+    const next = claimNotification(core, 701)
+    if (!next) throw new Error("Missing retry")
+    expect(next.deliveryId).toBe(first.deliveryId)
+    expect(next.attemptId).not.toBe(first.attemptId)
+    finishNotification(
+      core,
+      next.attemptId,
+      { status: "retryable" },
+      retry,
+      702,
+    )
+    expect(core.db.select().from(actions).get()).toMatchObject({
+      status: "failed",
+      nextAttemptAt: null,
+    })
   } finally {
     core.close()
   }

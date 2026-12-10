@@ -1,8 +1,8 @@
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { type Observation, recordFrame } from "../db/core-repository.ts"
-import { actions } from "../db/core-schema.ts"
 import type { NotificationDelivery } from "../notifications/protocol.ts"
+import { correctDeliveredAlerts, queueDelivery } from "./alerts.ts"
 import type { DurableFrame } from "./protocol.ts"
 
 function hasSurvivingAlert(
@@ -73,28 +73,7 @@ function enqueueAlerts(
           branch: { kind: "provisional" },
         },
       }
-      core.db
-        .insert(actions)
-        .values({
-          id: delivery.deliveryId,
-          dedupKey: JSON.stringify([
-            "alert",
-            incidentId,
-            notification.id,
-            notification.destination,
-            frame.id,
-          ]),
-          incidentId,
-          ruleId: rule.id,
-          genesis: frame.genesis,
-          evidence: frame.id,
-          kind: "notify",
-          destination: notification.destination,
-          intent: delivery,
-          status: "pending",
-          nextAttemptAt: now,
-        })
-        .run()
+      queueDelivery(core, delivery, rule.id, frame.id, now)
     }
   }
 }
@@ -110,7 +89,8 @@ export function handleResult(
     core,
     frame,
     (observation) => {
-      enqueueAlerts(core, config, observation, now)
+      if (frame.kind === "correction") correctDeliveredAlerts(core, frame, now)
+      else enqueueAlerts(core, config, observation, now)
     },
     now,
   )

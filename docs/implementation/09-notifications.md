@@ -30,9 +30,7 @@ A timeout, crash, cancellation, invalid result, or restart with an unfinished se
 
 ### Dispatch and fork handling
 
-1. Unit 07 enqueues the matched alert with its immutable source result and original route in the receipt transaction. Dispatch as soon as due, before finality. Claim only work that is still eligible and has an available notifier slot. Commit the attempt before starting the subprocess and apply its completion in a separate transaction. Keep the original provider account and destination usable for corrections. If the original route is unavailable after a configuration change, retain and surface the failure against that route.
-2. On an orphan correction, persist the branch update in the receipt transaction. A queued alert or due retry still reports the original violation, now with the orphaned status. For an in-flight or uncertain attempt, retain its exact payload and resolve it under the normal delivery policy. If a provisional alert was accepted, enqueue one follow-up keyed to its delivery ID, including when acceptance is confirmed after the fork. An alert already sent with the updated status needs no follow-up for that fork.
-3. A correction has its own stable delivery ID and uses the same attempt and retry handling. It remains due across later best-head changes because it corrects the original alert. Retain delivery references and fork evidence while a correction can still be required, and preserve unresolved attempts across cleanup and restart. Dispatch a queued correction ahead of a replacement alert to the same destination when both are due. Replacement alerts can proceed while a correction is waiting on a retry or the original delivery is uncertain.
+Connect the dispatch loop to `claimNotification()`, `runNotification()`, and `finishNotification()`. Claim only when a worker slot is free. Recover interrupted attempts before claiming new work, including read-only reconciliation using the original send payload. Keep the original notifier account and destination usable for corrections after a configuration change. Validate this path with the bundled adapters and the service restart fixture.
 
 ### Bundled adapters
 

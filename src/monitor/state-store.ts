@@ -9,7 +9,10 @@ import {
 
 type MemberListener = (key: Hex, present: boolean) => void
 type PrefixMembers = { keys: Set<Hex>; listeners: Set<MemberListener> }
-type ChangeListener = (change: StorageAddress, presenceChanged: boolean) => void
+type ChangeListener = (
+  change: StorageChange,
+  previous: Uint8Array | null,
+) => void
 
 export type StateDelta = {
   readonly changes: readonly StorageChange[]
@@ -116,27 +119,18 @@ export class StateStore {
     }
     const changes: StorageChange[] = []
     const undo: StorageChange[] = []
-    const affected: {
-      address: StorageAddress
-      present: boolean
-      presenceChanged: boolean
-    }[] = []
     for (const { childTrie, key, value } of final.values()) {
       const address = { childTrie, key }
       const previous = this.#read(address)
       if (equalBytes(previous, value)) continue
-      const present = value !== null
-      affected.push({
-        address,
-        present,
-        presenceChanged: present !== (previous !== undefined),
-      })
       undo.push({ ...address, value: previous?.slice() ?? null })
       changes.push({ ...address, value: copy(value) })
       this.#write(address, value)
     }
-    for (const { address, present, presenceChanged } of affected) {
-      if (presenceChanged) {
+    for (const [index, address] of changes.entries()) {
+      const previous = undo[index]?.value ?? null
+      const present = address.value !== null
+      if (present !== (previous !== null)) {
         for (const entry of this.#prefixes.match(address)) {
           this.prefixMembershipEdits++
           if (present) entry.keys.add(address.key)
@@ -144,7 +138,7 @@ export class StateStore {
           for (const notify of entry.listeners) notify(address.key, present)
         }
       }
-      this.#writer?.notify(address, presenceChanged)
+      this.#writer?.notify(address, previous)
     }
     return { changes, undo }
   }

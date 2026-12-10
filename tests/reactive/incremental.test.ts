@@ -226,3 +226,54 @@ test("rejects undeclared reads and treats missing coverage as a failed transitio
   ).toBe("shared-failure")
   expect(sdk.counters.queuedJobs).toBe(0)
 })
+
+test("a value-only sum handles raw changes, bad bytes and rollback without retaining per-account slots", () => {
+  const sdk = setup([row(1, 7), row(2, 9)])
+  try {
+    const start = settled(
+      sdk.settle(
+        coverage,
+        () => {},
+        () => {
+          mount(sdk, "sum", (ctx) => {
+            const sum = ctx.storage.sumValues("bytes", accounts, (bytes) => {
+              const n = bytes[0]
+              bytes.fill(0)
+              if (n === 255 || n === undefined) throw new Error("bad balance")
+              return BigInt(n)
+            })
+            return ctx.computed("balance", () => result(sum.get()))
+          })
+        },
+      ),
+    )
+    expect(start.outcomes.get("sum")).toEqual(result(16))
+    expect(sdk.counters).toMatchObject({ slots: 0, decodes: 2, prefixScans: 1 })
+    const changed = settled(
+      sdk.settle(coverage, () =>
+        sdk.raw.applyTransition([
+          row(1, 255),
+          row(2, null),
+          row(3, 20),
+          { ...row(1, 80), childTrie: "0x04" },
+          change("0xbb", 3),
+        ]),
+      ),
+    )
+    expect(changed.outcomes.get("sum")?.kind).toBe("execution-error")
+    expect(sdk.counters).toMatchObject({ slots: 0, decodes: 6, prefixScans: 1 })
+    expect(sdk.raw.get(row(3, 0))).toEqual(Uint8Array.of(20))
+    const restored = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition(changed.value.undo)),
+    )
+    expect(restored.outcomes.get("sum")).toEqual(result(16))
+    expect(sdk.raw.get(row(1, 0))).toEqual(Uint8Array.of(7))
+    expect(sdk.counters).toMatchObject({
+      slots: 0,
+      decodes: 10,
+      prefixScans: 1,
+    })
+  } finally {
+    sdk.dispose()
+  }
+})

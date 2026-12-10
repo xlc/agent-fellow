@@ -1,6 +1,5 @@
 import { defineInvariant } from "../../src/invariants/definition.ts"
 import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
-import type { Hex } from "../../src/types.ts"
 
 export default defineInvariant({
   id: "total-issuance",
@@ -42,19 +41,16 @@ export default defineInvariant({
           observation,
           key: "asset-hub-native-balance-audit-v1",
           build({ storage, computed }) {
-            const rows = storage.map({
-              childTrie: null,
-              prefix,
-              codec: accounts,
-              encode: (key: Hex) => key,
-              decodeKey: (key) => key,
-            })
-            const total = rows.sum("free plus reserved", (value) => {
-              const { data } = value as {
-                data: { free: bigint; reserved: bigint }
-              }
-              return data.free + data.reserved
-            })
+            const total = storage.sumValues(
+              "free plus reserved",
+              { childTrie: null, prefix },
+              (raw) => {
+                const { data } = accounts.decode(raw) as {
+                  data: { free: bigint; reserved: bigint }
+                }
+                return data.free + data.reserved
+              },
+            )
             const reported = storage.value({
               address,
               codec: issuance,

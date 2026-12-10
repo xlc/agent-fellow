@@ -39,6 +39,8 @@ Named `computed` helpers are backed directly by MobX. A calculation that uses `e
 
 `reduceIncremental` requires explicit `initial`, `project`, `add`, and `remove` operations. Start from the empty accumulator and remove each entry's old contribution on replacement or deletion. Results must depend on the current contributions independently of their arrival order. Update cost depends on the reducer's operations.
 
+For a large prefix whose contribution depends only on the bytes of each value, use `storage.sumValues(name, { childTrie, prefix }, decode)`. The decoder returns a `bigint` and must be deterministic for the lifetime of the selected layout. The operator scans once when the branch starts. On a change it subtracts the decoded old bytes and adds the decoded new bytes. Its retained state is a total and a count of invalid rows. A decoder failure produces an execution error until the affected bytes are corrected or deleted. Use the reactive map operators for projections that read settings, other entries or derived values.
+
 ### Collection operators
 
 Each observed collection entry has a cached projection and previous contribution. For a sum:

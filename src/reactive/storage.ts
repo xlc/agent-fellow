@@ -1,5 +1,5 @@
 import { bytes } from "../chain/rpc.ts"
-import type { Hex, StorageAddress } from "../chain/source.ts"
+import type { Hex, StorageAddress, StorageChange } from "../chain/source.ts"
 import {
   addressId,
   canonicalAddress,
@@ -19,6 +19,7 @@ import {
 } from "./computed.ts"
 import type { Dependency } from "./provenance.ts"
 import type { Scope, WorkQueue } from "./scope.ts"
+import { sumValues } from "./sum-values.ts"
 
 type Decoder<T> = { readonly identity: string; decode(bytes: Uint8Array): T }
 export type ValueDescriptor<T> = {
@@ -39,6 +40,11 @@ export interface ControlStorage {
 }
 
 export interface BranchStorage extends ControlStorage {
+  sumValues(
+    name: string,
+    prefix: StoragePrefix,
+    decode: (bytes: Uint8Array) => bigint,
+  ): Value<bigint>
   map<K, V>(descriptor: MapDescriptor<K, V>): ReactiveMap<K, V>
 }
 
@@ -46,6 +52,9 @@ export class StorageViews {
   readonly #presence: AtomTable<string>
   readonly #decoded = new Map<string, AtomTable<string, Attempt<unknown>>>()
   readonly #members: AtomTable<string>
+  readonly #sums = new Set<
+    (change: StorageChange, previous: Uint8Array | null) => void
+  >()
   readonly #unsubscribe: () => void
 
   constructor(
@@ -55,10 +64,12 @@ export class StorageViews {
     this.#presence = new AtomTable(work)
     this.#members = new AtomTable(work)
     this.#unsubscribe = raw.subscribe(
-      (address, presenceChanged) => {
+      (address, previous) => {
         const id = addressId(address)
-        if (presenceChanged) this.#presence.changed(id)
+        if ((previous === null) !== (address.value === null))
+          this.#presence.changed(id)
         this.#decoded.get(id)?.changedAll()
+        for (const notify of this.#sums) notify(address, previous)
       },
       () => work.claimRawBatch(),
     )
@@ -89,6 +100,13 @@ export class StorageViews {
     }
     return {
       value,
+      sumValues: (name, target, decode) => {
+        scope.assertBuilding()
+        const prefix = normalizePrefix(target)
+        if (!watch.coversPrefix(prefix))
+          throw new Error("Undeclared storage prefix")
+        return sumValues(scope, name, prefix, decode, this.raw, this.#sums)
+      },
       map: <K, V>(descriptor: MapDescriptor<K, V>) => {
         scope.assertBuilding()
         const prefix = normalizePrefix(descriptor)

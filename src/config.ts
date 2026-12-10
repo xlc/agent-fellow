@@ -2,7 +2,18 @@ import { dirname, extname, isAbsolute, join, resolve } from "node:path"
 import { execPath } from "node:process"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
-import { type Hex, hashSchema, idSchema, jsonValueSchema } from "./types.ts"
+import {
+  matrixBaseUrl,
+  slackChannelId,
+  validateChatDestination,
+} from "./notifications/destinations.ts"
+import {
+  findingScope,
+  type Hex,
+  hashSchema,
+  idSchema,
+  jsonValueSchema,
+} from "./types.ts"
 
 const milliseconds = z.int().min(1).max(2_147_483_647)
 const positiveInt = z.int().positive()
@@ -35,6 +46,40 @@ const commandSchema = z.strictObject({
   timeoutMs: milliseconds.default(30_000),
   maxOutputBytes: positiveInt.default(64 * 1024),
 })
+
+const chatProviderSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    id: idSchema,
+    kind: z.literal("script"),
+    command: commandSchema,
+    credentialEnv: z.array(environmentKey).default([]),
+  }),
+  z.strictObject({
+    id: idSchema,
+    kind: z.literal("slack"),
+    botTokenEnv: environmentKey,
+    commands: z
+      .strictObject({
+        signingSecretEnv: environmentKey,
+        teamId: z.string().regex(/^T[A-Z0-9]+$/),
+        channelIds: z.array(z.string().regex(slackChannelId)).min(1),
+        ownerUserIds: z.array(z.string().regex(/^[UW][A-Z0-9]+$/)).min(1),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    id: idSchema,
+    kind: z.literal("telegram"),
+    botTokenEnv: environmentKey,
+  }),
+  z.strictObject({
+    id: idSchema,
+    kind: z.literal("matrix"),
+    accessTokenEnv: environmentKey,
+    baseUrl: z.string().refine((value) => matrixBaseUrl(value) !== undefined),
+    stateDirectory: pathText.optional(),
+  }),
+])
 
 const invariantSchema = z.strictObject({
   id: idSchema,
@@ -128,13 +173,31 @@ const configSchema = z.strictObject({
   dryRun: z.boolean().default(true),
   freshnessMs: milliseconds.default(30_000),
   heartbeatTimeoutMs: milliseconds.default(15_000),
+  chatProviders: z.array(chatProviderSchema).default([]),
+  chatWebhook: z
+    .strictObject({
+      hostname: z.string().min(1).default("127.0.0.1"),
+      port: z.int().min(1).max(65535),
+    })
+    .optional(),
+  knownIssues: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        genesis: hashSchema,
+        checkId: idSchema,
+        revision: idSchema,
+        condition: idSchema,
+        status: z.enum(["warning", "error"]),
+      }),
+    )
+    .default([]),
   notifications: z
     .array(
       z.strictObject({
         id: idSchema,
         destination: z.string().trim().min(1),
-        command: commandSchema,
-        credentialEnv: z.array(environmentKey).default([]),
+        providerId: idSchema,
         retry: retrySchema.prefault({}),
       }),
     )
@@ -156,6 +219,10 @@ export type ConfigInput = z.input<typeof configSchema>
 export type Config = z.output<typeof configSchema>
 export type Command = z.output<typeof commandSchema>
 export type Notification = Config["notifications"][number]
+export type ChatProvider = Config["chatProviders"][number]
+export type ScriptProvider = Extract<ChatProvider, { kind: "script" }>
+export type SlackProvider = Extract<ChatProvider, { kind: "slack" }>
+export type KnownIssue = Config["knownIssues"][number]
 
 export class ConfigurationError extends Error {}
 
@@ -214,13 +281,36 @@ export function validateConfig(
     if (signer) coreEnv.add(signer.secretEnv.toUpperCase())
   }
   const checkEnv = new Set(coreEnv)
-  for (const [index, item] of config.notifications.entries()) {
+  const providers = new Map<string, ChatProvider>()
+  for (const [index, provider] of config.chatProviders.entries()) {
+    const field = `chatProviders.${index}`
+    if (providers.has(provider.id))
+      throw new ConfigurationError(`Duplicate ID at ${field}.id`)
+    providers.set(provider.id, provider)
+    const keys = providerCredentialKeys(provider)
+    validateEnvironment(keys, coreEnv, field)
+    for (const key of keys) checkEnv.add(key.toUpperCase())
+    if (provider.kind === "slack" && provider.commands) {
+      if (!config.chatWebhook)
+        throw new ConfigurationError(
+          `Chat webhook required at ${field}.commands`,
+        )
+      if (provider.id === "." || provider.id === "..")
+        throw new ConfigurationError(
+          `Invalid webhook provider ID at ${field}.id`,
+        )
+    }
+    if (provider.kind === "matrix" && provider.stateDirectory !== undefined)
+      provider.stateDirectory = resolve(baseDirectory, provider.stateDirectory)
+  }
+  for (const [index, provider] of config.chatProviders.entries()) {
+    if (provider.kind !== "script") continue
     validateEnvironment(
-      item.credentialEnv,
-      coreEnv,
-      `notifications.${index}.credentialEnv`,
+      provider.command.env,
+      checkEnv,
+      `chatProviders.${index}.command.env`,
     )
-    for (const key of item.credentialEnv) checkEnv.add(key.toUpperCase())
+    resolveCommand(provider.command, baseDirectory)
   }
   for (const [index, chain] of config.chains.entries()) {
     const field = `chains.${index}`
@@ -246,15 +336,27 @@ export function validateConfig(
       resolveCommand(check.command, baseDirectory)
     }
   }
+  const issueIds = new Set<string>()
+  const issueScopes = new Set<string>()
+  for (const [index, issue] of config.knownIssues.entries()) {
+    const field = `knownIssues.${index}`
+    addId(issueIds, issue.id, `${field}.id`)
+    if (!chains.get(issue.genesis)?.checks.has(issue.checkId))
+      throw new ConfigurationError(`Unknown check at ${field}.checkId`)
+    addId(issueScopes, findingScope(issue), field)
+  }
   const notifications = new Set<string>()
   for (const [index, item] of config.notifications.entries()) {
     addId(notifications, item.id, `notifications.${index}.id`)
-    validateEnvironment(
-      item.command.env,
-      checkEnv,
-      `notifications.${index}.command.env`,
-    )
-    resolveCommand(item.command, baseDirectory)
+    const provider = providers.get(item.providerId)
+    if (!provider)
+      throw new ConfigurationError(
+        `Unknown provider at notifications.${index}.providerId`,
+      )
+    if (!validateChatDestination(provider.kind, item.destination))
+      throw new ConfigurationError(
+        `Invalid destination at notifications.${index}.destination`,
+      )
   }
   const rules = new Set<string>()
   const notificationIntervals = new Map<string, number | null>()
@@ -359,8 +461,23 @@ export function commandInvocation(
   }
 }
 
+function providerCredentialKeys(provider: ChatProvider): string[] {
+  switch (provider.kind) {
+    case "script":
+      return provider.credentialEnv
+    case "matrix":
+      return [provider.accessTokenEnv]
+    case "telegram":
+      return [provider.botTokenEnv]
+    case "slack":
+      return provider.commands
+        ? [provider.botTokenEnv, provider.commands.signingSecretEnv]
+        : [provider.botTokenEnv]
+  }
+}
+
 export function notificationInvocation(
-  item: Notification,
+  item: ScriptProvider,
   environment: NodeJS.ProcessEnv,
 ) {
   return commandInvocation(

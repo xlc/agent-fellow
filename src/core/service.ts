@@ -5,6 +5,7 @@ import { type Config, monitorConfig } from "../config.ts"
 import { openCoreDatabase } from "../db/core-repository.ts"
 import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
+import { runChatWebhook } from "../notifications/webhook.ts"
 import {
   GovernanceDispatcher,
   type GovernanceTarget,
@@ -73,7 +74,11 @@ export async function startService(
   }
   const governance = new GovernanceDispatcher(core, config, targets)
   invalidateScriptResults(core)
-  const tasks = [notifications.run(running), governance.run(running)]
+  const tasks = [
+    notifications.run(running),
+    governance.run(running),
+    runChatWebhook(core, config, running),
+  ]
   for (const chain of config.chains) {
     if (chain.monitor) {
       const projected = monitorConfig(config, chain)

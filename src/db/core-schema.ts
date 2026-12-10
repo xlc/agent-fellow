@@ -35,6 +35,10 @@ export const observations = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.genesis, t.id] }),
     index("observations_check_sequence").on(t.genesis, t.checkId, t.sequence),
+    index("observations_check_pass")
+      .on(t.genesis, t.checkId, t.sequence)
+      .where(sql`orphaned=0 AND script_state IS NOT 'pending'
+        AND json_extract(payload,'$.outcome.status')='ok'`),
     index("observations_script_branch")
       .on(t.genesis, t.scriptState, t.blockNumber)
       .where(sql`${t.scriptState} IN ('pending','recheck','provisional')`),
@@ -79,6 +83,7 @@ export const actions = sqliteTable(
     genesis: text().$type<Hex>().notNull(),
     evidence: text().notNull(),
     kind: text({ enum: ["notify", "correction", "pause"] }).notNull(),
+    notificationProviderId: text("notification_provider_id"),
     destination: text().notNull(),
     intent: text({ mode: "json" }).$type<JsonValue>().notNull(),
     status: text({
@@ -106,6 +111,25 @@ export const actions = sqliteTable(
     }),
     uniqueIndex("actions_dedup").on(t.dedupKey),
     index("actions_due").on(t.status, t.nextAttemptAt),
+  ],
+)
+
+export const chatCommands = sqliteTable(
+  "chat_commands",
+  {
+    providerId: text("provider_id").notNull(),
+    eventId: text("event_id").notNull(),
+    ownerUserId: text("owner_user_id").notNull(),
+    issueScope: text("issue_scope"),
+    passSequence: integer("pass_sequence"),
+    reply: text().notNull(),
+    handledAt: integer("handled_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.eventId] }),
+    index("chat_commands_scope")
+      .on(t.issueScope, t.passSequence)
+      .where(sql`issue_scope IS NOT NULL`),
   ],
 )
 

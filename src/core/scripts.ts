@@ -1,10 +1,5 @@
 import type { BlockRef } from "../chain/source.ts"
-import {
-  type Command,
-  commandInvocation,
-  type Notification,
-  notificationInvocation,
-} from "../config.ts"
+import { type Command, commandInvocation } from "../config.ts"
 import {
   type NotificationRequest,
   type NotificationResult,
@@ -149,21 +144,20 @@ export async function runCheck(
 }
 
 export async function runNotification(
-  notification: Notification,
+  invocation: ReturnType<typeof commandInvocation>,
+  limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
   request: NotificationRequest,
   signal: AbortSignal,
-  environment = process.env,
 ): Promise<NotificationResult> {
   signal.throwIfAborted()
   // A pre-spawn failure says nothing about an earlier send under reconciliation.
   const unsent = request.operation === "send" ? "permanent" : "unknown"
   const payload = notificationRequestSchema.safeParse(request)
-  if (notification.id !== request.notificationId || !payload.success)
-    return { status: unsent }
+  if (!payload.success) return { status: unsent }
   try {
     const result = await runJsonCommand(
-      notificationInvocation(notification, environment),
-      notification.command,
+      invocation,
+      limits,
       payload.data,
       signal,
     )

@@ -10,6 +10,22 @@ export const hashSchema = z
 
 export const idSchema = z.string().regex(/^[\w:.-]{1,128}$/)
 
+export function findingScope({
+  genesis,
+  checkId,
+  revision,
+  condition,
+  status,
+}: {
+  genesis: Hex
+  checkId: string
+  revision: string
+  condition: string
+  status: string
+}) {
+  return JSON.stringify([genesis, checkId, revision, condition, status])
+}
+
 export const jsonValueSchema = z.json()
 export type JsonValue = z.output<typeof jsonValueSchema>
 
@@ -21,6 +37,7 @@ export const blockIdentitySchema = z.strictObject({
 export const checkResultSchema = z.strictObject({
   status: z.enum(["ok", "warning", "error"]),
   message: z.string(),
+  condition: idSchema.optional(),
   details: jsonValueSchema.optional(),
 })
 

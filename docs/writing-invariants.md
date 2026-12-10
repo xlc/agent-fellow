@@ -118,6 +118,7 @@ type CheckOutcome =
       kind: "evaluated";
       status: "ok" | "warning" | "error";
       message: string;
+      condition?: string;
       details?: JsonValue;
     }
   | { kind: "deferred"; migrationId: string; reason: string }
@@ -214,6 +215,8 @@ Every affected invariant chooses one of two approaches:
 Unaffected invariants continue normally. An unknown migration affecting a check produces `unsupported` or a known explicit deferral, never an assumed pass.
 
 `deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork orphans the source block, the core preserves the observed violation with its block hash and records the replacement branch’s outcome separately.
+
+Set an optional `condition` on evaluated warnings and errors that owners may acknowledge in chat. Use a stable identifier such as `issuance-shortfall` that identifies the finding across observations. Keep amounts, block numbers, and other changing values in the message or details. Assign separate identifiers to findings that require separate acknowledgment. Executable checks return the same optional field. [Configuring known issues](operations.md#acknowledge-known-issues-in-slack)
 
 ### Resume and monitor progress
 

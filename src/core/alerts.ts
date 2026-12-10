@@ -11,6 +11,7 @@ import {
   notificationRequestSchema,
   notificationResultSchema,
 } from "../notifications/protocol.ts"
+import { isAcknowledged, matchingIssue } from "./chat-commands.ts"
 import type { DurableFrame } from "./protocol.ts"
 
 type Correction = Extract<DurableFrame, { kind: "correction" }>
@@ -56,7 +57,14 @@ function nextAlert(
 function queueDelivery(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
-  action: Pick<Action, "dedupKey" | "ruleId" | "evidence" | "nextAttemptAt">,
+  action: Pick<
+    Action,
+    | "dedupKey"
+    | "ruleId"
+    | "evidence"
+    | "nextAttemptAt"
+    | "notificationProviderId"
+  >,
 ) {
   core.db
     .insert(actions)
@@ -90,6 +98,8 @@ export function enqueueAlerts(
     return
   const { status, message } = frame.outcome
   if (status === "ok") return
+  const issue = matchingIssue(config, frame)
+  if (issue && isAcknowledged(core, issue)) return
   const source = config.chains.find((chain) => chain.genesis === frame.genesis)
   if (!source) throw new Error("Unconfigured observation source")
   const age = now - frame.observedAt
@@ -145,6 +155,7 @@ export function enqueueAlerts(
         ruleId: rule.id,
         evidence: frame.id,
         nextAttemptAt: now,
+        notificationProviderId: notification.providerId,
       })
     }
   }
@@ -220,6 +231,7 @@ export function queueAcceptedCorrection(
       ruleId: action.ruleId,
       evidence: frame.id,
       nextAttemptAt: now,
+      notificationProviderId: action.notificationProviderId,
     },
   )
 }

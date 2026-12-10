@@ -197,13 +197,14 @@ test("a second chain delivers through an outage while the CLI recovers an offlin
             },
           ],
         })),
-        notifications: [
+        chatProviders: [
           {
             id: "ops",
-            destination,
+            kind: "script",
             command: { runtime: "bun", entry: notifier },
           },
         ],
+        notifications: [{ id: "ops", providerId: "ops", destination }],
         rules: sources.map((source) => ({
           id: source.genesis,
           sourceGenesis: source.genesis,

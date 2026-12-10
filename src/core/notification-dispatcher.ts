@@ -1,13 +1,49 @@
-import type { Config } from "../config.ts"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import {
+  type ChatProvider,
+  type Config,
+  notificationInvocation,
+} from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import type { NotificationResult } from "../notifications/protocol.ts"
+import { slackChannel } from "../notifications/destinations.ts"
+import type {
+  NotificationRequest,
+  NotificationResult,
+} from "../notifications/protocol.ts"
 import {
   claimNotification,
   finishNotification,
   nextNotificationDue,
   recoverNotifications,
 } from "./actions.ts"
+import { issueForResult } from "./chat-commands.ts"
 import { runNotification } from "./scripts.ts"
+
+const entry = fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url))
+const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
+
+function builtInEnvironment(
+  provider: Exclude<ChatProvider, { kind: "script" }>,
+  dataDirectory: string,
+): Record<string, string> | undefined {
+  if (provider.kind === "matrix") {
+    const token = process.env[provider.accessTokenEnv]
+    if (token)
+      return {
+        MATRIX_ACCESS_TOKEN: token,
+        MATRIX_BASE_URL: provider.baseUrl,
+        MATRIX_STATE_DIR:
+          provider.stateDirectory ?? join(dataDirectory, "matrix"),
+      }
+  } else {
+    const token = process.env[provider.botTokenEnv]
+    if (token)
+      return provider.kind === "slack"
+        ? { SLACK_BOT_TOKEN: token }
+        : { TELEGRAM_BOT_TOKEN: token }
+  }
+}
 
 /** One notification worker. The receipt path wakes it only after a successful commit. */
 export class NotificationDispatcher {
@@ -26,20 +62,19 @@ export class NotificationDispatcher {
     if (signal.aborted) return
     recoverNotifications(this.core, Date.now())
     while (!signal.aborted) {
-      const request = claimNotification(this.core, Date.now())
-      if (!request) {
+      const claimed = claimNotification(this.core, Date.now())
+      if (!claimed) {
         await this.#wait(signal)
         continue
       }
+      const { request, providerId } = claimed
       const route = this.config.notifications.find(
         (n) => n.id === request.notificationId,
       )
-      let result: NotificationResult
-      if (!route)
-        result = {
-          status: request.operation === "send" ? "permanent" : "unknown",
-        }
-      else result = await runNotification(route, request, signal)
+      const provider = this.config.chatProviders.find(
+        ({ id }) => id === providerId,
+      )
+      const result = await this.#deliver(provider, request, signal)
       finishNotification(
         this.core,
         request.attemptId,
@@ -48,6 +83,54 @@ export class NotificationDispatcher {
         Date.now(),
       )
     }
+  }
+
+  async #deliver(
+    provider: ChatProvider | undefined,
+    request: NotificationRequest,
+    signal: AbortSignal,
+  ): Promise<NotificationResult> {
+    const unavailable = {
+      status: request.operation === "send" ? "permanent" : "unknown",
+    } as const
+    if (!provider) return unavailable
+    if (provider.kind === "script")
+      return runNotification(
+        notificationInvocation(provider, process.env),
+        provider.command,
+        request,
+        signal,
+      )
+    if (request.operation === "reconcile") return { status: "unknown" }
+    // A provider ID is bound to its original account and kind.
+    if (!request.destination.startsWith(`${provider.kind}:`)) return unavailable
+    const env = builtInEnvironment(provider, this.config.dataDirectory)
+    if (!env) return unavailable
+    const argv = [process.execPath, "--no-env-file", entry]
+    if (
+      provider.kind === "slack" &&
+      provider.commands &&
+      request.notice.kind === "alert"
+    ) {
+      const channel = slackChannel(request.destination)
+      if (
+        channel &&
+        provider.commands.channelIds.includes(channel) &&
+        issueForResult(
+          this.core,
+          this.config,
+          request.genesis,
+          request.notice.resultId,
+        )
+      )
+        argv.push("--ack-button")
+    }
+    return runNotification(
+      { argv, cwd: this.config.dataDirectory, env },
+      limits,
+      request,
+      signal,
+    )
   }
 
   #wait(signal: AbortSignal): Promise<void> {

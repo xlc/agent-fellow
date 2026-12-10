@@ -102,12 +102,15 @@ test("one notification route can use distinct policies for warnings and errors",
   const config = settings()
   const [rule] = config.rules ?? []
   if (!rule) throw new Error("Missing rule")
-  config.notifications = [
+  config.chatProviders = [
     {
       id: "ops",
-      destination: "local",
+      kind: "script",
       command: { runtime: "bun", entry: "notify.ts" },
     },
+  ]
+  config.notifications = [
+    { id: "ops", providerId: "ops", destination: "local" },
   ]
   config.rules = [
     {
@@ -301,10 +304,10 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
   const [check] = targetChain.checks
   if (!check) throw new Error("Missing executable check")
   check.command.env = ["NOTIFIER_TOKEN"]
-  config.notifications = [
+  config.chatProviders = [
     {
       id: "notify",
-      destination: "fixture",
+      kind: "script",
       command: { runtime: "bun", entry: "notify.ts" },
       credentialEnv: ["NOTIFIER_TOKEN"],
     },
@@ -313,8 +316,8 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
     "Protected environment variable at chains.1.checks.0.command.env",
   )
   targetChain.checks = []
-  const [notification] = config.notifications
-  if (!notification) throw new Error("Missing notifier")
+  const [notification] = config.chatProviders
+  if (notification?.kind !== "script") throw new Error("Missing notifier")
   notification.credentialEnv = ["BUN_OPTIONS"]
   expect(() => validateConfig(config, "/fixture")).toThrow(
     "Protected environment variable",
@@ -339,10 +342,10 @@ test("Bun subprocesses use explicit environments and skip automatic env-file loa
     const config = validateConfig(
       {
         ...settings(),
-        notifications: [
+        chatProviders: [
           {
             id: "notify",
-            destination: "fixture",
+            kind: "script",
             command: {
               runtime: "bun",
               entry: "./probe.ts",
@@ -353,8 +356,8 @@ test("Bun subprocesses use explicit environments and skip automatic env-file loa
       },
       directory,
     )
-    const notification = config.notifications[0]
-    if (!notification) throw new Error("Missing notifier")
+    const notification = config.chatProviders[0]
+    if (notification?.kind !== "script") throw new Error("Missing notifier")
     const notifier = notificationInvocation(notification, {
       PROXY_KEY: "signer",
       NOTIFIER_TOKEN: "fixture",

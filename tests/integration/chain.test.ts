@@ -94,12 +94,15 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           dataDirectory,
           dryRun: true,
           heartbeatTimeoutMs: 2000,
-          notifications: [
+          chatProviders: [
             {
               id: "fixture",
-              destination: "loopback",
+              kind: "script",
               command: { runtime: "bun", entry: notifier },
             },
+          ],
+          notifications: [
+            { id: "fixture", providerId: "fixture", destination: "loopback" },
           ],
           rules: [
             {
@@ -714,13 +717,14 @@ test("service restart settles the original proposal while a superseding fork cor
     {
       dataDirectory: directory,
       dryRun: false,
-      notifications: [
+      chatProviders: [
         {
           id: "ops",
-          destination: "local",
+          kind: "script",
           command: { runtime: "bun", entry: notify },
         },
       ],
+      notifications: [{ id: "ops", providerId: "ops", destination: "local" }],
       chains: [
         { ...pause.chain, governance: undefined },
         {

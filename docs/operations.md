@@ -182,7 +182,7 @@ Configure:
 - Freshness requirements for automated actions.
 - Migration-specific progress expectations where supported.
 - Explicit proposal/vote permissions, the public `governance.proxyFor` account, and `governance.signer.secretEnv` for live signing.
-- Notification command, destination, credentials, and delivery retry settings.
+- Named chat providers, their credentials, and notification routes with destinations and retry settings.
 - Executable check commands, intervals in milliseconds, and explicit environments. Each check starts on a pinned best block and skips ticks while running. Set its `revision` when changing the script (default `1`). The core persists the result and verifies its branch before allowing an alert. After restart, the core rechecks prior provisional results and sends fork corrections to the original destinations. Changing a route applies to newly classified results.
 - [Governance dry-run mode](#export-unsigned-governance-transactions).
 
@@ -208,19 +208,40 @@ The notification script receives a required boolean `notice.isRepeated` in the a
 
 Use a fresh core database when upgrading from the PoC format that stored alerts without `isRepeated`.
 
-### Send alerts to Slack and Telegram
+### Configure chat providers
 
-Configure a notification command with `runtime: "bun"` and `entry: "./scripts/notify.ts"`. Use `slack:<channel ID>` with `SLACK_BOT_TOKEN` in the route's `credentialEnv`, or `telegram:<numeric chat ID>` with `TELEGRAM_BOT_TOKEN`. Telegram forum topics append `:<topic ID>`. Grant the bot access to the designated channel or chat. Retain the same notification account for corrections to earlier alerts.
+Declare each account or executable in `chatProviders`. Set `providerId` and `destination` on each `notifications` entry. Rules can target multiple routes through separate `notify` actions. Multiple routes may share one provider.
 
-The bundled notifier uses Chat SDK 4.47.0. Each invocation initializes the selected adapter and sends one bounded text message. It includes the original block, result, incident, and delivery IDs. A fork correction includes the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors a rate-limit retry delay. If acceptance is uncertain, these adapters return `unknown` on reconciliation and the core retains the attempt for operator review. The local HTTP fixtures verify the posted data, receipt and error handling under Bun. Credentialed provider delivery remains to be verified. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
+| Provider `kind` | Provider settings | Route destination |
+| --- | --- | --- |
+| `slack` | `botTokenEnv` names the bot token. Invite the bot to the channel and grant `chat:write`. | `slack:C0123456789` |
+| `telegram` | `botTokenEnv` names the bot token. Grant the bot access to the chat. | `telegram:-1001234567890` or `telegram:-1001234567890:42` for a forum topic |
+| `matrix` | `accessTokenEnv`, `baseUrl`, and optional `stateDirectory`. | `matrix:!ops:example.org` |
+| `script` | `command` and optional `credentialEnv`. The executable receives the existing send or reconcile JSON on stdin and returns one result on stdout. | A destination understood by the script |
+
+Keep a provider ID bound to the same account or executable. A route change affects new deliveries. The core retains the recorded provider ID and destination for previous deliveries and their corrections. When introducing `chatProviders` to an existing core database, use each former notification route ID for its provider. The database migration records that ID on existing notification actions.
+
+The bundled notifier uses Chat SDK 4.47.0. Alerts include the original block, result, incident, and delivery IDs. Corrections also include the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors an explicit rate-limit delay. An uncertain built-in send stays available for operator review with its original request. Local HTTP fixtures verify delivery and provider outcomes under Bun. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
 
 ### Send alerts to encrypted Matrix rooms
 
-Set the destination to `matrix:<room ID>`, for example `matrix:!ops:example.org`. Provide `MATRIX_ACCESS_TOKEN` in the route's `credentialEnv`. Pass `MATRIX_BASE_URL` and `MATRIX_STATE_DIR` through the notification command's `env`. Use an HTTPS homeserver URL and an absolute private directory under the service data directory. The notifier accepts HTTP on loopback for local fixtures. Give the bot a device-bound access token and join it to the encrypted room before starting the service.
+Use an HTTPS homeserver URL and a private state directory. The state directory defaults to `matrix` under the service data directory. When moving an existing device to a named Matrix provider, set `stateDirectory` to its current storage path. The notifier accepts HTTP on loopback for local fixtures. Give the bot a device-bound access token and join it to the encrypted room before starting the service.
 
 Every route using that device must point to the same state directory and homeserver URL. The notifier looks up the token's account and device, takes the exclusive device lock, restores sync and encryption state, then waits for a server sync. A second invocation finding the device busy returns a retryable rejection. An unencrypted or unjoined room returns a permanent rejection. Preserve the latest device state during a move. When restoring an older backup after the device has sent more messages, provision a fresh device and token before resuming delivery.
 
 Two separate Bun 1.4.4 processes in the Linux arm64 service image sent to an isolated Synapse 1.140.0 private room. The homeserver returned two distinct event IDs containing `m.room.encrypted` events with the same Megolm session and sender key. Each process issued a JSON receipt, wrote no diagnostics and exited with code zero. A plaintext room was rejected. The process-lock fixture also verifies that killing a lock owner makes the last committed checkpoint available to a new invocation. These checks used Beeper adapter 0.2.0, Matrix JS SDK 41.9.0 and IndexedDBShim 19.0.9. Reconciliation returns `unknown` for sends without a receipt. [Beeper Matrix adapter](https://github.com/beeper/chat-adapter-matrix)
+
+### Acknowledge known issues in Slack
+
+Declare each issue in `knownIssues` with an `id`, chain `genesis`, `checkId`, `revision`, `condition`, and `status` of `warning` or `error`. Use the condition ID emitted by the check. The issuance check emits `issuance-shortfall` and `issuance-excess` as separate conditions.
+
+1. Set `chatWebhook: { port: 8080 }` and add a `commands` object to the Slack provider with `signingSecretEnv`, `teamId`, `channelIds`, and `ownerUserIds`. The listener defaults to `127.0.0.1`.
+2. Route public HTTPS requests for `/chat/<providerId>` to that listener. With Compose and a host reverse proxy, bind the listener to `0.0.0.0` inside the container and publish the port on host loopback.
+3. Set the Slack app's slash-command, event, and interactivity request URLs to that HTTPS endpoint. Register `/fellow` and subscribe to `app_mention`. Grant `commands`, `app_mentions:read`, and `chat:write` and invite the bot to each configured channel. [Slack adapter setup](https://chat-sdk.dev/adapters/official/slack)
+
+Use `/fellow status` to list issues, `/fellow status <issue-id>` to see its acknowledgment and latest check result, and `/fellow ack <issue-id>` to acknowledge it. The same commands work in a message beginning with a mention of the bot. Slack alerts for currently matching known issues in allowed channels have an **Acknowledge known issue** button. The bot sends an ephemeral confirmation after the core commits.
+
+Owners can acknowledge the configured condition before it first occurs or while it is open. The acknowledgment suppresses new alerts and reminders for that exact scope. The core retains observations, previously queued deliveries, and corrections. A surviving evaluated pass ends the acknowledgment, allowing a later recurrence to alert. A fork that orphans the pass restores the acknowledgment. Deferred, unsupported, and execution-error outcomes preserve it. The original governance rules continue to apply.
 
 ### Limits and defaults
 
@@ -255,7 +276,7 @@ Measure capacity on the deployment host with the intended watch set before setti
 
 Use a deployment-specific TypeScript configuration with verified chain identities and `dataDirectory: "/var/lib/agent-fellow"`. Place it at `/opt/agent-fellow/config.ts` in either deployment. Relative invariant and executable paths resolve under that directory. Run one service per data directory.
 
-**Compose.** Start the configured full nodes and wait for readiness. Set `AGENT_FELLOW_CONFIG` to the absolute host path of the owner configuration. The monitor service shares the private RPC network and stores its databases in the `agent-data` volume. To enable a bundled notifier, pass the route’s named environment variables to the `agent-fellow` service in a Compose override. For example, `environment: [SLACK_BOT_TOKEN]` passes the host’s bot token to the core. Include the override with a second `-f` on the Compose commands below.
+**Compose.** Start the configured full nodes and wait for readiness. Set `AGENT_FELLOW_CONFIG` to the absolute host path of the owner configuration. The monitor service shares the private RPC network and stores its databases in the `agent-data` volume. Pass each enabled provider’s named environment variables to the `agent-fellow` service in a Compose override. For example, `environment: [SLACK_BOT_TOKEN]` passes the host’s bot token to the core. Include the override with a second `-f` on the Compose commands below.
 
 ```sh
 docker compose -f deploy/compose.yaml up -d --build agent-fellow

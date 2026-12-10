@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { type Notification, validateConfig } from "../../src/config.ts"
+import {
+  notificationInvocation,
+  type ScriptProvider,
+  validateConfig,
+} from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
@@ -57,16 +61,15 @@ const send = {
 } as const satisfies NotificationRequest
 
 const dirs: string[] = []
-function notifier(source: string): Notification {
+function notifier(source: string): ScriptProvider {
   const cwd = mkdtempSync(join(tmpdir(), "fellow-notify-"))
   dirs.push(cwd)
   const entry = join(cwd, "notify.ts")
   writeFileSync(entry, source)
   return {
     id: "ops",
-    destination: "new-room",
+    kind: "script",
     credentialEnv: ["PROVIDER"],
-    retry: { attempts: 2, initialDelayMs: 1, maxDelayMs: 50 },
     command: {
       runtime: "bun",
       cwd,
@@ -89,11 +92,11 @@ test("reconciliation carries the original route, delivery, evidence and send att
       {status:"delivered",receipt:{messageId:[r.sendAttemptId,r.attemptId,r.notice.resultId].join("/")}}))`)
   const signal = AbortSignal.timeout(3000)
   const env = { PROVIDER: "fixture", SIGNER: "test-only" }
-  expect(await runNotification(notification, send, signal, env)).toEqual({
+  expect(await runScript(notification, send, signal, env)).toEqual({
     status: "unknown",
   })
   const reconcile = reconcileRequest(send, "lookup-2")
-  expect(await runNotification(notification, reconcile, signal, env)).toEqual({
+  expect(await runScript(notification, reconcile, signal, env)).toEqual({
     status: "delivered",
     receipt: { messageId: "send-1/lookup-2/result-1" },
   })
@@ -118,18 +121,18 @@ test("a malformed or crashed send remains uncertain and a failed lookup cannot e
     'console.log("{}")',
     'console.log(JSON.stringify({status:"delivered",privateResponse:"raw"}))',
   ]) {
-    expect(await runNotification(notifier(output), send, signal)).toEqual({
+    expect(await runScript(notifier(output), send, signal)).toEqual({
       status: "unknown",
     })
   }
   const missing = notifier("")
   missing.command.runtime = "exec"
   missing.command.entry = join(missing.command.cwd, "missing")
-  expect(await runNotification(missing, send, signal)).toEqual({
+  expect(await runScript(missing, send, signal)).toEqual({
     status: "permanent",
   })
   expect(
-    await runNotification(missing, reconcileRequest(send, "lookup"), signal),
+    await runScript(missing, reconcileRequest(send, "lookup"), signal),
   ).toEqual({ status: "unknown" })
 })
 
@@ -138,13 +141,13 @@ test("preserves an explicit retry delay and treats a timeout after spawn as unce
   const retry = notifier(
     'console.log(JSON.stringify({status:"retryable",retryAfterMs:1730}))',
   )
-  expect(await runNotification(retry, send, signal)).toEqual({
+  expect(await runScript(retry, send, signal)).toEqual({
     status: "retryable",
     retryAfterMs: 1730,
   })
   const stall = notifier("setInterval(()=>{},1000)")
   stall.command.timeoutMs = 80
-  expect(await runNotification(stall, send, signal)).toEqual({
+  expect(await runScript(stall, send, signal)).toEqual({
     status: "unknown",
   })
 })
@@ -167,12 +170,15 @@ function alertConfig(errorIntervalMs?: number) {
           ],
         },
       ],
-      notifications: [
+      chatProviders: [
         {
           id: "ops",
-          destination: "test-room",
+          kind: "script",
           command: { runtime: "bun", entry: "notify.ts" },
         },
+      ],
+      notifications: [
+        { id: "ops", providerId: "ops", destination: "test-room" },
       ],
       rules: ["error", "warning"].map((status) => ({
         id: `on-${status}`,
@@ -283,7 +289,7 @@ test("reminders use severity-specific delivery history and identify themselves t
     status: "warning" | "error",
     isRepeated: boolean,
   ) {
-    const request = claimNotification(core, now)
+    const request = claimNotification(core, now)?.request
     if (!request) throw new Error("Missing alert")
     expect(request.notice).toMatchObject({ kind: "alert", status, isRepeated })
     return request
@@ -330,13 +336,13 @@ test("reminders use severity-specific delivery history and identify themselves t
     receive("error", 32_101)
     const retried = claim(32_101, "error", true)
     expect(retried.deliveryId).toBe(reminder.deliveryId)
-    const uncertain = await runNotification(executable, retried, signal)
+    const uncertain = await runScript(executable, retried, signal)
     expect(uncertain).toEqual({ status: "unknown" })
     finish(retried, 32_102, uncertain)
     receive("error", 32_103)
     const reconciliation = claim(32_103, "error", true)
     expect(reconciliation.operation).toBe("reconcile")
-    const receipt = await runNotification(executable, reconciliation, signal)
+    const receipt = await runScript(executable, reconciliation, signal)
     expect(receipt).toEqual({
       status: "delivered",
       receipt: { messageId: "reminder" },
@@ -363,7 +369,7 @@ test("reminders use severity-specific delivery history and identify themselves t
       32_307,
     )
     receive("error", 32_308)
-    const followUp = claimNotification(core, 32_308)
+    const followUp = claimNotification(core, 32_308)?.request
     if (!followUp) throw new Error("Missing reminder correction")
     expect(followUp.notice).toMatchObject({
       kind: "correction",
@@ -463,7 +469,7 @@ test.each(["before claim", "during send", "after acceptance"] as const)(
         // Leave the replacement out of the due queue until the original has been claimed.
         handleResult(core, config, correction, 20)
       }
-      const request = claimNotification(core, 20)
+      const request = claimNotification(core, 20)?.request
       if (!request) throw new Error("Missing due alert")
       expect(request.notice).toMatchObject({
         kind: "alert",
@@ -494,7 +500,7 @@ test.each(["before claim", "during send", "after acceptance"] as const)(
         ),
       ).toBe(false)
       if (timing === "after acceptance") fork()
-      const next = claimNotification(core, 25)
+      const next = claimNotification(core, 25)?.request ?? null
       if (timing === "before claim") expect(next).toBeNull()
       else {
         if (!next) throw new Error("Missing correction")
@@ -507,7 +513,7 @@ test.each(["before claim", "during send", "after acceptance"] as const)(
           originalReceipt: { messageId: "accepted-7" },
           replacement: correction.block,
         })
-        expect(claimNotification(core, 25)?.notice).toMatchObject({
+        expect(claimNotification(core, 25)?.request.notice).toMatchObject({
           kind: "alert",
           resultId: "replacement",
         })
@@ -525,14 +531,14 @@ test("an uncertain send gets one read-only lookup, even if the source forks or t
   const config = alertConfig()
   try {
     handleResult(core, config, result, 100)
-    const send = claimNotification(core, 100)
+    const send = claimNotification(core, 100)?.request
     if (send?.operation !== "send") throw new Error("Missing send")
     finishNotification(core, send.attemptId, { status: "unknown" }, retry, 101)
     const route = config.notifications[0]
     if (!route) throw new Error("Missing route")
     route.destination = "new-room"
     handleResult(core, config, correction, 102)
-    const lookup = claimNotification(core, 105)
+    const lookup = claimNotification(core, 105)?.request
     if (!lookup) throw new Error("Missing lookup")
     expect(lookup).toEqual(reconcileRequest(send, lookup.attemptId))
     expect(claimNotification(core, 105)).toBeNull()
@@ -543,7 +549,7 @@ test("an uncertain send gets one read-only lookup, even if the source forks or t
       retry,
       106,
     )
-    const correctionSend = claimNotification(core, 106)
+    const correctionSend = claimNotification(core, 106)?.request
     if (!correctionSend) throw new Error("Missing follow-up")
     expect(correctionSend.destination).toBe(send.destination)
     finishNotification(
@@ -553,7 +559,7 @@ test("an uncertain send gets one read-only lookup, even if the source forks or t
       retry,
       107,
     )
-    const secondLookup = claimNotification(core, 107)
+    const secondLookup = claimNotification(core, 107)?.request
     if (!secondLookup) throw new Error("Missing follow-up lookup")
     finishNotification(
       core,
@@ -583,7 +589,7 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
   const config = alertConfig()
   try {
     handleResult(core, config, monitorReplayFixture().result, 100)
-    const first = claimNotification(core, 100)
+    const first = claimNotification(core, 100)?.request
     if (!first) throw new Error("Missing alert")
     finishNotification(
       core,
@@ -593,7 +599,7 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
       101,
     )
     expect(claimNotification(core, 700)).toBeNull()
-    const next = claimNotification(core, 701)
+    const next = claimNotification(core, 701)?.request
     if (!next) throw new Error("Missing retry")
     expect(next.deliveryId).toBe(first.deliveryId)
     expect(next.attemptId).not.toBe(first.attemptId)
@@ -622,19 +628,26 @@ test("the dispatcher reconciles an interrupted send from disk and uses its origi
     const request=await Bun.stdin.json()
     appendFileSync("requests.ndjson",JSON.stringify(request)+"\\n")
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:"local-accepted"}}))`)
-  config.notifications = [runner]
+  const other = notifier(`import {writeFileSync} from "node:fs"
+    const request=await Bun.stdin.json()
+    writeFileSync("request.json",JSON.stringify(request))
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:"other-account"}}))`)
+  other.id = "other"
+  config.chatProviders = [runner, other]
   const { result, correction } = monitorReplayFixture()
   let core = openCoreDatabase(path)
   const stop = new AbortController()
   let worker: Promise<void> | undefined
   try {
     handleResult(core, config, result, 1)
-    const original = claimNotification(core, 1)
+    const original = claimNotification(core, 1)?.request
     if (!original) throw new Error("Missing initial claim")
     core.close()
     core = openCoreDatabase(path)
     handleResult(core, config, correction, 2)
-    runner.destination = "another-room"
+    config.notifications = [
+      { id: "ops", providerId: other.id, destination: "another-room", retry },
+    ]
     const dispatcher = new NotificationDispatcher(core, config)
     worker = dispatcher.run(stop.signal)
     const until = AbortSignal.timeout(3000)
@@ -676,6 +689,9 @@ test("the dispatcher reconciles an interrupted send from disk and uses its origi
       until.throwIfAborted()
       await Bun.sleep(5)
     }
+    expect(
+      await Bun.file(join(other.command.cwd, "request.json")).json(),
+    ).toMatchObject({ operation: "send", destination: "another-room" })
   } finally {
     stop.abort()
     await worker
@@ -687,10 +703,10 @@ test("a crash during a reconciliation leaves the send for review without another
   const core = openCoreDatabase(":memory:")
   try {
     handleResult(core, alertConfig(), monitorReplayFixture().result, 1)
-    const send = claimNotification(core, 1)
+    const send = claimNotification(core, 1)?.request
     if (!send) throw new Error("Missing send")
     expect(recoverNotifications(core, 2)).toBe(1)
-    const reconcile = claimNotification(core, 2)
+    const reconcile = claimNotification(core, 2)?.request
     expect(reconcile?.operation).toBe("reconcile")
     expect(recoverNotifications(core, 3)).toBe(1)
     expect(claimNotification(core, 4)).toBeNull()
@@ -715,7 +731,7 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
     const first=!existsSync("tried")
     writeFileSync("tried","yes")
     console.log(JSON.stringify(first?{status:"retryable",retryAfterMs:60}:{status:"delivered"}))`)
-  config.notifications = [route]
+  config.chatProviders = [route]
   const core = openCoreDatabase(":memory:")
   const stop = new AbortController()
   handleResult(core, config, monitorReplayFixture().result)
@@ -739,23 +755,40 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
   }
 })
 
-function runBundled(request: NotificationRequest, env: NodeJS.ProcessEnv) {
-  const route: Notification = {
+function runScript(
+  provider: ScriptProvider,
+  request: NotificationRequest,
+  signal: AbortSignal,
+  env = process.env,
+) {
+  return runNotification(
+    notificationInvocation(provider, env),
+    provider.command,
+    request,
+    signal,
+  )
+}
+
+function runBundled(
+  request: NotificationRequest,
+  env: NodeJS.ProcessEnv,
+  args: string[] = [],
+) {
+  const route: ScriptProvider = {
     id: "ops",
-    destination: request.destination,
+    kind: "script",
     credentialEnv: Object.keys(env),
-    retry: { attempts: 0, initialDelayMs: 1, maxDelayMs: 1 },
     command: {
       runtime: "bun",
       entry: fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url)),
       cwd: tmpdir(),
-      args: [],
+      args,
       env: [],
       timeoutMs: 2500,
       maxOutputBytes: 8192,
     },
   }
-  return runNotification(route, request, AbortSignal.timeout(4000), env)
+  return runScript(route, request, AbortSignal.timeout(4000), env)
 }
 
 test.each(["slack", "telegram"] as const)(
@@ -831,7 +864,8 @@ test.each(["slack", "telegram"] as const)(
         message: `<!channel> @everyone ${"word ".repeat(1200)}`,
       },
     }
-    const run = (request: NotificationRequest) => runBundled(request, env)
+    const run = (request: NotificationRequest) =>
+      runBundled(request, env, platform === "slack" ? ["--ack-button"] : [])
     try {
       expect(await run(alert)).toMatchObject({
         status: "delivered",
@@ -846,6 +880,21 @@ test.each(["slack", "telegram"] as const)(
       if (platform === "slack") {
         expect(text).toContain("&lt;!channel&gt;")
         expect(String(posts[0]?.mrkdwn)).toBe("false")
+        const blocks = posts[0]?.blocks
+        expect(
+          typeof blocks === "string" ? JSON.parse(blocks) : blocks,
+        ).toMatchObject([
+          { type: "section" },
+          {
+            type: "actions",
+            elements: [
+              {
+                action_id: "agent-fellow-ack",
+                value: `${alert.genesis}/${alert.notice.resultId}`,
+              },
+            ],
+          },
+        ])
       } else {
         expect(posts[0]?.parse_mode).toBeUndefined()
         expect(Number(posts[0]?.message_thread_id)).toBe(41)
@@ -872,6 +921,7 @@ test.each(["slack", "telegram"] as const)(
       ).toMatchObject({ status: "delivered" })
       expect(posts[1]?.text).toContain("Original delivery delivery")
       expect(posts[1]?.text).toContain("Replacement #13")
+      expect(posts[1]?.blocks).toBeUndefined()
       expect(await run(reconcileRequest(alert, "lookup"))).toEqual({
         status: "unknown",
       })

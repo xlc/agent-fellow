@@ -1,6 +1,7 @@
 import { createMemoryState } from "@chat-adapter/state-memory"
 import { Chat, ConsoleLogger } from "chat"
 import { z } from "zod"
+import { slackChannel, telegramDestination } from "./destinations.ts"
 import {
   acceptedMessage,
   type NotificationDelivery,
@@ -8,6 +9,7 @@ import {
   type NotificationResult,
   rateLimited,
 } from "./protocol.ts"
+import { createSlack, renderSlackAlert } from "./slack.ts"
 
 const logger = new ConsoleLogger("silent")
 const singleLine = (s: string, limit: number) =>
@@ -76,35 +78,24 @@ function classify(error: unknown, posting: boolean): NotificationResult {
   return { status: posting ? "unknown" : "retryable" }
 }
 
-async function openDestination(destination: string) {
-  const channel = /^slack:([CGD][A-Z0-9]+)$/.exec(destination)?.[1]
+async function openDestination(
+  request: NotificationDelivery,
+  ackButton: boolean,
+) {
+  const { destination } = request
+  const channel = slackChannel(destination)
   if (channel && process.env.SLACK_BOT_TOKEN) {
-    const { createSlackAdapter } = await import("@chat-adapter/slack")
-    const adapter = createSlackAdapter({
-      botToken: process.env.SLACK_BOT_TOKEN,
+    const { adapter, chat } = createSlack(
+      process.env.SLACK_BOT_TOKEN,
       // Outbound only. No webhook listener or signing credential is needed.
-      signingSecret: crypto.randomUUID(),
-      mode: "webhook",
-      logger,
-      webClientOptions: {
-        retryConfig: { retries: 0 },
-        rejectRateLimitedCalls: true,
-      },
-    })
+      crypto.randomUUID(),
+    )
     return {
-      chat: new Chat({
-        userName: "agent-fellow",
-        adapters: { slack: adapter },
-        state: createMemoryState(),
-        logger,
-      }),
+      chat,
       async post(text: string) {
         const result = await adapter.webClient.chat.postMessage({
           channel,
-          text: text
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;"),
+          ...renderSlackAlert(request, text, ackButton),
           mrkdwn: false,
           parse: "none",
           link_names: false,
@@ -115,10 +106,7 @@ async function openDestination(destination: string) {
       },
     }
   }
-  const telegram = /^telegram:-?[1-9]\d*(?::([1-9]\d*))?$/.exec(destination)
-  if (telegram && process.env.TELEGRAM_BOT_TOKEN) {
-    // The adapter converts forum topic IDs to JS numbers.
-    if (telegram[1] && !Number.isSafeInteger(Number(telegram[1]))) return
+  if (telegramDestination(destination) && process.env.TELEGRAM_BOT_TOKEN) {
     const { createTelegramAdapter } = await import("@chat-adapter/telegram")
     const adapter = createTelegramAdapter({
       botToken: process.env.TELEGRAM_BOT_TOKEN,
@@ -147,6 +135,7 @@ async function openDestination(destination: string) {
 
 export async function deliverNotification(
   request: NotificationRequest,
+  ackButton = false,
 ): Promise<NotificationResult> {
   if (request.operation === "reconcile") return { status: "unknown" }
   if (request.destination.startsWith("matrix:")) {
@@ -159,7 +148,7 @@ export async function deliverNotification(
   let route: Awaited<ReturnType<typeof openDestination>>
   let posting = false
   try {
-    route = await openDestination(request.destination)
+    route = await openDestination(request, ackButton)
     if (!route) return { status: "permanent" }
     await route.chat.initialize()
     const text = renderNotification(request)

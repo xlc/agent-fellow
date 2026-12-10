@@ -45,16 +45,15 @@ export default defineConfig({
       governance: { track: 0, allowProposal: false, allowVote: false },
     },
   ],
-  notifications: [
+  chatProviders: [
     {
       id: "ops",
-      destination: "slack:C0123456789",
-      credentialEnv: ["SLACK_BOT_TOKEN"],
-      command: {
-        runtime: "bun",
-        entry: "./scripts/notify.ts",
-      },
+      kind: "slack",
+      botTokenEnv: "SLACK_BOT_TOKEN",
     },
+  ],
+  notifications: [
+    { id: "ops", providerId: "ops", destination: "slack:C0123456789" },
   ],
   rules: [
     {

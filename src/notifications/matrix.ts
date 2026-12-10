@@ -10,6 +10,7 @@ import {
   SyncState,
   safeGetRetryAfterMs,
 } from "matrix-js-sdk"
+import { matrixBaseUrl } from "./destinations.ts"
 import {
   acceptedMessage,
   type NotificationResult,
@@ -34,16 +35,8 @@ export async function deliverMatrix(
   text: string,
 ): Promise<NotificationResult> {
   const { MATRIX_BASE_URL, MATRIX_ACCESS_TOKEN, MATRIX_STATE_DIR } = process.env
-  const url = MATRIX_BASE_URL ? URL.parse(MATRIX_BASE_URL) : null
-  const local =
-    url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  if (
-    !url ||
-    !(url.protocol === "https:" || (url.protocol === "http:" && local))
-  )
-    return { status: "permanent" }
-  if (url.username || url.password || url.search || url.hash)
-    return { status: "permanent" }
+  const baseUrl = MATRIX_BASE_URL ? matrixBaseUrl(MATRIX_BASE_URL) : undefined
+  if (!baseUrl) return { status: "permanent" }
   if (
     !MATRIX_ACCESS_TOKEN ||
     !MATRIX_STATE_DIR ||
@@ -56,7 +49,6 @@ export async function deliverMatrix(
   let chat: Chat | undefined
   let posting = false
   try {
-    const baseUrl = url.href.replace(/\/+$/, "")
     const auth = new MatrixClient({ baseUrl, accessToken: MATRIX_ACCESS_TOKEN })
     const { user_id: userId, device_id: deviceId } = await auth.whoami()
     if (!userId || !deviceId) return { status: "permanent" }

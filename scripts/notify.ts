@@ -17,7 +17,7 @@ Object.defineProperty(globalThis, "console", { value: new Console(discard) })
 let result: NotificationResult
 try {
   const request = notificationRequestSchema.parse(await Bun.stdin.json())
-  result = await deliverNotification(request)
+  result = await deliverNotification(request, Bun.argv[2] === "--ack-button")
 } catch {
   result = { status: "unknown" }
 }

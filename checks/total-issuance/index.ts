@@ -15,6 +15,11 @@ export function evaluateIssuance(reported: bigint, accounted: bigint) {
   return {
     kind: "evaluated",
     status: withinTolerance ? "ok" : "error",
+    ...(withinTolerance
+      ? {}
+      : {
+          condition: difference > 0n ? "issuance-excess" : "issuance-shortfall",
+        }),
     message: `Native DOT issuance minus account balances is ${difference} plancks (limit ${toleranceDot} DOT)`,
     details: {
       reportedPlancks: String(reported),

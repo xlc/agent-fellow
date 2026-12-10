@@ -30,7 +30,7 @@ export function nextNotificationDue(core: DatabaseConnection) {
 export function claimNotification(
   core: DatabaseConnection,
   now: number,
-): NotificationRequest | null {
+): { request: NotificationRequest; providerId: string | null } | null {
   return core.native
     .transaction(() => {
       const action = core.db
@@ -91,7 +91,7 @@ export function claimNotification(
         .set({ status: "running", nextAttemptAt: null })
         .where(eq(actions.id, action.id))
         .run()
-      return request
+      return { request, providerId: action.notificationProviderId }
     })
     .immediate()
 }

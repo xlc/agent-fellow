@@ -47,13 +47,14 @@ test("a completed executable survives restart and dispatch waits for branch clas
           actions: [{ kind: "notify", notificationId: "ops" }],
         },
       ],
-      notifications: [
+      chatProviders: [
         {
           id: "ops",
-          destination: "local",
+          kind: "script",
           command: { runtime: "bun", entry: "notify.ts" },
         },
       ],
+      notifications: [{ id: "ops", providerId: "ops", destination: "local" }],
     },
     directory,
   )
@@ -99,7 +100,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
     invalidateScriptResults(core, genesis)
     expect(claimNotification(core, Date.now())).toBeNull()
     await classifyScriptResults(core, config, source, signal)
-    const alert = claimNotification(core, Date.now())
+    const alert = claimNotification(core, Date.now())?.request
     if (!alert) throw new Error("Expected provisional alert")
     expect(alert.notice).toMatchObject({
       kind: "alert",
@@ -127,7 +128,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
       Date.now(),
     )
     await classifyScriptResults(core, config, source, signal)
-    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+    expect(claimNotification(core, Date.now())?.request.notice).toMatchObject({
       kind: "correction",
       resultId: original,
       replacement: { hash: right.hash },
@@ -137,7 +138,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
         .query("SELECT orphaned,script_state FROM observations WHERE id=?")
         .get(original),
     ).toMatchObject({ orphaned: 1, script_state: "settled" })
-    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+    expect(claimNotification(core, Date.now())?.request.notice).toMatchObject({
       kind: "alert",
       resultId: replacement,
       block: { hash: right.hash },
@@ -175,7 +176,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
       )
     const violation = record(right, "error")
     await classifyScriptResults(core, config, source, signal)
-    const delivered = claimNotification(core, Date.now())
+    const delivered = claimNotification(core, Date.now())?.request
     if (delivered?.notice.kind !== "alert")
       throw new Error("Expected alert for the surviving violation")
     expect(delivered.notice.resultId).toBe(violation)
@@ -232,7 +233,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
 
     const currentViolation = record(surviving, "error")
     await classifyScriptResults(core, reminders, source, signal)
-    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+    expect(claimNotification(core, Date.now())?.request.notice).toMatchObject({
       kind: "alert",
       resultId: currentViolation,
       isRepeated: true,

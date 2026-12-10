@@ -225,7 +225,11 @@ Executable checks receive chain identity and the pinned best block hash/number a
 
 Spawn argument arrays with explicit environments, timeouts, and bounded output. Exclude signing secrets; use `--no-env-file` for Bun subprocesses. These controls prevent accidental inheritance, not malicious owner-code access.
 
-Keep replaceable notification scripts. Bundle Chat SDK with existing Telegram, Slack, and Beeper Matrix adapters. Preserve durable Matrix session/encryption state and serialize notifier access. Verify initialization, delivery, and clean shutdown under Bun. [18]
+Each notification route selects a named provider and destination. The core records both when it queues a delivery and reuses them for retries, reconciliation, and fork corrections. Built-in Slack, Telegram, and Matrix providers use Chat SDK in the bundled notifier subprocess. Script providers use the same executable request and receipt contract. The worker serializes outbound delivery and the Matrix notifier preserves sync and encryption state under an exclusive device lock. [18]
+
+An optional Slack webhook in the core verifies provider signatures and allows commands from configured workspace, channel, and user IDs. Slash commands, bot mentions, and alert buttons share the same command handler. The core commits each acknowledgment command’s outcome with its provider event ID and returns the recorded outcome on redelivery.
+
+An acknowledgment matches a chain, check revision, condition ID, and severity. It suppresses newly queued alerts and reminders through the next surviving evaluated pass for that check. Rolling back that pass restores the acknowledgment. Observations and incident history remain visible, queued deliveries and fork corrections retain their evidence, and Pause eligibility continues to use fresh supported observations and owner rules.
 
 ## Related docs
 

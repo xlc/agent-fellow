@@ -31,10 +31,10 @@ The [file-backed replication benchmark](../operations.md#measure-file-backed-rep
 
 | Script | Workloads and measurements |
 | --- | --- |
-| `benchmarks/replication.ts` | Measure the live writer on the intended node and watch set. Record the phase timings and compare mean processing time with the mean observed block interval over the same sequence. |
+| `benchmarks/replication.ts` | Repeat live measurements across deployment-host feed loss and buffer overflow. The [full Asset Hub sample](../operations.md#measure-the-live-asset-hub-monitor) covers normal operation and verifies the final account sum. |
 | `benchmarks/restart.ts` | Repeat the restart workload at deployment scale. Measure steady-state and post-cleanup memory and disk use over a longer fixed-cardinality workload. Separate durable history growth and provider delivery latency from monitor outbox replay. |
 
-Measure integrated alert latency from receipt of the best-head event to the successful delivery receipt. Measure correction latency from receipt of the branch-switch event to the corrective delivery receipt. Keep finality independent in the fork measurement. Report sample counts, latency distribution, delivery failures, and sustained lag with the tested chain and runtime, node build, service revision, host, workload size, changed rows, transport, and measurement window. Require average processing time per block to be below the average block interval. If the benchmark misses that target, fix the bot and repeat the measurement. Derive disk, memory, and latency budgets from those runs. Keep the [isolated feed timings](../operations.md#running-the-full-nodes) labeled with their measured scope.
+Repeat the [integrated alert and correction measurement](../operations.md#measure-provisional-alert-and-correction-delivery) on the intended provider destinations. Keep finality independent in the fork measurement. Report sample counts, latency distribution, delivery failures, and sustained lag with the tested chain and runtime, node build, service revision, host, workload size, changed rows, transport, and measurement window. Require average processing time per block to be below the average block interval. If the benchmark misses that target, fix the bot and repeat the measurement. Derive disk, memory, and latency budgets from those runs. Keep the [isolated feed timings](../operations.md#running-the-full-nodes) labeled with their measured scope.
 
 ## Deployment and recovery
 

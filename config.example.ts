@@ -17,8 +17,12 @@ export default defineConfig({
       label: "Asset Hub",
       rpc: "ws://asset-hub-polkadot:9944",
       monitor: {
+        // The private stock node was verified to supply complete main-trie writes.
+        trustStorageFeed: true,
         limits: {
-          snapshotBatchSize: 1024,
+          snapshotBatchSize: 1000,
+          maxBufferedHeads: 128,
+          evaluationTimeoutMs: 240_000,
           fetchConcurrency: 4,
           retainedSyncEvents: 1000,
         },

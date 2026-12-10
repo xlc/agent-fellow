@@ -2,7 +2,7 @@
 
 ## Remaining verification
 
-- Measure the production writer with the intended watch set. Include a slow evaluation followed by ordered catch-up, unchanged heads, a feed gap and buffer overflow. Compare average processing time with the observed block interval and verify alert and correction latency before finality. [Integration and performance workloads](10-integration-and-operations.md#benchmarks)
+- Measure a forced feed gap and buffer overflow with the full deployment watch set. Record reconciliation time, catch-up and resource use. The [full Asset Hub run](../operations.md#measure-the-live-asset-hub-monitor) measured startup, ordered catch-up, steady operation and independent final-state verification. The [delivery run](../operations.md#measure-provisional-alert-and-correction-delivery) measured alert and correction latency before finality. [Integration and performance workloads](10-integration-and-operations.md#benchmarks)
 
 The [runtime fork fixture](../../tests/integration/layout.test.ts) verifies that losing the new prefix leaves the old checkpoint intact. It compares both sibling layouts with their pinned raw rows and decoded balances, including deferral while the migration stores incompatible bytes.
 

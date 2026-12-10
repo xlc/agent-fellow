@@ -17,7 +17,7 @@ The stock nodes supply best-head events, main-trie writes, and reads for recover
 
 All nodes use warp sync and ParityDB. State and block pruning use the same block count for each chain, targeting about 12 hours at its usual cadence. The relay and Asset Hub use 256 MiB trie caches. Coretime, People, and Collectives use 128 MiB.
 
-In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover the storage feed and account updates, with full invariant evaluation, durable commits, and notification delivery still to be measured. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
+In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover storage feed and account updates. The full monitor and local delivery measurements follow below. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
 
 ### Measure incremental accounting work
 
@@ -36,6 +36,20 @@ On macOS arm64 with Bun 1.4.4, cold activation took 25.57 ms. Nine changed feed 
 Run `bun run bench:restart [accounts]`. Four production monitor subprocesses use the same temporary SQLite database and loopback RPC source. The benchmark checks every cached balance, the evaluated total, the active generation and the IDs of unacknowledged results replayed before readiness. It reports elapsed time from process launch, the first replay time, peak process RSS, WAL bytes at readiness and database bytes after clean shutdown. [Restart benchmark](../benchmarks/restart.ts)
 
 With 2,000 accounts on macOS arm64 and Bun 1.4.4, cold readiness took 131 ms, warm readiness 105 ms, catch-up across two missed heads 106 ms and generation rebuild 117 ms. Each warm process replayed its first pending monitor result within 71 ms. Rebuild replayed all three earlier results, acknowledged them and ended with an empty outbox. These are single samples from a local synthetic workload.
+
+### Measure the live Asset Hub monitor
+
+Run `bun run bench:live <trusted-ws-url> full 12` from the checkout on the private RPC network. The command starts the shipped monitor with an empty temporary database, subscribes to the verified feed and times receipt of durable results after catch-up. It then independently enumerates every account at the final sample hash and checks the reported issuance, free-plus-reserved sum and signed difference. Use `controls` to measure only migration health. [Live benchmark](../benchmarks/live-monitor.ts) · [Independent scan](../benchmarks/verify-issuance.ts)
+
+On 10 December 2026 UTC, Linux arm64 with Bun 1.4.4 and monitor revision `78a9c0a` reached readiness in 45.70 seconds at block 24,222,362. The private `stable2611` Asset Hub node used runtime `statemint/2007000`. The monitor container had four CPUs and a 7 GiB memory limit. The run used 1,000 keys per snapshot page, four parallel value reads, a 128-head buffer and a 240-second evaluation deadline. Both shipped invariants ran. Across 12 consecutive post-readiness intervals ending at block 24,222,375, mean head observation to durable result receipt was 16.92 ms and the maximum was 34 ms. Mean observed block interval was 2,004.50 ms. Peak monitor RSS was 1.87 GiB. The stopped SQLite database occupied 710,848,512 bytes.
+
+At block `0x66e2ec45536a84d8f4fd311a13592bd2db2f74cdef9a9f1d906636abfeefead8`, the independent scan decoded 1,957,862 accounts. Free and reserved totals were 7,561,630,512,577,775,563 and 9,598,842,756,361,076,264 plancks. Their sum and the reported issuance of 17,160,468,127,457,473,951 plancks matched the monitor. The signed difference was again −5,141,481,377,876 plancks.
+
+### Measure provisional alert and correction delivery
+
+Run `bun run bench:delivery [fork-pairs]`. The service processes each violating head and its healthy sibling using separate monitor, core and local notifier processes. The benchmark measures from each head’s recorded observation time to the committed successful delivery receipt, verifies the correction references the original delivery and holds finality until both receipts exist. [Delivery benchmark](../benchmarks/delivery.ts)
+
+On macOS arm64 with Bun 1.4.4, 12 alerts and 12 corrections completed with zero failed attempts over a 552 ms sample window. Alert latency was 16 ms at p50 and 19 ms at p95. Correction latency was 17 ms at p50 and 19 ms at p95. Both maxima were 19 ms. These measurements cover the local notifier.
 
 ### Verify the chain adapter
 

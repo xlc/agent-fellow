@@ -14,7 +14,9 @@
     "test": "bun test",
     "bench:issuance": "bun benchmarks/issuance.ts",
     "bench:replication": "bun benchmarks/replication.ts",
-    "bench:restart": "bun benchmarks/restart.ts"
+    "bench:restart": "bun benchmarks/restart.ts",
+    "bench:delivery": "bun benchmarks/delivery.ts",
+    "bench:live": "bun benchmarks/live-monitor.ts"
   },
   "dependencies": {
     "@beeper/chat-adapter-matrix": "0.2.0",

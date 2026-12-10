@@ -38,7 +38,11 @@ export function loopback(
   })
 }
 
-export function launchCli(configFile: string, log: Bun.BunFile) {
+export function launchCli(
+  configFile: string,
+  log: Bun.BunFile,
+  timeout = 12000,
+) {
   return Bun.spawn(
     [
       process.execPath,
@@ -50,7 +54,7 @@ export function launchCli(configFile: string, log: Bun.BunFile) {
     {
       stdout: "ignore",
       stderr: log,
-      timeout: 12000,
+      timeout,
     },
   )
 }

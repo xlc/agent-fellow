@@ -155,7 +155,7 @@ Use complete buffered writes when available. For a fork, find the common ancesto
 
 Rebuild the declared coverage from the latest best state when the checkpoint is unavailable or rebuilding is cheaper. Preserve the previous durable generation until activation. Keep a recoverable finalized baseline when a gap is represented by a single net transition. When finality passes into that interval, rebase on pinned finalized state before pruning undo data needed to recover the best branch.
 
-Record the source and target of skipped intervals for diagnostics. The service promises assessment of the states it actually observes, not detection of every transient historical violation.
+The monitor records the source and target of skipped intervals for diagnostics. Checks evaluate the states the monitor observes, so a transient violation inside an interval can go unseen.
 
 Set `monitor.limits.evaluationTimeoutMs` for the wall-clock deadline of one evaluation and `monitor.limits.maxBufferedHeads` for the number of queued best heads. The defaults are 120,000 ms and eight heads. An occasional run can take several block intervals. While it runs, keep a small buffer of best-head updates and their available writes. On the same branch, finish the pinned evaluation and process buffered heads in order. On a fork, reconcile to the replacement branch.
 
@@ -204,7 +204,7 @@ Set `repeat` on a rule's `notify` action. The rule's `status` selects the severi
 
 The first alert at each severity can send immediately. After delivery succeeds or ends in a definitive failure, the core waits for the interval and a fresh matching result on the current branch before it queues a reminder. Pending, retrying, and uncertain deliveries block reminders at that severity. Delivery history survives restart, and fork corrections follow the original alert. Rules that target the same check, route, and severity on one chain must agree on the repeat policy.
 
-The notification script receives a required boolean `notice.isRepeated` in the alert JSON on stdin. It is `false` for an initial alert at that level and `true` for a reminder. Retries and reconciliation preserve the value for the same delivery. Corrections use `notice.kind: "correction"`.
+The first line identifies a reminder or fork correction. Retries keep the delivery ID.
 
 Use a fresh core database when upgrading from the PoC format that stored alerts without `isRepeated`.
 
@@ -217,11 +217,24 @@ Declare each account or executable in `chatProviders`. Set `providerId` and `des
 | `slack` | `botTokenEnv` names the bot token. Invite the bot to the channel and grant `chat:write`. | `slack:C0123456789` |
 | `telegram` | `botTokenEnv` names the bot token. Grant the bot access to the chat. | `telegram:-1001234567890` or `telegram:-1001234567890:42` for a forum topic |
 | `matrix` | `accessTokenEnv`, `baseUrl`, and optional `stateDirectory`. | `matrix:!ops:example.org` |
-| `script` | `command` and optional `credentialEnv`. The executable receives the existing send or reconcile JSON on stdin and returns one result on stdout. | A destination understood by the script |
+| `script` | `command` and optional `credentialEnv`. See [custom notification scripts](#custom-notification-scripts). | A destination understood by the script |
 
-Keep a provider ID bound to the same account or executable. A route change affects new deliveries. The core retains the recorded provider ID and destination for previous deliveries and their corrections. When introducing `chatProviders` to an existing core database, use each former notification route ID for its provider. The database migration records that ID on existing notification actions.
+Keep a provider ID bound to the same account or executable. A route change affects new deliveries. The core retains the recorded provider ID and destination for previous deliveries and their corrections.
+
+The one-time migration to named providers preserves existing deliveries and fork corrections. When upgrading a core database from the immediately preceding notification configuration, back it up and rewrite the configuration to use `chatProviders` and `notifications[].providerId`. For each old route with delivery history, use its route ID as the provider ID and bind it to the original account or executable. The migration copies that route ID onto existing notification and correction actions. [Backup procedure](#back-up-and-restore-a-release) · [Core migration](../drizzle/core/0005_chat.sql)
 
 The bundled notifier uses Chat SDK 4.47.0. Alerts include the original block, result, incident, and delivery IDs. Corrections also include the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors an explicit rate-limit delay. An uncertain built-in send stays available for operator review with its original request. Local HTTP fixtures verify delivery and provider outcomes under Bun. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
+
+### Custom notification scripts
+
+The core appends these arguments after any configured `command.args`. The message is one argument, including its line breaks.
+
+```text
+notify send <destination> <delivery-id> <message>
+notify reconcile <destination> <delivery-id>
+```
+
+Use the delivery ID to look up an uncertain send. Return one JSON result on stdout. A successful delivery can return `{"status":"delivered"}` and optionally include `"receipt":{"messageId":"provider-id"}`. Return `{"status":"retryable"}` when the provider definitively did not accept the message and another send is safe. An optional `retryAfterMs` sets a minimum wait. Use `{"status":"permanent"}` for a definitive rejection and `{"status":"unknown"}` when acceptance remains uncertain.
 
 ### Send alerts to encrypted Matrix rooms
 
@@ -299,7 +312,7 @@ Both entries ran the shipped migration-health check against the private Asset Hu
 
 A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the retry and backoff. `Session restart limit reached` means that chain role has stopped and needs operator attention.
 
-Use the inspection command to compare subsequent committed results with the current monitor checkpoint. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Inspect persisted state](#inspect-persisted-state)
+Inspect the core and monitor databases separately to compare subsequent committed results with the monitor checkpoint. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Inspect persisted state](#inspect-persisted-state) · [Planned operator status command](v1-implementation-plan.md#operator-status)
 
 ### Back up and restore a release
 

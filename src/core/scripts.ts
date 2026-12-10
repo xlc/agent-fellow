@@ -1,9 +1,14 @@
 import type { BlockRef } from "../chain/source.ts"
-import { type Command, commandInvocation } from "../config.ts"
+import {
+  type Command,
+  commandInvocation,
+  notificationInvocation,
+  type ScriptProvider,
+} from "../config.ts"
+import { renderNotification } from "../notifications/message.ts"
 import {
   type NotificationRequest,
   type NotificationResult,
-  notificationRequestSchema,
   notificationResultSchema,
 } from "../notifications/protocol.ts"
 import {
@@ -29,9 +34,14 @@ class ScriptFailure extends Error {
 
 function spawnCommand(
   invocation: ReturnType<typeof commandInvocation>,
-  input: JsonValue,
+  input: JsonValue | undefined,
 ) {
-  const stdin = new TextEncoder().encode(`${JSON.stringify(input)}\n`)
+  if (invocation.argv.some((arg) => !arg.isWellFormed() || arg.includes("\0")))
+    throw new ScriptFailure("spawn")
+  const stdin =
+    input === undefined
+      ? "ignore"
+      : new TextEncoder().encode(`${JSON.stringify(input)}\n`)
   try {
     return Bun.spawn(invocation.argv, {
       cwd: invocation.cwd,
@@ -47,10 +57,10 @@ function spawnCommand(
 }
 
 /** Execute an owner-configured command. Only a successful, bounded JSON response leaves this boundary. */
-export async function runJsonCommand(
+async function runJsonCommand(
   invocation: ReturnType<typeof commandInvocation>,
   limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
-  input: JsonValue,
+  input: JsonValue | undefined,
   signal: AbortSignal,
 ): Promise<unknown> {
   signal.throwIfAborted()
@@ -143,29 +153,53 @@ export async function runCheck(
   }
 }
 
-export async function runNotification(
+export function runScriptNotification(
+  provider: ScriptProvider,
+  request: NotificationRequest,
+  signal: AbortSignal,
+  environment = process.env,
+): Promise<NotificationResult> {
+  const { operation, destination, deliveryId } = request
+  const invocation = notificationInvocation(provider, environment)
+  invocation.argv.push(operation, destination, deliveryId)
+  if (operation === "send") invocation.argv.push(renderNotification(request))
+  return runNotificationCommand(invocation, provider.command, operation, signal)
+}
+
+export function runBundledNotification(
   invocation: ReturnType<typeof commandInvocation>,
   limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
   request: NotificationRequest,
   signal: AbortSignal,
 ): Promise<NotificationResult> {
-  signal.throwIfAborted()
-  // A pre-spawn failure says nothing about an earlier send under reconciliation.
-  const unsent = request.operation === "send" ? "permanent" : "unknown"
-  const payload = notificationRequestSchema.safeParse(request)
-  if (!payload.success) return { status: unsent }
+  return runNotificationCommand(
+    invocation,
+    limits,
+    request.operation,
+    signal,
+    request,
+  )
+}
+
+async function runNotificationCommand(
+  invocation: ReturnType<typeof commandInvocation>,
+  limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
+  operation: NotificationRequest["operation"],
+  signal: AbortSignal,
+  input?: NotificationRequest,
+): Promise<NotificationResult> {
   try {
-    const result = await runJsonCommand(
-      invocation,
-      limits,
-      payload.data,
-      signal,
-    )
+    const result = await runJsonCommand(invocation, limits, input, signal)
     const parsed = notificationResultSchema.safeParse(result)
     return parsed.success ? parsed.data : { status: "unknown" }
   } catch (error) {
-    if (error instanceof ScriptFailure && error.kind === "spawn")
-      return { status: unsent }
+    // A pre-spawn failure says nothing about an earlier send under reconciliation.
+    if (
+      error instanceof ScriptFailure &&
+      error.kind === "spawn" &&
+      operation === "send"
+    )
+      return { status: "permanent" }
     return { status: "unknown" }
   }
 }

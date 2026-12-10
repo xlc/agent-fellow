@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,7 +20,11 @@ import {
   receiveMonitor,
 } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
-import { runNotification } from "../../src/core/scripts.ts"
+import {
+  runBundledNotification,
+  runScriptNotification as runScript,
+} from "../../src/core/scripts.ts"
+import { openDatabase } from "../../src/db/connection.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import {
   actions,
@@ -38,7 +42,6 @@ import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const genesis = `0x${"ab".repeat(32)}` as const
 const send = {
-  version: 1,
   operation: "send",
   deliveryId: "delivery",
   attemptId: "send-1",
@@ -85,20 +88,32 @@ afterEach(() => {
   for (const dir of dirs.splice(0))
     rmSync(dir, { recursive: true, force: true })
 })
-test("reconciliation carries the original route, delivery, evidence and send attempt to the executable", async () => {
-  const notification = notifier(`const r = await Bun.stdin.json()
-    if(process.env.PROVIDER !== "fixture" || process.env.SIGNER || r.destination !== "original-room") process.exit(1)
-    console.log(JSON.stringify(r.operation === "send" ? {status:"unknown"} :
-      {status:"delivered",receipt:{messageId:[r.sendAttemptId,r.attemptId,r.notice.resultId].join("/")}}))`)
+test("the notifier receives literal arguments and reconciles by the same delivery ID", async () => {
+  const notification =
+    notifier(`const [flag, operation, destination, deliveryId, message, extra] = Bun.argv.slice(2)
+    if (process.env.PROVIDER !== "fixture" || process.env.SIGNER || flag !== "--fixture") process.exit(1)
+    if (destination !== "--ops room; untouched" || extra !== undefined || await Bun.stdin.text() !== "") process.exit(1)
+    if (operation === "send") {
+      if (!message?.includes("Observed block #12") || !message.includes("Result result-1")) process.exit(1)
+      if (!message.includes("Imbalance � literal")) process.exit(1)
+    } else if (operation !== "reconcile" || message !== undefined) process.exit(1)
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:operation + "/" + deliveryId}}))`)
+  notification.command.args = ["--fixture"]
   const signal = AbortSignal.timeout(3000)
   const env = { PROVIDER: "fixture", SIGNER: "test-only" }
-  expect(await runScript(notification, send, signal, env)).toEqual({
-    status: "unknown",
+  const delivery = {
+    ...send,
+    destination: "--ops room; untouched",
+    notice: { ...send.notice, message: "Imbalance \0 literal" },
+  }
+  expect(await runScript(notification, delivery, signal, env)).toEqual({
+    status: "delivered",
+    receipt: { messageId: "send/delivery" },
   })
-  const reconcile = reconcileRequest(send, "lookup-2")
+  const reconcile = reconcileRequest(delivery, "lookup-2")
   expect(await runScript(notification, reconcile, signal, env)).toEqual({
     status: "delivered",
-    receipt: { messageId: "send-1/lookup-2/result-1" },
+    receipt: { messageId: "reconcile/delivery" },
   })
   const correction: NotificationRequest = {
     ...send,
@@ -114,6 +129,26 @@ test("reconciliation carries the original route, delivery, evidence and send att
   }
   expect(notificationRequestSchema.parse(correction)).toEqual(correction)
 })
+test("destinations that cannot be passed literally fail before notifying", async () => {
+  const notification = notifier(
+    'console.log(JSON.stringify({status:"delivered"}))',
+  )
+  const signal = AbortSignal.timeout(3000)
+  for (const destination of ["room\0other", "room\uD800"]) {
+    const request = { ...send, destination }
+    expect(await runScript(notification, request, signal)).toEqual({
+      status: "permanent",
+    })
+    expect(
+      await runScript(
+        notification,
+        reconcileRequest(request, "lookup"),
+        signal,
+      ),
+    ).toEqual({ status: "unknown" })
+  }
+})
+
 test("a malformed or crashed send remains uncertain and a failed lookup cannot establish non-delivery", async () => {
   const signal = AbortSignal.timeout(3000)
   for (const output of [
@@ -303,9 +338,10 @@ test("reminders use severity-specific delivery history and identify themselves t
       finishNotification(core, request.attemptId, outcome, retry, now),
     ).toBe(true)
   }
-  const executable = notifier(`const request = await Bun.stdin.json()
-    if (request.notice.isRepeated !== true) process.exit(1)
-    console.log(JSON.stringify(request.operation === "reconcile"
+  const executable =
+    notifier(`const [operation, , , message] = Bun.argv.slice(2)
+    if (operation === "send" && !message?.startsWith("Invariant error reminder")) process.exit(1)
+    console.log(JSON.stringify(operation === "reconcile"
       ? {status:"delivered",receipt:{messageId:"reminder"}}
       : {status:"unknown"}))`)
   const signal = AbortSignal.timeout(3000)
@@ -619,29 +655,45 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
   }
 })
 
-test("the dispatcher reconciles an interrupted send from disk and uses its original destination for the correction", async () => {
+test("upgrading an interrupted send preserves reconciliation and the original route for its correction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fellow-notify-reopen-"))
   dirs.push(dir)
   const path = join(dir, "agent.sqlite")
   const config = alertConfig()
   const runner = notifier(`import {appendFileSync} from "node:fs"
-    const request=await Bun.stdin.json()
+    const request=Bun.argv.slice(2)
     appendFileSync("requests.ndjson",JSON.stringify(request)+"\\n")
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:"local-accepted"}}))`)
   const other = notifier(`import {writeFileSync} from "node:fs"
-    const request=await Bun.stdin.json()
+    const request=Bun.argv.slice(2)
     writeFileSync("request.json",JSON.stringify(request))
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:"other-account"}}))`)
   other.id = "other"
   config.chatProviders = [runner, other]
   const { result, correction } = monitorReplayFixture()
-  let core = openCoreDatabase(path)
+  const previousMigrations = join(dir, "previous-migrations")
+  cpSync(
+    fileURLToPath(new URL("../../drizzle/core", import.meta.url)),
+    previousMigrations,
+    { recursive: true },
+  )
+  const journalPath = join(previousMigrations, "meta", "_journal.json")
+  const journal = await Bun.file(journalPath).json()
+  journal.entries = journal.entries.filter(
+    ({ idx }: { idx: number }) => idx < 6,
+  )
+  await Bun.write(journalPath, JSON.stringify(journal))
+  let core = openDatabase(path, previousMigrations, () => {})
   const stop = new AbortController()
   let worker: Promise<void> | undefined
   try {
     handleResult(core, config, result, 1)
     const original = claimNotification(core, 1)?.request
     if (!original) throw new Error("Missing initial claim")
+    core.native.exec(`
+      UPDATE actions SET intent = json_set(intent, '$.version', 1);
+      UPDATE attempts SET request = json_set(request, '$.version', 1);
+    `)
     core.close()
     core = openCoreDatabase(path)
     handleResult(core, config, correction, 2)
@@ -666,17 +718,19 @@ test("the dispatcher reconciles an interrupted send from disk and uses its origi
     )
       .trim()
       .split("\n")
-      .map((line) => notificationRequestSchema.parse(JSON.parse(line)))
-    expect(
-      requests.map((r) => [r.operation, r.notice.kind, r.destination]),
-    ).toEqual([
-      ["reconcile", "alert", original.destination],
-      ["send", "correction", original.destination],
+      .map((line) => JSON.parse(line) as string[])
+    expect(requests).toEqual([
+      ["reconcile", original.destination, original.deliveryId],
+      [
+        "send",
+        original.destination,
+        expect.any(String),
+        expect.stringContaining("Fork correction"),
+      ],
     ])
-    expect(requests[0]).toMatchObject({
-      sendAttemptId: original.attemptId,
-      deliveryId: original.deliveryId,
-    })
+    expect(requests[1]?.[3]).toContain(
+      `Original delivery ${original.deliveryId}`,
+    )
     // Wake the sleeping worker for a new committed result.
     handleResult(
       core,
@@ -691,7 +745,12 @@ test("the dispatcher reconciles an interrupted send from disk and uses its origi
     }
     expect(
       await Bun.file(join(other.command.cwd, "request.json")).json(),
-    ).toMatchObject({ operation: "send", destination: "another-room" })
+    ).toEqual([
+      "send",
+      "another-room",
+      expect.any(String),
+      expect.stringContaining("Result new"),
+    ])
   } finally {
     stop.abort()
     await worker
@@ -755,20 +814,6 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
   }
 })
 
-function runScript(
-  provider: ScriptProvider,
-  request: NotificationRequest,
-  signal: AbortSignal,
-  env = process.env,
-) {
-  return runNotification(
-    notificationInvocation(provider, env),
-    provider.command,
-    request,
-    signal,
-  )
-}
-
 function runBundled(
   request: NotificationRequest,
   env: NodeJS.ProcessEnv,
@@ -788,7 +833,12 @@ function runBundled(
       maxOutputBytes: 8192,
     },
   }
-  return runScript(route, request, AbortSignal.timeout(4000), env)
+  return runBundledNotification(
+    notificationInvocation(route, env),
+    route.command,
+    request,
+    AbortSignal.timeout(4000),
+  )
 }
 
 test.each(["slack", "telegram"] as const)(

@@ -30,7 +30,6 @@ const notice = z.discriminatedUnion("kind", [
 ])
 
 export const notificationDeliverySchema = z.strictObject({
-  version: z.literal(1),
   deliveryId: idSchema,
   notificationId: idSchema,
   destination: z.string().min(1),

@@ -47,62 +47,13 @@ Use Pino for structured logs. Monitor stdout carries protocol messages; monitor 
 
 ### Domain contracts
 
-The following interfaces describe the proposed application SDK, not existing PAPI APIs.
+The chain adapter exposes the verified `genesisHash` and a single `heads(signal)` stream of best-head, finalized-head, head-gap, and storage-gap events. Best-head events carry the block reference and observation time. Use `retainBlock(hash)` while a head waits for evaluation and release it when processing finishes or the head is discarded. [State source contract](../src/chain/source.ts)
 
-```ts
-type Hex = `0x${string}`;
+- `writesAt(hash, watch, waitMs, signal)` returns writes for the selected block and the watch coverage the source can establish. A batch with no changes establishes no writes only for the scopes listed in `covered`.
+- `withBlock(hash, signal, work)` scopes reads to a pinned block. `PinnedBlock.snapshot(watch)` emits row batches followed by a `complete` event with the block hash and coverage. Treat the rows as provisional until that event confirms the requested hash and complete coverage.
+- `PinnedBlock.runtime()` returns the runtime installed in the selected block's post-state. `executionRuntime()` returns the runtime that executed the block when available. Use PAPI metadata and SCALE codecs at this boundary.
 
-type StorageAddress = {
-  childTrie: Hex | null;
-  key: Hex;
-};
-
-type StorageEntry = StorageAddress & {
-  value: Uint8Array;
-};
-
-type StorageChange = StorageAddress & {
-  value: Uint8Array | null; // null means deletion; empty bytes are a value.
-};
-type WatchPlan = {
-  keys: readonly StorageAddress[];
-  mainTriePrefixes: readonly Hex[];
-  childTriePrefixes?: readonly { childTrie: Hex; prefix: Hex }[];
-};
-
-type BlockRef = {
-  number: number;
-  hash: Hex;
-  parentHash: Hex;
-  stateRoot: Hex;
-};
-
-type StateTransition = {
-  from: BlockRef;
-  to: BlockRef;
-  changes: readonly StorageChange[];
-};
-
-type BlockWrites = {
-  blockHash: Hex;
-  changes: readonly StorageChange[];
-  covered: WatchPlan;
-};
-
-interface StateSource {
-  getGenesisHash(): Promise<Hex>;
-  getBestHead(): Promise<BlockRef>;
-  bestHeads(signal: AbortSignal): AsyncIterable<BlockRef>;
-  getFinalizedHead(): Promise<BlockRef>;
-  finalizedHeads(signal: AbortSignal): AsyncIterable<BlockRef>;
-  storageChanges(watch: WatchPlan, signal: AbortSignal): AsyncIterable<BlockWrites>;
-  snapshot(block: BlockRef, watch: WatchPlan, signal: AbortSignal): AsyncIterable<StorageEntry>;
-  runtimeAt(block: BlockRef): Promise<RuntimeDescriptor>;
-  close(): Promise<void>;
-}
-```
-
-Adapt PAPI's observable subscriptions at this boundary. Use PAPI metadata/codec tooling instead of implementing SCALE decoding.
+A `WatchPlan` declares exact storage addresses and main- or child-trie prefixes. A storage address includes a trie identifier and key. A `null` trie identifies the main trie. A `null` value in a `StorageChange` represents absence. An empty byte array is a stored value.
 
 ### Best-head reconciliation
 
@@ -225,7 +176,7 @@ Executable checks receive chain identity and the pinned best block hash/number a
 
 Spawn argument arrays with explicit environments, timeouts, and bounded output. Exclude signing secrets; use `--no-env-file` for Bun subprocesses. These controls prevent accidental inheritance, not malicious owner-code access.
 
-Each notification route selects a named provider and destination. The core records both when it queues a delivery and reuses them for retries, reconciliation, and fork corrections. Built-in Slack, Telegram, and Matrix providers use Chat SDK in the bundled notifier subprocess. Script providers use the same executable request and receipt contract. The worker serializes outbound delivery and the Matrix notifier preserves sync and encryption state under an exclusive device lock. [18]
+Each notification route selects a named provider and destination. The core records both when it queues a delivery and reuses them for retries, reconciliation, and fork corrections. Built-in Slack, Telegram, and Matrix providers use Chat SDK in the bundled notifier subprocess. Custom scripts receive a destination, delivery ID, and rendered message as arguments and return a delivery result. The worker serializes outbound delivery and the Matrix notifier preserves sync and encryption state under an exclusive device lock. [18]
 
 An optional Slack webhook in the core verifies provider signatures and allows commands from configured workspace, channel, and user IDs. Slash commands, bot mentions, and alert buttons share the same command handler. The core commits each acknowledgment command’s outcome with its provider event ID and returns the recorded outcome on redelivery.
 

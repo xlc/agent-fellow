@@ -87,7 +87,7 @@ Distinguish code installed in a block's post-state from the code that executed t
 
 Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
 
-Compare the metadata for each declared storage dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Compare type structure across metadata versions because type IDs are local to each version. When those descriptors remain compatible, use the same invariant with the new runtime. A change in `specVersion` alone requires no new profile. If no supported layout matches, report `unsupported` and continue raw replication.
+Compare the metadata for each declared storage dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Compare type structure across metadata versions because type IDs are local to each version. When descriptors remain compatible, also verify that the new runtime preserves the accounting or storage semantics the profile relies on. The Asset Hub issuance check requires a verified code hash because it assumes `System.Account` is the native balance account store. Report `unsupported` when the runtime does not meet the profile's requirements and continue raw replication. [Issuance check](../checks/total-issuance/index.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
 
 ### Two-stage invariant definition
 

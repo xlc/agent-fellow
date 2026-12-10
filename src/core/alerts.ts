@@ -131,7 +131,6 @@ export function enqueueAlerts(
       const alert = nextAlert(core, scope, reminderCutoff)
       if (!alert) continue
       const delivery: NotificationDelivery = {
-        version: 1,
         deliveryId: crypto.randomUUID(),
         notificationId: notification.id,
         destination: notification.destination,

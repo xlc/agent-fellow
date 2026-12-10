@@ -1,10 +1,6 @@
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  type ChatProvider,
-  type Config,
-  notificationInvocation,
-} from "../config.ts"
+import type { ChatProvider, Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { slackChannel } from "../notifications/destinations.ts"
 import type {
@@ -18,7 +14,7 @@ import {
   recoverNotifications,
 } from "./actions.ts"
 import { issueForResult } from "./chat-commands.ts"
-import { runNotification } from "./scripts.ts"
+import { runBundledNotification, runScriptNotification } from "./scripts.ts"
 
 const entry = fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url))
 const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
@@ -95,12 +91,7 @@ export class NotificationDispatcher {
     } as const
     if (!provider) return unavailable
     if (provider.kind === "script")
-      return runNotification(
-        notificationInvocation(provider, process.env),
-        provider.command,
-        request,
-        signal,
-      )
+      return runScriptNotification(provider, request, signal)
     if (request.operation === "reconcile") return { status: "unknown" }
     // A provider ID is bound to its original account and kind.
     if (!request.destination.startsWith(`${provider.kind}:`)) return unavailable
@@ -122,7 +113,7 @@ export class NotificationDispatcher {
       )
         argv.push("--ack-button")
     }
-    return runNotification(
+    return runBundledNotification(
       { argv, cwd: this.config.dataDirectory, env },
       limits,
       request,

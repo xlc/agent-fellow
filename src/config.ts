@@ -196,7 +196,11 @@ const configSchema = z.strictObject({
     .array(
       z.strictObject({
         id: idSchema,
-        destination: z.string().trim().min(1),
+        destination: z
+          .string()
+          .trim()
+          .min(1)
+          .refine((value) => value.isWellFormed() && !value.includes("\0")),
         providerId: idSchema,
         retry: retrySchema.prefault({}),
       }),

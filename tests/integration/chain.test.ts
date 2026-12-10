@@ -82,7 +82,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   const notifier = join(directory, "notify.ts")
   await writeFile(
     notifier,
-    `const {deliveryId} = await Bun.stdin.json()
+    `const deliveryId = Bun.argv[4]
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
   const pause = pauseFixture(node.base.hash, server.port)
@@ -711,7 +711,7 @@ test("service restart settles the original proposal while a superseding fork cor
   const notify = join(directory, "notify.ts")
   await Bun.write(
     notify,
-    'const {deliveryId} = await Bun.stdin.json(); console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))',
+    'const deliveryId = Bun.argv[4]; console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))',
   )
   const config = validateConfig(
     {

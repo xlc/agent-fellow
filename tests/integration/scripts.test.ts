@@ -168,7 +168,7 @@ test("a second chain delivers through an outage while the CLI recovers an offlin
   )
   await writeFile(
     notifier,
-    `const {deliveryId} = await Bun.stdin.json()
+    `const deliveryId = Bun.argv[4]
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
   const sources = [

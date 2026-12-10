@@ -5,6 +5,7 @@ import {
   slackChannel,
   telegramDestination,
 } from "./destinations.ts"
+import { renderNotification } from "./message.ts"
 import {
   acceptedMessage,
   type NotificationDelivery,
@@ -15,33 +16,6 @@ import {
 import { renderSlackAlert, slackClient } from "./slack.ts"
 
 const logger = new ConsoleLogger("silent")
-const singleLine = (s: string, limit: number) =>
-  s.slice(0, limit).replace(/\s+/gu, " ").replaceAll("@", "＠").toWellFormed()
-const blockLabel = (block: { number: number; hash: string }) =>
-  `#${block.number} ${block.hash}`
-
-export function renderNotification(delivery: NotificationDelivery) {
-  const { notice } = delivery
-  const lines = [
-    notice.kind === "alert" ? `Invariant ${notice.status}` : "Fork correction",
-    `${singleLine(delivery.label, 96)} ${delivery.genesis}`,
-    `Check ${delivery.checkId} (revision ${delivery.revision})`,
-    `Observed block ${blockLabel(notice.block)}`,
-    `Result ${notice.resultId}`,
-    `Incident ${delivery.incidentId}`,
-    `Delivery ${delivery.deliveryId}`,
-  ]
-  const branch = notice.kind === "correction" ? notice : notice.branch
-  if (branch.kind === "provisional") lines.push("Branch provisional")
-  else
-    lines.push(
-      `Observed block orphaned. Replacement ${blockLabel(branch.replacement)}`,
-    )
-  if (notice.kind === "correction")
-    lines.push(`Original delivery ${notice.originalDeliveryId}`)
-  else lines.push(singleLine(notice.message, 1200))
-  return lines.join("\n")
-}
 
 const providerError = z.object({
   code: z.string(),

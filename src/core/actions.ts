@@ -15,7 +15,7 @@ const dispatchableNotifications = and(
   sql`${actions.kind} IN ('notify','correction')`,
   sql`${actions.status} IN ('pending','unknown')`,
   sql`NOT EXISTS (SELECT 1 FROM observations o WHERE o.genesis=${actions.genesis}
-      AND o.id=${actions.evidence} AND o.script_state='pending')`,
+      AND o.id=${actions.evidence} AND o.script_state IN ('pending','recheck'))`,
 )
 
 export function nextNotificationDue(core: DatabaseConnection) {

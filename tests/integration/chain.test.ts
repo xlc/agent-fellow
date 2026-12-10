@@ -531,3 +531,138 @@ test("a chain that never verifies its identity exhausts its restart budget witho
     await rm(directory, { recursive: true, force: true })
   }
 }, 10000)
+
+test("after an offline fork the CLI corrects the delivered script alert only in its original destination", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  node.select(left)
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-offline-script-"))
+  const configPath = join(directory, "config.ts")
+  const entry = join(directory, "check.ts")
+  const notifier = join(directory, "notify.ts")
+  const log = Bun.file(join(directory, "core.log"))
+  const dbPath = join(directory, "agent.sqlite")
+  await writeFile(
+    entry,
+    `const {block} = await Bun.stdin.json()
+    console.log(JSON.stringify({status:block.hash === process.argv.at(-1) ? "error":"ok",message:block.hash}))`,
+  )
+  await writeFile(
+    notifier,
+    `const {deliveryId} = await Bun.stdin.json()
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
+  )
+  const configure = (destination: string) =>
+    writeFile(
+      configPath,
+      `export default ${JSON.stringify({
+        dataDirectory: directory,
+        chains: [
+          {
+            genesis: node.base.hash,
+            label: "Fixture",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            checks: [
+              {
+                id: "external",
+                intervalMs: 60000,
+                command: { runtime: "bun", entry, args: [left.hash] },
+              },
+            ],
+          },
+        ],
+        notifications: [
+          {
+            id: "ops",
+            destination,
+            command: { runtime: "bun", entry: notifier },
+          },
+        ],
+        rules: [
+          {
+            id: "alert",
+            sourceGenesis: node.base.hash,
+            checkId: "external",
+            status: "error",
+            actions: [{ kind: "notify", notificationId: "ops" }],
+          },
+        ],
+      })}`,
+    )
+  await configure("original")
+  let child = launchCli(configPath, log)
+  let db: Database | undefined
+  const until = async (predicate: () => boolean) => {
+    const deadline = AbortSignal.timeout(4000)
+    while (!predicate()) {
+      deadline.throwIfAborted()
+      if (child.exitCode !== null) throw new Error(await log.text())
+      await Bun.sleep(10)
+    }
+  }
+  try {
+    await until(() => node.connections.size === 1)
+    db = new Database(dbPath, { readonly: true })
+    db.exec("PRAGMA busy_timeout = 2000")
+    const deliveries = () =>
+      db
+        ?.query<{ request: string }, []>(
+          "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
+        )
+        .all()
+        .map((row) =>
+          notificationRequestSchema.parse(JSON.parse(row.request)),
+        ) ?? []
+    await until(() => deliveries().length === 1)
+    const [alert] = deliveries()
+    expect(alert).toMatchObject({
+      destination: "original",
+      notice: { kind: "alert", block: { hash: left.hash } },
+    })
+    child.kill("SIGTERM")
+    expect(await child.exited).toBe(0)
+    node.select(right)
+    await configure("new")
+    child = launchCli(configPath, log)
+    await until(() => deliveries().some((r) => r.notice.kind === "correction"))
+    await until(
+      () =>
+        !!db
+          ?.query(
+            "SELECT 1 FROM observations WHERE block_hash=? AND script_state='provisional'",
+          )
+          .get(right.hash),
+    )
+    expect(deliveries()[1]).toMatchObject({
+      destination: "original",
+      notice: {
+        kind: "correction",
+        block: { hash: left.hash },
+        replacement: { hash: right.hash },
+        originalDeliveryId: alert?.deliveryId,
+        originalReceipt: { messageId: alert?.deliveryId },
+      },
+    })
+    expect(
+      db
+        .query("SELECT kind, destination, status FROM actions ORDER BY rowid")
+        .all(),
+    ).toEqual([
+      { kind: "notify", destination: "original", status: "done" },
+      { kind: "correction", destination: "original", status: "done" },
+    ])
+    expect(
+      db
+        .query("SELECT orphaned,script_state FROM observations WHERE id=?")
+        .get(alert?.notice.resultId ?? ""),
+    ).toEqual({ orphaned: 1, script_state: "settled" })
+  } finally {
+    child.kill("SIGTERM")
+    await child.exited
+    db?.close()
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 12000)

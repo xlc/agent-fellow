@@ -27,12 +27,12 @@ Use the incident ID on the recorded observation to match and deduplicate actions
 
 ## Scheduled executable checks
 
-Exercise source loss during historical classification and verify that other chains can still deliver. Extend the service restart scenario to cover an already delivered executable alert orphaned while the core is offline.
+Exercise source loss during historical classification and verify that other chains can still deliver.
 
 ## Acceptance
 
 - Drive the core with the shared fake monitor fixture and a temporary file-backed database. Fail before commit and after commit before ACK, reopen the database, and replay the same IDs. Verify one set of effects, correction-before-replacement ordering, same-hash re-selection, independent chain health, and a single child across restart and shutdown.
 - Compare incident state against the surviving observation history after a fork. Cover repeated violations, all four monitor outcomes, an orphaned opening, an orphaned pass, and a deferred replacement. Verify that an unsent alert still delivers the observed bug with its updated branch status, that a late provisional delivery gets one follow-up, and that the replacement outcome is recorded separately.
 - Show that a short same-branch delay within the buffer and freshness limit permits an eligible decision. Verify that historical replay, replay before ready, a stale result with fresh heartbeats, the wrong sequence or revision, and a superseding result between preparation and signing cannot submit. Exercise dry-run, separate proposal and vote permissions, cross-chain rules, a fork during submission, and restart with an uncertain attempt. Assert that notification retries leave governance progress independent and vice versa.
-- Exercise the actual process runner with valid output, malformed and oversized output, timeout, crash, and cancellation. Verify pinned input and the absence of inherited signer variables and Bun env-file secrets. Test overlapping schedule ticks, an advancing head, a fork during a run, and a fork after delivery while the core is offline.
+- Exercise the actual process runner with valid output, malformed and oversized output, timeout, crash, and cancellation. Verify pinned input and the absence of inherited signer variables and Bun env-file secrets. Test source loss during historical classification while another chain delivers.
 - Run `bun run check` and `bun run test`. Exercise the production monitor, core, and notification adapter together in [unit 10's fork fixture](10-integration-and-operations.md#acceptance), with Chopsticks under Node.js and the service on Bun.

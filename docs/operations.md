@@ -97,7 +97,7 @@ Configure:
 - Migration-specific progress expectations where supported.
 - Explicit proposal/vote permissions and proxy signing configuration.
 - Notification command, destination, credentials, and delivery retry settings.
-- Executable check commands, intervals in milliseconds, and explicit environments. Each check starts on a pinned best block and skips ticks while running. Set its `revision` when changing the script (default `1`). The core persists the result and verifies its branch before allowing an alert.
+- Executable check commands, intervals in milliseconds, and explicit environments. Each check starts on a pinned best block and skips ticks while running. Set its `revision` when changing the script (default `1`). The core persists the result and verifies its branch before allowing an alert. After restart, the core rechecks prior provisional results and sends fork corrections to the original destinations. Changing a route applies to newly classified results.
 - Dry-run mode.
 
 Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.

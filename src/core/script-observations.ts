@@ -62,11 +62,11 @@ export function invalidateScriptResults(
 ) {
   if (genesis === undefined)
     core.native.run(
-      "UPDATE observations SET script_state='pending' WHERE script_state='provisional'",
+      "UPDATE observations SET script_state='recheck' WHERE script_state='provisional'",
     )
   else
     core.native.run(
-      "UPDATE observations SET script_state='pending' WHERE genesis=? AND script_state='provisional'",
+      "UPDATE observations SET script_state='recheck' WHERE genesis=? AND script_state='provisional'",
       [genesis],
     )
 }
@@ -74,7 +74,7 @@ export function invalidateScriptResults(
 export function hasScriptWork(core: DatabaseConnection, genesis: Hex) {
   return !!core.native
     .query(
-      "SELECT 1 FROM observations WHERE genesis=? AND script_state IN ('pending','provisional') LIMIT 1",
+      "SELECT 1 FROM observations WHERE genesis=? AND script_state IN ('pending','recheck','provisional') LIMIT 1",
     )
     .get(genesis)
 }
@@ -94,12 +94,12 @@ export async function classifyScriptResults(
     source.getBestHead().hash === best.hash &&
     source.getFinalizedHead().hash === finalized.hash
   const pending = core.native.query<
-    { id: string; checkId: string; number: number; hash: Hex },
+    { id: string; checkId: string; number: number; hash: Hex; state: string },
     [Hex, number]
   >(`
-    SELECT id,check_id AS checkId,block_number AS number,block_hash AS hash FROM observations
-    WHERE genesis=?1 AND script_state IN ('pending','provisional')
-      AND (script_state='pending' OR block_number<=?2)
+    SELECT id,check_id AS checkId,block_number AS number,block_hash AS hash,script_state AS state FROM observations
+    WHERE genesis=?1 AND script_state IN ('pending','recheck','provisional')
+      AND (script_state!='provisional' OR block_number<=?2)
     ORDER BY sequence, id LIMIT 64`)
   let batch = pending.all(genesis, finalized.number)
   if (!batch.length) return
@@ -127,7 +127,8 @@ export async function classifyScriptResults(
             .returning()
             .get()
           if (!observation) throw new Error("Missing executable observation")
-          enqueueAlerts(core, config, observation, Date.now())
+          if (row.state === "pending")
+            enqueueAlerts(core, config, observation, Date.now())
           if (canonical) return
           handleResult(
             core,

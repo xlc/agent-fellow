@@ -132,14 +132,18 @@ test("a durable frame commits once with its effects and a failed correction repl
   const effects: string[] = []
   try {
     expect(
-      recordFrame(core, result, (row) => {
-        effects.push(row.id)
-        expect(row.observedAt).toBe(result.observedAt)
+      recordFrame(core, result, {
+        apply(row) {
+          effects.push(row.id)
+          expect(row.observedAt).toBe(result.observedAt)
+        },
       }),
     ).toBe(true)
     expect(() =>
-      recordFrame(core, correction, () => {
-        throw new Error("Rule write failed")
+      recordFrame(core, correction, {
+        apply() {
+          throw new Error("Rule write failed")
+        },
       }),
     ).toThrow("Rule write failed")
     expect(
@@ -152,33 +156,38 @@ test("a durable frame commits once with its effects and a failed correction repl
     core.close()
     core = openCoreDatabase(path)
     expect(
-      recordFrame(core, result, () => {
-        throw new Error("Unexpected replay effect")
+      recordFrame(core, result, {
+        apply() {
+          throw new Error("Unexpected replay effect")
+        },
       }),
     ).toBe(false)
     expect(() =>
-      recordFrame(core, { ...result, revision: "different" }, () => undefined),
+      recordFrame(core, { ...result, revision: "different" }),
     ).toThrow("Conflicting monitor receipt ID")
     expect(
-      recordFrame(
-        core,
-        correction,
-        (row, source) => {
-          expect(source?.payload).toEqual(result)
+      recordFrame(core, correction, {
+        apply(row) {
           expect(row.checkId).toBe(result.checkId)
+          expect(row.revision).toBe(result.revision)
+          expect(row.observedAt).toBe(2000)
           effects.push(row.id)
         },
-        2000,
-      ),
-    ).toBe(true)
-    expect(
-      recordFrame(core, replacement, (row) => {
-        effects.push(row.id)
+        receivedAt: 2000,
       }),
     ).toBe(true)
     expect(
-      recordFrame(core, correction, () => {
-        throw new Error("Unexpected correction replay effect")
+      recordFrame(core, replacement, {
+        apply(row) {
+          effects.push(row.id)
+        },
+      }),
+    ).toBe(true)
+    expect(
+      recordFrame(core, correction, {
+        apply() {
+          throw new Error("Unexpected correction replay effect")
+        },
       }),
     ).toBe(false)
     expect(
@@ -192,18 +201,18 @@ test("a durable frame commits once with its effects and a failed correction repl
       [correction.id, false],
       [replacement.id, false],
     ])
-    expect(() =>
-      recordFrame(core, { ...result, id: "late" }, () => undefined),
-    ).toThrow("Out-of-order monitor receipt")
-    expect(() =>
-      recordFrame(core, { ...replacement, id: "second" }, () => undefined),
-    ).toThrow("Conflicting monitor checkpoint")
+    expect(() => recordFrame(core, { ...result, id: "late" })).toThrow(
+      "Out-of-order monitor receipt",
+    )
+    expect(() => recordFrame(core, { ...replacement, id: "second" })).toThrow(
+      "Conflicting monitor checkpoint",
+    )
     expect(
-      recordFrame(
-        core,
-        { ...replacement, checkId: "another", id: "another-check" },
-        () => undefined,
-      ),
+      recordFrame(core, {
+        ...replacement,
+        checkId: "another",
+        id: "another-check",
+      }),
     ).toBe(true)
     expect(effects).toEqual([result.id, correction.id, replacement.id])
   } finally {

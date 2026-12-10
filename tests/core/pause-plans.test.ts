@@ -223,7 +223,7 @@ test("script, unsupported and migration-health observations cannot plan an accou
             }
           : result,
         result.observedAt,
-        kind === "script" ? "pending" : null,
+        kind === "script" ? "settled" : null,
       )
       expect(core.db.select().from(actions).all()).toEqual([])
     } finally {

@@ -88,7 +88,6 @@ export async function runScheduledChecks(
         pin.signal.throwIfAborted()
         recordScriptResult(
           core,
-          config,
           chain.genesis,
           check.id,
           check.revision,

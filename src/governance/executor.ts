@@ -11,8 +11,8 @@ import {
 import type { PauseEvidence } from "../core/pause-plans.ts"
 import type { MonitorReadiness } from "../core/protocol.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import type { PreparationRequest } from "./proposals.ts"
 import {
-  type Operation,
   type SubmissionEvidence,
   transactionContextSchema,
 } from "./reconcile.ts"
@@ -31,13 +31,6 @@ export type PreparedTransaction = {
   current(): boolean
   sign(signal: AbortSignal): Promise<Hex>
 }
-
-export type PreparationRequest =
-  | {
-      operation: Extract<Operation, { kind: "submit" }>
-      representation: "inline" | "lookup"
-    }
-  | { operation: Exclude<Operation, { kind: "submit" }> }
 
 export type SubmissionClient = {
   genesis: Hex

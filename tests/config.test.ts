@@ -79,7 +79,6 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     "heartbeatTimeoutMs",
     "invariants",
     "limits",
-    "retry",
     "rpc",
     "statePath",
     "trustStorageFeed",

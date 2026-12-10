@@ -20,13 +20,17 @@ export function openCoreDatabase(path: string) {
 
 export type Observation = typeof observations.$inferSelect
 
+type ReceiptOptions = {
+  apply?: (observation: Observation) => undefined
+  receivedAt?: number
+  scriptState?: "pending" | "settled" | null
+}
+
 /** The caller's incident and rule effects share this synchronous receipt transaction. */
 export function recordFrame(
   core: DatabaseConnection,
   frame: DurableFrame,
-  apply: (observation: Observation, corrected: Observation | null) => undefined,
-  receivedAt = Date.now(),
-  scriptState: Observation["scriptState"] = null,
+  { apply, receivedAt = Date.now(), scriptState = null }: ReceiptOptions = {},
 ): boolean {
   const identity = (id: string) =>
     and(eq(observations.genesis, frame.genesis), eq(observations.id, id))
@@ -111,7 +115,7 @@ export function recordFrame(
       core.db.insert(observations).values(observation).run()
       if (scriptState !== "pending")
         observation.incidentId = applyIncident(core, frame, corrected)
-      apply(observation, corrected)
+      apply?.(observation)
       return true
     })
     .immediate()

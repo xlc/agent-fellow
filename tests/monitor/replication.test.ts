@@ -12,6 +12,7 @@ import {
 } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { prepareStorage } from "../../src/monitor/transition.ts"
+import { WatchCoverage } from "../../src/monitor/watch-coverage.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
 
@@ -22,6 +23,7 @@ const watch: WatchPlan = {
   mainTriePrefixes: ["0xaa", "0xaa01"],
   childTriePrefixes: [{ childTrie: "0x01", prefix: "0xaa" }],
 }
+const coverage = new WatchCoverage(watch)
 const complete: SnapshotEvent = {
   kind: "complete",
   blockHash: block.hash,
@@ -50,7 +52,7 @@ test("stages only pinned differences including omitted exact keys and emptied ch
   const empty = { ...change("0xaa03", 0), value: new Uint8Array() }
   const changes = await reconcileSnapshot(
     pinned([{ kind: "rows", rows: [change("0xaa01", 1), empty] }, complete]),
-    watch,
+    coverage,
     raw,
   )
   expect(changes).toEqual([
@@ -81,7 +83,7 @@ test("invalid snapshot completion leaves the cached state untouched", async () =
   ]
   for (const events of cases) {
     await expect(
-      reconcileSnapshot(pinned(events), watch, raw),
+      reconcileSnapshot(pinned(events), coverage, raw),
     ).rejects.toMatchObject({ kind: "incomplete" })
     expect(raw.get({ childTrie: null, key: "0xaa01" })).toEqual(
       Uint8Array.of(1),
@@ -109,7 +111,7 @@ test("keeps staged page bytes and compares storage addresses by content", async 
         yield complete
       },
     },
-    watch,
+    coverage,
     raw,
   )
   raw.applyTransition(changes)
@@ -186,7 +188,6 @@ test("direct writes update retained scopes and pinned reads supply new and child
     async writesAt() {
       return {
         blockHash: block.hash,
-        coverage: "partial" as const,
         covered: { ...nextWatch, childTriePrefixes: [] },
         changes: [change("0xaa01", 4), change("0xbb01", 9)],
       }
@@ -228,7 +229,6 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
     },
   }
   const batch = {
-    coverage: "complete" as const,
     covered: watch,
     blockHash: block.hash,
     changes: [],
@@ -259,7 +259,7 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
       throw new Error("unexpected feed read")
     },
   }
-  await prepareStorage(unused, target, previous, watch, raw, 0, true)
+  await prepareStorage(unused, target, previous, watch, raw, null)
   await prepareStorage(unused, target, { ...previous, block }, watch, raw, 0)
   expect(requests).toEqual([watch, watch, watch, watch])
 })

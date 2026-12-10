@@ -67,6 +67,7 @@ type StorageChange = StorageAddress & {
 type WatchPlan = {
   keys: readonly StorageAddress[];
   mainTriePrefixes: readonly Hex[];
+  childTriePrefixes?: readonly { childTrie: Hex; prefix: Hex }[];
 };
 
 type BlockRef = {
@@ -85,7 +86,7 @@ type StateTransition = {
 type BlockWrites = {
   blockHash: Hex;
   changes: readonly StorageChange[];
-  coverage: "complete" | "partial";
+  covered: WatchPlan;
 };
 
 interface StateSource {

@@ -259,7 +259,7 @@ test("buffered heads keep their pins and trusted writes until evaluation, includ
           0,
           signal,
         )
-        expect(feed.coverage).toBe("complete")
+        expect(feed.covered).toEqual({ keys: [], mainTriePrefixes: ["0xaa"] })
         expect(feed.changes).toHaveLength(1)
         return () => {
           seen.push(id)

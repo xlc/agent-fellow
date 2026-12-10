@@ -23,6 +23,10 @@ export class WatchCoverage {
     for (const prefix of this.prefixes) this.#prefixes.register(prefix, true)
   }
 
+  get empty(): boolean {
+    return this.keys.length === 0 && this.prefixes.length === 0
+  }
+
   coversKey(address: StorageAddress): boolean {
     return (
       this.#keys.has(addressId(address)) ||

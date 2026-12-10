@@ -11,6 +11,7 @@ import type {
   StateSource,
   WatchPlan,
 } from "../../src/chain/source.ts"
+import { WatchCoverage } from "../../src/monitor/watch-coverage.ts"
 
 const [, , endpoint, expectedGenesis] = process.argv
 if (!endpoint || !expectedGenesis) {
@@ -42,6 +43,7 @@ try {
     keys: [{ childTrie: null, key: now }],
     mainTriePrefixes: [accountBucket],
   }
+  const required = new WatchCoverage(watch)
   const build = await reference.request("system_version", [], signal)
   const shortScope = await compare(source, current, watch, accountBucket, now)
   for (const [key, value] of shortScope.rows) {
@@ -75,7 +77,7 @@ try {
       target.parentHash === checkpoint.hash
     ) {
       const writes = await source.writesAt(target.hash, watch, 300, signal)
-      if (writes.coverage === "complete") {
+      if (new WatchCoverage(writes.covered).covers(required)) {
         const changed = writes.changes.some(({ key }) => key === now)
         for (const { key, value } of writes.changes) {
           if (key === now) state.set(key, value ? toHex(value) : null)

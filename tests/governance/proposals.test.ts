@@ -3,7 +3,10 @@ import {
   type GovernanceView,
   nextGovernanceStep,
 } from "../../src/governance/proposals.ts"
-import type { ApprovedProposal } from "../../src/governance/referenda.ts"
+import {
+  type ApprovedProposal,
+  callIdentity,
+} from "../../src/governance/referenda.ts"
 
 const proposal = {
   genesis: "0x01",
@@ -48,6 +51,15 @@ test("proposal preparation waits for agreeing preimages and reports the operator
     wrong = view({ preimage: async () => "0x4302" })
   const next = (a: GovernanceView, b: GovernanceView, p = permissions) =>
     nextGovernanceStep(proposal, p, null, a, b, signal)
+  const { hash: callHash, length } = callIdentity(proposal.call)
+  const operation = {
+    kind: "submit" as const,
+    callHash,
+    length,
+    track: proposal.track,
+    origin: proposal.origin,
+    enactment: proposal.enactment,
+  }
   const unreadable = view({
     preimage: async () => {
       throw new Error("Unexpected preimage read")
@@ -63,12 +75,15 @@ test("proposal preparation waits for agreeing preimages and reports the operator
   expect(
     await next(absent, absent, { ...permissions, submission: "inline" }),
   ).toEqual({
-    kind: "submit",
-    representation: "inline",
+    kind: "prepare",
+    request: { operation, representation: "inline" },
   })
   expect(
     await next(absent, absent, { ...permissions, submission: "note-preimage" }),
-  ).toEqual({ kind: "note-preimage", call: proposal.call })
+  ).toEqual({
+    kind: "prepare",
+    request: { operation: { kind: "note-preimage", callHash, length } },
+  })
   expect(
     await next(absent, absent, {
       ...permissions,
@@ -85,8 +100,8 @@ test("proposal preparation waits for agreeing preimages and reports the operator
     reason: "preimage-mismatch",
   })
   expect(await next(present, present)).toEqual({
-    kind: "submit",
-    representation: "lookup",
+    kind: "prepare",
+    request: { operation, representation: "lookup" },
   })
   await expect(
     next(
@@ -118,11 +133,17 @@ test("a selected referendum stays fixed across a closed poll, fork, and opposite
       open,
       signal,
     ),
-  ).toMatchObject({ kind: "vote", index: 7 })
+  ).toMatchObject({ request: { operation: { kind: "vote", index: 7 } } })
   expect(await next(open, open)).toEqual({
-    kind: "vote",
-    index: 7,
-    vote: "aye",
+    kind: "prepare",
+    request: {
+      operation: {
+        kind: "vote",
+        index: 7,
+        account: permissions.account,
+        vote: "aye",
+      },
+    },
     needsDecisionDeposit: true,
   })
   expect(await next(voted, voted)).toMatchObject({

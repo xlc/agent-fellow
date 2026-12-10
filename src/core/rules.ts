@@ -85,18 +85,15 @@ export function handleResult(
   config: Config,
   frame: DurableFrame,
   now = Date.now(),
-  scriptState: Observation["scriptState"] = null,
+  scriptState: "settled" | null = null,
 ) {
-  return recordFrame(
-    core,
-    frame,
-    (observation) => {
+  return recordFrame(core, frame, {
+    apply(observation) {
       updatePausePlans(core, config, observation)
       if (frame.kind === "correction") correctDeliveredAlerts(core, frame, now)
-      else if (scriptState !== "pending")
-        enqueueAlerts(core, config, observation, now)
+      else enqueueAlerts(core, config, observation, now)
     },
-    now,
+    receivedAt: now,
     scriptState,
-  )
+  })
 }

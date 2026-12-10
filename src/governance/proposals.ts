@@ -1,5 +1,6 @@
 import { abortable, bytes } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
+import type { Operation } from "./reconcile.ts"
 import {
   type ApprovedProposal,
   type CallIdentity,
@@ -43,6 +44,14 @@ type Permissions = {
   submission: ProposalSubmission
   account: string
 }
+
+export type PreparationRequest =
+  | {
+      operation: Extract<Operation, { kind: "submit" }>
+      representation: "inline" | "lookup"
+    }
+  | { operation: Exclude<Operation, { kind: "submit" }> }
+
 type Decision =
   | { kind: "wait"; reason: "differing-heads" | "vote-only" }
   | {
@@ -56,8 +65,11 @@ type Decision =
         | "not-votable"
       needsDecisionDeposit?: boolean
     }
-  | { kind: "note-preimage"; call: Hex }
-  | { kind: "submit"; representation: "inline" | "lookup" }
+  | {
+      kind: "prepare"
+      request: PreparationRequest
+      needsDecisionDeposit?: boolean
+    }
   | { kind: "selected"; index: number }
   | {
       kind: "finished"
@@ -65,37 +77,48 @@ type Decision =
       reason: "closed" | "replaced" | "reuse" | "already-voted"
       needsDecisionDeposit?: boolean
     }
-  | { kind: "vote"; index: number; vote: Vote; needsDecisionDeposit: boolean }
 
 async function proposalStep(
   proposal: ApprovedProposal,
-  permissions: Permissions,
+  submission: ProposalSubmission,
   best: GovernanceView,
   finalized: GovernanceView,
   signal: AbortSignal,
 ): Promise<Decision> {
-  if (permissions.submission === null)
+  if (submission === null)
     return { kind: "blocked", reason: "submission-not-permitted" }
-  if (permissions.submission === "inline")
-    return { kind: "submit", representation: "inline" }
-  const call = bytes(proposal.call)
-  const identity = callIdentity(call)
-  const read = async (view: GovernanceView) => {
-    const value = await abortable(view.preimage(identity, signal), signal)
-    return value === null ? null : bytes(value)
+  const identity = callIdentity(proposal.call)
+  const { hash: callHash, length } = identity
+  if (submission !== "inline") {
+    const call = bytes(proposal.call)
+    const read = async (view: GovernanceView) => {
+      const value = await abortable(view.preimage(identity, signal), signal)
+      return value === null ? null : bytes(value)
+    }
+    const [current, settled] = await Promise.all([read(best), read(finalized)])
+    signal.throwIfAborted()
+    if (
+      (current !== null && current !== call) ||
+      (settled !== null && settled !== call)
+    )
+      return { kind: "blocked", reason: "preimage-mismatch" }
+    if (current !== settled) return { kind: "wait", reason: "differing-heads" }
+    if (current === null)
+      return submission === "note-preimage"
+        ? {
+            kind: "prepare",
+            request: { operation: { kind: "note-preimage", callHash, length } },
+          }
+        : { kind: "blocked", reason: "operator-preimage" }
   }
-  const [current, settled] = await Promise.all([read(best), read(finalized)])
-  signal.throwIfAborted()
-  if (
-    (current !== null && current !== call) ||
-    (settled !== null && settled !== call)
-  )
-    return { kind: "blocked", reason: "preimage-mismatch" }
-  if (current !== settled) return { kind: "wait", reason: "differing-heads" }
-  if (current !== null) return { kind: "submit", representation: "lookup" }
-  return permissions.submission === "note-preimage"
-    ? { kind: "note-preimage", call }
-    : { kind: "blocked", reason: "operator-preimage" }
+  const { track, origin, enactment } = proposal
+  return {
+    kind: "prepare",
+    request: {
+      representation: submission === "inline" ? "inline" : "lookup",
+      operation: { kind: "submit", callHash, length, track, origin, enactment },
+    },
+  }
 }
 
 /** Persist a selected index before proceeding. Each subsequent step reads that same poll. */
@@ -124,7 +147,13 @@ export async function nextGovernanceStep(
     signal.throwIfAborted()
     switch (decision.kind) {
       case "prepare-proposal":
-        return proposalStep(proposal, permissions, best, finalized, signal)
+        return proposalStep(
+          proposal,
+          permissions.submission,
+          best,
+          finalized,
+          signal,
+        )
       case "reuse":
         return { kind: "selected", index: decision.index }
       default:
@@ -166,5 +195,16 @@ export async function nextGovernanceStep(
     return { kind: "wait", reason: "differing-heads" }
   if (!settled.votable)
     return { kind: "blocked", reason: "not-votable", needsDecisionDeposit }
-  return { kind: "vote", index: selected, vote, needsDecisionDeposit }
+  return {
+    kind: "prepare",
+    request: {
+      operation: {
+        kind: "vote",
+        index: selected,
+        account: permissions.account,
+        vote,
+      },
+    },
+    needsDecisionDeposit,
+  }
 }

@@ -181,8 +181,7 @@ async function preparePinnedGeneration(
         head,
         prior.watch,
         raw,
-        0,
-        true,
+        null,
       )
       metadata.push(...descriptors(prior))
       edge = {
@@ -344,8 +343,7 @@ export class MonitorTransitions {
             endpoint,
             prepared.watch,
             raw,
-            0,
-            true,
+            null,
           )
           pin.signal.throwIfAborted()
           repo.advanceFinality(
@@ -458,17 +456,17 @@ export class MonitorTransitions {
       run.check()
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
-      const wait = this.config.trustStorageFeed
-        ? Math.min(250, this.config.connectionTimeoutMs)
-        : 0
+      const feedWaitMs =
+        run.recovery === null && this.config.trustStorageFeed
+          ? Math.min(250, this.config.connectionTimeoutMs)
+          : null
       const changes = await prepareStorage(
         source,
         pin,
         from,
         prepared.watch,
         raw,
-        wait,
-        run.recovery !== null,
+        feedWaitMs,
       )
       const check = await confirmFinality(
         source,

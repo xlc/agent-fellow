@@ -11,6 +11,7 @@ import { RpcFixture } from "./rpc-fixture.ts"
 
 const main = { childTrie: null, key: "0xaa01" } as const
 const child = { childTrie: "0xab", key: "0xaa01" } as const
+const noCoverage = { keys: [], mainTriePrefixes: [] }
 const watch: WatchPlan = {
   keys: [
     main,
@@ -129,9 +130,9 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
       0,
       AbortSignal.timeout(1000),
     )
-    expect(partial.coverage).toBe("partial")
     expect(partial.covered.keys).toContainEqual(main)
     expect(partial.covered.keys).not.toContainEqual(child)
+    expect(partial.covered.childTriePrefixes ?? []).toEqual([])
     expect(partial.changes).toEqual([
       { ...main, value: fromHex("0x") },
       { childTrie: null, key: "0xaa05", value: null },
@@ -145,7 +146,7 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
     node.writes(right, [["0xff", "0x01"]])
     expect(await late).toMatchObject({
       blockHash: right.hash,
-      coverage: "complete",
+      covered: { keys: [main], mainTriePrefixes: [] },
       changes: [],
     })
     node.finalize(right, [left])
@@ -174,15 +175,15 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
   const last = node.block(3, next)
   try {
     expect(
-      (await source.writesAt(node.base.hash, mainWatch, 2, signal)).coverage,
-    ).toBe("partial")
+      (await source.writesAt(node.base.hash, mainWatch, 2, signal)).covered,
+    ).toEqual(noCoverage)
     node.writes(node.base, [
       [main.key, "0x01"],
       [main.key, "0x02"],
     ])
     expect(
-      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("partial")
+      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(noCoverage)
     const heads = source.heads(signal)[Symbol.asyncIterator]()
     await heads.next()
     await heads.next()
@@ -196,21 +197,21 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
       block: { hash: last.hash },
     })
     expect(
-      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("partial")
+      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(noCoverage)
     expect(
-      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("complete")
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(mainWatch)
     node.rawWrites({ block: last.hash, changes: [[main.key, "0xz"]] })
     expect((await heads.next()).value).toMatchObject({ kind: "storage-gap" })
     await heads.return?.()
     expect(
-      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("partial")
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(noCoverage)
     node.writes(last, [[main.key, "0x03"]])
     expect(
-      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("partial")
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(noCoverage)
     node.follow({ event: "stop" })
     node.writes(last, [[main.key, "0x03"]])
     await expect(
@@ -223,8 +224,8 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
   try {
     node.writes(last, [[main.key, "0x03"]])
     expect(
-      (await reopened.writesAt(last.hash, mainWatch, 0, signal)).coverage,
-    ).toBe("partial")
+      (await reopened.writesAt(last.hash, mainWatch, 0, signal)).covered,
+    ).toEqual(noCoverage)
   } finally {
     reopened.close()
   }
@@ -254,8 +255,8 @@ test("snapshots page both tries at the target, preserve absences, and reflect co
     node.select(right)
     expect(
       (await source.writesAt(right.hash, watch, 0, AbortSignal.timeout(1000)))
-        .coverage,
-    ).toBe("partial")
+        .covered,
+    ).toEqual(noCoverage)
     expect(await collect(source, right.hash, watch)).toEqual({
       "main:0x10": null,
       "main:0xaa01": "0x02",
@@ -372,8 +373,8 @@ test("session loss interrupts unresolved reads and invalidates their feed covera
   const replacement = await open(node)
   try {
     expect(
-      (await replacement.writesAt(node.base.hash, plan, 0, signal)).coverage,
-    ).toBe("partial")
+      (await replacement.writesAt(node.base.hash, plan, 0, signal)).covered,
+    ).toEqual(noCoverage)
     expect(await collect(replacement, node.base.hash, plan, signal)).toEqual({
       "main:0xaa01": null,
     })
@@ -515,7 +516,6 @@ test("requires pinned coverage for child roots and ranges that contain them", as
     }
     node.writes(block, [[main.key, "0x20"]])
     const writes = await source.writesAt(block.hash, declarations, 0, signal)
-    expect(writes.coverage).toBe("partial")
     expect(writes.covered).toEqual({ keys: [main], mainTriePrefixes: ["0xaa"] })
     expect(await collect(source, block.hash, declarations)).toEqual({
       [`main:${root}`]: "0x01",

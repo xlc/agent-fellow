@@ -6,7 +6,6 @@ import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
-  type PreparationRequest,
   type SubmissionClient,
   submitGovernanceStep,
 } from "../governance/executor.ts"
@@ -21,7 +20,7 @@ import {
   reconcileSubmission,
   type SubmissionEvidence,
 } from "../governance/reconcile.ts"
-import { type ApprovedProposal, callIdentity } from "../governance/referenda.ts"
+import type { ApprovedProposal } from "../governance/referenda.ts"
 import { createLogger } from "../logger.ts"
 import {
   discardUnsignedAttempts,
@@ -93,7 +92,6 @@ export async function advancePause(
   if (!view.current() || eligible()?.referendumIndex !== plan.referendumIndex)
     return
   if (hasActiveGovernanceAttempt(core, claim.actionId)) return
-  let request: PreparationRequest
   switch (step.kind) {
     case "selected":
       selectPoll(core, claim.actionId, step.index)
@@ -110,33 +108,8 @@ export async function advancePause(
         step,
       )
       return
-    case "vote":
-      request = {
-        operation: {
-          kind: "vote",
-          index: step.index,
-          account: plan.proxyFor,
-          vote: step.vote,
-        },
-      }
+    case "prepare":
       break
-    default: {
-      const { hash: callHash, length } = callIdentity(proposal.call)
-      request =
-        step.kind === "submit"
-          ? {
-              representation: step.representation,
-              operation: {
-                kind: "submit",
-                callHash,
-                length,
-                track: proposal.track,
-                origin: proposal.origin,
-                enactment: proposal.enactment,
-              },
-            }
-          : { operation: { kind: "note-preimage", callHash, length } }
-    }
   }
   recordPauseDecision(core, claim, "pending", step)
   return submitGovernanceStep(
@@ -144,7 +117,7 @@ export async function advancePause(
     config,
     session,
     claim,
-    request,
+    step.request,
     target,
     signal,
     () => view.current(),

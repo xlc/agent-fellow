@@ -52,10 +52,9 @@ async function* readSnapshot(
 /** Compare a pinned snapshot with this checkpoint without mutating the store while awaiting reads. */
 export async function reconcileSnapshot(
   block: PinnedBlock,
-  watch: WatchPlan,
+  covered: WatchCoverage,
   raw: StateStore,
 ): Promise<StorageChange[]> {
-  const covered = new WatchCoverage(watch)
   const seen = new Set<string>()
   const changes: StorageChange[] = []
   for await (const rows of readSnapshot(block, covered)) {

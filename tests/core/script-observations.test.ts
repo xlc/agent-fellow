@@ -75,7 +75,6 @@ test("a completed executable survives restart and dispatch waits for branch clas
     await select(left)
     const original = recordScriptResult(
       core,
-      config,
       genesis,
       "external",
       "1",
@@ -120,7 +119,6 @@ test("a completed executable survives restart and dispatch waits for branch clas
     invalidateScriptResults(core)
     const replacement = recordScriptResult(
       core,
-      config,
       genesis,
       "external",
       "1",
@@ -147,7 +145,6 @@ test("a completed executable survives restart and dispatch waits for branch clas
     })
     const healthy = recordScriptResult(
       core,
-      config,
       genesis,
       "external",
       "1",
@@ -169,7 +166,6 @@ test("a completed executable survives restart and dispatch waits for branch clas
     const record = (block: FixtureBlock, status: "error" | "ok") =>
       recordScriptResult(
         core,
-        config,
         genesis,
         "external",
         "1",

@@ -24,12 +24,12 @@ function pinnedReads(
   const childTriePrefixes: { childTrie: Hex; prefix: Hex }[] = []
   for (const key of target.keys) {
     const supplied = covered.coversKey(key)
-    if (!supplied && key.childTrie === null) return target.watch
+    if (!supplied && key.childTrie === null) return target
     if (!supplied || !parent.coversKey(key)) keys.push(key)
   }
   for (const scope of target.prefixes) {
     const supplied = covered.coversPrefix(scope)
-    if (!supplied && scope.childTrie === null) return target.watch
+    if (!supplied && scope.childTrie === null) return target
     if (supplied && parent.coversPrefix(scope)) continue
     if (scope.childTrie === null) mainTriePrefixes.push(scope.prefix)
     else
@@ -38,7 +38,7 @@ function pinnedReads(
         prefix: scope.prefix,
       })
   }
-  return { keys, mainTriePrefixes, childTriePrefixes }
+  return new WatchCoverage({ keys, mainTriePrefixes, childTriePrefixes })
 }
 
 function droppedRows(
@@ -60,49 +60,42 @@ function droppedRows(
   return [...removed.values()]
 }
 
-/** Stage the target against the exact state of the previous checkpoint. */
+/** Stage against the previous checkpoint. A null feed wait requests pinned reads only. */
 export async function prepareStorage(
   source: Pick<StateSource, "writesAt">,
   block: PinnedBlock,
   previous: HeadContext,
   watch: WatchPlan,
   raw: StateStore,
-  waitMs: number,
-  feedGap = false,
+  feedWaitMs: number | null,
 ): Promise<StorageChange[]> {
   checkSignal(block.signal)
   const parent = new WatchCoverage(previous.watch)
   const target = new WatchCoverage(watch)
-  if (!target.keys.length && !target.prefixes.length)
-    return droppedRows(parent, target, raw)
-  let read = watch
+  if (target.empty) return droppedRows(parent, target, raw)
+  let read = target
   const changes: StorageChange[] = []
   const directChild =
     block.block.parentHash === previous.block.hash &&
     block.block.number === previous.block.number + 1
-  if (directChild && !feedGap) {
+  if (directChild && feedWaitMs !== null) {
     const writes = await source.writesAt(
       block.block.hash,
       watch,
-      waitMs,
+      feedWaitMs,
       block.signal,
     )
     checkSignal(block.signal)
     if (writes.blockHash === block.block.hash) {
       read = pinnedReads(target, parent, new WatchCoverage(writes.covered))
-      const reading = new WatchCoverage(read)
       for (const change of writes.changes) {
         const address = canonicalAddress(change)
-        if (target.coversKey(address) && !reading.coversKey(address))
+        if (target.coversKey(address) && !read.coversKey(address))
           raw.stageChange(changes, change)
       }
     }
   }
-  if (
-    read.keys.length ||
-    read.mainTriePrefixes.length ||
-    read.childTriePrefixes?.length
-  ) {
+  if (!read.empty) {
     for (const row of await reconcileSnapshot(block, read, raw))
       changes.push(row)
   }

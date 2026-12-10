@@ -31,7 +31,7 @@ test("incident identity survives nondecisive results, orphaned recovery and a de
       block: { hash, number: sequence },
       outcome,
     }
-    recordFrame(core, frame, () => undefined)
+    recordFrame(core, frame)
     return frame
   }
   const correct = (sources: DurableFrame[]) => {
@@ -46,8 +46,8 @@ test("incident identity survives nondecisive results, orphaned recovery and a de
         orphanedResultId: source.id,
         id: `c-${sequence}-${source.id}`,
       }
-      expect(recordFrame(core, frame, () => undefined)).toBe(true)
-      expect(recordFrame(core, frame, () => undefined)).toBe(false)
+      expect(recordFrame(core, frame)).toBe(true)
+      expect(recordFrame(core, frame)).toBe(false)
     }
   }
   const state = () => core.db.select().from(incidents).all()
@@ -120,22 +120,18 @@ test("a surviving later pass resolves the original incident until that pass is a
     const p1 = { ...result, sequence: 3, id: "p1", outcome: ok }
     const p2 = { ...p1, sequence: 4, id: "p2" }
     const unrelated: DurableFrame = { ...result, genesis: otherGenesis }
-    for (const frame of [result, unrelated, p1, p2])
-      recordFrame(core, frame, () => undefined)
+    for (const frame of [result, unrelated, p1, p2]) recordFrame(core, frame)
     const states = () => core.db.select().from(incidents).all()
     const original = states().find((i) => i.genesis === result.genesis)
     expect(original?.resolution).toBe(p1.id)
-    recordFrame(
-      core,
-      { ...correction, sequence: 5, orphanedResultId: p1.id },
-      () => undefined,
-    )
+    recordFrame(core, { ...correction, sequence: 5, orphanedResultId: p1.id })
     expect(states().find((i) => i.id === original?.id)?.resolution).toBe(p2.id)
-    recordFrame(
-      core,
-      { ...correction, id: "c2", sequence: 6, orphanedResultId: p2.id },
-      () => undefined,
-    )
+    recordFrame(core, {
+      ...correction,
+      id: "c2",
+      sequence: 6,
+      orphanedResultId: p2.id,
+    })
     expect(states().map((i) => [i.status, i.resolution])).toEqual([
       ["open", null],
       ["open", null],
@@ -169,26 +165,28 @@ test("fork corrections in either order agree with an independent replay after ea
           id: `r${index}`,
           outcome: { kind: "evaluated" as const, status, message: "fixture" },
         }
-        let incidentId: string | null = null
-        recordFrame(core, frame, (row) => {
-          incidentId = row.incidentId
+        const recorded = {
+          frame,
+          incidentId: null as string | null,
+          keep: true,
+        }
+        recordFrame(core, frame, {
+          apply(row) {
+            recorded.incidentId = row.incidentId
+          },
         })
-        return { frame, incidentId: incidentId as string | null, keep: true }
+        return recorded
       })
       for (const [n, index] of order.entries()) {
         const row = rows[index]
         if (!row) throw new Error("Invalid fixture")
         row.keep = false
-        recordFrame(
-          core,
-          {
-            ...correction,
-            id: `correction-${n}`,
-            sequence: 10 + n,
-            orphanedResultId: row.frame.id,
-          },
-          () => undefined,
-        )
+        recordFrame(core, {
+          ...correction,
+          id: `correction-${n}`,
+          sequence: 10 + n,
+          orphanedResultId: row.frame.id,
+        })
         const expected = new Map<string, string | null>()
         let open: string | null = null
         for (const r of rows.filter((r) => r.keep)) {

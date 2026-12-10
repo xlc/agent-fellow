@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm"
 import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { recordFrame } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
@@ -24,7 +25,6 @@ function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
 
 export function recordScriptResult(
   core: DatabaseConnection,
-  config: Config,
   genesis: Hex,
   checkId: string,
   revision: string,
@@ -33,9 +33,8 @@ export function recordScriptResult(
   observedAt: number,
 ) {
   const id = crypto.randomUUID()
-  handleResult(
+  recordFrame(
     core,
-    config,
     {
       version: PROTOCOL_VERSION,
       kind: "result",
@@ -50,8 +49,7 @@ export function recordScriptResult(
       outcome,
       observedAt,
     },
-    Date.now(),
-    "pending",
+    { scriptState: "pending" },
   )
   return id
 }

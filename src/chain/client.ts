@@ -240,48 +240,38 @@ class ChainSource implements StateSource {
 
   async *heads(signal: AbortSignal): AsyncGenerator<HeadEvent> {
     const combined = AbortSignal.any([signal, this.#session.signal])
-    const pending: HeadEvent[] = [
+    let pending: HeadEvent[] | null = [
       { kind: "finalized", block: this.getFinalizedHead() },
       this.getBestObservation(),
     ]
     const push = (event: HeadEvent) => {
-      if (
-        pending.length >= this.limits.pins ||
-        pending[0]?.kind === "head-gap"
-      ) {
-        pending.length = 0
-        pending.push({
-          kind: "head-gap",
-          best: this.getBestObservation(),
-          finalized: this.getFinalizedHead(),
-        })
-        return
-      }
-      pending.push(event)
+      if (pending && pending.length < this.limits.pins) pending.push(event)
+      else pending = null
     }
     this.#headListeners.add(push)
     try {
       for (;;) {
         checkSignal(combined)
-        const event = pending.shift()
-        if (!event) {
-          await waitForChange(this.#headListeners, combined)
-          continue
-        }
-        const selected =
-          event.kind === "best"
-            ? event.block
-            : event.kind === "head-gap"
-              ? event.best.block
-              : undefined
-        if (selected && !this.#pins.has(selected.hash)) {
-          pending.length = 0
+        // After a gap, sample the current heads when the reader catches up.
+        if (pending === null) {
+          pending = []
           yield {
             kind: "head-gap",
             best: this.getBestObservation(),
             finalized: this.getFinalizedHead(),
           }
-        } else yield event
+          continue
+        }
+        const event = pending.shift()
+        if (!event) {
+          await waitForChange(this.#headListeners, combined)
+          continue
+        }
+        if (event.kind === "best" && !this.#pins.has(event.block.hash)) {
+          pending = null
+          continue
+        }
+        yield event
       }
     } finally {
       this.#headListeners.delete(push)
@@ -328,7 +318,6 @@ class ChainSource implements StateSource {
     }
     return {
       blockHash: target,
-      coverage: "partial",
       covered: emptyWatch,
       changes: [],
     }

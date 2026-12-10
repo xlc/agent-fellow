@@ -70,7 +70,6 @@ export class StorageFeed {
     if (!batch) {
       return {
         blockHash,
-        coverage: "partial",
         covered: { keys: [], mainTriePrefixes: [] },
         changes: [],
       }
@@ -99,13 +98,8 @@ export class StorageFeed {
             ]
           : [],
     )
-    const complete =
-      keys.length === read.keys.length &&
-      mainTriePrefixes.length === read.mainTriePrefixes.length &&
-      !read.childTriePrefixes?.length
     return {
       blockHash,
-      coverage: complete ? "complete" : "partial",
       covered: { keys, mainTriePrefixes },
       changes,
     }

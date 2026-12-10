@@ -40,7 +40,6 @@ await serveMonitor(async (session) => {
     }
     return {
       blockHash: hash,
-      coverage: "partial",
       covered: { keys: [], mainTriePrefixes: [] },
       changes: [],
     }

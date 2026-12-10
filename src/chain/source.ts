@@ -41,8 +41,7 @@ export type HeadEvent =
 
 export type BlockWrites = {
   readonly blockHash: Hex
-  // A partial batch may still cover every declared main-trie scope.
-  readonly coverage: "complete" | "partial"
+  /** The scopes for which this batch contains every write, including empty batches. */
   readonly covered: WatchPlan
   readonly changes: readonly StorageChange[]
 }

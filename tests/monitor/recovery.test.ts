@@ -277,3 +277,30 @@ test("buffered heads keep their pins and trusted writes until evaluation, includ
     source.close()
   }
 })
+
+test("a feed gap transfers the pending head lease before releasing the old queue", async () => {
+  const node = new RpcFixture()
+  const source = pins(node)
+  let held = 0
+  let retired = false
+  source.retainBlock = () => {
+    if (retired && !held) throw new Error("No remaining pin")
+    held++
+    return () => {
+      held--
+    }
+  }
+  const buffer = new BestHeadBuffer(source, {
+    maxBufferedHeads: 2,
+    evaluationTimeoutMs: 1000,
+  })
+  buffer.observe({ kind: "best", block: node.base, observedAt: 0 })
+  retired = true
+  expect(buffer.observe({ kind: "storage-gap" })).toBe("storage-gap")
+  expect(held).toBe(1)
+  await buffer.runNext(AbortSignal.timeout(1000), async (run) => {
+    expect(run.recovery).toBe("storage-gap")
+    return () => undefined
+  })
+  expect(held).toBe(0)
+})

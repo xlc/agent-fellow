@@ -61,16 +61,16 @@ export class BestHeadBuffer {
       return this.#recover("branch-change")
     if (this.#queued.length >= this.limits.maxBufferedHeads)
       return this.#recover("overflow")
-    this.#enqueue(head, null)
+    this.#queued.push(this.#retain(head, null))
     return null
   }
 
-  #enqueue(head: BestHeadEvent, recovery: Recovery | null) {
-    this.#queued.push({
+  #retain(head: BestHeadEvent, recovery: Recovery | null) {
+    return {
       head,
       recovery,
       release: this.source.retainBlock(head.block.hash),
-    })
+    }
   }
 
   clear() {
@@ -82,8 +82,10 @@ export class BestHeadBuffer {
     this.#active?.abort(
       new ChainError("cancelled", `Head work superseded by ${reason}`),
     )
+    // A pending finalized head may have only its queue lease left. Transfer it before release.
+    const target = this.#latest && this.#retain(this.#latest, reason)
     this.clear()
-    if (this.#latest) this.#enqueue(this.#latest, reason)
+    if (target) this.#queued.push(target)
     return reason
   }
 

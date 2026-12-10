@@ -2,6 +2,7 @@ import { checkSignal } from "../chain/rpc.ts"
 import {
   type BestHeadEvent,
   ChainError,
+  type HeadEvent,
   type PinnedBlock,
   type StateSource,
 } from "../chain/source.ts"
@@ -37,25 +38,30 @@ export class BestHeadBuffer {
     private readonly monotonicNow = () => performance.now(),
   ) {}
 
-  observe(head: BestHeadEvent): Recovery | null {
+  observe(head: Exclude<HeadEvent, { kind: "finalized" }>): Recovery | null {
+    if (head.kind === "storage-gap") return this.#recover("storage-gap")
+    if (head.kind === "head-gap") {
+      this.#latest = head.best
+      return this.#recover("head-gap")
+    }
     const last = this.#latest
     if (last?.block.hash === head.block.hash) return null
     this.#latest = head
-    if (!last) return this.recover("startup")
+    if (!last) return this.#recover("startup")
     if (head.block.number > last.block.number + 1)
-      return this.recover("head-gap")
+      return this.#recover("head-gap")
     if (
       head.block.parentHash !== last.block.hash ||
       head.block.number !== last.block.number + 1
     )
-      return this.recover("branch-change")
+      return this.#recover("branch-change")
     if (this.#queued.length >= this.limits.maxBufferedHeads)
-      return this.recover("overflow")
+      return this.#recover("overflow")
     this.#queued.push({ head, recovery: null })
     return null
   }
 
-  recover(reason: Recovery): Recovery {
+  #recover(reason: Recovery): Recovery {
     this.#active?.abort(
       new ChainError("cancelled", `Head work superseded by ${reason}`),
     )
@@ -103,7 +109,7 @@ export class BestHeadBuffer {
     } catch (error) {
       checkSignal(signal)
       if (!controller.signal.aborted) {
-        this.recover("retry")
+        this.#recover("retry")
         throw error
       }
     } finally {

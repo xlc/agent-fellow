@@ -239,23 +239,22 @@ class ChainSource implements StateSource {
   }
 
   async *heads(signal: AbortSignal): AsyncGenerator<HeadEvent> {
-    const subscriber = new AbortController()
-    const combined = AbortSignal.any([
-      signal,
-      this.#session.signal,
-      subscriber.signal,
-    ])
+    const combined = AbortSignal.any([signal, this.#session.signal])
     const pending: HeadEvent[] = [
       { kind: "finalized", block: this.getFinalizedHead() },
       this.getBestObservation(),
     ]
     const push = (event: HeadEvent) => {
-      if (pending.length >= this.limits.pins) {
-        subscriber.abort(
-          new ChainError("session-lost", "Head subscriber fell behind"),
-        )
+      if (
+        pending.length >= this.limits.pins ||
+        pending[0]?.kind === "head-gap"
+      ) {
         pending.length = 0
-        this.#headListeners.delete(push)
+        pending.push({
+          kind: "head-gap",
+          best: this.getBestObservation(),
+          finalized: this.getFinalizedHead(),
+        })
         return
       }
       pending.push(event)

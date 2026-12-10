@@ -36,6 +36,7 @@ export type BestHeadEvent = {
 export type HeadEvent =
   | BestHeadEvent
   | { kind: "finalized"; block: BlockRef }
+  | { kind: "head-gap"; best: BestHeadEvent; finalized: BlockRef }
   | { kind: "storage-gap" }
 
 export type BlockWrites = {

@@ -145,7 +145,7 @@ test.each(["overflow", "branch-change", "storage-gap"] as const)(
       }
     })
     buffer.observe({ kind: "best", block: one, observedAt: 2 })
-    if (reason === "storage-gap") buffer.recover(reason)
+    if (reason === "storage-gap") buffer.observe({ kind: reason })
     else
       expect(buffer.observe({ kind: "best", block: two, observedAt: 3 })).toBe(
         reason,

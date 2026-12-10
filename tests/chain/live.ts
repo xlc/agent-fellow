@@ -63,12 +63,17 @@ try {
     },
   ]
   for await (const event of source.heads(signal)) {
-    if (event.kind !== "best" || event.block.hash === checkpoint.hash) continue
-    const target = event.block
+    if (event.kind !== "best" && event.kind !== "head-gap") continue
+    const target = event.kind === "head-gap" ? event.best.block : event.block
+    if (event.kind === "best" && target.hash === checkpoint.hash) continue
     const simulateGap =
       feedBlocks === 1 && !evidence.some(({ path }) => path === "skipped feed")
     const start = performance.now()
-    if (!simulateGap && target.parentHash === checkpoint.hash) {
+    if (
+      event.kind === "best" &&
+      !simulateGap &&
+      target.parentHash === checkpoint.hash
+    ) {
       const writes = await source.writesAt(target.hash, watch, 300, signal)
       if (writes.coverage === "complete") {
         const changed = writes.changes.some(({ key }) => key === now)

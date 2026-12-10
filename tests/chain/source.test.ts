@@ -519,3 +519,45 @@ test("requires pinned coverage for child roots and ranges that contain them", as
     source.close()
   }
 })
+
+test("a slow head subscriber resumes on the live session at its latest best and finality", async () => {
+  const node = new RpcFixture()
+  const source = await open(node, { maxPinnedBlocks: 4 })
+  const signal = AbortSignal.timeout(3000)
+  const slow = source.heads(signal)[Symbol.asyncIterator]()
+  const fast = source.heads(signal)[Symbol.asyncIterator]()
+  try {
+    await slow.next()
+    await fast.next()
+    await fast.next()
+    const left = node.block(2, node.base),
+      right = node.block(3, node.base)
+    node.announce(left)
+    node.announce(right)
+    for (const block of [left, right, left, right, left, right]) {
+      node.select(block)
+      expect((await fast.next()).value).toMatchObject({
+        kind: "best",
+        block: { hash: block.hash },
+      })
+    }
+    node.finalize(right, [left])
+    await fast.next()
+    expect((await slow.next()).value).toMatchObject({
+      kind: "head-gap",
+      best: source.getBestObservation(),
+      finalized: source.getFinalizedHead(),
+    })
+    const next = node.block(4, right)
+    node.announce(next)
+    node.select(next)
+    expect((await slow.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: next.hash },
+    })
+  } finally {
+    await fast.return?.()
+    await slow.return?.()
+    source.close()
+  }
+})

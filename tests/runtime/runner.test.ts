@@ -9,6 +9,8 @@ import {
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { rawDependencies } from "../../src/reactive/computed.ts"
+import { InvariantRegistry } from "../../src/runtime/registry.ts"
+import type { JsonValue } from "../../src/types.ts"
 import { genesis, otherGenesis } from "../fixtures/monitor-replay.ts"
 import { accounts, change, codec, idKey, row } from "../reactive/fixture.ts"
 
@@ -94,13 +96,16 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       }),
     }),
   })
-  const runner = new InvariantRunner(new StateStore(), [sum, independent])
-  let previous = runner.prepare(context, empty).watch
+  const runner = new InvariantRunner(
+    new StateStore(),
+    new InvariantRegistry([sum, independent]),
+  )
+  let previous = runner.registry.prepare(context, empty).watch
   function run(
     changes: Parameters<InvariantRunner["settle"]>[2],
     runtime = context,
   ) {
-    const prepared = runner.prepare(runtime, previous)
+    const prepared = runner.registry.prepare(runtime, previous)
     const result = runner.settle(
       prepared,
       { blockHash: runtime.installed.blockHash, covered: prepared.watch },
@@ -169,7 +174,7 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
     expect(builds).toBe(2)
     expect(() =>
       runner.settle(
-        runner.prepare(context, empty),
+        runner.registry.prepare(context, empty),
         { blockHash: genesis, covered: empty },
         [row(2, 0)],
         {
@@ -187,14 +192,17 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
 })
 
 test("pinned preparation binds both descriptors to their blocks and tolerates a pruned parent", async () => {
-  const runner = new InvariantRunner(new StateStore(), [
-    loaded({
-      id: "hooks",
-      revision: "1",
-      needsExecutionRuntime: true,
-      declare: () => ({ kind: "unsupported", reason: "fixture" }),
-    }),
-  ])
+  const runner = new InvariantRunner(
+    new StateStore(),
+    new InvariantRegistry([
+      loaded({
+        id: "hooks",
+        revision: "1",
+        needsExecutionRuntime: true,
+        declare: () => ({ kind: "unsupported", reason: "fixture" }),
+      }),
+    ]),
+  )
   const parent = { ...context.installed, blockHash: otherGenesis } as const
   const pin: PinnedBlock = {
     block: {
@@ -209,9 +217,9 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
     async *snapshot() {},
   }
   try {
-    const exact = await runner.prepareAt(genesis, pin, empty)
+    const exact = await runner.registry.prepareAt(genesis, pin, empty)
     expect(exact.runtime.execution).toBe(parent)
-    const pruned = await runner.prepareAt(
+    const pruned = await runner.registry.prepareAt(
       genesis,
       {
         ...pin,
@@ -223,17 +231,21 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
     )
     expect(pruned.runtime.execution).toBe(null)
     await expect(
-      runner.prepareAt(genesis, { ...pin, runtime: async () => parent }, empty),
+      runner.registry.prepareAt(
+        genesis,
+        { ...pin, runtime: async () => parent },
+        empty,
+      ),
     ).rejects.toThrow("different block")
     await expect(
-      runner.prepareAt(
+      runner.registry.prepareAt(
         genesis,
         { ...pin, executionRuntime: async () => context.installed },
         empty,
       ),
     ).rejects.toThrow("different block")
     await expect(
-      runner.prepareAt(
+      runner.registry.prepareAt(
         genesis,
         {
           ...pin,
@@ -244,6 +256,50 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
         empty,
       ),
     ).rejects.toThrow("Disconnected")
+  } finally {
+    runner.dispose()
+  }
+})
+
+test("an invalid migration observation stays local to its check", () => {
+  const bad = loaded({
+    id: "broken",
+    revision: "1",
+    declare: () => ({
+      controls: empty,
+      data: empty,
+      select: () => ({
+        kind: "unsupported",
+        reason: "broken",
+        observation: BigInt(4) as unknown as JsonValue,
+      }),
+    }),
+  })
+  const good = loaded({
+    id: "good",
+    revision: "1",
+    declare: () => ({ kind: "unsupported", reason: "No profile" }),
+  })
+  const registry = new InvariantRegistry([bad, good])
+  const runner = new InvariantRunner(new StateStore(), registry)
+  try {
+    const plan = registry.prepare(context, empty)
+    const { results, observations } = runner.settle(
+      plan,
+      { blockHash: genesis, covered: plan.watch },
+      [],
+      {
+        blockNumber: 1,
+        observedAt: 100,
+        continuous: false,
+        previous: new Map(),
+      },
+    )
+    expect(results.map((r) => r.outcome.kind)).toEqual([
+      "execution-error",
+      "unsupported",
+    ])
+    expect(observations).toEqual([])
   } finally {
     runner.dispose()
   }

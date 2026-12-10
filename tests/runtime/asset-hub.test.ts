@@ -17,6 +17,7 @@ import {
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
+import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import type { Hex, JsonValue } from "../../src/types.ts"
 
 test("the shipped checks apply Asset Hub storage layouts, report the candidate difference and retain unresolved migration evidence", async () => {
@@ -79,7 +80,10 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
         spec_version: version,
       }),
     )
-  const runner = new InvariantRunner(new StateStore(), invariants)
+  const runner = new InvariantRunner(
+    new StateStore(),
+    new InvariantRegistry(invariants),
+  )
   let previous = new Map<string, JsonValue>()
   let watch: WatchPlan = { keys: [], mainTriePrefixes: [] }
   let height = 0
@@ -92,7 +96,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
         blockHash: `0x${height.toString(16).padStart(64, "0")}` as Hex,
       },
     }
-    const prepared = runner.prepare(target, watch)
+    const prepared = runner.registry.prepare(target, watch)
     watch = prepared.watch
     const output = runner.settle(
       prepared,

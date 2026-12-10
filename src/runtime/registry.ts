@@ -1,0 +1,89 @@
+import { StorageCodecs } from "../chain/codecs.ts"
+import { checkSignal } from "../chain/rpc.ts"
+import {
+  ChainError,
+  type Hex,
+  type PinnedBlock,
+  type WatchPlan,
+} from "../chain/source.ts"
+import { normalizeWatch } from "../chain/storage-source.ts"
+import type {
+  Declaration,
+  LoadedInvariant,
+  RuntimeContext,
+} from "../invariants/definition.ts"
+import { type CheckOutcome, checkOutcomeSchema } from "../types.ts"
+export type Unavailable = Exclude<CheckOutcome, { kind: "evaluated" }>
+export type InvariantPlan = Declaration | Unavailable
+export const executionFailure = {
+  kind: "execution-error",
+  message: "Invariant execution failed",
+} as const
+function declare(
+  check: LoadedInvariant,
+  runtime: RuntimeContext,
+  codecs: StorageCodecs,
+): InvariantPlan {
+  try {
+    const plan = check.definition.declare(runtime, codecs)
+    if ("select" in plan) {
+      return {
+        ...plan,
+        controls: normalizeWatch(plan.controls),
+        data: normalizeWatch(plan.data),
+      }
+    }
+    const outcome = checkOutcomeSchema.parse(plan)
+    return outcome.kind === "unsupported" ? outcome : executionFailure
+  } catch (error) {
+    return error instanceof ChainError && error.kind === "unsupported"
+      ? { kind: "unsupported", reason: error.message }
+      : executionFailure
+  }
+}
+
+/** Declarations and codecs survive reconstruction of the reactive cache. */
+export class InvariantRegistry {
+  readonly #codecs = new StorageCodecs()
+  constructor(readonly checks: readonly LoadedInvariant[]) {}
+  async prepareAt(genesis: Hex, pin: PinnedBlock, previous: WatchPlan) {
+    const installed = await pin.runtime()
+    let execution: RuntimeContext["execution"] = null
+    if (this.checks.some((check) => check.definition.needsExecutionRuntime)) {
+      try {
+        execution = await pin.executionRuntime()
+      } catch (error) {
+        if (!(error instanceof ChainError && error.kind === "unavailable"))
+          throw error
+      }
+    }
+    checkSignal(pin.signal)
+    if (
+      installed.blockHash !== pin.block.hash ||
+      (execution && execution.blockHash !== pin.block.parentHash)
+    )
+      throw new ChainError(
+        "incomplete",
+        "Runtime descriptor belongs to a different block",
+      )
+    return this.prepare({ genesis, installed, execution }, previous)
+  }
+
+  /** Identify all raw watches before the monitor fetches changes or mutates live state. */
+  prepare(runtime: RuntimeContext, previous: WatchPlan) {
+    const checks = this.checks.map((check) => ({
+      check,
+      plan: declare(check, runtime, this.#codecs),
+    }))
+    const watches = checks.flatMap(({ plan }) =>
+      "select" in plan ? [plan.controls, plan.data] : [previous],
+    )
+    const watch = normalizeWatch({
+      keys: watches.flatMap((w) => w.keys),
+      mainTriePrefixes: watches.flatMap((w) => w.mainTriePrefixes),
+      childTriePrefixes: watches.flatMap((w) => w.childTriePrefixes ?? []),
+    })
+    return { runtime, checks, watch, registry: this }
+  }
+}
+export type PreparedInvariants = ReturnType<InvariantRegistry["prepare"]>

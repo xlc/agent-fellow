@@ -5,15 +5,18 @@ import {
   runtimeIdentity,
   type StagedRollback,
 } from "../db/state-types.ts"
-import type { LoadedInvariant } from "../invariants/definition.ts"
 import { InvariantRunner } from "../invariants/runner.ts"
+import type {
+  InvariantRegistry,
+  PreparedInvariants,
+} from "../runtime/registry.ts"
 import type { HeadRun } from "./head-buffer.ts"
 import { downloadGeneration } from "./snapshot.ts"
 import { StateStore } from "./state-store.ts"
 import { TargetAncestry } from "./synchronizer.ts"
 import { prepareStorage } from "./transition.ts"
 
-type Prepared = ReturnType<InvariantRunner["prepare"]>
+type Prepared = PreparedInvariants
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
 
 function descriptors(prepared: Prepared) {
@@ -36,7 +39,7 @@ export async function prepareColdStart(
   repo: StateRepository,
   source: StateSource,
   run: HeadRun,
-  checks: readonly LoadedInvariant[],
+  registry: InvariantRegistry,
   batchSize: number,
 ) {
   const expected = repo.readCheckpoint()
@@ -51,17 +54,11 @@ export async function prepareColdStart(
       "incomplete",
       "Selected best does not descend from reported finality",
     )
-  const planning = new InvariantRunner(new StateStore(), checks)
-  let declared: Prepared
-  try {
-    declared = await planning.prepareAt(repo.genesis, pin, emptyWatch)
-  } finally {
-    planning.dispose()
-  }
+  const prepared = await registry.prepareAt(repo.genesis, pin, emptyWatch)
   const generation = await downloadGeneration(
     repo,
     pin,
-    declared.watch,
+    prepared.watch,
     batchSize,
   )
   let runner: InvariantRunner | undefined
@@ -75,9 +72,8 @@ export async function prepareColdStart(
   try {
     run.check()
     const raw = new StateStore(repo.iterateState(generation))
-    const current = new InvariantRunner(raw, checks)
+    const current = new InvariantRunner(raw, registry)
     runner = current
-    const prepared = current.prepare(declared.runtime, emptyWatch)
     const head = context(best, prepared)
     const metadata = descriptors(prepared)
     let edge: Omit<StagedRollback, "observations"> | undefined
@@ -86,7 +82,7 @@ export async function prepareColdStart(
         finalized.hash,
         pin.signal,
         async (base) => {
-          const prior = await current.prepareAt(repo.genesis, base, emptyWatch)
+          const prior = await registry.prepareAt(repo.genesis, base, emptyWatch)
           const undo = await prepareStorage(
             source,
             base,
@@ -127,7 +123,7 @@ export async function prepareColdStart(
         run.check()
         const { results, observations } = current.settle(
           prepared,
-          { blockHash: best.hash, covered: declared.watch },
+          { blockHash: best.hash, covered: prepared.watch },
           [],
           {
             observedAt: run.head.observedAt,

@@ -5,6 +5,7 @@ import { openStateRepository } from "../../src/db/state-repository.ts"
 import type { LoadedInvariant } from "../../src/invariants/definition.ts"
 import { prepareColdStart } from "../../src/monitor/checkpoint.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
+import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { accounts, row } from "../reactive/fixture.ts"
 
@@ -62,7 +63,7 @@ test("cold activation commits only the best result, with reverse state and migra
             pin,
             check: () => pin.signal.throwIfAborted(),
           },
-          [sum],
+          new InvariantRegistry([sum]),
           1,
         )
         expect(repo.readCheckpoint().active).toBe(null)

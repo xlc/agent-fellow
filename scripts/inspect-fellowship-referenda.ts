@@ -19,8 +19,15 @@ try {
   const view = await fellowshipReferenda(client, block, signal)
   const ongoing = []
   for await (const page of view.pages(signal)) {
-    if (page.kind === "ongoing") ongoing.push(...page.rows)
-    else
+    if (page.kind === "ongoing") {
+      for (const poll of page.rows) {
+        if (poll.call.kind === "inline") ongoing.push(poll)
+        else {
+          const preimage = await view.preimage(poll.call, signal)
+          ongoing.push({ ...poll, preimageAvailable: preimage !== null })
+        }
+      }
+    } else
       console.log(
         JSON.stringify({
           genesis: view.genesis,

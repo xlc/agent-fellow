@@ -5,7 +5,10 @@ import {
   collectivesGenesis,
   fellowshipReferenda,
 } from "../../src/governance/fellowship-referenda.ts"
-import { selectReferendum } from "../../src/governance/referenda.ts"
+import {
+  callIdentity,
+  selectReferendum,
+} from "../../src/governance/referenda.ts"
 
 // ReferendumInfoFor[682] and [703] at Collectives block 10,290,584, reindexed in a two-page fixture.
 const lookup =
@@ -25,6 +28,12 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
       ),
     ).bytes(),
   )
+  const preimageKey =
+    "0xd8f314b7f4e6b095f0f8ee4656a448257c7dda85c9c297999fd02215e8c8f9dea99616ae8b525f29b8c9ce2b28966ecbded3bd5e72a34efb30b92265b146799f24000000"
+  const preimageBytes =
+    "0x3f0a4c260b3a7196660071ca1b27e79bf234cb7efaa125300a696a0a42ee686b17340200" as const
+  let preimage: string | null =
+    "0x903f0a4c260b3a7196660071ca1b27e79bf234cb7efaa125300a696a0a42ee686b17340200"
   let mode: "complete" | "partial" | "count" = "complete"
   const client = createClient((receive) => ({
     send({ id, method, params }) {
@@ -36,7 +45,8 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
         result = metadata
       } else if (method === "state_getStorage") {
         expect(params?.[1]).toBe(block)
-        result = mode === "count" ? "0x8100000000" : "0x81000000"
+        if (params?.[0] === preimageKey) result = preimage
+        else result = mode === "count" ? "0x8100000000" : "0x81000000"
       } else if (method === "state_queryStorageAt") {
         const [keys, h] = params as [string[], string]
         expect(h).toBe(block)
@@ -56,6 +66,14 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
   try {
     const signal = AbortSignal.timeout(2000)
     const view = await fellowshipReferenda(client, block, signal)
+    const identity = callIdentity(preimageBytes)
+    expect(await view.preimage(identity, signal)).toBe(preimageBytes)
+    preimage = null
+    expect(await view.preimage(identity, signal)).toBeNull()
+    preimage = "0x080102"
+    await expect(view.preimage(identity, signal)).rejects.toThrow(
+      "hash or length",
+    )
     const pages = await Array.fromAsync(view.pages(signal))
     expect(pages).toEqual([
       {

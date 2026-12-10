@@ -6,13 +6,20 @@ import { bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 import { storageLayout } from "../chain/storage-layout.ts"
 import { mainStorageValues } from "../chain/storage-source.ts"
-import type { ReferendaView, ReferendumCandidate } from "./referenda.ts"
+import type { GovernanceView } from "./proposals.ts"
+import {
+  callIdentity,
+  type ReferendaView,
+  type ReferendumCandidate,
+} from "./referenda.ts"
 
 export const collectivesGenesis =
   "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
 
 // Verified against finalized Collectives spec 2007000. Compare the reachable storage layouts on each view.
 const layouts = {
+  PreimageFor:
+    "0xf233d57924c50cc8b5751128ee2886876fcd0bc8ca319b97d2881455b3096e6a",
   ReferendumCount:
     "0x3be0a546bf4dd5fd4ed6488a9769d0796850c6cbee34d19dbecefeffe40b9ce4",
   ReferendumInfoFor:
@@ -23,7 +30,7 @@ export async function fellowshipReferenda(
   client: SubstrateClient,
   blockHash: Hex,
   signal: AbortSignal,
-): Promise<ReferendaView> {
+): Promise<ReferendaView & Pick<GovernanceView, "preimage">> {
   const genesis = hash(
     await client.request("chainSpec_v1_genesisHash", [], signal),
   )
@@ -34,8 +41,8 @@ export async function fellowshipReferenda(
   )
   const metadata = unifyMetadata(decAnyMetadata(fromHex(raw)))
   const pallet = "FellowshipReferenda"
-  const storage = metadata.pallets.find((p) => p.name === pallet)?.storage
-  const checked = (name: keyof typeof layouts) => {
+  const checked = (pallet: string, name: keyof typeof layouts) => {
+    const storage = metadata.pallets.find((p) => p.name === pallet)?.storage
     const item = storage?.items.find((i) => i.name === name)
     if (
       !storage ||
@@ -45,8 +52,8 @@ export async function fellowshipReferenda(
       throw new ChainError("unsupported", `Unknown ${pallet}.${name} layout`)
     return item
   }
-  checked("ReferendumCount")
-  const info = checked("ReferendumInfoFor")
+  checked(pallet, "ReferendumCount")
+  const info = checked(pallet, "ReferendumInfoFor")
   const lookup = getLookupFn(metadata)
   const shape = info.type.tag === "map" && lookup(info.type.value.value)
   const ongoing = shape && shape.type === "enum" && shape.value.Ongoing
@@ -64,6 +71,25 @@ export async function fellowshipReferenda(
   return {
     genesis,
     blockHash,
+    async preimage(identity, signal) {
+      checked("Preimage", "PreimageFor")
+      const entry = builder.buildStorage("Preimage", "PreimageFor")
+      const key = entry.keys.enc([identity.hash, identity.length])
+      const value = await client.request(
+        "state_getStorage",
+        [key, blockHash],
+        signal,
+      )
+      if (value === null) return null
+      const call = toHex(decodeStorageValue(entry.value, fromHex(bytes(value))))
+      const stored = callIdentity(call)
+      if (stored.hash !== identity.hash || stored.length !== identity.length)
+        throw new ChainError(
+          "incomplete",
+          "Stored preimage differs from its hash or length",
+        )
+      return call
+    },
     async *pages(signal) {
       const encoded = await client.request(
         "state_getStorage",

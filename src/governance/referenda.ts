@@ -2,7 +2,7 @@ import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import { abortable, bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 
-type CallIdentity = { hash: Hex; length: number }
+export type CallIdentity = { hash: Hex; length: number }
 type Enactment = { kind: "at" | "after"; blocks: number }
 type ReferendumTerms = {
   track: number

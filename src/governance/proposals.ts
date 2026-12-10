@@ -2,6 +2,8 @@ import { abortable, bytes } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
 import {
   type ApprovedProposal,
+  type CallIdentity,
+  callIdentity,
   type ReferendaView,
   selectReferendum,
 } from "./referenda.ts"
@@ -18,7 +20,7 @@ type Poll =
 
 /** Reads belong to the view's pinned block. A failed read rejects; null means verified absence. */
 export type GovernanceView = ReferendaView & {
-  preimage(call: Hex, signal: AbortSignal): Promise<Hex | null>
+  preimage(call: CallIdentity, signal: AbortSignal): Promise<Hex | null>
   /** Verify the poll at this exact index against the approved terms and read the proxied account's vote. */
   poll(
     index: number,
@@ -69,8 +71,9 @@ async function proposalStep(
 ): Promise<Decision> {
   if (permissions.inline) return { kind: "submit", representation: "inline" }
   const call = bytes(proposal.call)
+  const identity = callIdentity(call)
   const read = async (view: GovernanceView) => {
-    const value = await abortable(view.preimage(call, signal), signal)
+    const value = await abortable(view.preimage(identity, signal), signal)
     return value === null ? null : bytes(value)
   }
   const [current, settled] = await Promise.all([read(best), read(finalized)])

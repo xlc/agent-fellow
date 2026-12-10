@@ -1,8 +1,6 @@
 import { defineConfig } from "./src/config.ts"
+import { collectivesGenesis } from "./src/governance/fellowship-referenda.ts"
 import { assetHubGenesis } from "./src/runtime/frame-migrations.ts"
-
-const governanceChain =
-  "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
 
 export default defineConfig({
   dryRun: true,
@@ -47,7 +45,7 @@ export default defineConfig({
       ],
     },
     {
-      genesis: governanceChain,
+      genesis: collectivesGenesis,
       label: "Polkadot Collectives",
       rpc: "ws://collectives-polkadot:9944",
       // Select a verified Pause track before enabling either permission.
@@ -75,7 +73,7 @@ export default defineConfig({
         { kind: "notify", notificationId: "ops" },
         {
           kind: "pause",
-          targetGenesis: governanceChain,
+          targetGenesis: collectivesGenesis,
           proposal: { id: "pause-example" },
           propose: true,
           vote: "aye",

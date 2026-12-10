@@ -2,7 +2,7 @@ import { createAtom } from "mobx"
 import type { Dependency } from "./provenance.ts"
 import type { WorkQueue } from "./scope.ts"
 
-export const noState = Symbol("uninitialized reactive state")
+const noState = Symbol("uninitialized reactive state")
 
 type Cell<T> = {
   readonly node: Dependency
@@ -15,21 +15,16 @@ export class AtomTable<K, T = never> {
 
   constructor(
     private readonly work: WorkQueue,
-    private readonly hooks?: {
-      readonly cached?: boolean
-      start(key: K): void
-      stop(key: K): void
-    },
+    private readonly onSizeChange?: (size: number, delta: 1 | -1) => void,
   ) {}
 
-  read(key: K, node: () => Dependency, load: () => T): T
-  read(key: K, node: () => Dependency): void
-  read(key: K, node: () => Dependency, load?: () => T): T | undefined {
-    const existing = this.#cells.get(key)
-    const cell = existing ?? this.#create(key, node())
+  observe(key: K, node: () => Dependency, subscribe?: () => () => void): void {
+    this.#cell(key, node, subscribe).atom.reportObserved()
+  }
+
+  read(key: K, node: () => Dependency, load: () => T): T {
+    const cell = this.#cell(key, node)
     const observed = cell.atom.reportObserved()
-    this.work.trace.read(cell.node)
-    if (!load) return undefined
     if (cell.state !== noState) return cell.state
     const value = load()
     if (observed) cell.state = value
@@ -38,27 +33,41 @@ export class AtomTable<K, T = never> {
 
   changed(key: K): void {
     const cell = this.#cells.get(key)
-    if (!cell) return
+    if (cell) this.#invalidate(cell)
+  }
+
+  changedAll(): void {
+    for (const cell of this.#cells.values()) this.#invalidate(cell)
+  }
+
+  #invalidate(cell: Cell<T>): void {
     cell.state = noState
     cell.atom.reportChanged()
   }
 
-  #create(key: K, node: Dependency): Cell<T> {
+  #cell(key: K, node: () => Dependency, subscribe?: () => () => void): Cell<T> {
+    const cell = this.#cells.get(key) ?? this.#create(key, node(), subscribe)
+    this.work.trace.read(cell.node)
+    return cell
+  }
+
+  #create(key: K, node: Dependency, subscribe?: () => () => void): Cell<T> {
     const counters = this.work.counters
+    let stop: (() => void) | undefined
     const atom = createAtom(
       node.name,
       () => {
         this.#cells.set(key, cell)
         counters.atoms++
-        if (this.hooks?.cached) counters.decodedViews++
-        this.hooks?.start(key)
+        this.onSizeChange?.(this.#cells.size, 1)
+        stop = subscribe?.()
       },
       () => {
         if (this.#cells.get(key) !== cell) return
         this.#cells.delete(key)
         counters.atoms--
-        if (this.hooks?.cached) counters.decodedViews--
-        this.hooks?.stop(key)
+        this.onSizeChange?.(this.#cells.size, -1)
+        stop?.()
       },
     )
     const cell: Cell<T> = { atom, node, state: noState }

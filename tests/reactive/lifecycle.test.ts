@@ -123,6 +123,13 @@ test("shares compatible decodes and releases observations when the final branch 
   expect(sdk.counters.activePrefixes).toBe(1)
   expect(state.outcomes.get("incompatible")).toEqual(result(14n))
   expect(sdk.counters.slots).toBe(3)
+  const changed = settled(
+    sdk.settle(coverage, () => sdk.raw.applyTransition([row(1, 9)])),
+  )
+  expect(changed.outcomes.get("first")).toEqual(result(9n))
+  expect(changed.outcomes.get("second")).toEqual(result(9n))
+  expect(changed.outcomes.get("incompatible")).toEqual(result(14n))
+  expect(sdk.counters.decodes).toBe(4)
   settled(
     sdk.settle(
       coverage,

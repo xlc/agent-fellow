@@ -127,6 +127,34 @@ test("tracks absent point keys and preserves a present projection of undefined",
   sdk.dispose()
 })
 
+test("raw map enumeration reuses the live prefix index across membership edits", () => {
+  const sdk = setup([row(1, 2)])
+  const initial = settled(
+    sdk.settle(
+      coverage,
+      () => {},
+      () => {
+        mount(sdk, "entries", (ctx) => {
+          const map = ctx.storage.map(accounts)
+          return ctx.computed("entries", () =>
+            result(JSON.stringify(Array.from(map.entries()))),
+          )
+        })
+      },
+    ),
+  )
+  expect(initial.outcomes.get("entries")).toEqual(result("[[1,2]]"))
+  const updated = settled(
+    sdk.settle(coverage, () =>
+      sdk.raw.applyTransition([row(1, null), row(2, 3)]),
+    ),
+  )
+  expect(updated.outcomes.get("entries")).toEqual(result("[[2,3]]"))
+  expect(sdk.counters.prefixScans).toBe(1)
+  sdk.dispose()
+  expect(sdk.counters.activePrefixes).toBe(0)
+})
+
 test("changed rows update only their projections and contributions", () => {
   const rows = Array.from({ length: 1200 }, (_, index) => row(index, 2))
   const sdk = setup(rows)

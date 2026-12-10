@@ -53,11 +53,16 @@ export class StateStore {
   }
 
   *scanKeys(scope: StoragePrefix): Iterable<Hex> {
+    const prefix = normalizePrefix(scope)
+    const indexed = this.#prefixes.get(prefix)
+    if (indexed) {
+      yield* indexed.keys
+      return
+    }
     this.prefixScans++
-    const { childTrie, prefix } = normalizePrefix(scope)
-    const rows = this.#rows.get(childTrie)
+    const rows = this.#rows.get(prefix.childTrie)
     if (!rows) return
-    for (const key of rows.keys()) if (key.startsWith(prefix)) yield key
+    for (const key of rows.keys()) if (key.startsWith(prefix.prefix)) yield key
   }
 
   watchPrefix(

@@ -82,10 +82,8 @@ export interface BranchStorage extends ControlStorage {
 
 export class StorageViews {
   readonly #presence: AtomTable<string>
-  readonly #decoded: AtomTable<string, Attempt<unknown>>
-  readonly #decodeKeys = new Map<string, Set<string>>()
+  readonly #decoded = new Map<string, AtomTable<string, Attempt<unknown>>>()
   readonly #members: AtomTable<string>
-  readonly #indexed = new Map<string, ReturnType<StateStore["watchPrefix"]>>()
   readonly #unsubscribe: () => void
 
   constructor(
@@ -93,44 +91,12 @@ export class StorageViews {
     private readonly work: WorkQueue,
   ) {
     this.#presence = new AtomTable(work)
-    this.#members = new AtomTable(work, {
-      start: (id) => {
-        const [trie, prefix] = splitIndex(id)
-        const lease = raw.watchPrefix(
-          {
-            childTrie: trie === "" ? null : bytes(trie),
-            prefix: bytes(prefix),
-          },
-          () => this.#members.changed(id),
-        )
-        this.#indexed.set(id, lease)
-      },
-      stop: (id) => {
-        this.#indexed.get(id)?.dispose()
-        this.#indexed.delete(id)
-      },
-    })
-    this.#decoded = new AtomTable(work, {
-      cached: true,
-      start: (key) => {
-        const id = key.slice(0, key.indexOf("|"))
-        const codecs = this.#decodeKeys.get(id) ?? new Set()
-        codecs.add(key)
-        this.#decodeKeys.set(id, codecs)
-      },
-      stop: (key) => {
-        const id = key.slice(0, key.indexOf("|"))
-        const codecs = this.#decodeKeys.get(id)
-        codecs?.delete(key)
-        if (codecs?.size === 0) this.#decodeKeys.delete(id)
-      },
-    })
+    this.#members = new AtomTable(work)
     this.#unsubscribe = raw.subscribe(
       (address, presenceChanged) => {
         const id = addressId(address)
         if (presenceChanged) this.#presence.changed(id)
-        const codecs = this.#decodeKeys.get(id)
-        if (codecs) for (const key of codecs) this.#decoded.changed(key)
+        this.#decoded.get(id)?.changedAll()
       },
       () => work.claimRawBatch(),
     )
@@ -141,21 +107,26 @@ export class StorageViews {
   }
 
   bind(scope: Scope, watch: WatchCoverage): BranchStorage {
-    const value = <T>(
+    const views = this
+    function value<T>(
+      descriptor: ValueDescriptor<T> & { readonly whenMissing: () => T },
+    ): Value<T>
+    function value<T>(descriptor: ValueDescriptor<T>): Value<T | undefined>
+    function value<T>(
       descriptor: ValueDescriptor<T> & { readonly whenMissing?: () => T },
-    ): Value<T | undefined> => {
+    ): Value<T | undefined> {
       const address = canonicalAddress(descriptor.address)
       if (!watch.coversKey(address))
         throw new Error("Undeclared storage address")
       const node = addressNode(addressId(address), address)
-      return new TracedValue(scope, node, () => {
-        return this.#has(address)
-          ? this.#decode(address, descriptor.codec)
-          : descriptor.whenMissing?.()
-      })
+      return new TracedValue(scope, node, () =>
+        views.#has(address)
+          ? views.#decode(address, descriptor.codec)
+          : descriptor.whenMissing?.(),
+      )
     }
     return {
-      value: value as ControlStorage["value"],
+      value,
       map: <K, V>(descriptor: MapDescriptor<K, V>) => {
         scope.assertBuilding()
         const prefix = normalizePrefix(descriptor)
@@ -184,8 +155,17 @@ export class StorageViews {
           has: (key) => this.#has(address(key)),
           read: (key) => this.#decode(address(key), descriptor.codec),
           ids: () => {
-            this.#members.read(id, () => membership)
-            return this.#indexed.get(id)?.keys ?? this.raw.scanKeys(prefix)
+            this.#members.observe(
+              id,
+              () => membership,
+              () => {
+                const lease = this.raw.watchPrefix(prefix, () =>
+                  this.#members.changed(id),
+                )
+                return lease.dispose
+              },
+            )
+            return this.raw.scanKeys(prefix)
           },
           subscribe: (listener) => {
             const lease = this.raw.watchPrefix(prefix, listener)
@@ -204,15 +184,15 @@ export class StorageViews {
 
   #has(address: StorageAddress): boolean {
     const id = addressId(address)
-    this.#presence.read(id, () => addressNode(id, address))
+    this.#presence.observe(id, () => addressNode(id, address))
     return this.raw.has(address)
   }
 
   #decode<T>(address: StorageAddress, codec: Decoder<T>): T {
     const id = addressId(address)
-    const key = `${id}|${codec.identity}`
-    const result = this.#decoded.read(
-      key,
+    const codecs = this.#decoded.get(id) ?? this.#createDecodeGroup(id)
+    const result = codecs.read(
+      codec.identity,
       () => addressNode(id, address),
       () =>
         attempt(() => {
@@ -225,13 +205,20 @@ export class StorageViews {
     // A codec identity must identify the same decoder output type across all scopes.
     return unwrap(result) as T
   }
+
+  #createDecodeGroup(id: string): AtomTable<string, Attempt<unknown>> {
+    const group = new AtomTable<string, Attempt<unknown>>(
+      this.work,
+      (size, delta) => {
+        this.work.counters.decodedViews += delta
+        if (size === 0) this.#decoded.delete(id)
+        else if (delta === 1) this.#decoded.set(id, group)
+      },
+    )
+    return group
+  }
 }
 
 function addressNode(id: string, address: StorageAddress): Dependency {
   return { name: `storage ${id}`, input: { kind: "address", address } }
-}
-
-function splitIndex(id: string): [string, string] {
-  const separator = id.indexOf(":")
-  return [id.slice(0, separator), id.slice(separator + 1)]
 }

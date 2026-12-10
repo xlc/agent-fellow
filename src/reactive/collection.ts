@@ -71,11 +71,11 @@ export class Collection<K, V> implements ReactiveMap<K, V> {
   }
 
   filter(name: string, test: (value: V, key: K) => boolean): Collection<K, V> {
-    return derived(this, name, true, (id) => {
-      if (!this.source.has(id) || !projectEntry(this, id, test))
-        return undefined
-      return { value: attempt(() => this.source.read(id)) }
-    })
+    const select = (value: V, key: K): PresentRow<V> | undefined =>
+      test(value, key) ? { value: { ok: true, value } } : undefined
+    return derived(this, name, true, (id) =>
+      this.source.has(id) ? projectEntry(this, id, select) : undefined,
+    )
   }
 
   sum(name: string, project: (value: V, key: K) => bigint) {
@@ -238,20 +238,20 @@ function derived<K, V, U>(
     encode: source.encode,
     key: source.key,
     has(id) {
-      has.read(id, () => point(id, "presence"))
+      has.observe(id, () => point(id, "presence"))
       const row = rows.get(id)
       if (row && "error" in row) throw row.error
       return row !== undefined
     },
     read(id) {
-      values.read(id, () => point(id, "value"))
+      values.observe(id, () => point(id, "value"))
       const row = rows.get(id)
       if (!row || !("value" in row))
         throw new Error("Collection entry is unavailable")
       return unwrap(row.value)
     },
     ids() {
-      all.read("members", () => membership)
+      all.observe("members", () => membership)
       return rows.keys()
     },
     subscribe(listener) {

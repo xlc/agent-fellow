@@ -6,7 +6,6 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 
 | Work | Order and dependencies |
 | --- | --- |
-| [02. Chain access follow-ups](implementation/02-chain-access.md) | Verify remaining failure paths and complete pinned reads after feed gaps. |
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Use pinned chain data and the reactive SDK. Verify the first Asset Hub profile. |
 | [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Use the chain source, repository, and reactive SDK with the runtime runner from 05. Exercise orchestration with fixtures while the profile is developed. |
 | [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Build receipt and supervision against a fake monitor, then connect the production monitor from 06. |

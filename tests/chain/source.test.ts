@@ -47,6 +47,14 @@ async function collect(
     for await (const result of pinned.snapshot(plan)) {
       if (result.kind === "complete") {
         expect(result.blockHash).toBe(block)
+        expect(complete).toBe(false)
+        expect(result.covered.keys).toHaveLength(plan.keys.length)
+        for (const key of plan.keys)
+          expect(result.covered.keys).toContainEqual(key)
+        expect(result.covered.mainTriePrefixes).toEqual(plan.mainTriePrefixes)
+        expect(result.covered.childTriePrefixes).toEqual(
+          plan.childTriePrefixes ?? [],
+        )
         complete = true
       } else {
         for (const { key, childTrie, value } of result.rows) {
@@ -219,6 +227,10 @@ test("snapshots page both tries at the target, preserve absences, and reflect co
     })
     node.announce(right)
     node.select(right)
+    expect(
+      (await source.writesAt(right.hash, watch, 0, AbortSignal.timeout(1000)))
+        .coverage,
+    ).toBe("partial")
     expect(await collect(source, right.hash, watch)).toEqual({
       "main:0x10": null,
       "main:0xaa01": "0x02",
@@ -227,9 +239,20 @@ test("snapshots page both tries at the target, preserve absences, and reflect co
       "0xab:0xaa01": null,
     })
     node.brokenPageAt = "0xaa"
-    await expect(collect(source, left.hash, watch)).rejects.toMatchObject({
-      kind: "incomplete",
-    })
+    await source.withBlock(
+      left.hash,
+      AbortSignal.timeout(1000),
+      async (pinned) => {
+        const pages = pinned
+          .snapshot({ keys: [], mainTriePrefixes: ["0xaa"] })
+          [Symbol.asyncIterator]()
+        expect((await pages.next()).value).toMatchObject({
+          kind: "rows",
+          rows: [{ key: "0xaa" }],
+        })
+        await expect(pages.next()).rejects.toMatchObject({ kind: "incomplete" })
+      },
+    )
   } finally {
     source.close()
   }
@@ -300,6 +323,40 @@ test("retries discarded exact items and unpins a retired block only after cancel
   expect(node.connections.size).toBe(0)
 })
 
+test("session loss interrupts unresolved reads and invalidates their feed coverage", async () => {
+  const node = new RpcFixture()
+  const source = await open(node)
+  const plan = { keys: [main], mainTriePrefixes: [] }
+  const signal = AbortSignal.timeout(3000)
+  try {
+    node.pauseStorage = true
+    node.storageStarted = Promise.withResolvers<void>()
+    const pending = collect(source, node.base.hash, plan, signal)
+    void pending.catch(() => undefined)
+    await node.storageStarted.promise
+    node.follow({ event: "stop" })
+    node.writes(node.base, [[main.key, "0x42"]])
+    await expect(pending).rejects.toMatchObject({ kind: "session-lost" })
+    await expect(
+      source.writesAt(node.base.hash, plan, 0, signal),
+    ).rejects.toMatchObject({ kind: "session-lost" })
+  } finally {
+    source.close()
+  }
+  node.pauseStorage = false
+  const replacement = await open(node)
+  try {
+    expect(
+      (await replacement.writesAt(node.base.hash, plan, 0, signal)).coverage,
+    ).toBe("partial")
+    expect(await collect(replacement, node.base.hash, plan, signal)).toEqual({
+      "main:0xaa01": null,
+    })
+  } finally {
+    replacement.close()
+  }
+})
+
 test("distinguishes installed and execution runtime and selects metadata-specific encoders", async () => {
   const node = new RpcFixture()
   const next = node.block(2, node.base, {}, {}, 2)
@@ -335,12 +392,17 @@ test("distinguishes installed and execution runtime and selects metadata-specifi
         expect(() => codecs.get(installed, "Missing", "Items")).toThrow(
           "Unsupported storage codec",
         )
-        for await (const event of pinned.snapshot({
-          keys: [],
-          mainTriePrefixes: [],
-        })) {
-          expect(event.kind).toBe("complete")
-        }
+        // A profile that needs a reversible key cannot use Opaque, but raw replication can.
+        const rawKey = opaque.key(4)
+        const populated = node.block(3, next, { [rawKey]: "0x09000000" }, {}, 2)
+        node.announce(populated)
+        node.select(populated)
+        expect(
+          await collect(source, populated.hash, {
+            keys: [{ childTrie: null, key: rawKey }],
+            mainTriePrefixes: [opaque.prefix()],
+          }),
+        ).toEqual({ [`main:${rawKey}`]: "0x09000000" })
       },
     )
   } finally {

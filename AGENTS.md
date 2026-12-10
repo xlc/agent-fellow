@@ -1,5 +1,9 @@
 # Contributor instructions for agent-fellow
 
+## Proof-of-concept stage
+
+This project is currently a proof of concept (PoC). Breaking changes are encouraged when they simplify the implementation or improve the design. Backward-compatibility code for earlier versions of this project is forbidden, including shims, adapters, and legacy fallback paths. Update affected callers, tests, and documentation to use the new contract directly.
+
 ## Design references
 
 - Use the [architecture](docs/architecture.md) for process ownership, state transitions, persistence, and governance.

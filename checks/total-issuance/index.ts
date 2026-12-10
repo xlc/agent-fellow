@@ -1,9 +1,33 @@
 import { defineInvariant } from "../../src/invariants/definition.ts"
 import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
+import type { CheckOutcome } from "../../src/types.ts"
+
+// This runtime uses System.Account as the balances account store.
+const verifiedCodeHash =
+  "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+const toleranceDot = 1000n
+const tolerancePlancks = toleranceDot * 10n ** 10n
+
+export function evaluateIssuance(reported: bigint, accounted: bigint) {
+  const difference = reported - accounted
+  const withinTolerance =
+    difference > -tolerancePlancks && difference < tolerancePlancks
+  return {
+    kind: "evaluated",
+    status: withinTolerance ? "ok" : "error",
+    message: `Native DOT issuance minus account balances is ${difference} plancks (limit ${toleranceDot} DOT)`,
+    details: {
+      reportedPlancks: String(reported),
+      accountedPlancks: String(accounted),
+      signedDifferencePlancks: String(difference),
+      tolerancePlancks: String(tolerancePlancks),
+    },
+  } satisfies CheckOutcome
+}
 
 export default defineInvariant({
   id: "total-issuance",
-  revision: "1",
+  revision: "2",
   needsExecutionRuntime: true,
   declare(runtime, codecs) {
     const { controls, observe } = frameMigrationControls(runtime, codecs)
@@ -36,10 +60,16 @@ export default defineInvariant({
             migrationId: migration.id,
             reason: "Native accounting is transitional",
           }
+        if (runtime.installed.codeHash !== verifiedCodeHash)
+          return {
+            kind: "unsupported",
+            reason: "Unverified native balance accounting runtime",
+            observation,
+          }
         return {
           kind: "run",
           observation,
-          key: "asset-hub-native-balance-audit-v1",
+          key: "asset-hub-native-issuance",
           build({ storage, computed }) {
             const total = storage.sumValues(
               "free plus reserved",
@@ -56,14 +86,9 @@ export default defineInvariant({
               codec: issuance,
               whenMissing: () => 0n,
             })
-            return computed("unverified issuance relation", () => {
-              const issued = reported.get() as bigint
-              const accounted = total.get()
-              return {
-                kind: "unsupported",
-                reason: `Unverified issuance relation: reported=${issued}, free+reserved=${accounted}, difference=${issued - accounted}`,
-              }
-            })
+            return computed("native issuance tolerance", () =>
+              evaluateIssuance(reported.get() as bigint, total.get()),
+            )
           },
         }
       },

@@ -2,7 +2,7 @@
 
 `agent-fellow` is a self-hosted proof of concept for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners configure alert rules and executable notification destinations. Fellowship Pause-track proposals and votes through a restricted proxy are planned.
 
-V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. Native DOT issuance on Polkadot Asset Hub is currently diagnostic while its accounting discrepancy is investigated.
+V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. The Polkadot Asset Hub issuance check requires the absolute difference between reported native DOT issuance and summed account balances to be below 1,000 DOT.
 
 ## Documentation
 

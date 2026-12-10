@@ -2,14 +2,14 @@
 
 This plan tracks the remaining V1 work. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
 
-The repository provides service packaging, example configuration, and setup instructions. Operating deployments, configuring their provider accounts, and setting host-specific budgets are outside its scope. The investigation into the known Asset Hub issuance discrepancy is also outside scope.
+Operating deployments, configuring their provider accounts, setting host-specific budgets, and investigating the known Asset Hub issuance discrepancy are outside this plan’s scope.
 
 ## Remaining work
 
-- [Known ongoing issues](implementation/05-runtime-and-invariants.md). Let owners acknowledge a specific known issue while keeping its observations visible.
-- [Governance testing](implementation/08-governance.md). Exercise proposal and vote handling on existing Fellowship tracks in tests. Keep the Pause adapter as a TODO pending the upstream track and restricted proxy.
+- [Chat providers and known issues](implementation/05-runtime-and-invariants.md). Route alerts through multiple configured providers and let owners acknowledge a specific known issue in chat while keeping its observations visible.
+- [Fellowship governance](implementation/08-governance.md). Exercise transaction preparation through a test-only target for existing Fellowship tracks. Add the live Pause adapter when the track and restricted proxy are deployed and verified.
 
 ## Verification and performance acceptance
 
-- Verify acknowledgment across restart and reorg. Preserve observations and corrections for alerts already delivered. [Known-issue acceptance](implementation/05-runtime-and-invariants.md#acceptance)
-- Verify proposal and vote decisions, transaction preparation, and finalized receipt reconciliation against recorded evidence from existing tracks. Confirm that test tracks stay confined to fixtures and unsupported live targets cannot sign. [Governance acceptance](implementation/08-governance.md#acceptance)
+- Verify delivery through multiple configured providers, chat commands, and owner acknowledgment across restart and reorg. [Chat and acknowledgment acceptance](implementation/05-runtime-and-invariants.md#acceptance)
+- Verify transaction preparation against recorded Collectives evidence and keep the test target confined to fixtures. Verify the live Pause adapter against the deployed runtimes when available. [Governance acceptance](implementation/08-governance.md#acceptance)

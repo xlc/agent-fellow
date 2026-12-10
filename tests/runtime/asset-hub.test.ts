@@ -6,6 +6,7 @@ import {
   decAnyMetadata,
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
+import { evaluateIssuance } from "../../checks/total-issuance/index.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { StorageChange, WatchPlan } from "../../src/chain/source.ts"
@@ -23,7 +24,19 @@ import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import type { Hex, JsonValue } from "../../src/types.ts"
 
-test("the shipped checks apply Asset Hub storage layouts, report the candidate difference and retain unresolved migration evidence", async () => {
+test("issuance requires an absolute difference below 1,000 DOT", () => {
+  const threshold = 10_000_000_000_000n
+  const accounted = 2n * threshold
+  const statusFor = (difference: bigint) =>
+    evaluateIssuance(accounted + difference, accounted).status
+
+  expect(statusFor(1n - threshold)).toBe("ok")
+  expect(statusFor(threshold - 1n)).toBe("ok")
+  expect(statusFor(-threshold)).toBe("error")
+  expect(statusFor(threshold)).toBe("error")
+})
+
+test("the shipped checks apply the Asset Hub issuance tolerance and retain unresolved migration evidence", async () => {
   const config = await loadConfig(
     new URL("../../config.example.ts", import.meta.url).pathname,
   )
@@ -67,6 +80,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     value,
   })
   const amount = 2n ** 70n
+  const tolerance = 10_000_000_000_000n
   const balance = (free: bigint, reserved: bigint) =>
     encode("System", "Account", {
       nonce: 0,
@@ -143,11 +157,24 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
       raw(k2, balance(7n, 2n)),
       raw(issuance, encode("Balances", "TotalIssuance", amount + 10n)),
     ])
-    expect(initial[0]).toEqual({
-      kind: "unsupported",
-      reason: `Unverified issuance relation: reported=${amount + 10n}, free+reserved=${amount + 12n}, difference=-2`,
+    expect(initial[0]).toMatchObject({
+      kind: "evaluated",
+      status: "ok",
+      details: { signedDifferencePlancks: "-2" },
     })
     expect(initial[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const violation = run([
+      raw(
+        issuance,
+        encode("Balances", "TotalIssuance", amount + 12n + tolerance),
+      ),
+    ])
+    const violationHeight = height
+    expect(violation[0]).toMatchObject({
+      kind: "evaluated",
+      status: "error",
+      message: expect.stringContaining(`${tolerance} plancks`),
+    })
     const next: RuntimeContext = {
       ...runtime,
       installed: {
@@ -169,15 +196,20 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     expect(installing[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const applied = { ...next, execution: next.installed }
     const reported = amount + 13n
-    const upgraded = run(
+    const unsupported = run(
       [
         marker(2007001),
         raw(k1, balance(10n, 1n)),
         raw(issuance, encode("Balances", "TotalIssuance", reported)),
       ],
       applied,
-      4, // Recovery sees the applied upgrade marker after missing the completion block.
     )
+    expect(unsupported[0]).toMatchObject({
+      kind: "unsupported",
+      reason: "Unverified native balance accounting runtime",
+    })
+    expect(unsupported[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const recovered = run([marker(2007000)], runtime, 4)
     const accountRows = [...snapshot].filter(([key]) =>
       key.startsWith(account.prefix()),
     )
@@ -186,19 +218,21 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
       const { data } = accountCodec.dec(value)
       return sum + data.free + data.reserved
     }, 0n)
-    expect(upgraded[0]).toEqual({
-      kind: "unsupported",
-      reason: `Unverified issuance relation: reported=${reported}, free+reserved=${fullTotal}, difference=${reported - fullTotal}`,
+    expect(recovered[0]).toMatchObject({
+      kind: "evaluated",
+      status: "ok",
+      details: {
+        reportedPlancks: String(reported),
+        accountedPlancks: String(fullTotal),
+        signedDifferencePlancks: String(reported - fullTotal),
+        tolerancePlancks: String(tolerance),
+      },
     })
-    expect(upgraded[1]).toMatchObject({ kind: "evaluated", status: "ok" })
-    const stuck = run([raw(cursor, Uint8Array.of(1))], applied)
+    const stuck = run([raw(cursor, Uint8Array.of(1))])
     const stuckHeight = height
     expect(stuck[0]).toMatchObject({ kind: "deferred" })
     expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
-    for (const result of [
-      run([raw(cursor, null)], applied),
-      run([], applied),
-    ]) {
+    for (const result of [run([raw(cursor, null)]), run([])]) {
       expect(result.map((o) => o.kind)).toEqual(["unsupported", "unsupported"])
     }
     expect(
@@ -211,6 +245,11 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
         .from(actions)
         .all(),
     ).toEqual([
+      {
+        kind: "notify",
+        rule: "issuance-violation",
+        evidence: `${violationHeight}-total-issuance`,
+      },
       {
         kind: "notify",
         rule: "migration-stuck",

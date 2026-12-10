@@ -13,6 +13,7 @@ import { getWsProvider } from "@polkadot-api/ws-provider"
 import type { Hex } from "../src/chain/source.ts"
 import { encodeFrame, readMonitorFrames } from "../src/core/protocol.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
+import type { CheckOutcome } from "../src/types.ts"
 import { liveMonitorConfig, root } from "./live-config.ts"
 import { verifyIssuance } from "./verify-issuance.ts"
 
@@ -70,7 +71,7 @@ try {
     deliveredAt: number
   }[] = []
   let stopping = false
-  let diagnostic: { block: Hex; reason: string } | undefined
+  let issuance: { block: Hex; outcome: CheckOutcome } | undefined
   for await (const frame of readMonitorFrames(child.stdout, assetHubGenesis)) {
     if (stopping) continue
     if (
@@ -108,11 +109,8 @@ try {
         deliveredAt,
       }),
     )
-    if (
-      frame.checkId === "total-issuance" &&
-      frame.outcome.kind === "unsupported"
-    )
-      diagnostic = { block: frame.block.hash, reason: frame.outcome.reason }
+    if (frame.checkId === "total-issuance")
+      issuance = { block: frame.block.hash, outcome: frame.outcome }
     if (
       readyMs === undefined ||
       frame.checkId !== monitor.invariants.at(-1)?.id
@@ -179,10 +177,11 @@ try {
   )
   if (scope === "full") {
     assert(
-      diagnostic && diagnostic.block === sample.at(-1)?.hash,
-      "Missing final issuance diagnostic",
+      issuance?.outcome.kind === "evaluated" &&
+        issuance.block === sample.at(-1)?.hash,
+      "Missing final evaluated issuance result",
     )
-    await verifyIssuance(rpc, diagnostic.block, diagnostic.reason)
+    await verifyIssuance(rpc, issuance.block, issuance.outcome)
   }
 } finally {
   if (child.exitCode === null) child.kill("SIGKILL")

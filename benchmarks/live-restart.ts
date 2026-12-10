@@ -6,6 +6,7 @@ import { join } from "node:path"
 import type { Hex } from "../src/chain/source.ts"
 import { encodeFrame, readMonitorFrames } from "../src/core/protocol.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
+import type { CheckOutcome } from "../src/types.ts"
 import { liveMonitorConfig, root } from "./live-config.ts"
 import { verifyIssuance } from "./verify-issuance.ts"
 
@@ -14,7 +15,8 @@ assert(rpc, "Provide a trusted Asset Hub WebSocket endpoint")
 const dir = mkdtempSync(join(tmpdir(), "fellow-live-restart-"))
 const monitor = liveMonitorConfig(rpc, dir, "full")
 const envelope = { version: 1, genesis: assetHubGenesis } as const
-const checks = new Map<Hex, string>()
+type IssuanceOutcome = Extract<CheckOutcome, { kind: "evaluated" }>
+const checks = new Map<Hex, IssuanceOutcome>()
 let pending: string[] = []
 async function start(phase: string) {
   const start = performance.now()
@@ -34,7 +36,7 @@ async function start(phase: string) {
   let readyMs = 0
   let replayed = 0
   let firstReplayMs: number | undefined
-  const diagnostics = new Map<Hex, string>()
+  const results = new Map<Hex, CheckOutcome>()
   try {
     child.stdin.write(
       encodeFrame({ ...envelope, kind: "init", config: monitor }),
@@ -55,12 +57,8 @@ async function start(phase: string) {
           await child.stdin.flush()
         } else if (frame.kind === "result")
           firstFreshHeight ??= frame.block.number
-        if (
-          frame.kind === "result" &&
-          frame.checkId === "total-issuance" &&
-          frame.outcome.kind === "unsupported"
-        )
-          diagnostics.set(frame.block.hash, frame.outcome.reason)
+        if (frame.kind === "result" && frame.checkId === "total-issuance")
+          results.set(frame.block.hash, frame.outcome)
       }
       if (frame.kind === "health" && frame.state.kind === "ready") {
         ready = frame.state.block
@@ -73,8 +71,11 @@ async function start(phase: string) {
     assert.equal(await child.exited, 0)
     assert(ready && firstFreshHeight !== undefined)
     assert.equal(replayed, pending.length)
-    const result = diagnostics.get(ready.hash)
-    assert(result, "Ready head lacks an issuance result")
+    const result = results.get(ready.hash)
+    assert(
+      result?.kind === "evaluated",
+      "Ready head lacks an evaluated issuance result",
+    )
     checks.set(ready.hash, result)
     const db = new Database(monitor.statePath, { readonly: true })
     try {
@@ -144,7 +145,7 @@ try {
   }
   const rebuilt = await start("rebuild")
   assert.notEqual(rebuilt.generation, cold.generation)
-  for (const [hash, reason] of checks) await verifyIssuance(rpc, hash, reason)
+  for (const [hash, outcome] of checks) await verifyIssuance(rpc, hash, outcome)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

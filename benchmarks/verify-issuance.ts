@@ -9,15 +9,17 @@ import {
 } from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
+import { evaluateIssuance } from "../checks/total-issuance/index.ts"
 import { bytes, fromHex, hash } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
+import { type CheckOutcome, checkOutcomeSchema } from "../src/types.ts"
 
 /** Independent full scan of the same block after the live timing window closes. */
 export async function verifyIssuance(
   endpoint: string,
   block: Hex,
-  expected?: string,
+  expected?: Extract<CheckOutcome, { kind: "evaluated" }>,
   signal = AbortSignal.timeout(180000),
   checkpoint?: Database,
 ) {
@@ -105,11 +107,11 @@ export async function verifyIssuance(
         console.error(JSON.stringify({ phase: "scan-progress", block, rows }))
     }
     const total = free + reserved
-    if (expected !== undefined)
-      assert.equal(
-        expected,
-        `Unverified issuance relation: reported=${reported}, free+reserved=${total}, difference=${reported - total}`,
-      )
+    const outcome = evaluateIssuance(reported, total)
+    if (expected !== undefined) {
+      assert.equal(outcome.status, expected.status)
+      assert.deepEqual(outcome.details, expected.details)
+    }
     console.log(
       JSON.stringify({
         phase: expected === undefined ? "scanned" : "verified",
@@ -118,7 +120,9 @@ export async function verifyIssuance(
         free: String(free),
         reserved: String(reserved),
         reported: String(reported),
-        difference: String(reported - total),
+        difference: outcome.details.signedDifferencePlancks,
+        tolerancePlancks: outcome.details.tolerancePlancks,
+        status: outcome.status,
       }),
     )
   } finally {
@@ -128,7 +132,7 @@ export async function verifyIssuance(
 
 if (import.meta.main) {
   const {
-    positionals: [endpoint, block, expected],
+    positionals: [endpoint, block, expectedJson],
     values,
   } = parseArgs({
     args: process.argv.slice(2),
@@ -137,8 +141,15 @@ if (import.meta.main) {
   })
   assert(
     endpoint && block,
-    "Provide an Asset Hub endpoint and block hash, optionally followed by the monitor diagnostic",
+    "Provide an Asset Hub endpoint and block hash, optionally followed by the evaluated outcome as JSON",
   )
+  const expected =
+    expectedJson === undefined
+      ? undefined
+      : checkOutcomeSchema.parse(JSON.parse(expectedJson))
+  if (expected !== undefined && expected.kind !== "evaluated") {
+    throw new Error("Expected an evaluated issuance outcome")
+  }
   const checkpoint = values.checkpoint
     ? new Database(values.checkpoint)
     : undefined

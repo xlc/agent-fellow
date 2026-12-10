@@ -10,6 +10,8 @@ import { z } from "zod"
 import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError } from "../chain/source.ts"
+import { collectivesGenesis } from "./fellowship-referenda.ts"
+import { fellowshipVoteReceipt } from "./fellowship-vote-receipt.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
 
 const signedBlock = z.object({
@@ -56,10 +58,30 @@ export async function finalizedBlocks(
         extrinsics: body?.extrinsics.map(bytes) ?? null,
       }
     },
-  } satisfies Omit<FinalizedHistory, "receipt">
+    async receipt(body, index, operation, signal) {
+      if (genesis !== collectivesGenesis || operation.kind !== "vote")
+        return null
+      const { executionMetadataHash, events } = await extrinsicEvents(
+        client,
+        body,
+        index,
+        signal,
+      )
+      // This event contract was verified on the deployed Collectives 2.7.0 runtime.
+      if (
+        executionMetadataHash !==
+        "0x4bc863accafb1cd5307c534b22ce9b04521e23d70eb69a9c47baea89ea302d00"
+      )
+        return null
+      return fellowshipVoteReceipt(events, operation.account)
+    },
+  } satisfies FinalizedHistory
 }
 
-type RuntimeEvent = { type: string; value: { type: string; value?: unknown } }
+export type RuntimeEvent = {
+  type: string
+  value: { type: string; value?: unknown }
+}
 
 /** Events live at the included block. Its parent supplies the runtime that emitted them. */
 export async function extrinsicEvents(

@@ -67,7 +67,7 @@ export const submissionSchema = z
   })
   .refine(canLand, "Transaction mortality excludes every future block")
 export type SubmissionEvidence = z.output<typeof submissionSchema>
-type EventReceipt = {
+export type EventReceipt = {
   outer: "ok" | "failed" | null
   proxy: "ok" | "failed" | null
   operation: Operation | null
@@ -89,6 +89,7 @@ export type FinalizedHistory = {
   receipt(
     body: FinalizedBody,
     index: number,
+    expected: Operation,
     signal: AbortSignal,
   ): Promise<EventReceipt | null>
 }
@@ -200,7 +201,10 @@ export async function reconcileSubmission(
         return { status: "unresolved", reason: "conflict" }
       if (index !== undefined)
         return inclusion(
-          await abortable(history.receipt(body, index, signal), signal),
+          await abortable(
+            history.receipt(body, index, attempt.operation, signal),
+            signal,
+          ),
           attempt.operation,
           body.block,
           index,

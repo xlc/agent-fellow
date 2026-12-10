@@ -43,8 +43,6 @@ export async function deliverMatrix(
     !isAbsolute(MATRIX_STATE_DIR)
   )
     return { status: "permanent" }
-  if (!/^![^\s/]+$/.test(room)) return { status: "permanent" }
-
   let adapter: ReturnType<typeof createMatrixAdapter> | undefined
   let chat: Chat | undefined
   let posting = false

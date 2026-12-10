@@ -1,7 +1,10 @@
-import { createMemoryState } from "@chat-adapter/state-memory"
-import { Chat, ConsoleLogger } from "chat"
+import { ConsoleLogger } from "chat"
 import { z } from "zod"
-import { slackChannel, telegramDestination } from "./destinations.ts"
+import {
+  matrixRoom,
+  slackChannel,
+  telegramDestination,
+} from "./destinations.ts"
 import {
   acceptedMessage,
   type NotificationDelivery,
@@ -9,7 +12,7 @@ import {
   type NotificationResult,
   rateLimited,
 } from "./protocol.ts"
-import { createSlack, renderSlackAlert } from "./slack.ts"
+import { renderSlackAlert, slackClient } from "./slack.ts"
 
 const logger = new ConsoleLogger("silent")
 const singleLine = (s: string, limit: number) =>
@@ -78,58 +81,38 @@ function classify(error: unknown, posting: boolean): NotificationResult {
   return { status: posting ? "unknown" : "retryable" }
 }
 
-async function openDestination(
+async function prepareSend(
   request: NotificationDelivery,
+  text: string,
   ackButton: boolean,
 ) {
   const { destination } = request
   const channel = slackChannel(destination)
   if (channel && process.env.SLACK_BOT_TOKEN) {
-    const { adapter, chat } = createSlack(
-      process.env.SLACK_BOT_TOKEN,
-      // Outbound only. No webhook listener or signing credential is needed.
-      crypto.randomUUID(),
-    )
-    return {
-      chat,
-      async post(text: string) {
-        const result = await adapter.webClient.chat.postMessage({
-          channel,
-          ...renderSlackAlert(request, text, ackButton),
-          mrkdwn: false,
-          parse: "none",
-          link_names: false,
-          unfurl_links: false,
-          unfurl_media: false,
-        })
-        return result.ts
-      },
+    const client = slackClient(process.env.SLACK_BOT_TOKEN)
+    const message = renderSlackAlert(request, text, ackButton)
+    return async () => {
+      const result = await client.chat.postMessage({
+        channel,
+        ...message,
+        mrkdwn: false,
+        parse: "none",
+        link_names: false,
+        unfurl_links: false,
+        unfurl_media: false,
+      })
+      return result.ts
     }
   }
   if (telegramDestination(destination) && process.env.TELEGRAM_BOT_TOKEN) {
     const { createTelegramAdapter } = await import("@chat-adapter/telegram")
     const adapter = createTelegramAdapter({
       botToken: process.env.TELEGRAM_BOT_TOKEN,
-      mode: "webhook",
-      secretToken: crypto.randomUUID(),
-      persistThreadHistory: false,
       longMessages: "truncate",
       logger,
     })
-    return {
-      chat: new Chat({
-        userName: "agent-fellow",
-        adapters: { telegram: adapter },
-        state: createMemoryState(),
-        logger,
-      }),
-      async post(text: string) {
-        const result = await adapter.postChannelMessage(destination, {
-          raw: text,
-        })
-        return result.id
-      },
-    }
+    return async () =>
+      (await adapter.postChannelMessage(destination, { raw: text })).id
   }
 }
 
@@ -138,25 +121,17 @@ export async function deliverNotification(
   ackButton = false,
 ): Promise<NotificationResult> {
   if (request.operation === "reconcile") return { status: "unknown" }
-  if (request.destination.startsWith("matrix:")) {
+  const text = renderNotification(request)
+  const room = matrixRoom(request.destination)
+  if (room) {
     const { deliverMatrix } = await import("./matrix.ts")
-    return deliverMatrix(
-      request.destination.slice("matrix:".length),
-      renderNotification(request),
-    )
+    return deliverMatrix(room, text)
   }
-  let route: Awaited<ReturnType<typeof openDestination>>
-  let posting = false
+  let send: Awaited<ReturnType<typeof prepareSend>>
   try {
-    route = await openDestination(request, ackButton)
-    if (!route) return { status: "permanent" }
-    await route.chat.initialize()
-    const text = renderNotification(request)
-    posting = true
-    return acceptedMessage(await route.post(text))
+    send = await prepareSend(request, text, ackButton)
+    return send ? acceptedMessage(await send()) : { status: "permanent" }
   } catch (error) {
-    return classify(error, posting)
-  } finally {
-    await route?.chat.shutdown().catch(() => {})
+    return classify(error, send !== undefined)
   }
 }

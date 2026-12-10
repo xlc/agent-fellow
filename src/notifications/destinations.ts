@@ -12,6 +12,10 @@ export function telegramDestination(destination: string) {
   return !!match && (!match[1] || Number.isSafeInteger(Number(match[1])))
 }
 
+export function matrixRoom(destination: string) {
+  return /^matrix:(![^\s/]+)$/.exec(destination)?.[1]
+}
+
 export function matrixBaseUrl(value: string) {
   const url = URL.parse(value)
   if (!url || url.username || url.password || url.search || url.hash) return
@@ -32,7 +36,7 @@ export function validateChatDestination(kind: string, destination: string) {
     case "telegram":
       return telegramDestination(destination)
     case "matrix":
-      return /^matrix:![^\s/]+$/.test(destination)
+      return matrixRoom(destination) !== undefined
     default:
       return false
   }

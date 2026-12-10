@@ -1,21 +1,25 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 import type { Config, KnownIssue } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { chatCommands, observations } from "../db/core-schema.ts"
 import { findingScope, type Hex, hashSchema, idSchema } from "../types.ts"
 import type { ResultFrame } from "./protocol.ts"
 
+function matchesIssue(
+  issue: KnownIssue,
+  { genesis, checkId, revision, outcome }: ResultFrame,
+) {
+  if (issue.genesis !== genesis || issue.checkId !== checkId) return false
+  if (outcome.kind !== "evaluated") return false
+  return (
+    issue.revision === revision &&
+    issue.condition === outcome.condition &&
+    issue.status === outcome.status
+  )
+}
+
 export function matchingIssue(config: Config, frame: ResultFrame) {
-  const { genesis, checkId, revision, outcome } = frame
-  if (outcome.kind !== "evaluated" || !outcome.condition) return
-  const scope = findingScope({
-    genesis,
-    checkId,
-    revision,
-    condition: outcome.condition,
-    status: outcome.status,
-  })
-  return config.knownIssues.find((issue) => findingScope(issue) === scope)
+  return config.knownIssues.find((issue) => matchesIssue(issue, frame))
 }
 
 function latestPass(core: DatabaseConnection, issue: KnownIssue) {
@@ -58,16 +62,14 @@ function latestResult(
 }
 
 export function isAcknowledged(core: DatabaseConnection, issue: KnownIssue) {
-  return !!core.db
-    .select({ event: chatCommands.eventId })
+  const passSequence = core.db
+    .select({ sequence: chatCommands.passSequence })
     .from(chatCommands)
-    .where(
-      and(
-        eq(chatCommands.issueScope, findingScope(issue)),
-        gte(chatCommands.passSequence, latestPass(core, issue)),
-      ),
-    )
-    .get()
+    .where(eq(chatCommands.issueScope, findingScope(issue)))
+    .orderBy(desc(chatCommands.passSequence))
+    .limit(1)
+    .get()?.sequence
+  return passSequence != null && passSequence >= latestPass(core, issue)
 }
 
 export function issueForResult(
@@ -90,9 +92,11 @@ export function issueForResult(
   )
     return
   const issue = matchingIssue(config, observation.payload)
-  if (!issue || observation.sequence <= latestPass(core, issue)) return
+  if (!issue) return
   const current = latestResult(core, issue, true)
-  if (current && matchingIssue(config, current) === issue) return issue
+  if (!current || !matchesIssue(issue, current)) return
+  const passSequence = latestPass(core, issue)
+  if (observation.sequence > passSequence) return { issue, passSequence }
 }
 
 type ChatCommand =
@@ -119,6 +123,17 @@ export function parseAlertAction(value: string): ChatCommand | undefined {
     return { kind: "ack-alert", genesis: genesis.data, resultId }
 }
 
+function resolveAcknowledgment(
+  core: DatabaseConnection,
+  config: Config,
+  command: Exclude<ChatCommand, { kind: "status" }>,
+) {
+  if (command.kind === "ack-alert")
+    return issueForResult(core, config, command.genesis, command.resultId)
+  const issue = config.knownIssues.find(({ id }) => id === command.issueId)
+  if (issue) return { issue, passSequence: latestPass(core, issue) }
+}
+
 export function executeChatCommand(
   core: DatabaseConnection,
   config: Config,
@@ -141,10 +156,8 @@ export function executeChatCommand(
         .get()
       if (handled) return handled.reply
 
-      const issue =
-        command.kind === "ack-alert"
-          ? issueForResult(core, config, command.genesis, command.resultId)
-          : config.knownIssues.find(({ id }) => id === command.issueId)
+      const acknowledgment = resolveAcknowledgment(core, config, command)
+      const issue = acknowledgment?.issue
       const reply = issue
         ? `Acknowledgment recorded for ${issue.id}.`
         : command.kind === "ack-alert"
@@ -155,7 +168,7 @@ export function executeChatCommand(
         .values({
           ...identity,
           issueScope: issue && findingScope(issue),
-          passSequence: issue && latestPass(core, issue),
+          passSequence: acknowledgment?.passSequence,
           reply,
           handledAt: Date.now(),
         })

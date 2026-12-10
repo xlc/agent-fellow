@@ -795,24 +795,14 @@ test.each(["slack", "telegram"] as const)(
   "bundled %s notifier sends one bounded message and reports provider outcomes",
   async (platform) => {
     let response: "ok" | "rate" | "denied" | "ambiguous" = "ok"
+    let requests = 0
     const posts: Record<string, unknown>[] = []
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       async fetch(request) {
+        requests++
         const path = new URL(request.url).pathname
-        if (path.endsWith("auth.test"))
-          return Response.json({ ok: true, user_id: "U00", user: "fixture" })
-        if (path.endsWith("getMe"))
-          return Response.json({
-            ok: true,
-            result: {
-              id: 9,
-              is_bot: true,
-              first_name: "Fixture",
-              username: "fixture_bot",
-            },
-          })
         if (!path.endsWith("chat.postMessage") && !path.endsWith("sendMessage"))
           return new Response(null, { status: 404 })
         const data = request.headers
@@ -935,6 +925,7 @@ test.each(["slack", "telegram"] as const)(
       response = "ambiguous"
       expect(await run(alert)).toEqual({ status: "unknown" })
       expect(posts).toHaveLength(5)
+      expect(requests).toBe(posts.length)
     } finally {
       await server.stop(true)
     }

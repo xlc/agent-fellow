@@ -107,21 +107,18 @@ export class NotificationDispatcher {
     const env = builtInEnvironment(provider, this.config.dataDirectory)
     if (!env) return unavailable
     const argv = [process.execPath, "--no-env-file", entry]
+    const { notice } = request
+    const commands = provider.kind === "slack" ? provider.commands : undefined
     if (
-      provider.kind === "slack" &&
-      provider.commands &&
-      request.notice.kind === "alert"
+      commands &&
+      notice.kind === "alert" &&
+      notice.branch.kind === "provisional"
     ) {
       const channel = slackChannel(request.destination)
       if (
         channel &&
-        provider.commands.channelIds.includes(channel) &&
-        issueForResult(
-          this.core,
-          this.config,
-          request.genesis,
-          request.notice.resultId,
-        )
+        commands.channelIds.includes(channel) &&
+        issueForResult(this.core, this.config, request.genesis, notice.resultId)
       )
         argv.push("--ack-button")
     }

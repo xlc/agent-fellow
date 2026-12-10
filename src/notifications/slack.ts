@@ -6,16 +6,29 @@ import type { NotificationDelivery } from "./protocol.ts"
 export const ackActionId = "agent-fellow-ack"
 
 const logger = new ConsoleLogger("silent")
+const webClientOptions = {
+  retryConfig: { retries: 0 },
+  rejectRateLimitedCalls: true,
+}
 
 class CommandSlackAdapter extends SlackAdapter {
   // Slack retries must reach the core until SQLite commits the command.
   protected override markEventDelivered() {}
 }
 
-export function createSlack(
+export function slackClient(botToken: string) {
+  return new SlackAdapter({
+    botToken,
+    // The SDK requires a signing secret in webhook mode. This adapter only sends.
+    signingSecret: crypto.randomUUID(),
+    logger,
+    webClientOptions,
+  }).webClient
+}
+
+export function createSlackCommandChat(
   botToken: string,
   signingSecret: string,
-  timeout?: number,
 ) {
   const adapter = new CommandSlackAdapter({
     botToken,
@@ -23,11 +36,7 @@ export function createSlack(
     mode: "webhook",
     unfurlWaitMs: 0,
     logger,
-    webClientOptions: {
-      timeout,
-      retryConfig: { retries: 0 },
-      rejectRateLimitedCalls: true,
-    },
+    webClientOptions: { ...webClientOptions, timeout: 2000 },
   })
   const chat = new Chat({
     userName: "agent-fellow",

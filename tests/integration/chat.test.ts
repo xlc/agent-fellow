@@ -224,10 +224,7 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     Object.keys(env).map((name) => [name, process.env[name]]),
   )
   for (const [name, value] of Object.entries(env)) process.env[name] = value
-  const webhook = slackWebhook(core, config, {
-    ...provider,
-    commands: provider.commands,
-  })
+  const webhook = slackWebhook(core, config, provider, provider.commands)
   function signed(body: string, contentType: string, key = secret, retry = 0) {
     const timestamp = String(Math.floor(Date.now() / 1000))
     const signature = createHmac("sha256", key)

@@ -22,5 +22,5 @@ try {
   result = { status: "unknown" }
 }
 await Bun.write(Bun.stdout, `${JSON.stringify(result)}\n`)
-// Adapter shutdown has flushed device state. SDK housekeeping timers can outlive it.
+// Matrix delivery flushes device state before returning. SDK timers can outlive the send.
 process.exit(0)

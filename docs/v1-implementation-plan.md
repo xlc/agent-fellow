@@ -9,7 +9,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Investigate the pinned issuance discrepancy. Keep native DOT accounting diagnostic until the formula is verified. |
 | [08. Governance](implementation/08-governance.md) | Implement the verified deployment adapter once its Pause track, restricted proxy and destination are available. |
 | [09. Notifications](implementation/09-notifications.md) | Verify notification delivery against the deployment destinations. |
-| [10. Integration and operations](implementation/10-integration-and-operations.md) | Measure representative replication, restart and delivery workloads. Verify remaining deployment and provider scenarios. |
+| [10. Integration and operations](implementation/10-integration-and-operations.md) | Set budgets on the selected production host and verify its provider delivery and restore paths. |
 
 ## Files and main implementation responsibilities
 

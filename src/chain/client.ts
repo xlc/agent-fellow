@@ -18,6 +18,7 @@ import {
   toHex,
 } from "./rpc.ts"
 import {
+  type BestHeadEvent,
   type BlockRef,
   type BlockWrites,
   ChainError,
@@ -148,7 +149,7 @@ class ChainSource implements StateSource {
   #pendingHeads = 0
   #bestHash?: Hex
   #finalizedHash?: Hex
-  #best?: BlockRef
+  #best?: BestHeadEvent
   #finalized?: BlockRef
 
   constructor(
@@ -198,7 +199,7 @@ class ChainSource implements StateSource {
     while (!this.#best || !this.#finalized) {
       await waitForChange(this.#headListeners, combined)
     }
-    const target = this.#best
+    const target = this.#best.block
     await this.withBlock(target.hash, combined, async (pinned) => {
       await reader.probe(target.hash, watch, pinned.signal)
       await pinned.runtime()
@@ -220,6 +221,10 @@ class ChainSource implements StateSource {
   }
 
   getBestHead(): BlockRef {
+    return this.getBestObservation().block
+  }
+
+  getBestObservation(): BestHeadEvent {
     checkSignal(this.#session.signal)
     if (!this.#best)
       throw new ChainError("unavailable", "Best head has not initialized")
@@ -242,7 +247,7 @@ class ChainSource implements StateSource {
     ])
     const pending: HeadEvent[] = [
       { kind: "finalized", block: this.getFinalizedHead() },
-      { kind: "best", block: this.getBestHead() },
+      this.getBestObservation(),
     ]
     const push = (event: HeadEvent) => {
       if (pending.length >= this.limits.pins) {
@@ -501,6 +506,7 @@ class ChainSource implements StateSource {
         "Too many unresolved head notifications",
       )
     }
+    const observedAt = Date.now()
     this.#pendingHeads += 1
     const release = this.#hold(target)
     const ready = this.#pinnedHeader(
@@ -515,14 +521,16 @@ class ChainSource implements StateSource {
         try {
           const block = await ready
           checkSignal(this.#session.signal)
-          const previous = kind === "best" ? this.#best : this.#finalized
-          if (kind === "best") this.#best = block
+          const previous = kind === "best" ? this.#best?.block : this.#finalized
+          const event: HeadEvent =
+            kind === "best" ? { kind, block, observedAt } : { kind, block }
+          if (event.kind === "best") this.#best = event
           else this.#finalized = block
           if (previous) {
             const previousPin = this.#pins.get(previous.hash)
             if (previousPin) this.#release(previous.hash, previousPin)
           }
-          this.#publish({ kind, block })
+          this.#publish(event)
         } finally {
           this.#pendingHeads -= 1
           release()
@@ -566,7 +574,8 @@ class ChainSource implements StateSource {
   #release(block: Hex, pin: Pin): void {
     if (pin.kept || pin.readers > 0 || this.#session.signal.aborted) return
     // The last published heads stay readable while replacement headers resolve.
-    if (this.#best?.hash === block || this.#finalized?.hash === block) return
+    if (this.#best?.block.hash === block || this.#finalized?.hash === block)
+      return
     this.#pins.delete(block)
     this.#unpin([block])
   }

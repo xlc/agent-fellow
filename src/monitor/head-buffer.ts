@@ -1,0 +1,114 @@
+import { checkSignal } from "../chain/rpc.ts"
+import {
+  type BestHeadEvent,
+  ChainError,
+  type PinnedBlock,
+  type StateSource,
+} from "../chain/source.ts"
+import type { MonitorConfig } from "../config.ts"
+
+type Recovery =
+  | "startup"
+  | "head-gap"
+  | "branch-change"
+  | "overflow"
+  | "storage-gap"
+  | "retry"
+type Target = { head: BestHeadEvent; recovery: Recovery | null }
+
+export type HeadRun = Target & {
+  pin: PinnedBlock
+  /** Check after synchronous settlement, immediately before entering the durable commit. */
+  check(): void
+}
+
+/** One consumer owns transitions. The head subscription keeps feeding this buffer during I/O. */
+export class BestHeadBuffer {
+  #latest?: BestHeadEvent
+  #queued: Target[] = []
+  #active?: AbortController
+
+  constructor(
+    private readonly source: Pick<StateSource, "withBlock">,
+    private readonly limits: Pick<
+      MonitorConfig["limits"],
+      "maxBufferedHeads" | "evaluationTimeoutMs"
+    >,
+    private readonly monotonicNow = () => performance.now(),
+  ) {}
+
+  observe(head: BestHeadEvent): Recovery | null {
+    const last = this.#latest
+    if (last?.block.hash === head.block.hash) return null
+    this.#latest = head
+    if (!last) return this.recover("startup")
+    if (head.block.number > last.block.number + 1)
+      return this.recover("head-gap")
+    if (
+      head.block.parentHash !== last.block.hash ||
+      head.block.number !== last.block.number + 1
+    )
+      return this.recover("branch-change")
+    if (this.#queued.length >= this.limits.maxBufferedHeads)
+      return this.recover("overflow")
+    this.#queued.push({ head, recovery: null })
+    return null
+  }
+
+  recover(reason: Recovery): Recovery {
+    this.#active?.abort(
+      new ChainError("cancelled", `Head work superseded by ${reason}`),
+    )
+    this.#queued = this.#latest
+      ? [{ head: this.#latest, recovery: reason }]
+      : []
+    return reason
+  }
+
+  /** Prepare against a pin, then enter the returned synchronous commit while the run is current. */
+  async runNext(
+    signal: AbortSignal,
+    prepare: (run: HeadRun) => Promise<() => undefined>,
+  ): Promise<boolean> {
+    checkSignal(signal)
+    if (this.#active) throw new Error("A head transition is already running")
+    const target = this.#queued.shift()
+    if (!target) return false
+    const controller = new AbortController()
+    this.#active = controller
+    const deadline = this.monotonicNow() + this.limits.evaluationTimeoutMs
+    const runSignal = AbortSignal.any([
+      signal,
+      controller.signal,
+      AbortSignal.timeout(this.limits.evaluationTimeoutMs),
+    ])
+    try {
+      await this.source.withBlock(
+        target.head.block.hash,
+        runSignal,
+        async (pin) => {
+          const check = () => {
+            checkSignal(pin.signal)
+            if (this.monotonicNow() >= deadline)
+              throw new ChainError(
+                "incomplete",
+                "Head evaluation deadline elapsed",
+              )
+          }
+          const commit = await prepare({ ...target, pin, check })
+          check()
+          commit()
+        },
+      )
+    } catch (error) {
+      checkSignal(signal)
+      if (!controller.signal.aborted) {
+        this.recover("retry")
+        throw error
+      }
+    } finally {
+      this.#active = undefined
+    }
+    return true
+  }
+}

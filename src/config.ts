@@ -48,6 +48,8 @@ const invariantSchema = z.strictObject({
 
 const monitorLimitsSchema = z.strictObject({
   snapshotBatchSize: positiveInt.default(1024),
+  maxBufferedHeads: positiveInt.default(8),
+  evaluationTimeoutMs: milliseconds.default(120_000),
   fetchConcurrency: positiveInt.default(4),
   retainedSyncEvents: z.int().nonnegative().default(1000),
 })

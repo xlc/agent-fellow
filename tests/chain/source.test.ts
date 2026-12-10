@@ -99,15 +99,28 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
     node.select(right)
     await Bun.sleep(0)
     expect(source.getBestHead().hash).toBe(node.base.hash)
+    const beforeRelease = Date.now()
+    await Bun.sleep(10)
     delayed.resolve()
-    expect((await heads.next()).value).toMatchObject({
+    const leftEvent = (await heads.next()).value
+    const rightEvent = (await heads.next()).value
+    expect(leftEvent).toMatchObject({
       kind: "best",
       block: { hash: left.hash },
     })
-    expect((await heads.next()).value).toMatchObject({
+    expect(rightEvent).toMatchObject({
       kind: "best",
       block: { hash: right.hash },
     })
+    if (rightEvent?.kind !== "best") throw new Error("Missing best event")
+    expect(rightEvent.observedAt).toBeLessThanOrEqual(beforeRelease)
+    expect(source.getBestObservation()).toEqual(rightEvent)
+    const replay = source
+      .heads(AbortSignal.timeout(1000))
+      [Symbol.asyncIterator]()
+    await replay.next()
+    expect((await replay.next()).value).toEqual(rightEvent)
+    await replay.return?.()
     expect(source.getFinalizedHead().hash).toBe(node.base.hash)
 
     const partial = await source.writesAt(

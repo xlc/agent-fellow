@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import type { StateSource } from "../../src/chain/source.ts"
+import { BestHeadBuffer, type HeadRun } from "../../src/monitor/head-buffer.ts"
 import { TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 
@@ -61,4 +63,151 @@ test("ancestry stays unknown if an intermediate header is missing or disconnecte
   await expect(missing.contains(f.base)).rejects.toThrow(
     "Missing historical header",
   )
+})
+
+function pins(f: RpcFixture): Pick<StateSource, "withBlock"> {
+  return {
+    async withBlock(hash, signal, work) {
+      const block = f.blocks.get(hash)
+      if (!block) throw new Error("Unknown fixture block")
+      const lease = new AbortController()
+      try {
+        return await work({
+          block,
+          signal: AbortSignal.any([signal, lease.signal]),
+          snapshot() {
+            throw new Error("Unexpected snapshot")
+          },
+          runtime() {
+            throw new Error("Unexpected runtime read")
+          },
+          executionRuntime: async () => null,
+        })
+      } finally {
+        lease.abort()
+      }
+    },
+  }
+}
+
+test("a slow transition commits retained descendants in order with their original times", async () => {
+  const f = new RpcFixture()
+  const one = f.block(2, f.base)
+  const two = f.block(3, one)
+  const buffer = new BestHeadBuffer(pins(f), {
+    maxBufferedHeads: 2,
+    evaluationTimeoutMs: 1000,
+  })
+  const signal = AbortSignal.timeout(2000)
+  const committed: [string, number][] = []
+  const hold = Promise.withResolvers<void>()
+  const prepare = async (run: HeadRun): Promise<() => undefined> => {
+    if (run.head.block === f.base) await hold.promise
+    return () => {
+      committed.push([run.head.block.hash, run.head.observedAt])
+    }
+  }
+  expect(buffer.observe({ kind: "best", block: f.base, observedAt: 10 })).toBe(
+    "startup",
+  )
+  const slow = buffer.runNext(signal, prepare)
+  buffer.observe({ kind: "best", block: one, observedAt: 11 })
+  buffer.observe({ kind: "best", block: one, observedAt: 90 })
+  buffer.observe({ kind: "best", block: two, observedAt: 12 })
+  hold.resolve()
+  await slow
+  while (await buffer.runNext(signal, prepare)) {}
+  expect(committed).toEqual([
+    [f.base.hash, 10],
+    [one.hash, 11],
+    [two.hash, 12],
+  ])
+})
+test.each(["overflow", "branch-change", "storage-gap"] as const)(
+  "%s cancels unfinished reads and discards old work",
+  async (reason) => {
+    const f = new RpcFixture()
+    const one = f.block(2, f.base)
+    const two = f.block(3, reason === "branch-change" ? f.base : one)
+    const buffer = new BestHeadBuffer(pins(f), {
+      maxBufferedHeads: 1,
+      evaluationTimeoutMs: 1000,
+    })
+    const signal = AbortSignal.timeout(2000)
+    buffer.observe({ kind: "best", block: f.base, observedAt: 1 })
+    let commits = 0
+    const interrupted = buffer.runNext(signal, async (run) => {
+      await new Promise((done) =>
+        run.pin.signal.addEventListener("abort", done, { once: true }),
+      )
+      return () => {
+        commits++
+      }
+    })
+    buffer.observe({ kind: "best", block: one, observedAt: 2 })
+    if (reason === "storage-gap") buffer.recover(reason)
+    else
+      expect(buffer.observe({ kind: "best", block: two, observedAt: 3 })).toBe(
+        reason,
+      )
+    await interrupted
+    expect(commits).toBe(0)
+    await buffer.runNext(signal, async (run) => {
+      expect(run.recovery).toBe(reason)
+      expect(run.head.block.hash).toBe(
+        reason === "storage-gap" ? one.hash : two.hash,
+      )
+      return () => {
+        commits++
+      }
+    })
+    expect(commits).toBe(1)
+  },
+)
+test("deadline expiry during synchronous work leaves the commit unentered", async () => {
+  const f = new RpcFixture()
+  let now = 0
+  const buffer = new BestHeadBuffer(
+    pins(f),
+    { maxBufferedHeads: 3, evaluationTimeoutMs: 1000 },
+    () => now,
+  )
+  buffer.observe({ kind: "best", block: f.base, observedAt: 10 })
+  let commits = 0
+  const signal = AbortSignal.timeout(2000)
+  await expect(
+    buffer.runNext(signal, async () => {
+      now = 1000
+      return () => {
+        commits++
+      }
+    }),
+  ).rejects.toThrow("deadline")
+  expect(commits).toBe(0)
+  await buffer.runNext(signal, async (run) => {
+    expect([run.recovery, run.head.observedAt]).toEqual(["retry", 10])
+    return () => {
+      commits++
+    }
+  })
+  expect(commits).toBe(1)
+})
+
+test("a skipped best-head interval selects the latest head for reconciliation", async () => {
+  const f = new RpcFixture()
+  const tip = f.block(3, f.block(2, f.base))
+  const buffer = new BestHeadBuffer(pins(f), {
+    maxBufferedHeads: 8,
+    evaluationTimeoutMs: 1000,
+  })
+  buffer.observe({ kind: "best", block: f.base, observedAt: 1 })
+  expect(buffer.observe({ kind: "best", block: tip, observedAt: 3 })).toBe(
+    "head-gap",
+  )
+  await buffer.runNext(AbortSignal.timeout(2000), async (run) => {
+    expect(run.head.block.hash).toBe(tip.hash)
+    return () => {
+      expect(run.pin.signal.aborted).toBe(false)
+    }
+  })
 })

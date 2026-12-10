@@ -27,8 +27,15 @@ export type BlockRef = {
   readonly stateRoot: Hex
 }
 
+export type BestHeadEvent = {
+  kind: "best"
+  block: BlockRef
+  observedAt: number
+}
+
 export type HeadEvent =
-  | { kind: "best" | "finalized"; block: BlockRef }
+  | BestHeadEvent
+  | { kind: "finalized"; block: BlockRef }
   | { kind: "storage-gap" }
 
 export type BlockWrites = {
@@ -63,6 +70,7 @@ export interface PinnedBlock {
 
 export interface StateSource {
   readonly genesisHash: Hex
+  getBestObservation(): BestHeadEvent
   getBestHead(): BlockRef
   getFinalizedHead(): BlockRef
   heads(signal: AbortSignal): AsyncIterable<HeadEvent>

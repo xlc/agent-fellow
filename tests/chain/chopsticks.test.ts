@@ -6,6 +6,7 @@ import { openStateSource } from "../../src/chain/client.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef, Hex } from "../../src/chain/source.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
+import { BestHeadBuffer } from "../../src/monitor/head-buffer.ts"
 import { downloadGeneration } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { prepareStorage } from "../../src/monitor/transition.ts"
@@ -100,18 +101,26 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
             ({ key, value }) => [key, value === null ? null : toHex(value)],
           ),
         )
+      const buffer = new BestHeadBuffer(source, {
+        maxBufferedHeads: 2,
+        evaluationTimeoutMs: 1500,
+      })
       const transition = async (previous: BlockRef, next: BlockRef) => {
-        const changes = await source.withBlock(next.hash, signal, (pin) =>
-          prepareStorage(
+        buffer.observe(source.getBestObservation())
+        await buffer.runNext(signal, async (run) => {
+          expect(run.pin.block.hash).toBe(next.hash)
+          const changes = await prepareStorage(
             source,
-            pin,
+            run.pin,
             { block: previous, watch, runtimes: [] },
             watch,
             store,
             0,
-          ),
-        )
-        store.applyTransition(changes)
+          )
+          return () => {
+            store.applyTransition(changes)
+          }
+        })
       }
       expect(cached()).toEqual(await snapshot(node.base))
       node.announce(left)

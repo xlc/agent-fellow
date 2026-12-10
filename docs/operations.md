@@ -65,7 +65,7 @@ Rebuild the declared coverage from the latest best state when the checkpoint is 
 
 Record the source and target of skipped intervals for diagnostics. The service promises assessment of the states it actually observes, not detection of every transient historical violation.
 
-Give each evaluation run a wall-clock deadline. An occasional run can take several block intervals. While it runs, keep a small buffer of best-head updates and their available writes. On the same branch, finish the pinned evaluation and process buffered heads in order. On a fork, reconcile to the replacement branch.
+Set `monitor.limits.evaluationTimeoutMs` for the wall-clock deadline of one evaluation and `monitor.limits.maxBufferedHeads` for the number of queued best heads. The defaults are 120,000 ms and eight heads. An occasional run can take several block intervals. While it runs, keep a small buffer of best-head updates and their available writes. On the same branch, finish the pinned evaluation and process buffered heads in order. On a fork, reconcile to the replacement branch.
 
 When the buffer fills and another head arrives, discard stale unfinished work and queued heads. Start fresh at the latest best hash, reconciling from the last durable checkpoint. A timeout or discarded run must never publish a partial result. Previously committed violations keep their block hashes and delivery history.
 

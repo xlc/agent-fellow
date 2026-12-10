@@ -75,6 +75,14 @@ function settings() {
     ".",
   )
 }
+function liveSettings() {
+  const config = settings()
+  config.dryRun = false
+  const target = config.chains[1]?.governance
+  if (!target) throw new Error("Missing target")
+  target.signer = { proxyFor: "member", secretEnv: "UNUSED" }
+  return { config, target }
+}
 test("only the current rule, session, revision and receipt can authorize a dry-run decision", () => {
   const { result, oldResult, ready, correction, replacement, heartbeat } =
     fixture
@@ -195,11 +203,7 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
   const path = join(directory, "agent.sqlite")
   let core = openCoreDatabase(path)
   const { result, ready, replacement } = fixture
-  const config = settings()
-  config.dryRun = false
-  const target = config.chains[1]?.governance
-  if (!target) throw new Error("Missing target")
-  target.signer = { proxyFor: "member", secretEnv: "UNUSED" }
+  const { config, target } = liveSettings()
   const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
   const now = result.observedAt
   const delegate = result.block.hash
@@ -280,6 +284,7 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
     core.close()
     core = openCoreDatabase(path)
     expect(discardUnsignedAttempts(core)).toBe(0)
+    expect(() => selectPoll(core, action.id, 8)).toThrow("conflicts")
     expect(outstandingSubmissions(core)).toMatchObject([
       { id, reservation: { evidence: result.id }, signed },
     ])
@@ -304,5 +309,79 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
   } finally {
     core.close()
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("selecting an existing referendum during preparation cancels obsolete proposal work", () => {
+  const { result, ready } = fixture
+  const { config } = liveSettings()
+  const core = openCoreDatabase(":memory:")
+  try {
+    handleResult(core, config, result)
+    const action = core.db.select().from(actions).get()
+    if (!action) throw new Error("Missing plan")
+    const claim = {
+      actionId: action.id,
+      evidence: result.id,
+      revision: result.revision,
+    }
+    const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
+    session.observe(result)
+    session.observe(ready)
+    const operation = {
+      kind: "note-preimage",
+      callHash: otherGenesis,
+      length: 21,
+    } as const
+    const reserve = () =>
+      reserveGovernanceAttempt(
+        core,
+        config,
+        session,
+        claim,
+        otherGenesis,
+        operation,
+        result.observedAt,
+      )
+    const id = reserve()
+    if (!id) throw new Error("Missing attempt")
+    selectPoll(core, action.id, 7)
+    expect(
+      persistSignedAttempt(
+        core,
+        config,
+        session,
+        id,
+        {
+          genesis: otherGenesis,
+          delegate: otherGenesis,
+          proxyFor: "member",
+          nonce: 1,
+          runtime: otherGenesis,
+          extrinsicHash: otherGenesis,
+          birth: 1,
+          death: 16,
+          finalizedBeforeBroadcast: { number: 2, hash: otherGenesis },
+          operation,
+        },
+        result.observedAt,
+      ),
+    ).toBe(false)
+    expect(cancelBeforeBroadcast(core, id)).toBe(true)
+    expect(reserve()).toBeNull()
+    const vote = (index: number) =>
+      reserveGovernanceAttempt(
+        core,
+        config,
+        session,
+        claim,
+        otherGenesis,
+        { kind: "vote", index, account: "member", vote: "aye" },
+        result.observedAt,
+      )
+    expect(vote(8)).toBeNull()
+    expect(vote(7)).toBeString()
+  } finally {
+    core.close()
   }
 })

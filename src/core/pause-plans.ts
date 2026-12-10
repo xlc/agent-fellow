@@ -115,6 +115,7 @@ function pauseRows(core: DatabaseConnection, filter: SQL | undefined) {
       id: actions.id,
       incident: actions.incidentId,
       identity: actions.dedupKey,
+      referendumIndex: actions.referendumIndex,
       payload: observations.payload,
       checkId: observations.checkId,
       revision: observations.revision,
@@ -178,7 +179,9 @@ export function eligiblePause(
       sql`${actions.status} IN ('pending','running')`,
     ),
   )
-  if (row) return authorizedPlan(config, session, row, claim.revision, now)
+  if (!row) return
+  const plan = authorizedPlan(config, session, row, claim.revision, now)
+  if (plan) return { ...plan, referendumIndex: row.referendumIndex }
 }
 
 /** Dry-run decisions remain auditable under a separate identity from live work. */

@@ -3,7 +3,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm"
 import { z } from "zod"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { actions, attempts } from "../db/core-schema.ts"
+import { attempts } from "../db/core-schema.ts"
 import {
   type Operation,
   operationSchema,
@@ -29,6 +29,32 @@ const signedRequest = z.strictObject({
   signed: submissionSchema,
 })
 
+/** A selected poll makes preimage and proposal work obsolete, including an in-flight signature. */
+function eligibleOperation(
+  core: DatabaseConnection,
+  config: Config,
+  session: MonitorReadiness,
+  claim: PauseEvidence,
+  operation: Operation,
+  now: number,
+) {
+  if (config.dryRun) return
+  const plan = eligiblePause(core, config, session, claim, now)
+  if (!plan?.proxyFor) return
+  if (operation.kind === "vote") {
+    if (
+      plan.referendumIndex !== operation.index ||
+      plan.action.vote !== operation.vote ||
+      plan.proxyFor !== operation.account
+    )
+      return
+  } else {
+    if (plan.referendumIndex !== null || !plan.action.propose) return
+    if (operation.kind === "submit" && plan.track !== operation.track) return
+  }
+  return { genesis: plan.action.targetGenesis, proxyFor: plan.proxyFor }
+}
+
 /** A preparation owns its delegate lane before performing nonce, fee or signing work. */
 export function reserveGovernanceAttempt(
   core: DatabaseConnection,
@@ -39,29 +65,18 @@ export function reserveGovernanceAttempt(
   operation: Operation,
   now = Date.now(),
 ) {
-  if (config.dryRun) return null
-  const delegate = hashSchema.parse(delegatePublicKey)
   return core.native
     .transaction(() => {
-      const plan = eligiblePause(core, config, session, claim, now)
-      if (!plan?.proxyFor) return null
-      if (operation.kind === "vote") {
-        const selected = core.db
-          .select({ index: actions.referendumIndex })
-          .from(actions)
-          .where(eq(actions.id, claim.actionId))
-          .get()
-        if (
-          selected?.index !== operation.index ||
-          plan.action.vote !== operation.vote ||
-          operation.account !== plan.proxyFor
-        )
-          return null
-      } else {
-        if (!plan.action.propose) return null
-        if (operation.kind === "submit" && operation.track !== plan.track)
-          return null
-      }
+      const target = eligibleOperation(
+        core,
+        config,
+        session,
+        claim,
+        operation,
+        now,
+      )
+      if (!target) return null
+      const delegate = hashSchema.parse(delegatePublicKey)
       // A delegate rotation must not allow a second submission for this action.
       const active = core.native
         .query(
@@ -69,7 +84,6 @@ export function reserveGovernanceAttempt(
         )
         .get(claim.actionId)
       if (active) return null
-      const genesis = plan.action.targetGenesis
       const id = crypto.randomUUID()
       return (
         core.db
@@ -77,14 +91,13 @@ export function reserveGovernanceAttempt(
           .values({
             id,
             actionId: claim.actionId,
-            signerLane: JSON.stringify([genesis, delegate]),
+            signerLane: JSON.stringify([target.genesis, delegate]),
             startedAt: now,
             status: "preparing",
             request: {
               ...claim,
-              genesis,
+              ...target,
               delegate,
-              proxyFor: plan.proxyFor,
               operation: operationSchema.parse(operation),
             },
           })
@@ -132,12 +145,18 @@ export function persistSignedAttempt(
       if (!row) return false
       const reservation = reservationSchema.parse(row.request)
       const evidence = submissionSchema.parse(signed)
-      const plan = eligiblePause(core, config, session, reservation, now)
       if (
-        !plan ||
-        config.dryRun ||
-        !isDeepStrictEqual(evidence.operation, reservation.operation)
+        !eligibleOperation(
+          core,
+          config,
+          session,
+          reservation,
+          reservation.operation,
+          now,
+        )
       )
+        return false
+      if (!isDeepStrictEqual(evidence.operation, reservation.operation))
         return false
       if (
         evidence.genesis !== reservation.genesis ||
@@ -191,7 +210,10 @@ export function selectPoll(
   if (!Number.isSafeInteger(index) || index < 0)
     throw new Error("Invalid referendum index")
   const change = core.native.run(
-    "UPDATE actions SET referendum_index=?1 WHERE id=?2 AND kind='pause' AND (referendum_index IS NULL OR referendum_index=?1)",
+    `UPDATE actions SET referendum_index=?1 WHERE id=?2 AND kind='pause'
+       AND (referendum_index=?1 OR (referendum_index IS NULL AND NOT EXISTS (
+         SELECT 1 FROM attempts WHERE action_id=?2 AND signer_lane IS NOT NULL AND status IN ('running','unknown')
+       )))`,
     [index, actionId],
   )
   if (change.changes !== 1)
@@ -221,8 +243,6 @@ export function settleGovernanceAttempt(
         )
         .get()
       if (!row) return
-      if (decision.status === "confirmed" && decision.referendum !== null)
-        selectPoll(core, row.actionId, decision.referendum)
       core.db
         .update(attempts)
         .set({
@@ -232,6 +252,8 @@ export function settleGovernanceAttempt(
         })
         .where(eq(attempts.id, id))
         .run()
+      if (decision.status === "confirmed" && decision.referendum !== null)
+        selectPoll(core, row.actionId, decision.referendum)
     })
     .immediate()
 }

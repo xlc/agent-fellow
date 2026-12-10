@@ -2,13 +2,17 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Notification } from "../../src/config.ts"
+import { type Notification, validateConfig } from "../../src/config.ts"
+import { handleResult } from "../../src/core/rules.ts"
 import { runNotification } from "../../src/core/scripts.ts"
+import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import { actions, incidents, observations } from "../../src/db/core-schema.ts"
 import {
   type NotificationRequest,
   notificationRequestSchema,
   reconcileRequest,
 } from "../../src/notifications/protocol.ts"
+import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const genesis = `0x${"ab".repeat(32)}` as const
 const send = {
@@ -124,4 +128,92 @@ test("preserves an explicit retry delay and treats a timeout after spawn as unce
   expect(await runNotification(stall, send, signal)).toEqual({
     status: "unknown",
   })
+})
+
+test("receipt queues one alert per surviving incident and route, retaining orphan alerts across a fork", () => {
+  const { result, correction } = monitorReplayFixture()
+  const config = validateConfig(
+    {
+      chains: [
+        {
+          genesis: result.genesis,
+          label: "Fixture",
+          rpc: "ws://fixture",
+          checks: [
+            {
+              id: result.checkId,
+              intervalMs: 100,
+              command: { runtime: "bun", entry: "check.ts" },
+            },
+          ],
+        },
+      ],
+      notifications: [
+        {
+          id: "ops",
+          destination: "test-room",
+          command: { runtime: "bun", entry: "notify.ts" },
+        },
+      ],
+      rules: ["error", "warning"].map((status) => ({
+        id: `on-${status}`,
+        checkId: result.checkId,
+        status,
+        sourceGenesis: result.genesis,
+        actions: [{ kind: "notify", notificationId: "ops" }],
+      })),
+    },
+    ".",
+  )
+  const core = openCoreDatabase(":memory:")
+  try {
+    const first = {
+      ...result,
+      sequence: 1,
+      id: "open",
+      outcome: {
+        kind: "evaluated" as const,
+        status: "warning" as const,
+        message: "Off",
+      },
+    }
+    core.native.run(
+      "CREATE TEMP TRIGGER fail_alert BEFORE INSERT ON actions BEGIN SELECT RAISE(ABORT,'queue unavailable'); END",
+    )
+    expect(() => handleResult(core, config, first, 123)).toThrow(
+      "queue unavailable",
+    )
+    expect(core.db.select().from(observations).all()).toEqual([])
+    expect(core.db.select().from(incidents).all()).toEqual([])
+    core.native.run("DROP TRIGGER fail_alert")
+    expect(handleResult(core, config, first, 123)).toBe(true)
+    expect(handleResult(core, config, result, 133)).toBe(true)
+    expect(handleResult(core, config, first, 155)).toBe(false)
+    const read = () => core.db.select().from(actions).all()
+    expect(read()).toHaveLength(1)
+    expect(read()[0]).toMatchObject({
+      kind: "notify",
+      evidence: first.id,
+      status: "pending",
+      nextAttemptAt: 123,
+      intent: {
+        destination: "test-room",
+        notice: { resultId: first.id, block: first.block, status: "warning" },
+      },
+    })
+    handleResult(core, config, { ...correction, orphanedResultId: first.id })
+    handleResult(core, config, {
+      ...result,
+      id: "replacement",
+      sequence: 3,
+      block: correction.block,
+    })
+    expect(read().map((a) => [a.evidence, a.status])).toEqual([
+      [first.id, "pending"],
+      ["replacement", "pending"],
+    ])
+    expect(read()[1]?.incidentId).toBe(read()[0]?.incidentId)
+  } finally {
+    core.close()
+  }
 })

@@ -28,10 +28,9 @@ const notice = z.discriminatedUnion("kind", [
   }),
 ])
 
-const delivery = z.strictObject({
+export const notificationDeliverySchema = z.strictObject({
   version: z.literal(1),
   deliveryId: idSchema,
-  attemptId: idSchema,
   notificationId: idSchema,
   destination: z.string().min(1),
   genesis: hashSchema,
@@ -42,8 +41,12 @@ const delivery = z.strictObject({
   notice,
 })
 export const notificationRequestSchema = z.discriminatedUnion("operation", [
-  delivery.extend({ operation: z.literal("send") }),
-  delivery.extend({
+  notificationDeliverySchema.extend({
+    operation: z.literal("send"),
+    attemptId: idSchema,
+  }),
+  notificationDeliverySchema.extend({
+    attemptId: idSchema,
     operation: z.literal("reconcile"),
     sendAttemptId: idSchema,
   }),
@@ -61,6 +64,7 @@ export const notificationResultSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unknown") }),
 ])
 
+export type NotificationDelivery = z.output<typeof notificationDeliverySchema>
 export type NotificationRequest = z.output<typeof notificationRequestSchema>
 export type NotificationResult = z.output<typeof notificationResultSchema>
 

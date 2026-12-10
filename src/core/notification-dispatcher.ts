@@ -4,6 +4,7 @@ import type { NotificationResult } from "../notifications/protocol.ts"
 import {
   claimNotification,
   finishNotification,
+  nextNotificationDue,
   recoverNotifications,
 } from "./actions.ts"
 import { runNotification } from "./scripts.ts"
@@ -50,14 +51,7 @@ export class NotificationDispatcher {
   }
 
   #wait(signal: AbortSignal): Promise<void> {
-    const row = this.core.native
-      .query<
-        { due: number | null },
-        []
-      >(`SELECT min(next_attempt_at) AS due FROM actions
-      WHERE status IN ('pending','unknown') AND kind IN ('notify','correction') AND next_attempt_at IS NOT NULL`)
-      .get()
-    const due = row?.due
+    const due = nextNotificationDue(this.core)
     return new Promise((resolve) => {
       const wake = () => {
         clearTimeout(timer)

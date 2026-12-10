@@ -26,6 +26,7 @@ export function recordFrame(
   frame: DurableFrame,
   apply: (observation: Observation, corrected: Observation | null) => undefined,
   receivedAt = Date.now(),
+  scriptState: Observation["scriptState"] = null,
 ): boolean {
   const identity = (id: string) =>
     and(eq(observations.genesis, frame.genesis), eq(observations.id, id))
@@ -101,6 +102,7 @@ export function recordFrame(
           frame.kind === "result"
             ? frame.revision
             : (corrected?.revision ?? null),
+        scriptState,
         observedAt: frame.kind === "result" ? frame.observedAt : receivedAt,
         payload: frame,
         orphaned: false,

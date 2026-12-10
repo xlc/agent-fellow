@@ -1,0 +1,2 @@
+ALTER TABLE `observations` ADD `script_state` text;--> statement-breakpoint
+CREATE INDEX `observations_script_branch` ON `observations` (`genesis`,`script_state`,`block_number`) WHERE "observations"."script_state" IN ('pending','provisional');

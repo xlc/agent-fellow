@@ -1,0 +1,148 @@
+import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { openStateSource } from "../../src/chain/client.ts"
+import { validateConfig } from "../../src/config.ts"
+import {
+  claimNotification,
+  finishNotification,
+  nextNotificationDue,
+} from "../../src/core/actions.ts"
+import {
+  classifyScriptResults,
+  invalidateScriptResults,
+  recordScriptResult,
+} from "../../src/core/script-observations.ts"
+import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
+
+test("a completed executable survives restart and dispatch waits for branch classification", async () => {
+  const node = new RpcFixture()
+  const genesis = node.base.hash
+  const directory = mkdtempSync(join(tmpdir(), "fellow-script-"))
+  const path = join(directory, "agent.sqlite")
+  const config = validateConfig(
+    {
+      chains: [
+        {
+          genesis,
+          rpc: "ws://fixture",
+          label: "Test",
+          checks: [
+            {
+              id: "external",
+              intervalMs: 100,
+              command: { runtime: "bun", entry: "check.ts" },
+            },
+          ],
+        },
+      ],
+      rules: [
+        {
+          id: "alert",
+          sourceGenesis: genesis,
+          checkId: "external",
+          status: "error",
+          actions: [{ kind: "notify", notificationId: "ops" }],
+        },
+      ],
+      notifications: [
+        {
+          id: "ops",
+          destination: "local",
+          command: { runtime: "bun", entry: "notify.ts" },
+        },
+      ],
+    },
+    directory,
+  )
+  const signal = AbortSignal.timeout(4000)
+  const source = await openStateSource(
+    { expectedGenesisHash: genesis, provider: node.provider },
+    signal,
+  )
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  async function select(block: FixtureBlock) {
+    node.announce(block)
+    node.select(block)
+    for await (const event of source.heads(signal))
+      if (event.kind === "best" && event.block.hash === block.hash) return
+  }
+  let core = openCoreDatabase(path)
+  try {
+    await select(left)
+    const original = recordScriptResult(
+      core,
+      config,
+      genesis,
+      "external",
+      "1",
+      left,
+      { kind: "evaluated", status: "error", message: "Violation" },
+      Date.now(),
+    )
+    expect(nextNotificationDue(core)).toBeNull()
+    expect(claimNotification(core, Date.now())).toBeNull()
+    core.close()
+    core = openCoreDatabase(path)
+    await classifyScriptResults(core, config, source, signal)
+    invalidateScriptResults(core, genesis)
+    expect(claimNotification(core, Date.now())).toBeNull()
+    await classifyScriptResults(core, config, source, signal)
+    const alert = claimNotification(core, Date.now())
+    if (!alert) throw new Error("Expected provisional alert")
+    expect(alert.notice).toMatchObject({
+      kind: "alert",
+      resultId: original,
+      block: { hash: left.hash },
+    })
+    finishNotification(
+      core,
+      alert.attemptId,
+      { status: "delivered", receipt: { messageId: "test-id" } },
+      undefined,
+      Date.now(),
+    )
+    core.close()
+    await select(right)
+    core = openCoreDatabase(path)
+    invalidateScriptResults(core)
+    await classifyScriptResults(core, config, source, signal)
+    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+      kind: "correction",
+      resultId: original,
+      replacement: { hash: right.hash },
+    })
+    expect(
+      core.native
+        .query("SELECT orphaned,script_state FROM observations WHERE id=?")
+        .get(original),
+    ).toMatchObject({ orphaned: 1, script_state: "settled" })
+    const healthy = recordScriptResult(
+      core,
+      config,
+      genesis,
+      "external",
+      "1",
+      right,
+      { kind: "evaluated", status: "ok", message: "Pass" },
+      Date.now(),
+    )
+    await classifyScriptResults(core, config, source, signal)
+    node.finalize(right, [left])
+    for await (const event of source.heads(signal))
+      if (event.kind === "finalized" && event.block.hash === right.hash) break
+    await classifyScriptResults(core, config, source, signal)
+    expect(
+      core.native
+        .query("SELECT script_state FROM observations WHERE id=?")
+        .get(healthy),
+    ).toMatchObject({ script_state: "settled" })
+  } finally {
+    source.close()
+    core.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

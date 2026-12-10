@@ -11,6 +11,21 @@ import {
 } from "../notifications/protocol.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
 
+const dispatchableNotifications = and(
+  sql`${actions.kind} IN ('notify','correction')`,
+  sql`${actions.status} IN ('pending','unknown')`,
+  sql`NOT EXISTS (SELECT 1 FROM observations o WHERE o.genesis=${actions.genesis}
+      AND o.id=${actions.evidence} AND o.script_state='pending')`,
+)
+
+export function nextNotificationDue(core: DatabaseConnection) {
+  return core.db
+    .select({ due: sql<number | null>`min(${actions.nextAttemptAt})` })
+    .from(actions)
+    .where(dispatchableNotifications)
+    .get()?.due
+}
+
 /** Claim one due action and freeze the external request before leaving SQLite. */
 export function claimNotification(
   core: DatabaseConnection,
@@ -22,11 +37,7 @@ export function claimNotification(
         .select()
         .from(actions)
         .where(
-          and(
-            sql`${actions.kind} IN ('notify','correction')`,
-            sql`${actions.status} IN ('pending','unknown')`,
-            sql`${actions.nextAttemptAt}<=${now}`,
-          ),
+          and(dispatchableNotifications, sql`${actions.nextAttemptAt}<=${now}`),
         )
         .orderBy(
           sql`CASE WHEN ${actions.kind}='correction' THEN 0 ELSE 1 END`,

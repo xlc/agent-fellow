@@ -84,6 +84,7 @@ export function handleResult(
   config: Config,
   frame: DurableFrame,
   now = Date.now(),
+  scriptState: Observation["scriptState"] = null,
 ) {
   return recordFrame(
     core,
@@ -93,5 +94,6 @@ export function handleResult(
       else enqueueAlerts(core, config, observation, now)
     },
     now,
+    scriptState,
   )
 }

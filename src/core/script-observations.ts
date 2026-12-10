@@ -1,0 +1,142 @@
+import { setImmediate as yieldTurn } from "node:timers/promises"
+import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
+import type { Config } from "../config.ts"
+import type { DatabaseConnection } from "../db/connection.ts"
+import { TargetAncestry } from "../monitor/synchronizer.ts"
+import type { CheckOutcome } from "../types.ts"
+import { PROTOCOL_VERSION } from "./protocol.ts"
+import { handleResult } from "./rules.ts"
+
+function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
+  const last =
+    core.native
+      .query<{ sequence: number }, [Hex, string]>(
+        "SELECT sequence FROM observations WHERE genesis=? AND check_id=? ORDER BY sequence DESC LIMIT 1",
+      )
+      .get(genesis, checkId)?.sequence ?? 0
+  if (!Number.isSafeInteger(last + 1))
+    throw new Error("Executable observation sequence exhausted")
+  return last + 1
+}
+
+export function recordScriptResult(
+  core: DatabaseConnection,
+  config: Config,
+  genesis: Hex,
+  checkId: string,
+  revision: string,
+  block: BlockRef,
+  outcome: CheckOutcome,
+  observedAt: number,
+) {
+  const id = crypto.randomUUID()
+  handleResult(
+    core,
+    config,
+    {
+      version: PROTOCOL_VERSION,
+      kind: "result",
+      id,
+      genesis,
+      checkId,
+      revision,
+      sequence: nextSequence(core, genesis, checkId),
+      block: { hash: block.hash, number: block.number },
+      runtime: null,
+      branch: null,
+      outcome,
+      observedAt,
+    },
+    Date.now(),
+    "pending",
+  )
+  return id
+}
+
+/** Invalidate branch membership synchronously before dispatch on startup, a fork or session loss. */
+export function invalidateScriptResults(
+  core: DatabaseConnection,
+  genesis?: Hex,
+) {
+  if (genesis === undefined)
+    core.native.run(
+      "UPDATE observations SET script_state='pending' WHERE script_state='provisional'",
+    )
+  else
+    core.native.run(
+      "UPDATE observations SET script_state='pending' WHERE genesis=? AND script_state='provisional'",
+      [genesis],
+    )
+}
+
+export function hasScriptWork(core: DatabaseConnection, genesis: Hex) {
+  return !!core.native
+    .query(
+      "SELECT 1 FROM observations WHERE genesis=? AND script_state IN ('pending','provisional') LIMIT 1",
+    )
+    .get(genesis)
+}
+
+/** Verify pinned evidence against one selected branch before allowing new sends. */
+export async function classifyScriptResults(
+  core: DatabaseConnection,
+  config: Config,
+  source: StateSource,
+  signal: AbortSignal,
+) {
+  const genesis = source.genesisHash
+  const best = source.getBestHead()
+  const finalized = source.getFinalizedHead()
+  const ancestry = new TargetAncestry(best, source, signal)
+  const current = () =>
+    source.getBestHead().hash === best.hash &&
+    source.getFinalizedHead().hash === finalized.hash
+  const pending = core.native.query<
+    { id: string; checkId: string; number: number; hash: Hex },
+    [Hex, number]
+  >(`
+    SELECT id,check_id AS checkId,block_number AS number,block_hash AS hash FROM observations
+    WHERE genesis=?1 AND script_state IN ('pending','provisional')
+      AND (script_state='pending' OR block_number<=?2)
+    ORDER BY block_number,sequence LIMIT 64`)
+  let batch = pending.all(genesis, finalized.number)
+  if (!batch.length) return
+  // The head feed may deliver finality before its compatible best selection.
+  if (!(await ancestry.contains(finalized))) return
+  while (batch.length && current()) {
+    signal.throwIfAborted()
+    for (const row of batch) {
+      const canonical = await ancestry.contains(row)
+      signal.throwIfAborted()
+      if (!current()) return
+      const state =
+        canonical && row.number > finalized.number ? "provisional" : "settled"
+      core.native
+        .transaction(() => {
+          core.native.run(
+            "UPDATE observations SET script_state=? WHERE genesis=? AND id=?",
+            [state, genesis, row.id],
+          )
+          if (canonical) return
+          handleResult(
+            core,
+            config,
+            {
+              version: PROTOCOL_VERSION,
+              kind: "correction",
+              id: crypto.randomUUID(),
+              genesis,
+              block: { hash: best.hash, number: best.number },
+              sequence: nextSequence(core, genesis, row.checkId),
+              orphanedResultId: row.id,
+            },
+            Date.now(),
+            "settled",
+          )
+        })
+        .immediate()
+    }
+    await yieldTurn(undefined, { signal })
+    batch = pending.all(genesis, finalized.number)
+  }
+}

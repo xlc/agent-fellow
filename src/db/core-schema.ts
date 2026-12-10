@@ -22,6 +22,9 @@ export const observations = sqliteTable(
     blockNumber: integer("block_number").notNull(),
     checkId: text("check_id"),
     revision: text(),
+    scriptState: text("script_state", {
+      enum: ["pending", "provisional", "settled"],
+    }),
     observedAt: integer("observed_at").notNull(),
     payload: text({ mode: "json" }).$type<DurableFrame>().notNull(),
     orphaned: integer({ mode: "boolean" }).notNull().default(false),
@@ -32,6 +35,9 @@ export const observations = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.genesis, t.id] }),
     index("observations_check_sequence").on(t.genesis, t.checkId, t.sequence),
+    index("observations_script_branch")
+      .on(t.genesis, t.scriptState, t.blockNumber)
+      .where(sql`${t.scriptState} IN ('pending','provisional')`),
     index("observations_block").on(t.genesis, t.blockHash),
   ],
 )

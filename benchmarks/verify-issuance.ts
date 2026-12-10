@@ -15,10 +15,10 @@ import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
 export async function verifyIssuance(
   endpoint: string,
   block: Hex,
-  expected: string,
+  expected?: string,
+  signal = AbortSignal.timeout(180000),
 ) {
   const client = createClient(getWsProvider(endpoint))
-  const signal = AbortSignal.timeout(180000)
   try {
     assert.equal(
       await client.request("chainSpec_v1_genesisHash", [], signal),
@@ -73,15 +73,21 @@ export async function verifyIssuance(
         rows++
       }
       assert.equal(remaining.size, 0)
+      if (
+        expected === undefined &&
+        (rows === keys.length || rows % 100000 === 0)
+      )
+        console.error(JSON.stringify({ phase: "scan-progress", block, rows }))
     }
     const total = free + reserved
-    assert.equal(
-      expected,
-      `Unverified issuance relation: reported=${reported}, free+reserved=${total}, difference=${reported - total}`,
-    )
+    if (expected !== undefined)
+      assert.equal(
+        expected,
+        `Unverified issuance relation: reported=${reported}, free+reserved=${total}, difference=${reported - total}`,
+      )
     console.log(
       JSON.stringify({
-        phase: "verified",
+        phase: expected === undefined ? "scanned" : "verified",
         block,
         rows,
         free: String(free),
@@ -98,8 +104,13 @@ export async function verifyIssuance(
 if (import.meta.main) {
   const [endpoint, block, expected] = process.argv.slice(2)
   assert(
-    endpoint && block && expected,
-    "Provide endpoint, block hash and diagnostic",
+    endpoint && block,
+    "Provide an Asset Hub endpoint and block hash, optionally followed by the monitor diagnostic",
   )
-  await verifyIssuance(endpoint, hash(block), expected)
+  await verifyIssuance(
+    endpoint,
+    hash(block),
+    expected,
+    AbortSignal.timeout(900000),
+  )
 }

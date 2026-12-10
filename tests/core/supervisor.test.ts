@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
-import type { MonitorReadiness } from "../../src/core/protocol.ts"
+import type { DurableFrame, MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { runMonitorSession } from "../../src/core/supervisor.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { observations } from "../../src/db/core-schema.ts"
+import { openStateRepository } from "../../src/db/state-repository.ts"
 import {
   genesis,
   monitorReplayFixture,
@@ -88,3 +92,61 @@ test.each(["stalled", "heartbeats"])(
     expect(heartbeats > 0).toBe(mode === "heartbeats")
   },
 )
+
+test("a new monitor process replays a committed result after losing the ACK and consumes the replay ACK", async () => {
+  const { config, monitor } = configuration("replay")
+  const directory = mkdtempSync(join(tmpdir(), "agent-fellow-pipe-"))
+  const path = join(directory, "state.sqlite")
+  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  const worker = fileURLToPath(
+    new URL("../fixtures/monitor-worker.ts", import.meta.url),
+  )
+  const settings = { ...monitor, statePath: path, heartbeatTimeoutMs: 300 }
+  const controller = new AbortController()
+  const seen: DurableFrame[] = []
+  try {
+    await expect(
+      runMonitorSession(worker, genesis, settings, AbortSignal.timeout(3000), {
+        record(frame) {
+          seen.push(frame)
+          handleResult(core, config, frame)
+          throw new Error("Lost ACK")
+        },
+        status() {},
+      }),
+    ).rejects.toThrow("Lost ACK")
+    const statuses: string[] = []
+    await runMonitorSession(
+      worker,
+      genesis,
+      settings,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]),
+      {
+        record(frame) {
+          seen.push(frame)
+          expect(handleResult(core, config, frame)).toBe(false)
+        },
+        status(frame) {
+          if (frame.kind === "health") statuses.push(frame.state.kind)
+          if (frame.kind === "heartbeat" && seen.length === 2)
+            controller.abort()
+        },
+      },
+    )
+    expect(controller.signal.aborted).toBe(true)
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toEqual(seen[0])
+    expect(statuses).toEqual(["ineligible"])
+    expect(core.db.select().from(observations).all()).toHaveLength(1)
+    const reopened = openStateRepository(path, genesis)
+    try {
+      expect(reopened.outbox.pending(10)).toEqual([])
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    controller.abort()
+    core.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

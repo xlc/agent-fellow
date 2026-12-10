@@ -1,6 +1,6 @@
 # 05. Runtime selection, migrations, and issuance invariants
 
-Ship one verified stable profile for native DOT issuance on Polkadot Asset Hub and a separate migration-health check. Defer issuance during known migrations that affect its formula or storage layout. Add a transitional formula only when a specific migration has reviewed accounting rules, explicit codecs, and independent fixtures.
+Resolve the signed discrepancy in the pinned Asset Hub scan and verify the native DOT accounting relation before enabling evaluated issuance results. The shipped diagnostic and migration-health modules use the storage layouts recorded at block 24,216,168. Defer issuance during known migrations that affect its formula or storage layout. Add a transitional formula only when a specific migration has reviewed accounting rules, explicit codecs, and independent fixtures.
 
 ## Ownership and handoffs
 
@@ -23,7 +23,7 @@ Ship one verified stable profile for native DOT issuance on Polkadot Asset Hub a
 
 ## 3. Evaluate and report
 
-- Build the stable issuance sum incrementally, with explicit adjustment inputs from the verified formula. Use `bigint` throughout. Report `ok` when the verified accounting relation holds and `error` on an evaluated violation. Include reported issuance, accounted amount, and signed difference (reported minus accounted) as decimal strings. Verify the formula with independent pinned reads and a plain full-scan calculation in the fixtures.
+- Reconcile the incremental free-plus-reserved sum with the pinned full scan and add any adjustment established by the verified formula. Use `bigint` throughout. Report `ok` when the verified accounting relation holds and `error` on an evaluated violation. Include reported issuance, accounted amount, and signed difference (reported minus accounted) as decimal strings. Verify the formula with independent pinned reads and a plain full-scan calculation in the fixtures.
 - Use `evaluated` only for a settled result from a supported branch. Report a known migration requiring a pause in evaluation as `deferred` and unresolved compatibility as `unsupported`. Report a check-local selector, decoder, or projection failure as `execution-error` and preserve unrelated outcomes. A raw-state or shared settlement failure aborts the transition and triggers restoration from the durable checkpoint. An unavailable current evaluation cannot resolve an accounting incident or authorize an accounting-triggered Pause.
 - Wire the `migration-health` check to the profile's current phase and reliable progress marker. Pass the actual best-head observation time and continuity to `observeMigration()`. Restore the prior state with `migrationStateSchema` and stage the returned state and reverse observation with the transition. Use `migrationHealth()` with the configured deadline for this check's outcome. The runtime adapter owns the evidence for completion, failure, and a known start height.
 

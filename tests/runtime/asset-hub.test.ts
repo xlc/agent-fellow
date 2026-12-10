@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test"
+import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
+import {
+  AccountId,
+  Blake2256,
+  decAnyMetadata,
+  unifyMetadata,
+} from "@polkadot-api/substrate-bindings"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { toHex } from "../../src/chain/rpc.ts"
+import type { StorageChange, WatchPlan } from "../../src/chain/source.ts"
+import { loadConfig, monitorConfig } from "../../src/config.ts"
+import {
+  loadInvariants,
+  type RuntimeContext,
+} from "../../src/invariants/definition.ts"
+import { InvariantRunner } from "../../src/invariants/runner.ts"
+import { StateStore } from "../../src/monitor/state-store.ts"
+import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
+import type { Hex, JsonValue } from "../../src/types.ts"
+
+test("the shipped checks apply Asset Hub storage layouts, report the candidate difference and retain unresolved migration evidence", async () => {
+  const config = await loadConfig(
+    new URL("../../config.example.ts", import.meta.url).pathname,
+  )
+  const chain = config.chains[0]
+  if (!chain) throw new Error("Missing fixture chain")
+  const invariants = await loadInvariants(monitorConfig(config, chain))
+  // Four entries and their transitive SCALE types from finalized Asset Hub block 24,216,168.
+  const metadata = new Uint8Array(
+    await Bun.file(
+      new URL("../fixtures/runtime/asset-hub-storage.scale", import.meta.url),
+    ).arrayBuffer(),
+  )
+  const builder = getDynamicBuilder(
+    getLookupFn(unifyMetadata(decAnyMetadata(metadata))),
+  )
+  const codeHash =
+    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+  const installed = {
+    blockHash: assetHubGenesis,
+    codeHash,
+    specName: "statemint",
+    specVersion: 2007000,
+    metadataHash: toHex(Blake2256(metadata)),
+    metadata,
+  } as const
+  const runtime: RuntimeContext = {
+    genesis: assetHubGenesis,
+    installed,
+    execution: null,
+  }
+  const codecs = new StorageCodecs()
+  const account = codecs.get(installed, "System", "Account")
+  const issuance = codecs.get(installed, "Balances", "TotalIssuance").key()
+  const upgrade = codecs.get(installed, "System", "LastRuntimeUpgrade").key()
+  const cursor = codecs.get(installed, "MultiBlockMigrations", "Cursor").key()
+  const encode = (pallet: string, name: string, value: unknown) =>
+    builder.buildStorage(pallet, name).value.enc(value)
+  const raw = (key: Hex, value: Uint8Array | null): StorageChange => ({
+    key,
+    childTrie: null,
+    value,
+  })
+  const amount = 2n ** 70n
+  const balance = (free: bigint, reserved: bigint) =>
+    encode("System", "Account", {
+      nonce: 0,
+      consumers: 1,
+      providers: 1,
+      sufficients: 0,
+      data: { free, reserved, frozen: free, flags: 0n },
+    })
+  const marker = (version: number) =>
+    raw(
+      upgrade,
+      encode("System", "LastRuntimeUpgrade", {
+        spec_name: "statemint",
+        spec_version: version,
+      }),
+    )
+  const runner = new InvariantRunner(new StateStore(), invariants)
+  let previous = new Map<string, JsonValue>()
+  let watch: WatchPlan = { keys: [], mainTriePrefixes: [] }
+  let height = 0
+  function run(rows: StorageChange[], ctx = runtime) {
+    ++height
+    const target = {
+      ...ctx,
+      installed: {
+        ...ctx.installed,
+        blockHash: `0x${height.toString(16).padStart(64, "0")}` as Hex,
+      },
+    }
+    const prepared = runner.prepare(target, watch)
+    watch = prepared.watch
+    const output = runner.settle(
+      prepared,
+      { blockHash: target.installed.blockHash, covered: watch },
+      rows,
+      {
+        blockNumber: height,
+        observedAt: height * 6000,
+        previous,
+        continuous: true,
+      },
+    )
+    previous = new Map(
+      output.observations.map((item) => [item.id, item.observation.state]),
+    )
+    return output.results.map((r) => r.outcome)
+  }
+  try {
+    const k1 = account.key(AccountId().dec(new Uint8Array(32).fill(1)))
+    const k2 = account.key(AccountId().dec(new Uint8Array(32).fill(2)))
+    const initial = run([
+      marker(2007000),
+      raw(k1, balance(amount, 3n)),
+      raw(k2, balance(7n, 2n)),
+      raw(issuance, encode("Balances", "TotalIssuance", amount + 10n)),
+    ])
+    expect(initial[0]).toEqual({
+      kind: "unsupported",
+      reason: `Unverified issuance relation: reported=${amount + 10n}, free+reserved=${amount + 12n}, difference=-2`,
+    })
+    expect(initial[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const next: RuntimeContext = {
+      ...runtime,
+      installed: {
+        ...installed,
+        specVersion: 2007001,
+        codeHash: assetHubGenesis,
+      },
+      execution: installed,
+    }
+    const installing = run([raw(k2, null), raw(k1, Uint8Array.of(0))], next)
+    expect(installing[0]).toMatchObject({
+      kind: "deferred",
+      migrationId: "runtime-upgrade",
+    })
+    expect(installing[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const upgraded = run(
+      [
+        marker(2007001),
+        raw(k1, balance(10n, 1n)),
+        raw(issuance, encode("Balances", "TotalIssuance", 11n)),
+      ],
+      next,
+    )
+    expect(upgraded[0]).toEqual({
+      kind: "unsupported",
+      reason:
+        "Unverified issuance relation: reported=11, free+reserved=11, difference=0",
+    })
+    expect(upgraded[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const stuck = run([raw(cursor, Uint8Array.of(1))], next)
+    expect(stuck[0]).toMatchObject({ kind: "deferred" })
+    expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
+    for (const result of [run([raw(cursor, null)], next), run([], next)]) {
+      expect(result.map((o) => o.kind)).toEqual(["unsupported", "unsupported"])
+    }
+  } finally {
+    runner.dispose()
+  }
+})

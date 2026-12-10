@@ -87,7 +87,16 @@ test("a completed executable survives restart and dispatch waits for branch clas
     expect(claimNotification(core, Date.now())).toBeNull()
     core.close()
     core = openCoreDatabase(path)
-    await classifyScriptResults(core, config, source, signal)
+    // A finalized sibling can arrive before its best-head notification.
+    const ahead = {
+      genesisHash: genesis,
+      getBestHead: () => left,
+      getFinalizedHead: () => right,
+      headerAt: source.headerAt.bind(source),
+    }
+    expect(await classifyScriptResults(core, config, ahead, signal)).toBe(false)
+    expect(claimNotification(core, Date.now())).toBeNull()
+    expect(await classifyScriptResults(core, config, source, signal)).toBe(true)
     invalidateScriptResults(core, genesis)
     expect(claimNotification(core, Date.now())).toBeNull()
     await classifyScriptResults(core, config, source, signal)

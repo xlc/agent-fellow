@@ -38,7 +38,7 @@ export async function runScheduledChecks(
       await changed.promise
       running.throwIfAborted()
       changed = Promise.withResolvers<void>()
-      await classifyScriptResults(
+      const classified = await classifyScriptResults(
         core,
         config,
         source,
@@ -47,7 +47,7 @@ export async function runScheduledChecks(
           AbortSignal.timeout(chain.connectionTimeoutMs),
         ]),
       )
-      ready()
+      if (classified) ready()
       notify()
     }
   }

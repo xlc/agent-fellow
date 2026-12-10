@@ -81,7 +81,10 @@ export function hasScriptWork(core: DatabaseConnection, genesis: Hex) {
 export async function classifyScriptResults(
   core: DatabaseConnection,
   config: Config,
-  source: StateSource,
+  source: Pick<
+    StateSource,
+    "genesisHash" | "getBestHead" | "getFinalizedHead" | "headerAt"
+  >,
   signal: AbortSignal,
 ) {
   const genesis = source.genesisHash
@@ -100,15 +103,15 @@ export async function classifyScriptResults(
       AND (script_state!='provisional' OR block_number<=?2)
     ORDER BY sequence, id LIMIT 64`)
   let batch = pending.all(genesis, finalized.number)
-  if (!batch.length) return
+  if (!batch.length) return true
   // The head feed may deliver finality before its compatible best selection.
-  if (!(await ancestry.contains(finalized))) return
+  if (!(await ancestry.contains(finalized))) return false
   while (batch.length && current()) {
     signal.throwIfAborted()
     for (const row of batch) {
       const canonical = await ancestry.contains(row)
       signal.throwIfAborted()
-      if (!current()) return
+      if (!current()) return false
       const state =
         canonical && row.number > finalized.number ? "provisional" : "settled"
       core.native
@@ -152,4 +155,5 @@ export async function classifyScriptResults(
     await yieldTurn(undefined, { signal })
     batch = pending.all(genesis, finalized.number)
   }
+  return current()
 }

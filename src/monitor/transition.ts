@@ -1,6 +1,6 @@
 import { checkSignal } from "../chain/rpc.ts"
 import type {
-  BlockWrites,
+  Hex,
   PinnedBlock,
   StateSource,
   StorageAddress,
@@ -13,25 +13,32 @@ import { reconcileSnapshot } from "./snapshot.ts"
 import type { StateStore } from "./state-store.ts"
 import { WatchCoverage } from "./watch-coverage.ts"
 
-function missingScopes(
+/** A missing main-trie scope invalidates the feed for this target. */
+function pinnedReads(
   target: WatchCoverage,
-  available: readonly WatchCoverage[],
-): WatchPlan {
-  const keys = target.keys.filter(
-    (key) => !available.every((plan) => plan.coversKey(key)),
-  )
-  const prefixes = target.prefixes.filter(
-    (prefix) => !available.every((plan) => plan.coversPrefix(prefix)),
-  )
-  return {
-    keys,
-    mainTriePrefixes: prefixes
-      .filter((p) => p.childTrie === null)
-      .map((p) => p.prefix),
-    childTriePrefixes: prefixes.flatMap(({ childTrie, prefix }) =>
-      childTrie === null ? [] : [{ childTrie, prefix }],
-    ),
+  parent: WatchCoverage,
+  covered: WatchCoverage,
+) {
+  const keys: StorageAddress[] = []
+  const mainTriePrefixes: Hex[] = []
+  const childTriePrefixes: { childTrie: Hex; prefix: Hex }[] = []
+  for (const key of target.keys) {
+    const supplied = covered.coversKey(key)
+    if (!supplied && key.childTrie === null) return target.watch
+    if (!supplied || !parent.coversKey(key)) keys.push(key)
   }
+  for (const scope of target.prefixes) {
+    const supplied = covered.coversPrefix(scope)
+    if (!supplied && scope.childTrie === null) return target.watch
+    if (supplied && parent.coversPrefix(scope)) continue
+    if (scope.childTrie === null) mainTriePrefixes.push(scope.prefix)
+    else
+      childTriePrefixes.push({
+        childTrie: scope.childTrie,
+        prefix: scope.prefix,
+      })
+  }
+  return { keys, mainTriePrefixes, childTriePrefixes }
 }
 
 function droppedRows(
@@ -66,44 +73,26 @@ export async function prepareStorage(
   checkSignal(block.signal)
   const parent = new WatchCoverage(previous.watch)
   const target = new WatchCoverage(watch)
-  let writes: BlockWrites | undefined
-  if (
-    !feedGap &&
+  let read = watch
+  const changes: StorageChange[] = []
+  const directChild =
     block.block.parentHash === previous.block.hash &&
     block.block.number === previous.block.number + 1
-  ) {
-    writes = await source.writesAt(
+  if (directChild && !feedGap) {
+    const writes = await source.writesAt(
       block.block.hash,
       watch,
       waitMs,
       block.signal,
     )
     checkSignal(block.signal)
-  }
-
-  let read = watch
-  let changes: StorageChange[] = []
-  if (writes?.blockHash === block.block.hash) {
-    const covered = new WatchCoverage(writes.covered)
-    const uncovered = missingScopes(target, [covered])
-    if (
-      !uncovered.keys.some((key) => key.childTrie === null) &&
-      !uncovered.mainTriePrefixes.length
-    ) {
-      read = missingScopes(target, [parent, covered])
+    if (writes.blockHash === block.block.hash) {
+      read = pinnedReads(target, parent, new WatchCoverage(writes.covered))
       const reading = new WatchCoverage(read)
       for (const change of writes.changes) {
-        const row = { ...canonicalAddress(change), value: change.value }
-        if (
-          target.coversKey(row) &&
-          !reading.coversKey(row) &&
-          !raw.matches(row)
-        ) {
-          changes.push({
-            ...row,
-            value: row.value === null ? null : Uint8Array.from(row.value),
-          })
-        }
+        const address = canonicalAddress(change)
+        if (target.coversKey(address) && !reading.coversKey(address))
+          raw.stageChange(changes, change)
       }
     }
   }
@@ -112,7 +101,8 @@ export async function prepareStorage(
     read.mainTriePrefixes.length ||
     read.childTriePrefixes?.length
   ) {
-    changes = changes.concat(await reconcileSnapshot(block, read, raw))
+    for (const row of await reconcileSnapshot(block, read, raw))
+      changes.push(row)
   }
   checkSignal(block.signal)
   return changes.concat(droppedRows(parent, target, raw))

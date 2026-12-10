@@ -39,8 +39,10 @@ export class StateStore {
     return this.#read(canonicalAddress(address))?.slice() ?? null
   }
 
-  matches(change: StorageChange): boolean {
-    return equalBytes(this.#read(canonicalAddress(change)), change.value)
+  stageChange(changes: StorageChange[], change: StorageChange): void {
+    const address = canonicalAddress(change)
+    if (!equalBytes(this.#read(address), change.value))
+      changes.push({ ...address, value: copy(change.value) })
   }
 
   has(address: StorageAddress): boolean {

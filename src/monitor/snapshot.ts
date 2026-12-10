@@ -64,11 +64,7 @@ export async function reconcileSnapshot(
       if (seen.has(id))
         throw new ChainError("incomplete", "Duplicate snapshot address")
       seen.add(id)
-      if (!raw.matches(row))
-        changes.push({
-          ...row,
-          value: row.value === null ? null : Uint8Array.from(row.value),
-        })
+      raw.stageChange(changes, row)
     }
   }
   function missing(address: StorageAddress) {

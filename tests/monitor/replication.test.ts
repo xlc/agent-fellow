@@ -15,7 +15,8 @@ import { prepareStorage } from "../../src/monitor/transition.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
 
-const block = new RpcFixture().base
+const node = new RpcFixture()
+const block = node.block(2, node.base)
 const watch: WatchPlan = {
   keys: [{ key: "0xff", childTrie: null }],
   mainTriePrefixes: ["0xaa", "0xaa01"],
@@ -117,7 +118,7 @@ test("keeps staged page bytes and compares storage addresses by content", async 
 })
 
 test("cold import stages batches until coverage completes and releases an interrupted generation", async () => {
-  const repo = openStateRepository(":memory:", block.hash)
+  const repo = openStateRepository(":memory:", node.base.hash)
   const rows: SnapshotEvent = {
     kind: "rows",
     rows: [change("0xaa01", 1), change("0xaa02", 2)],
@@ -162,7 +163,7 @@ test("direct writes update retained scopes and pinned reads supply new and child
     childTriePrefixes: [{ childTrie: "0x01", prefix: "0xaa" }],
   }
   const parent = {
-    block: { ...block, hash: block.parentHash, number: block.number - 1 },
+    block: node.base,
     watch: oldWatch,
     runtimes: [],
   }
@@ -213,7 +214,7 @@ test("direct writes update retained scopes and pinned reads supply new and child
 
 test("complete empty feed avoids scans while a missing main scope or a wrong hash requires the full pin", async () => {
   const previous = {
-    block: { ...block, hash: block.parentHash, number: block.number - 1 },
+    block: node.base,
     watch,
     runtimes: [],
   }
@@ -261,4 +262,27 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
   await prepareStorage(unused, target, previous, watch, raw, 0, true)
   await prepareStorage(unused, target, { ...previous, block }, watch, raw, 0)
   expect(requests).toEqual([watch, watch, watch, watch])
+})
+
+test("removing the last declaration can finish while the feed is silent", async () => {
+  const raw = new StateStore([change("0xaa01", 1)])
+  const target = {
+    ...pinned([]),
+    snapshot() {
+      throw new Error("Unexpected snapshot")
+    },
+  }
+  const changes = await prepareStorage(
+    {
+      writesAt: async () => {
+        throw new Error("Unexpected feed wait")
+      },
+    },
+    target,
+    { block: node.base, watch, runtimes: [] },
+    { keys: [], mainTriePrefixes: [] },
+    raw,
+    100,
+  )
+  expect(raw.applyTransition(changes).undo).toEqual([change("0xaa01", 1)])
 })

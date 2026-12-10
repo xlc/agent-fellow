@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url"
 import { openStateSource } from "../../src/chain/client.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef, Hex } from "../../src/chain/source.ts"
+import { openStateRepository } from "../../src/db/state-repository.ts"
+import { downloadGeneration } from "../../src/monitor/snapshot.ts"
+import { StateStore } from "../../src/monitor/state-store.ts"
+import { prepareStorage } from "../../src/monitor/transition.ts"
 import { RpcFixture } from "./rpc-fixture.ts"
 
 test("reads Chopsticks sibling overlays under Node while Bun follows independent heads and finality", async () => {
@@ -59,9 +63,11 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
         provider: node.provider,
         watch,
         pageSize: 2,
+        trustStorageFeed: true,
       },
       signal,
     )
+    const repo = openStateRepository(":memory:", node.base.hash)
     try {
       const events = source.heads(signal)[Symbol.asyncIterator]()
       expect((await events.next()).value).toMatchObject({
@@ -84,14 +90,50 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
           }
           return result
         })
+      const generation = await source.withBlock(node.base.hash, signal, (pin) =>
+        downloadGeneration(repo, pin, watch, 1),
+      )
+      const store = new StateStore(repo.iterateState(generation))
+      const cached = () =>
+        Object.fromEntries(
+          [...store.scanPrefix({ childTrie: null, prefix: "0xaa" })].map(
+            ({ key, value }) => [key, value === null ? null : toHex(value)],
+          ),
+        )
+      const transition = async (previous: BlockRef, next: BlockRef) => {
+        const changes = await source.withBlock(next.hash, signal, (pin) =>
+          prepareStorage(
+            source,
+            pin,
+            { block: previous, watch, runtimes: [] },
+            watch,
+            store,
+            0,
+          ),
+        )
+        store.applyTransition(changes)
+      }
+      expect(cached()).toEqual(await snapshot(node.base))
       node.announce(left)
       node.announce(right)
+      node.writes(left, [
+        ["0xaa01", "0x10"],
+        ["0xaa03", "0x30"],
+      ])
       node.select(left)
       expect((await events.next()).value).toMatchObject({
         kind: "best",
         block: { hash: left.hash },
       })
-      expect(await snapshot(left)).toEqual({
+      const requestsBeforeFeed = node.requests.length
+      await transition(node.base, left)
+      expect(
+        node.requests
+          .slice(requestsBeforeFeed)
+          .some((request) => request.method === "state_getKeysPaged"),
+      ).toBe(false)
+      expect(cached()).toEqual(await snapshot(left))
+      expect(cached()).toEqual({
         "0xaa01": "0x10",
         "0xaa02": "0xff",
         "0xaa03": "0x30",
@@ -101,7 +143,9 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
         kind: "best",
         block: { hash: right.hash },
       })
-      expect(await snapshot(right)).toEqual({
+      await transition(left, right)
+      expect(cached()).toEqual(await snapshot(right))
+      expect(cached()).toEqual({
         "0xaa01": "0x20",
         "0xaa04": "0x40",
       })
@@ -113,6 +157,7 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
       })
       await events.return?.()
     } finally {
+      repo.close()
       source.close()
     }
   } finally {

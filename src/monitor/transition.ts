@@ -73,6 +73,8 @@ export async function prepareStorage(
   checkSignal(block.signal)
   const parent = new WatchCoverage(previous.watch)
   const target = new WatchCoverage(watch)
+  if (!target.keys.length && !target.prefixes.length)
+    return droppedRows(parent, target, raw)
   let read = watch
   const changes: StorageChange[] = []
   const directChild =

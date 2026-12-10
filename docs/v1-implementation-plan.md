@@ -68,7 +68,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 - `src/main.ts`: start the core service from the CLI and handle graceful shutdown.
 - `src/config.ts`: `defineConfig()`, `loadConfig()`, `validateConfig()`.
 - `src/types.ts`: shared discriminated unions, identifiers, `JsonValue`, and expected-error results.
-- `src/logger.ts`: structured logging and secret redaction.
+- `src/logger.ts`: structured logging to stderr.
 - `config.example.ts`: monitored/governance chains, invariant modules, owner rules, notification setup.
 - `drizzle.monitor.config.ts`, `drizzle.core.config.ts`: separate schema/migration definitions.
 

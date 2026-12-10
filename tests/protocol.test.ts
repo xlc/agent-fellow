@@ -505,7 +505,7 @@ test.each([
   },
 )
 
-test("Pino redacts credential-bearing endpoints and raw diagnostics", () => {
+test("the logger preserves structured diagnostics", () => {
   const logs: string[] = []
   const logger = createLogger({
     write: (line) => {
@@ -514,29 +514,17 @@ test("Pino redacts credential-bearing endpoints and raw diagnostics", () => {
   })
   logger.warn(
     {
-      rpc: "wss://proxy:password@example.invalid/private?token=credential",
-      config: {
-        chain: {
-          governance: { signer: { secret: "private-fixture-signing-key" } },
-        },
-      },
-      rawFrame: "malformed raw input",
-      reason: new ProtocolError("invalid-payload").reason,
+      rpc: "ws://localhost:9944",
+      details: { payload: { checkId: "issuance" } },
+      err: new ProtocolError("invalid-payload"),
     },
     "Monitor session failed",
   )
   expect(logs).toHaveLength(1)
-  const line = logs.join("")
-  expect(JSON.parse(line)).toMatchObject({
+  expect(JSON.parse(logs.join(""))).toMatchObject({
     msg: "Monitor session failed",
-    reason: "invalid-payload",
+    rpc: "ws://localhost:9944",
+    details: { payload: { checkId: "issuance" } },
+    err: { reason: "invalid-payload" },
   })
-  for (const secret of [
-    "password",
-    "credential",
-    "private-fixture-signing-key",
-    "malformed raw input",
-  ]) {
-    expect(line).not.toContain(secret)
-  }
 })

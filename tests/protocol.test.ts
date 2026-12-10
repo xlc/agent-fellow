@@ -228,7 +228,7 @@ test("writer awaits the pipe before returning", async () => {
 })
 
 test("durable replay is processed before readiness and fork correction survives ineligibility", async () => {
-  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
   const firstReceipt = Promise.withResolvers<void>()
   const firstFrame = Promise.withResolvers<void>()
   const acked: string[] = []
@@ -309,8 +309,13 @@ test("durable replay is processed before readiness and fork correction survives 
 
 test("heartbeats preserve session liveness but cannot renew any result or another chain", () => {
   let elapsed = 0
-  const readiness = new MonitorReadiness(genesis, 100, () => elapsed)
-  const independent = new MonitorReadiness(otherGenesis, 1000, () => elapsed)
+  const readiness = new MonitorReadiness(genesis, 100, 500, () => elapsed)
+  const independent = new MonitorReadiness(
+    otherGenesis,
+    1000,
+    500,
+    () => elapsed,
+  )
   const otherResult: typeof result = { ...result, genesis: otherGenesis }
   expect(ready.kind).toBe("health")
   independent.observe({ ...ready, genesis: otherGenesis })
@@ -386,7 +391,7 @@ test("heartbeats preserve session liveness but cannot renew any result or anothe
 })
 
 test("a failed correction receipt closes readiness and leaves its frame unacknowledged", async () => {
-  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
   readiness.observe(ready)
   const eligible = () =>
     readiness.allowsAccountingViolation(result, "issuance", "2", 30, observedAt)
@@ -409,7 +414,7 @@ test("a failed correction receipt closes readiness and leaves its frame unacknow
 })
 
 test("stale and conflicting ready checkpoints cannot authorize a previously observed violation", () => {
-  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
   readiness.observe(ready)
   readiness.observe(correction)
   expect(() => readiness.observe(ready)).toThrow("unexpected-checkpoint")
@@ -424,7 +429,7 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
     ),
   ).toBe(false)
 
-  const conflicting = new MonitorReadiness(genesis, 100, () => 0)
+  const conflicting = new MonitorReadiness(genesis, 100, 500, () => 0)
   conflicting.observe(result)
   expect(() =>
     conflicting.observe({
@@ -455,7 +460,7 @@ test.each([
 ])(
   "failure ($message) revokes readiness before transport cleanup",
   async ({ bytes, message }) => {
-    const readiness = new MonitorReadiness(genesis, 100, () => 0)
+    const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
     const closing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     async function* delayedCleanup() {
@@ -514,4 +519,29 @@ test("the logger preserves structured diagnostics", () => {
     details: { payload: { checkId: "issuance" } },
     err: { reason: "invalid-payload" },
   })
+})
+
+test("one evaluation can span heartbeat intervals and heartbeats cannot extend its deadline", () => {
+  let now = 0
+  const session = new MonitorReadiness(genesis, 10, 50, () => now)
+  const evaluation = { version, genesis, kind: "evaluation" } as const
+  session.observe(ready)
+  session.observe({ ...evaluation, phase: "started" })
+  expect(
+    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt),
+  ).toBe(false)
+  now = 30
+  session.observe(heartbeat)
+  expect(session.remainingMs()).toBe(20)
+  session.observe({ ...evaluation, phase: "finished" })
+  expect(session.remainingMs()).toBe(10)
+  session.observe(ready)
+  expect(
+    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt),
+  ).toBe(true)
+  session.observe({ ...evaluation, phase: "started" })
+  expect(() => session.observe({ ...evaluation, phase: "started" })).toThrow(
+    "unexpected-frame",
+  )
+  expect(session.remainingMs()).toBe(0)
 })

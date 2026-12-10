@@ -336,6 +336,7 @@ export function notificationInvocation(
 export const monitorConfigSchema = z.strictObject({
   rpc: rpcUrl,
   statePath: absolutePath,
+  heartbeatTimeoutMs: milliseconds,
   connectionTimeoutMs: milliseconds,
   retry: retrySchema,
   limits: monitorLimitsSchema,
@@ -353,6 +354,7 @@ export function monitorConfig(
     throw new ConfigurationError("Chain has no monitor configured")
   return {
     rpc: chain.rpc,
+    heartbeatTimeoutMs: config.heartbeatTimeoutMs,
     statePath: join(
       config.dataDirectory,
       "chains",

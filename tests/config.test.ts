@@ -76,6 +76,7 @@ test("the dry-run example validates and keeps signer settings out of monitor con
   )
   expect(Object.keys(projection).sort()).toEqual([
     "connectionTimeoutMs",
+    "heartbeatTimeoutMs",
     "invariants",
     "limits",
     "retry",

@@ -51,6 +51,11 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...envelope, kind: z.literal("heartbeat") }),
   z.strictObject({
     ...envelope,
+    kind: z.literal("evaluation"),
+    phase: z.enum(["started", "finished"]),
+  }),
+  z.strictObject({
+    ...envelope,
     kind: z.literal("metrics"),
     values: z.record(idSchema, z.number()),
   }),
@@ -207,15 +212,21 @@ function sameBlock(first: Checkpoint["block"], second: Checkpoint["block"]) {
 
 export class MonitorReadiness {
   private checkpoint: Checkpoint | undefined
+  private evaluating = false
   private ready = false
   private expiresAt: number | undefined
 
   constructor(
     readonly genesis: Hex,
     private readonly heartbeatTimeoutMs: number,
+    private readonly evaluationTimeoutMs: number,
     private readonly monotonicNow = () => performance.now(),
   ) {
     this.expiresAt = monotonicNow() + heartbeatTimeoutMs
+  }
+
+  remainingMs() {
+    return Math.max(0, (this.expiresAt ?? 0) - this.monotonicNow())
   }
 
   observe(frame: MonitorFrame) {
@@ -227,10 +238,26 @@ export class MonitorReadiness {
     if (!this.isOpen(now)) return
     switch (frame.kind) {
       case "heartbeat":
-        this.expiresAt = now + this.heartbeatTimeoutMs
+        if (!this.evaluating) this.expiresAt = now + this.heartbeatTimeoutMs
         return
+      case "evaluation": {
+        const entering = frame.phase === "started"
+        if (entering === this.evaluating) {
+          this.close()
+          throw new ProtocolError("unexpected-frame")
+        }
+        this.evaluating = entering
+        this.ready = false
+        this.expiresAt =
+          now + (entering ? this.evaluationTimeoutMs : this.heartbeatTimeoutMs)
+        return
+      }
       case "health":
         if (frame.state.kind === "ready") {
+          if (this.evaluating) {
+            this.close()
+            throw new ProtocolError("unexpected-frame")
+          }
           this.updateCheckpoint(frame.state, true)
         } else {
           this.ready = false

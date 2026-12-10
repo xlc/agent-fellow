@@ -257,13 +257,17 @@ test("reopening after an ACK pipe failure replays the original alert exactly onc
     replay: boolean,
     ack: (frame: { id: string }) => Promise<void>,
   ) =>
-    receiveMonitor(pipe(replay), new MonitorReadiness(result.genesis, 1000), {
-      record(frame) {
-        handleResult(core, config, frame)
+    receiveMonitor(
+      pipe(replay),
+      new MonitorReadiness(result.genesis, 1000, 500),
+      {
+        record(frame) {
+          handleResult(core, config, frame)
+        },
+        ack,
+        onStatus() {},
       },
-      ack,
-      onStatus() {},
-    })
+    )
   try {
     await expect(
       connect(false, async () => {

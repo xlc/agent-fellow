@@ -1,8 +1,10 @@
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm"
+import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, observations } from "../db/core-schema.ts"
+import type { Operation } from "../governance/reconcile.ts"
 import type { MonitorReadiness, ResultFrame } from "./protocol.ts"
 
 function configuredPlans(config: Config, frame: ResultFrame) {
@@ -35,8 +37,7 @@ function configuredPlans(config: Config, frame: ResultFrame) {
         ruleId: rule.id,
         action,
         track: target.track,
-        proxyFor: target.signer?.proxyFor ?? null,
-        dryRun: config.dryRun,
+        proxyFor: target.proxyFor ?? null,
       })
     }
   }
@@ -66,41 +67,45 @@ export function updatePausePlans(
   const frame = observation.payload
   if (frame.kind === "correction") {
     core.native.run(
-      "UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked') AND genesis=? AND evidence=?",
+      "UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked','dry-run') AND genesis=? AND evidence=?",
       [frame.genesis, frame.orphanedResultId],
     )
     return
   }
-  core.native.run(
-    `UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked') AND genesis=?1
-    AND EXISTS (SELECT 1 FROM incidents i WHERE i.id=actions.incident_id AND i.check_id=?2)`,
-    [frame.genesis, frame.checkId],
-  )
   const incident = observation.incidentId
-  if (!incident) return
-  for (const plan of configuredPlans(config, frame)) {
-    const evidence = frame.id
-    core.db
-      .insert(actions)
-      .values({
-        id: crypto.randomUUID(),
-        kind: "pause",
-        status: "pending",
-        ruleId: plan.ruleId,
-        incidentId: incident,
-        genesis: frame.genesis,
-        evidence,
-        destination: plan.action.targetGenesis,
-        intent: plan,
-        dedupKey: planKey(incident, plan),
-      })
-      .onConflictDoUpdate({
-        target: actions.dedupKey,
-        set: { evidence, status: "pending", governanceDecision: null },
-        setWhere: eq(actions.status, "superseded"),
-      })
-      .run()
+  if (incident) {
+    for (const plan of configuredPlans(config, frame)) {
+      core.db
+        .insert(actions)
+        .values({
+          id: crypto.randomUUID(),
+          kind: "pause",
+          status: "pending",
+          ruleId: plan.ruleId,
+          incidentId: incident,
+          genesis: frame.genesis,
+          evidence: frame.id,
+          destination: plan.action.targetGenesis,
+          intent: plan,
+          dedupKey: planKey(incident, plan),
+        })
+        .onConflictDoUpdate({
+          target: actions.dedupKey,
+          set: {
+            evidence: frame.id,
+            status: sql`CASE WHEN ${actions.status} = 'dry-run' THEN 'dry-run' ELSE 'pending' END`,
+            governanceDecision: sql`CASE WHEN ${actions.status} = 'dry-run' THEN ${actions.governanceDecision} END`,
+          },
+          setWhere: sql`${actions.status} IN ('pending','blocked','superseded','dry-run')`,
+        })
+        .run()
+    }
   }
+  core.native.run(
+    `UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked','dry-run') AND genesis=?1 AND evidence<>?2
+    AND EXISTS (SELECT 1 FROM incidents i WHERE i.id=actions.incident_id AND i.check_id=?3)`,
+    [frame.genesis, frame.id, frame.checkId],
+  )
 }
 
 export type PauseEvidence = {
@@ -119,6 +124,7 @@ function pauseRows(core: DatabaseConnection, filter: SQL | undefined) {
       payload: observations.payload,
       checkId: observations.checkId,
       revision: observations.revision,
+      previewedExtrinsic: sql<Hex | null>`CASE WHEN ${actions.status} = 'dry-run' THEN json_extract(${actions.governanceDecision}, '$.unsignedExtrinsic') END`,
     })
     .from(actions)
     .innerJoin(
@@ -176,12 +182,49 @@ export function eligiblePause(
     and(
       eq(actions.id, claim.actionId),
       eq(actions.evidence, claim.evidence),
-      sql`${actions.status} IN ('pending','running')`,
+      sql`${actions.status} IN ('pending','dry-run')`,
     ),
   )
   if (!row) return
   const plan = authorizedPlan(config, session, row, claim.revision, now)
-  if (plan) return { ...plan, referendumIndex: row.referendumIndex }
+  if (plan)
+    return {
+      ...plan,
+      referendumIndex: row.referendumIndex,
+      previewedExtrinsic: row.previewedExtrinsic,
+    }
+}
+
+/** A selected poll makes preimage and proposal work obsolete. */
+export function eligibleOperation(
+  core: DatabaseConnection,
+  config: Config,
+  session: MonitorReadiness,
+  claim: PauseEvidence,
+  operation: Operation,
+  now = Date.now(),
+) {
+  const plan = eligiblePause(core, config, session, claim, now)
+  if (!plan?.proxyFor) return
+  if (operation.kind === "vote") {
+    if (
+      plan.referendumIndex !== operation.index ||
+      plan.action.vote !== operation.vote ||
+      plan.proxyFor !== operation.account
+    )
+      return
+  } else {
+    if (plan.referendumIndex !== null || !plan.action.propose) return
+    if (operation.kind === "submit" && plan.track !== operation.track) return
+  }
+  return {
+    target: {
+      genesis: plan.action.targetGenesis,
+      proxyFor: plan.proxyFor,
+      proposal: plan.action.proposal,
+    },
+    previewedExtrinsic: plan.previewedExtrinsic,
+  }
 }
 
 /** Capture only currently authorized work from the monitor's ready checkpoint. */
@@ -195,7 +238,7 @@ export function readyPauseClaims(
   const rows = pauseRows(
     core,
     and(
-      eq(actions.status, "pending"),
+      sql`${actions.status} IN ('pending','dry-run')`,
       eq(actions.genesis, session.genesis),
       eq(observations.sequence, sequence),
     ),
@@ -230,7 +273,7 @@ export function recordPauseDecision(
         and(
           eq(actions.id, claim.actionId),
           eq(actions.evidence, claim.evidence),
-          eq(actions.status, "pending"),
+          sql`${actions.status} IN ('pending','dry-run')`,
         ),
       )
       .returning({ id: actions.id })

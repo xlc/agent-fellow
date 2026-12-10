@@ -1,3 +1,4 @@
+import { stdout } from "node:process"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
@@ -6,6 +7,7 @@ import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
+  encodeUnsignedExtrinsic,
   type SubmissionClient,
   submitGovernanceStep,
 } from "../governance/executor.ts"
@@ -30,6 +32,7 @@ import {
   settleGovernanceAttempt,
 } from "./governance-attempts.ts"
 import {
+  eligibleOperation,
   eligiblePause,
   type PauseEvidence,
   readyPauseClaims,
@@ -38,6 +41,12 @@ import {
 import type { MonitorReadiness } from "./protocol.ts"
 
 type OwnerPlan = NonNullable<ReturnType<typeof eligiblePause>>
+function writeUnsignedTransaction(line: string) {
+  return new Promise<void>((resolve, reject) => {
+    stdout.write(line, (error) => (error ? reject(error) : resolve()))
+  })
+}
+
 export type VerifiedTarget = SubmissionClient & {
   /** Resolve the owner's builder and permissions against this target's pinned runtimes. */
   inspect(
@@ -52,7 +61,7 @@ export type VerifiedTarget = SubmissionClient & {
   }>
 }
 
-/** Advance at most one durable step. Later steps start with fresh source and target reads. */
+/** Advance at most one step. Later steps start with fresh source and target reads. */
 export async function advancePause(
   core: DatabaseConnection,
   config: Config,
@@ -60,16 +69,24 @@ export async function advancePause(
   claim: PauseEvidence,
   target: VerifiedTarget,
   signal: AbortSignal,
+  write = writeUnsignedTransaction,
 ) {
   signal.throwIfAborted()
   const eligible = () => eligiblePause(core, config, session, claim)
   const plan = eligible()
-  if (
-    config.dryRun ||
-    !plan?.proxyFor ||
-    plan.action.targetGenesis !== target.genesis
-  )
+  if (!plan || plan.action.targetGenesis !== target.genesis) return
+  if (!plan.proxyFor) {
+    recordPauseDecision(core, claim, "blocked", {
+      reason: "missing-proxy-account",
+    })
     return
+  }
+  if (!config.dryRun && !target.signing) {
+    recordPauseDecision(core, claim, "blocked", {
+      reason: "no-signing-adapter",
+    })
+    return
+  }
   if (hasActiveGovernanceAttempt(core, claim.actionId)) return
   const view = await abortable(target.inspect(plan, signal), signal)
   const { proposal } = view
@@ -101,6 +118,7 @@ export async function advancePause(
       return
     case "blocked":
     case "wait":
+      if (step.kind === "wait" && plan.previewedExtrinsic) return
       recordPauseDecision(
         core,
         claim,
@@ -111,6 +129,38 @@ export async function advancePause(
     case "prepare":
       break
   }
+  if (config.dryRun) {
+    const operation = step.request.operation
+    const authorized = () =>
+      eligibleOperation(core, config, session, claim, operation)
+    const context = authorized()?.target
+    if (!context) return
+    const call = await abortable(
+      target.prepareCall(step.request, context, view.best.blockHash, signal),
+      signal,
+    )
+    signal.throwIfAborted()
+    if (!view.current() || hasActiveGovernanceAttempt(core, claim.actionId))
+      return
+    const current = authorized()
+    if (!current) return
+    const unsignedExtrinsic = encodeUnsignedExtrinsic(call)
+    if (current.previewedExtrinsic === unsignedExtrinsic) return
+    const preview = {
+      kind: "unsigned-governance-transaction",
+      actionId: claim.actionId,
+      evidence: claim.evidence,
+      targetGenesis: target.genesis,
+      targetBlock: view.best.blockHash,
+      proxyFor: current.target.proxyFor,
+      operation,
+      callData: call.callData,
+      unsignedExtrinsic,
+    }
+    await write(`${JSON.stringify(preview)}\n`)
+    recordPauseDecision(core, claim, "dry-run", preview)
+    return
+  }
   recordPauseDecision(core, claim, "pending", step)
   return submitGovernanceStep(
     core,
@@ -119,8 +169,8 @@ export async function advancePause(
     claim,
     step.request,
     target,
+    { blockHash: view.best.blockHash, current: () => view.current() },
     signal,
-    () => view.current(),
   )
 }
 
@@ -163,10 +213,6 @@ export class GovernanceDispatcher {
       session,
       sequence,
     )) {
-      if (this.config.dryRun) {
-        recordPauseDecision(this.core, claim, "dry-run", null)
-        continue
-      }
       const target = this.targets.get(targetGenesis)
       if (target) work.push({ claim, session, target })
       else
@@ -235,6 +281,8 @@ export class GovernanceDispatcher {
       genesis: target.genesis,
       role: "governance",
     })
+    const write = (line: string) =>
+      abortable(writeUnsignedTransaction(line), shutdown)
     while (!shutdown.aborted) {
       const pending = outstandingSubmissions(this.core).filter(
         (attempt) => attempt.signed.genesis === target.genesis,
@@ -270,6 +318,7 @@ export class GovernanceDispatcher {
               work.claim,
               work.target,
               deadline(),
+              write,
             )
           } catch {
             if (shutdown.aborted) return

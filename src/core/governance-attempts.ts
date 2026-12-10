@@ -12,7 +12,7 @@ import {
   submissionSchema,
 } from "../governance/reconcile.ts"
 import { hashSchema, idSchema } from "../types.ts"
-import { eligiblePause, type PauseEvidence } from "./pause-plans.ts"
+import { eligibleOperation, type PauseEvidence } from "./pause-plans.ts"
 import type { MonitorReadiness } from "./protocol.ts"
 
 const reservationSchema = z.strictObject({
@@ -28,36 +28,6 @@ const signedRequest = z.strictObject({
   reservation: reservationSchema,
   signed: submissionSchema,
 })
-
-/** A selected poll makes preimage and proposal work obsolete, including an in-flight signature. */
-export function eligibleOperation(
-  core: DatabaseConnection,
-  config: Config,
-  session: MonitorReadiness,
-  claim: PauseEvidence,
-  operation: Operation,
-  now: number,
-) {
-  if (config.dryRun) return
-  const plan = eligiblePause(core, config, session, claim, now)
-  if (!plan?.proxyFor) return
-  if (operation.kind === "vote") {
-    if (
-      plan.referendumIndex !== operation.index ||
-      plan.action.vote !== operation.vote ||
-      plan.proxyFor !== operation.account
-    )
-      return
-  } else {
-    if (plan.referendumIndex !== null || !plan.action.propose) return
-    if (operation.kind === "submit" && plan.track !== operation.track) return
-  }
-  return {
-    genesis: plan.action.targetGenesis,
-    proxyFor: plan.proxyFor,
-    proposal: plan.action.proposal,
-  }
-}
 
 export function hasActiveGovernanceAttempt(
   core: DatabaseConnection,
@@ -82,6 +52,7 @@ export function reserveGovernanceAttempt(
   operation: Operation,
   now = Date.now(),
 ) {
+  if (config.dryRun) return null
   return core.native
     .transaction(() => {
       const target = eligibleOperation(
@@ -91,7 +62,7 @@ export function reserveGovernanceAttempt(
         claim,
         operation,
         now,
-      )
+      )?.target
       if (!target) return null
       const delegate = hashSchema.parse(delegatePublicKey)
       // A delegate rotation must not allow a second submission for this action.
@@ -142,6 +113,7 @@ export function persistSignedAttempt(
   signed: SubmissionEvidence,
   now = Date.now(),
 ) {
+  if (config.dryRun) return false
   return core.native
     .transaction(() => {
       const row = core.db

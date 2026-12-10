@@ -217,6 +217,8 @@ The governance executor:
 
 Validate track identifiers, proposal requirements, proxy filters, fees, and deposits against the intended governance runtime. No script message becomes executable transaction instructions.
 
+Dry-run uses the same owner rule, runtime adapter, and verified outer call as live submission. It writes the unsigned extrinsic and call data to stdout after revalidating the source and target views. The service leaves signing and submission to the operator and continues reading the chain for subsequent eligible steps.
+
 ### Executable checks and notifications
 
 Executable checks receive chain identity and the pinned best block hash/number as JSON on stdin. Preserve `ok`, `warning`, and `error` results, with separate execution failures for timeouts, crashes, or malformed output.

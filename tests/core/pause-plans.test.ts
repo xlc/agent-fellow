@@ -93,7 +93,8 @@ function liveSettings(targetGenesis?: SubmissionEvidence["genesis"]) {
   config.dryRun = false
   const target = config.chains[1]?.governance
   if (!target) throw new Error("Missing target")
-  target.signer = { proxyFor: "member", secretEnv: "UNUSED" }
+  target.proxyFor = "member"
+  target.signer = { secretEnv: "UNUSED" }
   return { config, target }
 }
 test("only the current rule, session, revision and receipt can authorize a dry-run decision", () => {
@@ -170,14 +171,14 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
     expect(
       core.native.query("SELECT count(*) AS n FROM attempts").get(),
     ).toEqual({ n: 0 })
-    // A later live decision cannot consume the prior simulation.
+    // Changing execution mode keeps the same action and refreshes its evidence.
     config.dryRun = false
     const newer = { ...result, id: "newer", sequence: 3 }
     handleResult(core, config, newer)
-    expect(list().map((p) => p.status)).toEqual(["dry-run", "pending"])
-    const live = list().find((row) => row.status === "pending")
-    if (!live) throw new Error("Expected live action")
-    const liveClaim = { ...claim, actionId: live.id, evidence: newer.id }
+    expect(list()).toMatchObject([
+      { id: plan.id, status: "dry-run", evidence: newer.id },
+    ])
+    const liveClaim = { ...claim, evidence: newer.id }
     expect(
       recordPauseDecision(core, liveClaim, "blocked", {
         reason: "unavailable",
@@ -185,7 +186,7 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
     ).toBe(true)
     const latest = { ...newer, sequence: 4, id: "latest" }
     handleResult(core, config, latest)
-    expect(list().find((row) => row.id === live.id)).toMatchObject({
+    expect(list()[0]).toMatchObject({
       status: "pending",
       evidence: latest.id,
       governanceDecision: null,
@@ -199,7 +200,7 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
       orphanedResultId: latest.id,
     })
     handleResult(core, config, { ...replacement, sequence: 5 })
-    expect(list().map((p) => p.status)).toEqual(["dry-run", "superseded"])
+    expect(list().map((p) => p.status)).toEqual(["superseded"])
   } finally {
     core.close()
   }
@@ -546,8 +547,7 @@ test.each([
       let called = false
       const client: SubmissionClient = {
         genesis: otherGenesis,
-        delegate: result.block.hash,
-        async prepare(_operation, target) {
+        async prepareCall(_request, target) {
           expect(target.proposal).toEqual({
             id: "owned",
             settings: { target: "configured" },
@@ -555,37 +555,47 @@ test.each([
           expect(
             core.native.query("SELECT status FROM attempts").get(),
           ).toEqual({ status: "preparing" })
-          if (scenario === "before-sign") session.observe(fixture.syncing)
           return {
-            evidence: {
-              nonce: 0,
-              runtime: otherGenesis,
-              birth: 1,
-              death: scenario === "expired" ? 3 : 16,
-              finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
-            },
-            current: () => scenario !== "target-changed" || !signed,
-            async sign() {
-              signed = true
-              if (scenario === "during-sign")
-                handleResult(core, config, fixture.replacement)
-              return "0x01020304"
-            },
+            callData: "0x0102",
+            extrinsicVersion: 4,
           }
         },
-        async broadcast(encoded) {
-          expect(encoded).toBe("0x01020304")
-          expect(outstandingSubmissions(core)).toMatchObject([
-            {
-              signed: {
-                operation,
-                delegate: result.block.hash,
-                genesis: otherGenesis,
+        signing: {
+          delegate: result.block.hash,
+          async prepare(call) {
+            expect(call.callData).toBe("0x0102")
+            if (scenario === "before-sign") session.observe(fixture.syncing)
+            return {
+              evidence: {
+                nonce: 0,
+                runtime: otherGenesis,
+                birth: 1,
+                death: scenario === "expired" ? 3 : 16,
+                finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
               },
-            },
-          ])
-          called = true
-          if (scenario === "lost-reply") throw new Error("Disconnected")
+              current: () => scenario !== "target-changed" || !signed,
+              async sign() {
+                signed = true
+                if (scenario === "during-sign")
+                  handleResult(core, config, fixture.replacement)
+                return "0x01020304"
+              },
+            }
+          },
+          async broadcast(encoded) {
+            expect(encoded).toBe("0x01020304")
+            expect(outstandingSubmissions(core)).toMatchObject([
+              {
+                signed: {
+                  operation,
+                  delegate: result.block.hash,
+                  genesis: otherGenesis,
+                },
+              },
+            ])
+            called = true
+            if (scenario === "lost-reply") throw new Error("Disconnected")
+          },
         },
       }
       const send = () =>
@@ -600,6 +610,7 @@ test.each([
           },
           { operation },
           client,
+          { blockHash: otherGenesis, current: () => true },
           AbortSignal.timeout(1000),
         )
       if (scenario === "expired")
@@ -705,7 +716,6 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
     }
     const target: VerifiedTarget = {
       genesis: otherGenesis,
-      delegate: result.block.hash,
       async inspect(plan) {
         expect(plan.action.proposal.id).toBe("owned")
         return {
@@ -716,30 +726,36 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
           current: () => fresh,
         }
       },
-      async prepare({ operation }) {
+      async prepareCall({ operation }) {
         expect(operation).toEqual({
           kind: "vote",
           account: "member",
           index: 7,
           vote: "aye",
         })
-        return {
-          evidence: {
-            nonce: 0,
-            runtime: otherGenesis,
-            birth: 1,
-            death: 16,
-            finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
-          },
-          current: () => true,
-          async sign() {
-            fresh = false
-            return "0x0102"
-          },
-        }
+        return { callData: "0x0102", extrinsicVersion: 4 }
       },
-      async broadcast() {
-        throw new Error("Stale view sent to RPC")
+      signing: {
+        delegate: result.block.hash,
+        async prepare() {
+          return {
+            evidence: {
+              nonce: 0,
+              runtime: otherGenesis,
+              birth: 1,
+              death: 16,
+              finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
+            },
+            current: () => true,
+            async sign() {
+              fresh = false
+              return "0x0102"
+            },
+          }
+        },
+        async broadcast() {
+          throw new Error("Stale view sent to RPC")
+        },
       },
     }
     const next = () =>
@@ -761,6 +777,189 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
       { status: "cancelled" },
     ])
     expect(outstandingSubmissions(core)).toEqual([])
+  } finally {
+    core.close()
+  }
+})
+
+test("dry run exports each current unsigned step without using signing or broadcast", async () => {
+  const config = settings()
+  config.freshnessMs = 10_000
+  const targetConfig = config.chains[1]?.governance
+  if (!targetConfig) throw new Error("Missing target")
+  targetConfig.proxyFor = "member"
+  const core = openCoreDatabase(":memory:")
+  const { result } = fixture
+  const session = new MonitorReadiness(result.genesis, 10_000, 10_000)
+  const signal = AbortSignal.timeout(4_000)
+  const lines: string[] = []
+  const proposal = {
+    genesis: otherGenesis,
+    track: 19,
+    origin: "0xaa",
+    call: "0x0102",
+    enactment: { kind: "after", blocks: 1 },
+  } as const
+  let fresh = true
+  let invalidatePreparation = true
+  let poll = false
+  const view: GovernanceView = {
+    genesis: otherGenesis,
+    blockHash: otherGenesis,
+    async *pages() {
+      if (poll)
+        yield {
+          kind: "ongoing",
+          rows: [
+            {
+              ...proposal,
+              index: 7,
+              call: { kind: "inline", bytes: proposal.call },
+            },
+          ],
+        }
+      yield { kind: "complete", blockHash: otherGenesis }
+    },
+    async poll() {
+      return {
+        kind: "ongoing",
+        votable: true,
+        needsDecisionDeposit: false,
+        vote: null,
+      }
+    },
+    async preimage() {
+      throw new Error("Unexpected preimage read")
+    },
+  }
+  const target: VerifiedTarget = {
+    genesis: otherGenesis,
+    get signing(): never {
+      throw new Error("Dry run accessed the signing adapter")
+    },
+    async inspect() {
+      fresh = true
+      return {
+        proposal,
+        best: view,
+        finalized: view,
+        submission: "inline",
+        current: () => fresh,
+      }
+    },
+    async prepareCall({ operation }, context, blockHash) {
+      expect(context.proxyFor).toBe("member")
+      expect(blockHash).toBe(view.blockHash)
+      fresh = !invalidatePreparation
+      return {
+        callData: operation.kind === "submit" ? "0x0102" : "0x0304",
+        extrinsicVersion: 4,
+      }
+    },
+  }
+  function observe(frame: typeof result) {
+    handleResult(core, config, frame)
+    session.observe(frame)
+    session.observe({
+      ...fixture.ready,
+      kind: "health",
+      state: { kind: "ready", block: frame.block, sequence: frame.sequence },
+    })
+    const [work] = readyPauseClaims(core, config, session, frame.sequence)
+    if (!work) throw new Error("Missing ready dry-run claim")
+    return work.claim
+  }
+  let claim = observe({ ...result, observedAt: Date.now() })
+  const next = () =>
+    advancePause(core, config, session, claim, target, signal, async (line) => {
+      lines.push(line)
+    })
+  try {
+    await next()
+    expect(lines).toEqual([])
+    invalidatePreparation = false
+    await next()
+    expect(lines).toHaveLength(1)
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      kind: "unsigned-governance-transaction",
+      actionId: claim.actionId,
+      evidence: result.id,
+      targetGenesis: otherGenesis,
+      targetBlock: otherGenesis,
+      proxyFor: "member",
+      operation: { kind: "submit", track: 19 },
+      callData: "0x0102",
+      unsignedExtrinsic: "0x0c040102",
+    })
+    expect(core.db.select().from(actions).get()).toMatchObject({
+      status: "dry-run",
+    })
+    await next()
+    claim = observe({
+      ...result,
+      id: "newer-violation",
+      sequence: result.sequence + 1,
+      observedAt: Date.now(),
+    })
+    await next()
+    expect(lines).toHaveLength(1)
+    poll = true
+    await next()
+    expect(core.native.query("SELECT id FROM attempts").all()).toEqual([])
+
+    const operation = {
+      kind: "vote",
+      index: 7,
+      account: "member",
+      vote: "aye",
+    } as const
+    config.dryRun = false
+    targetConfig.signer = { secretEnv: "UNUSED" }
+    const attempt = reserveGovernanceAttempt(
+      core,
+      config,
+      session,
+      claim,
+      otherGenesis,
+      operation,
+    )
+    if (!attempt) throw new Error("Missing live attempt")
+    expect(
+      persistSignedAttempt(core, config, session, attempt, {
+        operation,
+        genesis: otherGenesis,
+        delegate: otherGenesis,
+        proxyFor: "member",
+        nonce: 0,
+        extrinsicHash: otherGenesis,
+        runtime: otherGenesis,
+        birth: 1,
+        death: 10,
+        finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
+      }),
+    ).toBe(true)
+    config.dryRun = true
+    delete targetConfig.signer
+    claim = observe({
+      ...result,
+      id: "violation-after-mode-change",
+      sequence: result.sequence + 2,
+      observedAt: Date.now(),
+    })
+    await next()
+    expect(lines).toHaveLength(1)
+    settleGovernanceAttempt(core, attempt, { status: "expired" })
+
+    await next()
+    expect(lines).toHaveLength(2)
+    expect(JSON.parse(lines[1] ?? "")).toMatchObject({
+      operation: { kind: "vote", index: 7, vote: "aye" },
+      callData: "0x0304",
+      unsignedExtrinsic: "0x0c040304",
+    })
+    expect(core.native.query("SELECT id, status FROM attempts").all()).toEqual([
+      { id: attempt, status: "expired" },
+    ])
   } finally {
     core.close()
   }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execPath } from "node:process"
 import { fileURLToPath } from "node:url"
+import { runCli as runServiceCli } from "../src/main.ts"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -18,6 +19,59 @@ test("the start script shows help", () => {
 
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toContain("agent-fellow [options]")
+  expect(result.stdout.toString()).toContain("--dry-run")
+})
+
+test("--dry-run overrides live configuration before requiring signing credentials", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-cli-"))
+  const path = join(directory, "service.ts")
+  const genesis = `0x${"3".repeat(64)}`
+  const config = {
+    dryRun: false,
+    chains: [
+      {
+        genesis,
+        label: "Test governance",
+        rpc: "ws://localhost:9944",
+        governance: { track: 0, allowProposal: true, proxyFor: "member" },
+        monitor: { invariants: [{ id: "issuance", module: "check.ts" }] },
+      },
+    ],
+    rules: [
+      {
+        id: "pause",
+        sourceGenesis: genesis,
+        checkId: "issuance",
+        status: "error",
+        actions: [
+          {
+            kind: "pause",
+            targetGenesis: genesis,
+            propose: true,
+            proposal: { id: "pause" },
+          },
+        ],
+      },
+    ],
+  }
+  try {
+    await writeFile(path, `export default ${JSON.stringify(config)}`)
+    const live = runCli("--config", path)
+    expect(live.exitCode).toBe(1)
+    expect(live.stderr.toString()).toContain("Signing configuration required")
+
+    const modes: boolean[] = []
+    const status = await runServiceCli(
+      ["--config", path, "--dry-run"],
+      async ({ config }) => {
+        modes.push(config.dryRun)
+      },
+    )
+    expect(status).toBe(0)
+    expect(modes).toEqual([true])
+  } finally {
+    await rm(directory, { recursive: true })
+  }
 })
 
 test("the start script rejects unknown arguments", () => {
@@ -25,6 +79,20 @@ test("the start script rejects unknown arguments", () => {
 
   expect(result.exitCode).toBe(1)
   expect(result.stderr.toString()).toContain("Unknown argument: unknown")
+})
+
+test("live governance cannot be enabled by negating the dry-run flag", () => {
+  const result = runCli("--no-dry-run")
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr.toString()).toContain(
+    "Set dryRun to false in the configuration to enable live governance",
+  )
+})
+
+test("a dry-run flag after the argument terminator fails instead of being ignored", () => {
+  const result = runCli("--config", "absent-config.ts", "--", "--dry-run")
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr.toString()).toContain("Unexpected positional argument")
 })
 
 test("the start script resolves the config path from the caller's directory", async () => {

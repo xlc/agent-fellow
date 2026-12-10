@@ -41,8 +41,8 @@ function pauseFixture(genesis: string, port: number | undefined) {
       governance: {
         track: 19,
         allowProposal: true,
+        proxyFor: "fixture",
         signer: {
-          proxyFor: "fixture",
           secretEnv: "UNSET_FIXTURE_DELEGATE",
         },
       },
@@ -170,11 +170,11 @@ test("the service CLI records a provisional violation, corrects the orphan and r
       () => deliveredNotifications(db).length === 1,
     )
     await until(
-      "eligible Pause dry run",
+      "unverified Pause adapter is blocked",
       () =>
         !!db
           ?.query(
-            "SELECT 1 FROM actions WHERE kind='pause' AND status='dry-run' AND evidence=?",
+            "SELECT 1 FROM actions WHERE kind='pause' AND status='blocked' AND evidence=? AND json_extract(governance_decision,'$.reason')='no-verified-runtime-adapter'",
           )
           .get(results()[1]?.frame.id ?? ""),
     )
@@ -763,7 +763,6 @@ test("service restart settles the original proposal while a superseding fork cor
   let historyReads = 0
   const target: GovernanceTarget = {
     genesis: otherGenesis,
-    delegate: left.hash,
     async inspect(plan) {
       return {
         proposal: {
@@ -779,25 +778,32 @@ test("service restart settles the original proposal while a superseding fork cor
         current: () => true,
       }
     },
-    async prepare(request) {
+    async prepareCall(request) {
       expect(request).toHaveProperty("representation", "inline")
       operations.push(request.operation.kind)
-      return {
-        evidence: {
-          runtime: otherGenesis,
-          nonce: 1,
-          birth: 1,
-          death: 15,
-          finalizedBeforeBroadcast: { number: 2, hash: otherGenesis },
-        },
-        current: () => true,
-        async sign() {
-          return "0xf00d"
-        },
-      }
+      return { callData: "0x0102", extrinsicVersion: 4 }
     },
-    async broadcast() {
-      broadcasts++
+    signing: {
+      delegate: left.hash,
+      async prepare(call) {
+        expect(call.callData).toBe("0x0102")
+        return {
+          evidence: {
+            runtime: otherGenesis,
+            nonce: 1,
+            birth: 1,
+            death: 15,
+            finalizedBeforeBroadcast: { number: 2, hash: otherGenesis },
+          },
+          current: () => true,
+          async sign() {
+            return "0xf00d"
+          },
+        }
+      },
+      async broadcast() {
+        broadcasts++
+      },
     },
     async history(evidence) {
       historyReads++

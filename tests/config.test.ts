@@ -254,12 +254,17 @@ test("proposal and vote permissions are independently enforced for live cross-ch
     "Vote permission required",
   )
   governance.governance.allowVote = true
+  governance.governance.proxyFor = "fixture-account"
+  const dryRun = validateConfig({ ...config, dryRun: true }, "/fixture")
+  expect(dryRun.chains[1]?.governance).toMatchObject({
+    proxyFor: "fixture-account",
+  })
+  expect(dryRun.chains[1]?.governance?.signer).toBeUndefined()
   expect(() => validateConfig(config, "/fixture")).toThrow(
     "Signing configuration required",
   )
   governance.governance.signer = {
     secretEnv: "PROXY_KEY",
-    proxyFor: "fixture-account",
   }
   expect(validateConfig(config, "/fixture").dryRun).toBe(false)
 
@@ -282,7 +287,6 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
   if (!targetChain?.governance) throw new Error("Missing target chain")
   targetChain.governance.signer = {
     secretEnv: "PROXY_KEY",
-    proxyFor: "fixture-account",
   }
   targetChain.checks = [
     {

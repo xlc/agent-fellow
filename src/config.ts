@@ -64,10 +64,10 @@ const governanceSchema = z.strictObject({
   track: z.int().nonnegative(),
   allowProposal: z.boolean().default(false),
   allowVote: z.boolean().default(false),
+  proxyFor: z.string().trim().min(1).optional(),
   signer: z
     .strictObject({
       secretEnv: environmentKey,
-      proxyFor: z.string().trim().min(1),
     })
     .optional(),
 })
@@ -166,6 +166,7 @@ export function defineConfig(config: ConfigInput): ConfigInput {
 export async function loadConfig(
   path: string,
   workingDirectory = ".",
+  forceDryRun = false,
 ): Promise<Config> {
   const file = resolve(workingDirectory, path)
   if (![".ts", ".mts"].includes(extname(file))) {
@@ -180,10 +181,14 @@ export async function loadConfig(
   } catch {
     throw new ConfigurationError("Could not load the configuration module")
   }
-  return validateConfig(value, dirname(file))
+  return validateConfig(value, dirname(file), forceDryRun)
 }
 
-export function validateConfig(value: unknown, baseDirectory: string): Config {
+export function validateConfig(
+  value: unknown,
+  baseDirectory: string,
+  forceDryRun = false,
+): Config {
   const parsed = configSchema.safeParse(value)
   if (!parsed.success) {
     const path = parsed.error.issues[0]?.path ?? []
@@ -194,6 +199,7 @@ export function validateConfig(value: unknown, baseDirectory: string): Config {
     throw new ConfigurationError(`Invalid configuration at ${field || "root"}`)
   }
   const config = parsed.data
+  if (forceDryRun) config.dryRun = true
   config.dataDirectory = resolve(baseDirectory, config.dataDirectory)
   const chains = new Map<
     Hex,
@@ -304,6 +310,8 @@ export function validateConfig(value: unknown, baseDirectory: string): Config {
         throw new ConfigurationError(
           `Signing configuration required at ${actionField}`,
         )
+      if (!target.proxyFor)
+        throw new ConfigurationError(`Proxy account required at ${actionField}`)
     }
   }
   return config

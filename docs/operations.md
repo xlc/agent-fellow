@@ -185,12 +185,22 @@ Configure:
 - Database directory, snapshot batch limits, fetch concurrency, and retention.
 - Freshness requirements for automated actions.
 - Migration-specific progress expectations where supported.
-- Explicit proposal/vote permissions and proxy signing configuration.
+- Explicit proposal/vote permissions, the public `governance.proxyFor` account, and `governance.signer.secretEnv` for live signing.
 - Notification command, destination, credentials, and delivery retry settings.
 - Executable check commands, intervals in milliseconds, and explicit environments. Each check starts on a pinned best block and skips ticks while running. Set its `revision` when changing the script (default `1`). The core persists the result and verifies its branch before allowing an alert. After restart, the core rechecks prior provisional results and sends fork corrections to the original destinations. Changing a route applies to newly classified results.
-- Dry-run mode.
+- [Governance dry-run mode](#export-unsigned-governance-transactions).
 
 Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
+
+### Export unsigned governance transactions
+
+Start the service with `bun run start --config ./config.ts --dry-run` and capture stdout. The flag enables dry-run even when the file sets `dryRun: false`. Without the flag, the service uses the configuration, which defaults to dry-run. Enable the proposal and vote permissions that the rule needs and set `governance.proxyFor` to the public Fellowship member account. The service can omit `governance.signer` entirely.
+
+When a fresh accounting violation and a verified target adapter produce an eligible transaction, stdout receives a JSON line with `kind: "unsigned-governance-transaction"`. It includes the target chain genesis, the target block hash used to prepare the call, the proxied account, the operation, the SCALE `callData`, and the `unsignedExtrinsic`. The operator can review the call against current chain state and import `callData` into a signing tool for that chain. Sign with the authorized delegate, using the current nonce and runtime. The bare `unsignedExtrinsic` is for inspection or import. Governance calls require a signature before submission.
+
+The core suppresses repeated exports of the same transaction while the action remains eligible. If the operator submits it independently, the core can discover the finalized state and emit the next eligible step, such as a vote. The core defers export while an earlier live attempt for the same action is unresolved. Dry-run creates no signing attempt and broadcasts no transactions. Notifications and read-only reconciliation of earlier live attempts still run.
+
+The shipped service reports `no-verified-runtime-adapter` for a matching Pause action until the live Pause adapter is registered. Fixture adapters exercise unsigned export without enabling a live target.
 
 ### Configure alert repetition
 
@@ -240,7 +250,7 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 - Keep the data directory on persistent storage. Budget space for the active state, an incoming snapshot generation, and the SQLite WAL. Reclaim obsolete generations in bounded batches after activation.
 - Apply the core and monitor migrations before starting writers. Restore each monitor from its active generation and synchronize it to the latest best state before allowing automated actions.
-- Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. The dry run ends at the eligibility decision. V1 acceptance assumes transaction submission works. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
+- Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. Use a verified test adapter to also exercise unsigned transaction export. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
 Use the [benchmark commands](#measure-incremental-accounting-work) to establish budgets for your host and watch set.

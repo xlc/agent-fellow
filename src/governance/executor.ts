@@ -1,14 +1,17 @@
-import { Blake2256 } from "@polkadot-api/substrate-bindings"
+import {
+  Blake2256,
+  compactNumber,
+  extrinsicFormat,
+} from "@polkadot-api/substrate-bindings"
 import { abortable, bytes, fromHex, toHex } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import {
   cancelBeforeBroadcast,
-  eligibleOperation,
   persistSignedAttempt,
   reserveGovernanceAttempt,
 } from "../core/governance-attempts.ts"
-import type { PauseEvidence } from "../core/pause-plans.ts"
+import { eligibleOperation, type PauseEvidence } from "../core/pause-plans.ts"
 import type { MonitorReadiness } from "../core/protocol.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { PreparationRequest } from "./proposals.ts"
@@ -17,14 +20,37 @@ import {
   transactionContextSchema,
 } from "./reconcile.ts"
 
-type AuthorizedTarget = NonNullable<ReturnType<typeof eligibleOperation>>
+type AuthorizedTarget = NonNullable<
+  ReturnType<typeof eligibleOperation>
+>["target"]
+
+export type PreparedCall = {
+  callData: Hex
+  extrinsicVersion: 4 | 5
+}
+
+export function encodeUnsignedExtrinsic(call: PreparedCall): Hex {
+  const data = fromHex(bytes(call.callData))
+  if (data.length < 2) throw new Error("Missing runtime call indices")
+  const format = extrinsicFormat.enc({
+    type: "bare",
+    version: call.extrinsicVersion,
+  })
+  return toHex(
+    Buffer.concat([
+      compactNumber.enc(format.length + data.length),
+      format,
+      data,
+    ]),
+  )
+}
 
 type TransactionContext = Pick<
   SubmissionEvidence,
   "runtime" | "nonce" | "birth" | "death" | "finalizedBeforeBroadcast"
 >
 
-/** A verified target adapter builds the call from owner settings and checks funds and mortality. */
+/** A verified target adapter checks funds and mortality before preparing the signature. */
 export type PreparedTransaction = {
   evidence: TransactionContext
   /** Synchronous check of the target subscription after asynchronous work. */
@@ -34,13 +60,21 @@ export type PreparedTransaction = {
 
 export type SubmissionClient = {
   genesis: Hex
-  delegate: Hex
-  prepare(
+  /** Encode the complete outer call against a verified runtime, using public inputs only. */
+  prepareCall(
     request: PreparationRequest,
     target: AuthorizedTarget,
+    blockHash: Hex,
     signal: AbortSignal,
-  ): Promise<PreparedTransaction>
-  broadcast(encoded: Hex, signal: AbortSignal): Promise<void>
+  ): Promise<PreparedCall>
+  signing?: {
+    delegate: Hex
+    prepare(
+      call: PreparedCall,
+      signal: AbortSignal,
+    ): Promise<PreparedTransaction>
+    broadcast(encoded: Hex, signal: AbortSignal): Promise<void>
+  }
 }
 
 /** Hold the delegate lane from nonce lookup through settlement. Only this function hands bytes to RPC. */
@@ -51,14 +85,18 @@ export async function submitGovernanceStep(
   claim: PauseEvidence,
   request: PreparationRequest,
   client: SubmissionClient,
+  view: { blockHash: Hex; current(): boolean },
   shutdown: AbortSignal,
-  viewCurrent = () => true,
 ) {
+  if (config.dryRun) return null
+  const signing = client.signing
+  if (!signing) return null
   const { operation } = request
   shutdown.throwIfAborted()
   const eligible = () =>
-    viewCurrent() &&
-    eligibleOperation(core, config, session, claim, operation, Date.now())
+    !config.dryRun &&
+    view.current() &&
+    eligibleOperation(core, config, session, claim, operation)?.target
   const target = eligible()
   if (!target || target.genesis !== client.genesis) return null
   const chain = config.chains.find((chain) => chain.genesis === client.genesis)
@@ -72,13 +110,19 @@ export async function submitGovernanceStep(
     config,
     session,
     claim,
-    client.delegate,
+    signing.delegate,
     operation,
   )
   if (!id) return null
   let handedToRpc = false
   try {
-    const tx = await abortable(client.prepare(request, target, signal), signal)
+    const call = await abortable(
+      client.prepareCall(request, target, view.blockHash, signal),
+      signal,
+    )
+    signal.throwIfAborted()
+    if (!eligible()) return null
+    const tx = await abortable(signing.prepare(call, signal), signal)
     signal.throwIfAborted()
     if (!tx.current() || !eligible()) return null
     const context = transactionContextSchema.parse(tx.evidence)
@@ -90,14 +134,14 @@ export async function submitGovernanceStep(
       genesis: target.genesis,
       proxyFor: target.proxyFor,
       operation,
-      delegate: client.delegate,
+      delegate: signing.delegate,
       extrinsicHash: toHex(Blake2256(fromHex(encoded))),
     }
     if (!persistSignedAttempt(core, config, session, id, signed)) return null
     signal.throwIfAborted()
     if (!tx.current() || !eligible()) return null
     handedToRpc = true
-    await abortable(client.broadcast(encoded, signal), signal)
+    await abortable(signing.broadcast(encoded, signal), signal)
     return id
   } finally {
     // A disconnected or cancelled broadcast can still have reached the pool.

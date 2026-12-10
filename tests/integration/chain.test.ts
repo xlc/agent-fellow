@@ -9,14 +9,19 @@ import { join } from "node:path"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
+import type { GovernanceTarget } from "../../src/core/governance-dispatcher.ts"
 import {
   type DurableFrame,
   encodeFrame,
   type MonitorFrame,
   readMonitorFrames,
 } from "../../src/core/protocol.ts"
+import { startService } from "../../src/core/service.ts"
+import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import type { GovernanceView } from "../../src/governance/proposals.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
+import { otherGenesis } from "../fixtures/monitor-replay.ts"
 
 import {
   deliveredNotifications,
@@ -691,3 +696,200 @@ test("an eligible live Pause records the missing verified runtime adapter and le
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("service restart settles the original proposal while a superseding fork correction is delivered", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base, { "0xaa01": "0xff", "0xaa02": "0x03" })
+  const right = node.block(3, node.base, { "0xaa01": "0x01" })
+  node.best = left
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-pause-restart-"))
+  const pause = pauseFixture(node.base.hash, server.port)
+  const notify = join(directory, "notify.ts")
+  await Bun.write(
+    notify,
+    'const {deliveryId} = await Bun.stdin.json(); console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))',
+  )
+  const config = validateConfig(
+    {
+      dataDirectory: directory,
+      dryRun: false,
+      notifications: [
+        {
+          id: "ops",
+          destination: "local",
+          command: { runtime: "bun", entry: notify },
+        },
+      ],
+      chains: [
+        { ...pause.chain, governance: undefined },
+        {
+          genesis: otherGenesis,
+          label: "Governance",
+          rpc: "ws://fixture",
+          retry: { initialDelayMs: 10 },
+          governance: { ...pause.chain.governance, allowVote: true },
+        },
+      ],
+      rules: [
+        {
+          ...pause.rule,
+          actions: [
+            { kind: "notify", notificationId: "ops" },
+            { ...pause.action, targetGenesis: otherGenesis, vote: "aye" },
+          ],
+        },
+      ],
+    },
+    directory,
+  )
+  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  const release = Promise.withResolvers<void>()
+  const view: GovernanceView = {
+    genesis: otherGenesis,
+    blockHash: otherGenesis,
+    async *pages() {
+      yield { kind: "complete", blockHash: otherGenesis }
+    },
+    async preimage() {
+      return null
+    },
+    async poll() {
+      throw new Error("Unexpected vote lookup")
+    },
+  }
+  const operations: string[] = []
+  let broadcasts = 0
+  let historyReads = 0
+  const target: GovernanceTarget = {
+    genesis: otherGenesis,
+    delegate: left.hash,
+    async inspect(plan) {
+      return {
+        proposal: {
+          genesis: otherGenesis,
+          call: "0x0102",
+          track: plan.track,
+          origin: "0xaa",
+          enactment: { kind: "after", blocks: 1 },
+        },
+        best: view,
+        finalized: view,
+        inline: true,
+        canNotePreimage: false,
+        current: () => true,
+      }
+    },
+    async prepare(operation) {
+      operations.push(operation.kind)
+      return {
+        evidence: {
+          runtime: otherGenesis,
+          nonce: 1,
+          birth: 1,
+          death: 15,
+          finalizedBeforeBroadcast: { number: 2, hash: otherGenesis },
+        },
+        current: () => true,
+        async sign() {
+          return "0xf00d"
+        },
+      }
+    },
+    async broadcast() {
+      broadcasts++
+    },
+    async history(evidence) {
+      historyReads++
+      await release.promise
+      return {
+        genesis: otherGenesis,
+        tip: { number: 3, hash: left.hash },
+        async hashAt() {
+          return otherGenesis
+        },
+        async block(hash) {
+          return {
+            block: { number: 3, hash },
+            parentHash: otherGenesis,
+            extrinsics: ["0xf00d"],
+          }
+        },
+        async receipt() {
+          return {
+            outer: "ok",
+            proxy: "ok",
+            operation: evidence.operation,
+            referendum: 17,
+          }
+        },
+      }
+    },
+  }
+  function start() {
+    const stop = new AbortController()
+    const cleanups: (() => void | Promise<void>)[] = []
+    const done = startService(
+      { config, signal: stop.signal, onClose: (fn) => cleanups.push(fn) },
+      [target],
+    ).finally(async () => {
+      for (const fn of cleanups.reverse()) await fn()
+    })
+    return async () => {
+      stop.abort()
+      await done
+    }
+  }
+  const deadline = AbortSignal.timeout(7000)
+  async function until(f: () => boolean) {
+    while (!f()) {
+      deadline.throwIfAborted()
+      await Bun.sleep(5)
+    }
+  }
+  let stop = start()
+  try {
+    await until(
+      () =>
+        historyReads > 0 && deliveredNotifications(core.native).length === 1,
+    )
+    expect(broadcasts).toBe(1)
+    await stop()
+    const priorReads = historyReads
+    node.best = right
+    stop = start()
+    await until(
+      () =>
+        historyReads > priorReads &&
+        deliveredNotifications(core.native).length === 2,
+    )
+    expect(deliveredNotifications(core.native)[1]?.notice.kind).toBe(
+      "correction",
+    )
+    expect(
+      core.native
+        .query("SELECT status FROM attempts WHERE signer_lane IS NOT NULL")
+        .get(),
+    ).toEqual({ status: "running" })
+    release.resolve()
+    await until(
+      () =>
+        core.native
+          .query("SELECT 1 FROM attempts WHERE status='confirmed'")
+          .get() !== null,
+    )
+    expect(
+      core.native
+        .query("SELECT status,referendum_index FROM actions WHERE kind='pause'")
+        .get(),
+    ).toEqual({ status: "superseded", referendum_index: 17 })
+    expect(operations).toEqual(["submit"])
+    expect(broadcasts).toBe(1)
+  } finally {
+    release.resolve()
+    await stop()
+    core.close()
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 10000)

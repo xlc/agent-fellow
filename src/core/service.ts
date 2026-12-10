@@ -5,9 +5,11 @@ import { type Config, monitorConfig } from "../config.ts"
 import { openCoreDatabase } from "../db/core-repository.ts"
 import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
-import { discardUnsignedAttempts } from "./governance-attempts.ts"
+import {
+  GovernanceDispatcher,
+  type GovernanceTarget,
+} from "./governance-dispatcher.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
-import { readyPauseClaims, recordPauseDecision } from "./pause-plans.ts"
 import type { DurableFrame, ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
@@ -56,11 +58,10 @@ async function supervise(
   }
 }
 
-export const startService: StartService = async ({
-  config,
-  signal,
-  onClose,
-}) => {
+export async function startService(
+  { config, signal, onClose }: Parameters<StartService>[0],
+  targets: readonly GovernanceTarget[] = [],
+) {
   signal.throwIfAborted()
   const core = openCoreDatabase(join(config.dataDirectory, "agent.sqlite"))
   onClose(core.close)
@@ -70,9 +71,9 @@ export const startService: StartService = async ({
   const record = (frame: DurableFrame): undefined => {
     if (handleResult(core, config, frame)) notifications.notify()
   }
-  discardUnsignedAttempts(core)
+  const governance = new GovernanceDispatcher(core, config, targets)
   invalidateScriptResults(core)
-  const tasks = [notifications.run(running)]
+  const tasks = [notifications.run(running), governance.run(running)]
   for (const chain of config.chains) {
     if (chain.monitor) {
       const projected = monitorConfig(config, chain)
@@ -86,19 +87,7 @@ export const startService: StartService = async ({
                   block: frame.state.block,
                   sequence: frame.state.sequence,
                 })
-                for (const claim of readyPauseClaims(
-                  core,
-                  config,
-                  session,
-                  frame.state.sequence,
-                )) {
-                  if (config.dryRun)
-                    recordPauseDecision(core, claim, "dry-run", null)
-                  else
-                    recordPauseDecision(core, claim, "blocked", {
-                      reason: "no-verified-runtime-adapter",
-                    })
-                }
+                governance.ready(session, frame.state.sequence)
               }
             },
           }),

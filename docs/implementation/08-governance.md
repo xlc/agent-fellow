@@ -31,7 +31,7 @@ The upstream Asset Hub kill-switch work describes the Collectives fast tracks an
 
 ## 4. Recover before retrying
 
-Supply `reconcileSubmission()` with canonical finalized headers, complete block bodies, and phase-scoped event decoding for the execution runtime. Call it on timeout, disconnect, restart and best-chain reorg. Use the attempt's original chain and target even if current configuration or eligibility has changed. Pass the result to `settleGovernanceAttempt()` for the original attempt ID.
+Supply `reconcileSubmission()` with canonical finalized headers, complete block bodies, and phase-scoped event decoding for the execution runtime. The core worker polls outstanding attempts on their original target and persists the result independently of the current source session. Verify the deployed adapter’s history and event decoding over the full mortality window.
 
 | Evidence | Decision |
 | --- | --- |

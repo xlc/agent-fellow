@@ -160,8 +160,9 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
       result.sequence,
       result.observedAt,
     )
-    expect(claims).toEqual([claim])
-    for (const item of claims) recordPauseDecision(core, item, "dry-run", null)
+    expect(claims).toEqual([{ claim, targetGenesis: otherGenesis }])
+    for (const item of claims)
+      recordPauseDecision(core, item.claim, "dry-run", null)
     expect(list()[0]?.status).toBe("dry-run")
     expect(
       core.native.query("SELECT count(*) AS n FROM attempts").get(),
@@ -558,8 +559,14 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
     handleResult(core, config, result)
     session.observe(result)
     session.observe(fixture.ready)
-    const [claim] = readyPauseClaims(core, config, session, result.sequence)
-    if (!claim) throw new Error("Missing live claim")
+    const [readyClaim] = readyPauseClaims(
+      core,
+      config,
+      session,
+      result.sequence,
+    )
+    if (!readyClaim) throw new Error("Missing live claim")
+    const { claim } = readyClaim
     const proposal = {
       genesis: otherGenesis,
       track: 19,

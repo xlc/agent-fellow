@@ -1,4 +1,6 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import { abortable } from "../chain/rpc.ts"
+import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
@@ -9,15 +11,25 @@ import {
   type GovernanceView,
   nextGovernanceStep,
 } from "../governance/proposals.ts"
-import type { Operation } from "../governance/reconcile.ts"
-import { type ApprovedProposal, callIdentity } from "../governance/referenda.ts"
 import {
+  type FinalizedHistory,
+  type Operation,
+  reconcileSubmission,
+  type SubmissionEvidence,
+} from "../governance/reconcile.ts"
+import { type ApprovedProposal, callIdentity } from "../governance/referenda.ts"
+import { createLogger } from "../logger.ts"
+import {
+  discardUnsignedAttempts,
   hasActiveGovernanceAttempt,
+  outstandingSubmissions,
   selectPoll,
+  settleGovernanceAttempt,
 } from "./governance-attempts.ts"
 import {
   eligiblePause,
   type PauseEvidence,
+  readyPauseClaims,
   recordPauseDecision,
 } from "./pause-plans.ts"
 import type { MonitorReadiness } from "./protocol.ts"
@@ -130,4 +142,136 @@ export async function advancePause(
     signal,
     () => view.current(),
   )
+}
+
+export type GovernanceTarget = VerifiedTarget & {
+  /** Open finalized history on the original chain without a signer or a live source session. */
+  history(
+    evidence: SubmissionEvidence,
+    signal: AbortSignal,
+  ): Promise<FinalizedHistory>
+}
+
+type Work = {
+  claim: PauseEvidence
+  session: MonitorReadiness
+  target: GovernanceTarget
+}
+
+/** Keep target I/O outside monitor receipt and notification delivery. */
+export class GovernanceDispatcher {
+  private readonly targets = new Map<Hex, GovernanceTarget>()
+  private readonly latest = new Map<Hex, Work[]>()
+
+  constructor(
+    private readonly core: DatabaseConnection,
+    private readonly config: Config,
+    targets: readonly GovernanceTarget[],
+  ) {
+    for (const target of targets) {
+      if (this.targets.has(target.genesis))
+        throw new Error("Duplicate governance adapter")
+      this.targets.set(target.genesis, target)
+    }
+  }
+
+  ready(session: MonitorReadiness, sequence: number) {
+    const work: Work[] = []
+    for (const { claim, targetGenesis } of readyPauseClaims(
+      this.core,
+      this.config,
+      session,
+      sequence,
+    )) {
+      if (this.config.dryRun) {
+        recordPauseDecision(this.core, claim, "dry-run", null)
+        continue
+      }
+      const target = this.targets.get(targetGenesis)
+      if (target) work.push({ claim, session, target })
+      else
+        recordPauseDecision(this.core, claim, "blocked", {
+          reason: "no-verified-runtime-adapter",
+        })
+    }
+    this.latest.set(session.genesis, work)
+  }
+
+  async run(signal: AbortSignal) {
+    discardUnsignedAttempts(this.core)
+    const stop = new AbortController()
+    const running = AbortSignal.any([signal, stop.signal])
+    const workers = [...this.targets.values()].map((target) =>
+      this.follow(target, running),
+    )
+    try {
+      await Promise.all(workers)
+    } finally {
+      stop.abort()
+      await Promise.allSettled(workers)
+    }
+  }
+
+  private async follow(target: GovernanceTarget, shutdown: AbortSignal) {
+    const chain = this.config.chains.find(
+      (chain) => chain.genesis === target.genesis,
+    )
+    const deadline = () =>
+      AbortSignal.any([
+        shutdown,
+        AbortSignal.timeout(chain?.connectionTimeoutMs ?? 10000),
+      ])
+    const log = createLogger().child({
+      genesis: target.genesis,
+      role: "governance",
+    })
+    while (!shutdown.aborted) {
+      for (const attempt of outstandingSubmissions(this.core)) {
+        if (attempt.signed.genesis !== target.genesis) continue
+        const signal = deadline()
+        try {
+          const history = await abortable(
+            target.history(attempt.signed, signal),
+            signal,
+          )
+          const settlement = await reconcileSubmission(
+            attempt.signed,
+            history,
+            signal,
+          )
+          signal.throwIfAborted()
+          settleGovernanceAttempt(this.core, attempt.id, settlement)
+        } catch {
+          if (shutdown.aborted) return
+          log.warn({ attemptId: attempt.id }, "Governance history unavailable")
+        }
+      }
+      for (const list of this.latest.values()) {
+        for (const work of list) {
+          if (work.target !== target) continue
+          try {
+            await advancePause(
+              this.core,
+              this.config,
+              work.session,
+              work.claim,
+              target,
+              deadline(),
+            )
+          } catch {
+            if (shutdown.aborted) return
+            log.warn(
+              { actionId: work.claim.actionId },
+              "Governance step unavailable",
+            )
+          }
+        }
+      }
+      await sleep(chain?.retry.initialDelayMs ?? 500, undefined, {
+        signal: shutdown,
+      }).catch((error) => {
+        if (!shutdown.aborted) throw error
+      })
+    }
+  }
 }

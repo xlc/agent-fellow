@@ -2,11 +2,8 @@
 
 ## Plans, attempts, and delivery
 
-Connect the [governance executor](08-governance.md) to the core service once its runtime adapter is available. The [governance attempt repository](../../src/core/governance-attempts.ts) already reserves the signer, persists signed evidence and settles the original attempt. The [Pause gate](../../src/core/pause-plans.ts) checks current evidence, records dry-run decisions and reports unsupported live targets through the read-only state inspector.
+Supply the deployment-specific [governance adapter](08-governance.md) once the required governance track, restricted proxy and destination call are available. Verify the connection’s genesis, pinned reads and access to finalized history on the deployment node.
 
-1. Start and stop the dispatcher with `startService()`. Open a read-only connection for each configured governance target and verify its genesis. Keep monitoring and notification delivery running while a target is unavailable.
-2. Pass the live monitor session, captured evidence ID and check revision to the gate for each signing step. Recheck after asynchronous preparation and signing. Submit only a still-eligible operation against the same target. Keep a short same-branch delay within the original freshness budget.
-3. Recover potentially submitted attempts against their original chain and target before releasing the signer or starting an equivalent operation. Persist finalized receipts after supersession. A follow-up requires fresh eligibility.
-4. Exercise the assembled dispatcher through restart, stale evidence, a fork during signing and a late finalized receipt. Use deterministic governance responses and assert that alerts continue while a submission is unresolved. A dry run ends at the eligibility decision.
+The [core dispatcher](../../src/core/governance-dispatcher.ts) runs one bounded worker per verified target. It reconciles the original signed attempt after restart even while the source is ineligible. The [service restart fixture](../../tests/integration/chain.test.ts) withholds a receipt, delivers the offline fork correction, then settles the original proposal without a further signature. The [signing tests](../../tests/core/pause-plans.test.ts) exercise changes to source and target during signing. Dry runs end at eligibility and unsupported live targets retain an inspectable decision.
 
 The [script integration tests](../../tests/integration/scripts.test.ts) verify fork handling during a run, source loss during historical classification, independent delivery on another chain, and correction to the original destination after an offline fork. [Core behavior](../architecture.md#core-behavior)

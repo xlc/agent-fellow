@@ -191,7 +191,7 @@ export function readyPauseClaims(
   session: MonitorReadiness,
   sequence: number,
   now = Date.now(),
-): PauseEvidence[] {
+) {
   const rows = pauseRows(
     core,
     and(
@@ -200,11 +200,19 @@ export function readyPauseClaims(
       eq(observations.sequence, sequence),
     ),
   )
-  return rows.flatMap((row) =>
-    row.revision && authorizedPlan(config, session, row, row.revision, now)
-      ? [{ actionId: row.id, evidence: row.payload.id, revision: row.revision }]
-      : [],
-  )
+  return rows.flatMap((row) => {
+    const revision = row.revision
+    if (!revision) return []
+    const plan = authorizedPlan(config, session, row, revision, now)
+    return plan
+      ? [
+          {
+            claim: { actionId: row.id, evidence: row.payload.id, revision },
+            targetGenesis: plan.action.targetGenesis,
+          },
+        ]
+      : []
+  })
 }
 
 /** Guard writes made after runtime reads against a later observation or fork. */

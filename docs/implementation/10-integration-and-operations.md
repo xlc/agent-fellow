@@ -38,7 +38,7 @@ Repeat the [integrated alert and correction measurement](../operations.md#measur
 
 ## Deployment and recovery
 
-Repeat the [backup and restore drill](../operations.md#back-up-and-restore-a-release) with the deployment image, release configuration and provider state. The CLI fixture covers the file-backed monitor, core, and local notification receipts.
+Repeat the [backup and restore drill](../operations.md#back-up-and-restore-a-release) when selecting the production release and provider device. The Linux release image passed a stopped-writer restore with core, monitor and encrypted Matrix state, including delivery of the offline fork correction from the restored copy.
 
 ## Acceptance
 

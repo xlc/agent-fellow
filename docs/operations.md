@@ -222,7 +222,9 @@ Start one instance of the matching release with `dataDirectory` pointing at the 
 
 For an upgrade, start the new release on a copy of the backup so each process can apply its own migrations. If migration fails, stop the new release and use the prior release with its saved configuration and backup. An interrupted snapshot resumes from the last active checkpoint and obsolete staging rows are reclaimed. If chain history needed to classify prior evidence is unavailable, restore access to the required history before treating that evidence as current.
 
-The CLI integration test runs this stopped-writer copy and restart procedure with a local notifier, checks both restored databases, and verifies the original data and delivery receipts. [CLI restore drill](../tests/integration/chain.test.ts)
+The Linux arm64 release image at `b63cd01` completed this drill against an isolated Synapse 1.140.0 homeserver. The original service sent one encrypted provisional alert, then stopped. After copying its core database, monitor database and Matrix device directory to a fresh location, the restored service detected an offline fork and delivered a distinct encrypted correction. Its receipt referenced the original Matrix event. Both events used the same sender key and Megolm session, and the original database retained its single delivery.
+
+The CLI integration test runs the stopped-writer copy and restart procedure with a local notifier, checks both restored databases, and verifies the original data and delivery receipts. [CLI restore drill](../tests/integration/chain.test.ts)
 
 ## Fellowship Pause support
 

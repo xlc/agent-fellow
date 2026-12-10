@@ -65,7 +65,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 
 ### Project and configuration
 
-- `package.json`, `bun.lock`: pinned dependencies; start, typecheck, lint, test, and benchmark scripts.
+- `package.json`, `bun.lock`: dependency ranges and locked versions, with scripts for start, check, test, and benchmarks.
 - `tsconfig.json`, `biome.json`: strict TypeScript and formatting/lint configuration.
 - `.gitignore`: local databases, secrets, and generated temporary data.
 - `src/main.ts`: `main()`, graceful shutdown.
@@ -158,7 +158,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 - `docs/writing-invariants.md`: runtime profiles, incremental operators, migration handling.
 - `docs/operations.md`: recovery, pruning, memory/disk requirements, upgrades.
 - `deploy/Dockerfile`, `deploy/compose.yaml`, `deploy/agent-fellow.service`: deployment with persistent data directories.
-- `.github/workflows/ci.yml`: typecheck, lint, correctness tests, integration gates.
+- `.github/workflows/ci.yml`: Biome and TypeScript checks via `bun run check`, correctness tests, and integration gates.
 
 ## Verification and performance acceptance
 

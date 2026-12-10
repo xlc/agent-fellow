@@ -14,6 +14,14 @@ V1 uses Bun and TypeScript, PAPI for chain access and SCALE codecs, MobX for inc
 | [V1 implementation plan](docs/v1-implementation-plan.md) | Technology decisions, planned modules, implementation sequence, and acceptance criteria |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
 
-## Status
+## Development
 
-This repository currently contains design documentation. The first implementation milestone is a prototype covering complete state snapshots and diffs, SQLite BLOB transactions under Bun, and an incremental account-balance sum. See the [implementation sequence](docs/v1-implementation-plan.md#implementation-sequence).
+```sh
+bun install --frozen-lockfile
+bun run start --help
+bun run check
+bun run test
+bun run format
+```
+
+The CLI currently exposes help and version. The first service milestone is a prototype covering complete state snapshots and diffs, SQLite BLOB transactions under Bun, and an incremental account-balance sum. See the [implementation sequence](docs/v1-implementation-plan.md#implementation-sequence).

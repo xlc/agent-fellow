@@ -1,0 +1,25 @@
+{
+  "name": "agent-fellow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bun": "1.x"
+  },
+  "scripts": {
+    "start": "bun src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "biome check . && bun run typecheck",
+    "format": "biome check --write .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "yargs": "^18.2.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/bun": "^1.4.5",
+    "@types/yargs": "^17.0.35",
+    "typescript": "^7.0.2"
+  }
+}

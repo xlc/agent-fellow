@@ -8,6 +8,8 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { createClient } from "@polkadot-api/substrate-client"
+import { getWsProvider } from "@polkadot-api/ws-provider"
 import type { Hex } from "../src/chain/source.ts"
 import { encodeFrame, readMonitorFrames } from "../src/core/protocol.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
@@ -61,9 +63,12 @@ try {
   await child.stdin.flush()
   const recoveryFile = join(dirname(monitor.statePath), "recovery.json")
   let readyMs: number | undefined
-  let previous: { hash: Hex; number: number; observedAt: number } | undefined
-  let intervals: number[] = []
-  let latencies: number[] = []
+  const sample: {
+    hash: Hex
+    number: number
+    observedAt: number
+    deliveredAt: number
+  }[] = []
   let stopping = false
   let diagnostic: { block: Hex; reason: string } | undefined
   for await (const frame of readMonitorFrames(child.stdout, assetHubGenesis)) {
@@ -113,15 +118,11 @@ try {
       frame.checkId !== monitor.invariants.at(-1)?.id
     )
       continue
-    if (previous && frame.block.number === previous.number + 1) {
-      intervals.push(frame.observedAt - previous.observedAt)
-      latencies.push(deliveredAt - frame.observedAt)
-    } else {
-      intervals = []
-      latencies = []
-    }
-    previous = { ...frame.block, observedAt: frame.observedAt }
-    if (latencies.length === heads) {
+    const previous = sample.at(-1)
+    if (previous && frame.block.number !== previous.number + 1)
+      sample.length = 0
+    sample.push({ ...frame.block, observedAt: frame.observedAt, deliveredAt })
+    if (sample.length === heads + 1) {
       stopping = true
       child.stdin.write(encodeFrame({ ...envelope, kind: "shutdown" }))
       await child.stdin.end()
@@ -134,6 +135,32 @@ try {
     `Monitor exited before the sample completed, signal ${child.signalCode}`,
   )
   assert(stopping, "Incomplete head sample")
+  // Adjacent block numbers can still cross branches. Verify parents outside the timed window.
+  const client = createClient(getWsProvider(rpc))
+  const signal = AbortSignal.timeout(30000)
+  const intervals: number[] = []
+  const latencies: number[] = []
+  try {
+    let previous = sample[0]
+    assert(previous)
+    for (const point of sample.slice(1)) {
+      const header = await client.request<{ parentHash: Hex } | null>(
+        "chain_getHeader",
+        [point.hash],
+        signal,
+      )
+      assert.equal(
+        header?.parentHash,
+        previous.hash,
+        "Timing window crossed different branches",
+      )
+      intervals.push(point.observedAt - previous.observedAt)
+      latencies.push(point.deliveredAt - point.observedAt)
+      previous = point
+    }
+  } finally {
+    client.destroy()
+  }
   const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length
   console.log(
     JSON.stringify({
@@ -152,7 +179,7 @@ try {
   )
   if (scope === "full") {
     assert(
-      diagnostic && diagnostic.block === previous?.hash,
+      diagnostic && diagnostic.block === sample.at(-1)?.hash,
       "Missing final issuance diagnostic",
     )
     await verifyIssuance(rpc, diagnostic.block, diagnostic.reason)

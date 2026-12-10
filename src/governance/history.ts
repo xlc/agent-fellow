@@ -1,5 +1,11 @@
-import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
 import {
+  denormalizeLookup,
+  getDynamicBuilder,
+  getLookupCodecBuilder,
+  getLookupFn,
+} from "@polkadot-api/metadata-builders"
+import {
+  AccountId,
   Blake2256,
   decAnyMetadata,
   Storage,
@@ -106,19 +112,23 @@ export async function extrinsicEvents(
   const system = metadata.pallets.find(
     (pallet) => pallet.name === "System",
   )?.storage
-  if (!system)
+  const entry = system?.items.find((item) => item.name === "Events")
+  if (!system || entry?.type.tag !== "plain")
     throw new ChainError(
       "unsupported",
-      "System storage is absent from the execution metadata",
+      "System.Events is absent or not plain storage in the execution metadata",
     )
   const key = Storage(system.prefix)("Events").enc()
   const raw = bytes(
     await client.request("state_getStorage", [key, body.block.hash], signal),
   )
-  const codec = getDynamicBuilder(getLookupFn(metadata)).buildStorage(
-    "System",
-    "Events",
-  ).value
+  // DispatchError.Module stores a pallet index and four error bytes, including padding.
+  // Preserve their wire layout when verifying that the entire event vector round-trips.
+  const { ss58Prefix } = getDynamicBuilder(getLookupFn(metadata))
+  const codec = getLookupCodecBuilder(
+    denormalizeLookup(metadata.lookup),
+    AccountId(ss58Prefix),
+  )(entry.type.value)
   const records = decodeStorageValue(codec, fromHex(raw))
   const events: RuntimeEvent[] = []
   for (const { phase, event } of records) {

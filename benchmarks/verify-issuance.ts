@@ -1,10 +1,8 @@
+import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
+import { parseArgs } from "node:util"
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
-import {
-  decAnyMetadata,
-  Storage,
-  unifyMetadata,
-} from "@polkadot-api/substrate-bindings"
+import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
 import { bytes, fromHex, hash } from "../src/chain/rpc.ts"
@@ -17,6 +15,7 @@ export async function verifyIssuance(
   block: Hex,
   expected?: string,
   signal = AbortSignal.timeout(180000),
+  checkpoint?: Database,
 ) {
   const client = createClient(getWsProvider(endpoint))
   try {
@@ -30,49 +29,64 @@ export async function verifyIssuance(
     const builder = getDynamicBuilder(
       getLookupFn(unifyMetadata(decAnyMetadata(fromHex(metadata)))),
     )
-    const account = builder.buildStorage("System", "Account").value
-    const prefix = Storage("System")("Account").enc()
-    const issuance = await client.request<Hex | null>(
+    const account = builder.buildStorage("System", "Account")
+    const prefix = account.keys.enc()
+    const issuance = builder.buildStorage("Balances", "TotalIssuance")
+    const raw = await client.request<Hex | null>(
       "state_getStorage",
-      [Storage("Balances")("TotalIssuance").enc(), block],
+      [issuance.keys.enc(), block],
       signal,
     )
-    const reported =
-      issuance === null
-        ? 0n
-        : builder.buildStorage("Balances", "TotalIssuance").value.dec(issuance)
+    const reported = raw === null ? issuance.fallback : issuance.value.dec(raw)
     assert.equal(typeof reported, "bigint")
-    let free = 0n,
-      reserved = 0n,
-      rows = 0
-    let last: Hex | null = null
+    // This standalone audit only accepts Asset Hub genesis. The block hash pins the state and codec.
+    checkpoint?.run(`CREATE TABLE IF NOT EXISTS issuance_scan (
+      block TEXT PRIMARY KEY, cursor TEXT NOT NULL, rows INTEGER NOT NULL,
+      free TEXT NOT NULL, reserved TEXT NOT NULL) STRICT`)
+    const saved = checkpoint
+      ?.query<
+        { cursor: Hex; rows: number; free: string; reserved: string },
+        [string]
+      >(
+        "SELECT cursor, rows, free, reserved FROM issuance_scan WHERE block = ?",
+      )
+      .get(block)
+    let last = saved?.cursor ?? null
+    let rows = saved?.rows ?? 0
+    let free = BigInt(saved?.free ?? 0)
+    let reserved = BigInt(saved?.reserved ?? 0)
+    const save =
+      checkpoint?.prepare(`INSERT INTO issuance_scan (block, cursor, rows, free, reserved)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT (block) DO UPDATE SET
+      cursor = excluded.cursor, rows = excluded.rows, free = excluded.free, reserved = excluded.reserved
+      WHERE excluded.rows > issuance_scan.rows`)
     for (;;) {
       const keys: Hex[] = await client.request(
         "state_getKeysPaged",
         [prefix, 1000, last, block],
         signal,
       )
+      assert(Array.isArray(keys))
       if (!keys.length) break
       for (const key of keys) {
         assert(key.startsWith(prefix) && key > (last ?? ""))
         last = key
       }
-      const [page] = await client.request<
+      const pages = await client.request<
         { block: Hex; changes: [Hex, Hex | null][] }[]
       >("state_queryStorageAt", [keys, block], signal)
-      assert(page && page.block === block)
+      const [page] = pages
+      assert(pages.length === 1 && page?.block === block)
       const remaining = new Set(keys)
-      assert.equal(remaining.size, keys.length)
       for (const [key, value] of page.changes) {
-        assert(
-          value !== null && key.startsWith(prefix) && remaining.delete(key),
-        )
-        const { data } = account.dec(value)
+        assert(value !== null && remaining.delete(key))
+        const { data } = account.value.dec(value)
         free += data.free
         reserved += data.reserved
         rows++
       }
       assert.equal(remaining.size, 0)
+      save?.run(block, last, rows, String(free), String(reserved))
       if (
         expected === undefined &&
         (rows === keys.length || rows % 100000 === 0)
@@ -102,15 +116,30 @@ export async function verifyIssuance(
 }
 
 if (import.meta.main) {
-  const [endpoint, block, expected] = process.argv.slice(2)
+  const {
+    positionals: [endpoint, block, expected],
+    values,
+  } = parseArgs({
+    args: process.argv.slice(2),
+    allowPositionals: true,
+    options: { checkpoint: { type: "string" } },
+  })
   assert(
     endpoint && block,
     "Provide an Asset Hub endpoint and block hash, optionally followed by the monitor diagnostic",
   )
-  await verifyIssuance(
-    endpoint,
-    hash(block),
-    expected,
-    AbortSignal.timeout(900000),
-  )
+  const checkpoint = values.checkpoint
+    ? new Database(values.checkpoint)
+    : undefined
+  try {
+    await verifyIssuance(
+      endpoint,
+      hash(block),
+      expected,
+      AbortSignal.timeout(900000),
+      checkpoint,
+    )
+  } finally {
+    checkpoint?.close()
+  }
 }

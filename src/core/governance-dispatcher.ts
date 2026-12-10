@@ -1,4 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
+import { createClient } from "@polkadot-api/substrate-client"
+import { getWsProvider } from "@polkadot-api/ws-provider"
 import { abortable } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
@@ -7,6 +9,7 @@ import {
   type SubmissionClient,
   submitGovernanceStep,
 } from "../governance/executor.ts"
+import { finalizedBlocks } from "../governance/history.ts"
 import {
   type GovernanceView,
   nextGovernanceStep,
@@ -201,9 +204,18 @@ export class GovernanceDispatcher {
     discardUnsignedAttempts(this.core)
     const stop = new AbortController()
     const running = AbortSignal.any([signal, stop.signal])
+    // New signed attempts can only come from a registered adapter. On restart,
+    // the original chain may still be configured solely for reading history.
+    const pending = new Set(
+      outstandingSubmissions(this.core).map(({ signed }) => signed.genesis),
+    )
     const workers = [...this.targets.values()].map((target) =>
       this.follow(target, running),
     )
+    for (const chain of this.config.chains) {
+      if (pending.has(chain.genesis) && !this.targets.has(chain.genesis))
+        workers.push(this.recoverOnly(chain, running))
+    }
     try {
       await Promise.all(workers)
     } finally {
@@ -212,7 +224,28 @@ export class GovernanceDispatcher {
     }
   }
 
-  private async follow(target: GovernanceTarget, shutdown: AbortSignal) {
+  private async recoverOnly(
+    chain: Config["chains"][number],
+    signal: AbortSignal,
+  ) {
+    const client = createClient(getWsProvider(chain.rpc))
+    try {
+      await this.follow(
+        {
+          genesis: chain.genesis,
+          history: (_evidence, deadline) => finalizedBlocks(client, deadline),
+        },
+        signal,
+      )
+    } finally {
+      client.destroy()
+    }
+  }
+
+  private async follow(
+    target: Pick<GovernanceTarget, "genesis" | "history">,
+    shutdown: AbortSignal,
+  ) {
     const chain = this.config.chains.find(
       (chain) => chain.genesis === target.genesis,
     )
@@ -226,8 +259,11 @@ export class GovernanceDispatcher {
       role: "governance",
     })
     while (!shutdown.aborted) {
-      for (const attempt of outstandingSubmissions(this.core)) {
-        if (attempt.signed.genesis !== target.genesis) continue
+      const pending = outstandingSubmissions(this.core).filter(
+        (attempt) => attempt.signed.genesis === target.genesis,
+      )
+      if (!this.targets.has(target.genesis) && pending.length === 0) return
+      for (const attempt of pending) {
         const signal = deadline()
         try {
           const history = await abortable(
@@ -255,7 +291,7 @@ export class GovernanceDispatcher {
               this.config,
               work.session,
               work.claim,
-              target,
+              work.target,
               deadline(),
             )
           } catch {

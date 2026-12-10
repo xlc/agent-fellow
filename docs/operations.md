@@ -305,6 +305,10 @@ At block 10,290,584 the scan found 12 ongoing polls among 704 indices. Nine had 
 
 Run `bun scripts/inspect-finalized-extrinsic.ts <retained-history-ws> <expected-genesis> <height> <extrinsic-hash>`. The node must retain the selected block body, its events and the parent’s runtime metadata. The inspector uses `chain_getBlock` and `chain_getHeader`, checks finality and the canonical header hash, locates the exact extrinsic in the block body and decodes its events using the parent block’s runtime metadata. Output contains only events in that extrinsic’s execution phase. The command has a 30-second deadline. [Inspector](../scripts/inspect-finalized-extrinsic.ts)
 
+On restart the core checks its database for signed attempts awaiting settlement. Keep the original target genesis and RPC endpoint in the configuration so the core can read finalized history after removing a signer, a rule or its adapter. This also works in dry-run mode. A missing endpoint leaves the attempt pending until the chain is configured again. The history connection closes when the outstanding attempts settle.
+
+A dry-run CLI restart with only the Collectives endpoint confirmed referendum 696 at block 10,255,374, extrinsic 2. The isolated database contained one test attempt referencing the archived extrinsic. It still contained one attempt after recovery. [Finalized proxy submission](https://collectives-polkadot.subscan.io/extrinsic/10255374-2)
+
 Two finalized Collectives transactions on the existing retention track illustrate the evidence for referendum 703.
 
 | Block and extrinsic index | Verified evidence |

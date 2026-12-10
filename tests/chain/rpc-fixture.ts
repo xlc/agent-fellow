@@ -311,15 +311,32 @@ export class RpcFixture {
           await this.pausedHeaders.get(hash(params[1]))
           ok(target(params[1]).encoded)
           break
+        case "chain_getFinalizedHead":
+          ok(this.finalized.hash)
+          break
+        case "chain_getBlockHash": {
+          const height = Number(params[0])
+          let block = this.finalized
+          while (block.number > height && block.number > 0)
+            block = target(block.parentHash)
+          ok(block.number === height ? block.hash : null)
+          break
+        }
+        case "chain_getBlock":
         case "chain_getHeader": {
           const block = target(params[0])
-          ok({
+          const header = {
             parentHash: block.parentHash,
             stateRoot: block.stateRoot,
             extrinsicsRoot: zero,
             digest: { logs: [] },
             number: `0x${block.number.toString(16)}`,
-          })
+          }
+          ok(
+            method === "chain_getBlock"
+              ? { block: { header, extrinsics: [] } }
+              : header,
+          )
           break
         }
         case "state_getStorageHash":

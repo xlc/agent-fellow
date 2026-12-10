@@ -14,6 +14,7 @@ import {
 } from "../../src/core/governance-attempts.ts"
 import {
   advancePause,
+  GovernanceDispatcher,
   type VerifiedTarget,
 } from "../../src/core/governance-dispatcher.ts"
 import {
@@ -31,13 +32,15 @@ import {
 } from "../../src/governance/executor.ts"
 import type { GovernanceView } from "../../src/governance/proposals.ts"
 import type { SubmissionEvidence } from "../../src/governance/reconcile.ts"
+import { RpcFixture } from "../chain/rpc-fixture.ts"
 import {
   monitorReplayFixture,
   otherGenesis,
 } from "../fixtures/monitor-replay.ts"
+import { loopback } from "../fixtures/service-rpc.ts"
 
 const fixture = monitorReplayFixture()
-function settings() {
+function settings(targetGenesis: SubmissionEvidence["genesis"] = otherGenesis) {
   const { result } = fixture
   return validateConfig(
     {
@@ -58,7 +61,7 @@ function settings() {
           },
         },
         {
-          genesis: otherGenesis,
+          genesis: targetGenesis,
           rpc: "ws://target",
           label: "Target",
           governance: { track: 19, allowProposal: true, allowVote: true },
@@ -73,7 +76,7 @@ function settings() {
           actions: [
             {
               kind: "pause",
-              targetGenesis: otherGenesis,
+              targetGenesis,
               propose: true,
               vote: "aye",
               proposal: { id: "owned", settings: { target: "configured" } },
@@ -85,8 +88,8 @@ function settings() {
     ".",
   )
 }
-function liveSettings() {
-  const config = settings()
+function liveSettings(targetGenesis?: SubmissionEvidence["genesis"]) {
+  const config = settings(targetGenesis)
   config.dryRun = false
   const target = config.chains[1]?.governance
   if (!target) throw new Error("Missing target")
@@ -339,6 +342,102 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
     expect(() => selectPoll(core, action.id, 8)).toThrow("conflicts")
   } finally {
     core.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("restart settles a signed attempt from the configured RPC after the signer and rule are removed", async () => {
+  const node = new RpcFixture()
+  node.finalized = node.block(2, node.base)
+  const server = loopback(node)
+  const directory = mkdtempSync(join(tmpdir(), "fellow-history-"))
+  const path = join(directory, "agent.sqlite")
+  let core = openCoreDatabase(path)
+  const { result, ready } = fixture
+  const { config } = liveSettings(node.base.hash)
+  const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
+  const operation = {
+    kind: "note-preimage",
+    callHash: otherGenesis,
+    length: 3,
+  } as const
+  const signal = AbortSignal.timeout(4000)
+  try {
+    handleResult(core, config, result)
+    session.observe(result)
+    session.observe(ready)
+    const action = core.db.select().from(actions).get()
+    if (!action) throw new Error("Missing action")
+    const claim = {
+      actionId: action.id,
+      evidence: result.id,
+      revision: result.revision,
+    }
+    const delegate = result.block.hash
+    const id = reserveGovernanceAttempt(
+      core,
+      config,
+      session,
+      claim,
+      delegate,
+      operation,
+      result.observedAt,
+    )
+    if (!id) throw new Error("Missing reservation")
+    const signed: SubmissionEvidence = {
+      genesis: node.base.hash,
+      delegate,
+      proxyFor: "member",
+      nonce: 0,
+      extrinsicHash: otherGenesis,
+      runtime: otherGenesis,
+      birth: 1,
+      death: 2,
+      finalizedBeforeBroadcast: { hash: node.base.hash, number: 0 },
+      operation,
+    }
+    expect(
+      persistSignedAttempt(
+        core,
+        config,
+        session,
+        id,
+        signed,
+        result.observedAt,
+      ),
+    ).toBe(true)
+    core.close()
+    core = openCoreDatabase(path)
+    const readOnly = validateConfig(
+      {
+        dryRun: true,
+        chains: [
+          {
+            genesis: node.base.hash,
+            label: "History",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            retry: { initialDelayMs: 10 },
+          },
+        ],
+      },
+      ".",
+    )
+    await new GovernanceDispatcher(core, readOnly, []).run(signal)
+    expect(
+      core.native.query("SELECT status FROM attempts WHERE id=?").get(id),
+    ).toEqual({ status: "expired" })
+    expect(new Set(node.requests.map((request) => request.method))).toEqual(
+      new Set([
+        "chainSpec_v1_genesisHash",
+        "chain_getFinalizedHead",
+        "chain_getHeader",
+        "chain_getBlockHash",
+        "chain_getBlock",
+      ]),
+    )
+  } finally {
+    core.close()
+    await server.stop(true)
     rmSync(directory, { recursive: true, force: true })
   }
 })

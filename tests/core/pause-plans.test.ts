@@ -392,6 +392,7 @@ test("selecting an existing referendum during preparation cancels obsolete propo
 
 test.each([
   "before-sign",
+  "expired",
   "during-sign",
   "target-changed",
   "lost-reply",
@@ -434,7 +435,7 @@ test.each([
               nonce: 0,
               runtime: otherGenesis,
               birth: 1,
-              death: 16,
+              death: scenario === "expired" ? 3 : 16,
               finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
             },
             current: () => scenario !== "target-changed" || !signed,
@@ -475,11 +476,13 @@ test.each([
           client,
           AbortSignal.timeout(1000),
         )
-      if (scenario === "lost-reply")
+      if (scenario === "expired")
+        await expect(send()).rejects.toThrow("mortality")
+      else if (scenario === "lost-reply")
         await expect(send()).rejects.toThrow("Disconnected")
       else if (scenario === "accepted") expect(await send()).toBeString()
       else expect(await send()).toBeNull()
-      expect(signed).toBe(scenario !== "before-sign")
+      expect(signed).toBe(scenario !== "before-sign" && scenario !== "expired")
       expect(called).toBe(scenario === "accepted" || scenario === "lost-reply")
       if (called) {
         expect(await send()).toBeNull()

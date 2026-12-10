@@ -11,7 +11,11 @@ import {
 import type { PauseEvidence } from "../core/pause-plans.ts"
 import type { MonitorReadiness } from "../core/protocol.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import type { Operation, SubmissionEvidence } from "./reconcile.ts"
+import {
+  type Operation,
+  type SubmissionEvidence,
+  transactionContextSchema,
+} from "./reconcile.ts"
 
 type AuthorizedTarget = NonNullable<ReturnType<typeof eligibleOperation>>
 
@@ -77,11 +81,12 @@ export async function submitGovernanceStep(
     )
     signal.throwIfAborted()
     if (!tx.current() || !eligible()) return null
+    const context = transactionContextSchema.parse(tx.evidence)
     const encoded = bytes(await abortable(tx.sign(signal), signal))
     signal.throwIfAborted()
     if (encoded === "0x") throw new Error("Empty signed extrinsic")
     const signed: SubmissionEvidence = {
-      ...tx.evidence,
+      ...context,
       genesis: target.genesis,
       proxyFor: target.proxyFor,
       operation,

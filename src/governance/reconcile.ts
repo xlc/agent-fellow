@@ -36,20 +36,36 @@ export const operationSchema = z.discriminatedUnion("kind", [
   }),
 ])
 export type Operation = z.output<typeof operationSchema>
+const mortality = {
+  nonce: integer,
+  runtime: hashSchema,
+  birth: integer,
+  death: integer,
+  finalizedBeforeBroadcast: blockIdentitySchema,
+}
+function canLand(value: {
+  birth: number
+  death: number
+  finalizedBeforeBroadcast: { number: number }
+}) {
+  return (
+    value.death >
+    Math.max(value.birth, value.finalizedBeforeBroadcast.number + 1)
+  )
+}
+export const transactionContextSchema = z
+  .strictObject(mortality)
+  .refine(canLand, "Transaction mortality excludes every future block")
 export const submissionSchema = z
   .strictObject({
+    ...mortality,
     genesis: hashSchema,
     delegate: z.string().min(1),
     proxyFor: z.string().min(1),
-    nonce: integer,
     extrinsicHash: hashSchema,
-    runtime: hashSchema,
-    birth: integer,
-    death: integer,
-    finalizedBeforeBroadcast: blockIdentitySchema,
     operation: operationSchema,
   })
-  .refine((value) => value.death > value.birth)
+  .refine(canLand, "Transaction mortality excludes every future block")
 export type SubmissionEvidence = z.output<typeof submissionSchema>
 type EventReceipt = {
   outer: "ok" | "failed" | null
@@ -134,7 +150,7 @@ export async function reconcileSubmission(
     !Number.isSafeInteger(birth) ||
     !Number.isSafeInteger(death) ||
     birth < 0 ||
-    death <= birth
+    !canLand(attempt)
   )
     return { status: "unresolved", reason: "mortality" }
   if (history.tip.number < anchor.number) return { status: "pending" }

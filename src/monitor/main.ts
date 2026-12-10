@@ -112,10 +112,12 @@ export async function followSelectedHeads(
   }
 }
 
-export const startMonitor: MonitorWork = async (session) => {
-  const { config, repo, signal } = session
-  const registry = new InvariantRegistry(await loadInvariants(config))
-  const source = await openStateSource(
+export function openMonitorSource({
+  config,
+  repo,
+  signal,
+}: Parameters<MonitorWork>[0]) {
+  return openStateSource(
     {
       expectedGenesisHash: repo.genesis,
       endpoint: config.rpc,
@@ -137,6 +139,11 @@ export const startMonitor: MonitorWork = async (session) => {
     },
     signal,
   )
+}
+
+export const startMonitor: MonitorWork = async (session) => {
+  const registry = new InvariantRegistry(await loadInvariants(session.config))
+  const source = await openMonitorSource(session)
   try {
     await followSelectedHeads(source, registry, session)
   } finally {

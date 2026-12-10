@@ -1,7 +1,13 @@
 import { strict as assert } from "node:assert"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Hex } from "../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../src/config.ts"
@@ -9,10 +15,18 @@ import { encodeFrame, readMonitorFrames } from "../src/core/protocol.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
 import { verifyIssuance } from "./verify-issuance.ts"
 
-const [rpc, scope = "full", count = "12"] = process.argv.slice(2)
+const [rpc, scope = "full", count = "12", recovery] = process.argv.slice(2)
 assert(
   rpc && ["full", "controls"].includes(scope),
   "Provide a trusted Asset Hub WebSocket endpoint and full or controls",
+)
+assert(
+  !recovery || ["feed-gap", "overflow"].includes(recovery),
+  "Use feed-gap or overflow for fault injection",
+)
+assert(
+  !recovery || scope === "full",
+  "Recovery measurements require the full watch set",
 )
 const heads = Number(count)
 assert(
@@ -58,7 +72,13 @@ const monitor = monitorConfig(config, target)
 const envelope = { version: 1, genesis: assetHubGenesis } as const
 const start = performance.now()
 const child = Bun.spawn(
-  [process.execPath, "--no-env-file", join(root, "src/monitor/main.ts")],
+  [
+    process.execPath,
+    "--no-env-file",
+    ...(recovery
+      ? [join(root, "benchmarks/recovery-monitor.ts"), recovery]
+      : [join(root, "src/monitor/main.ts")]),
+  ],
   {
     stdin: "pipe",
     stdout: "pipe",
@@ -70,6 +90,7 @@ const child = Bun.spawn(
 try {
   child.stdin.write(encodeFrame({ ...envelope, kind: "init", config: monitor }))
   await child.stdin.flush()
+  const recoveryFile = join(dirname(monitor.statePath), "recovery.json")
   let readyMs: number | undefined
   let previous: { hash: Hex; number: number; observedAt: number } | undefined
   let intervals: number[] = []
@@ -81,12 +102,16 @@ try {
     if (
       frame.kind === "health" &&
       frame.state.kind === "ready" &&
-      readyMs === undefined
+      readyMs === undefined &&
+      (!recovery || existsSync(recoveryFile))
     ) {
       readyMs = performance.now() - start
       console.log(
         JSON.stringify({
           phase: "ready",
+          ...(recovery
+            ? { recovery: JSON.parse(readFileSync(recoveryFile, "utf8")) }
+            : {}),
           scope,
           readyMs,
           block: frame.state.block,

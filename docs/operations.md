@@ -51,6 +51,15 @@ On 10 December 2026 UTC, Linux arm64 with Bun 1.4.4 and monitor revision `78a9c0
 
 At block `0x66e2ec45536a84d8f4fd311a13592bd2db2f74cdef9a9f1d906636abfeefead8`, the independent scan decoded 1,957,862 accounts. Free and reserved totals were 7,561,630,512,577,775,563 and 9,598,842,756,361,076,264 plancks. Their sum and the reported issuance of 17,160,468,127,457,473,951 plancks matched the monitor. The signed difference was again −5,141,481,377,876 plancks.
 
+Run `bun run bench:live <trusted-ws-url> full 3 feed-gap` or replace `feed-gap` with `overflow`. After cold startup, the harness withholds one real block’s writes from the monitor. For overflow it temporarily sets the pending-head capacity to two until the monitor discards the interrupted scan. Both runs use the production writer, collect three further consecutive head intervals after recovery, and compare the last result with an independent scan. [Fault injection](../benchmarks/recovery-monitor.ts)
+
+| Fault on the private Asset Hub node | Return to current best | Peak monitor RSS | Post-recovery verification |
+| --- | --- | --- | --- |
+| Missing feed at 24,222,932 | 28.39 s, ready at 24,222,945 | 2,895,147,008 bytes | 1,957,894 accounts at 24,222,949, mean result latency 10 ms |
+| Two-head queue overflow after 24,222,995 | 72.83 s, ready at 24,223,029 | 4,181,770,240 bytes | 1,957,901 accounts at 24,223,033, mean result latency 11 ms |
+
+The overflow record advances directly from 24,222,995 to 24,222,999. Both final scans reproduced the signed issuance difference of −5,141,481,377,876 plancks. Both samples used the same 4 CPU and 7 GiB limits as the steady-state run. [Missing-feed final block](https://assethub-polkadot.subscan.io/block/0xf888df723c75e5d7debd59511a7af431bb27e54269d68a54eb4bdc0edd0b4b43) · [Overflow final block](https://assethub-polkadot.subscan.io/block/0x20495a51d2dd2dc5e0022869494de94a5069aa51398d6327e43675948b1c3254)
+
 ### Measure provisional alert and correction delivery
 
 Run `bun run bench:delivery [fork-pairs]`. The service processes each violating head and its healthy sibling using separate monitor, core and local notifier processes. The benchmark measures from each head’s recorded observation time to the committed successful delivery receipt, verifies the correction references the original delivery and holds finality until both receipts exist. [Delivery benchmark](../benchmarks/delivery.ts)

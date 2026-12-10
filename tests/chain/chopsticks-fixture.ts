@@ -7,7 +7,9 @@ const left = new StorageLayer(common)
 left.setAll({ "0xaa01": "0x10", "0xaa03": "0x30" })
 const right = new StorageLayer(common)
 right.setAll({ "0xaa01": "0x20", "0xaa02": null, "0xaa04": "0x40" })
-const blocks = { common, left, right }
+const tip = new StorageLayer(right)
+tip.setAll({ "0xaa04": "0x41" })
+const blocks = { common, left, right, tip }
 
 type Request = { branch: keyof typeof blocks } & (
   | { kind: "values"; keys: string[] }

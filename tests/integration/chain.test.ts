@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { inspectState } from "../../scripts/inspect-state.ts"
+import type { BlockRef } from "../../src/chain/source.ts"
 import { validateConfig } from "../../src/config.ts"
 import type { DurableFrame } from "../../src/core/protocol.ts"
 import { startService } from "../../src/core/service.ts"
@@ -41,7 +42,7 @@ function loopback(node: RpcFixture) {
 }
 
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
-  const { node, left, right, close } = chopsticksFork()
+  const { node, left, right, tip, reference, close } = chopsticksFork()
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-service-"))
   const configFile = join(directory, "config.ts")
@@ -145,6 +146,25 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           frame: JSON.parse(r.payload) as DurableFrame,
           orphaned: r.orphaned,
         })) ?? []
+    const statePath = join(directory, "chains", node.base.hash, "state.sqlite")
+    const checkState = async (block: BlockRef) => {
+      const rows = await reference(block.hash)
+      const total = rows.reduce((sum, row) => sum + BigInt(row.value), 0n)
+      expect(
+        inspectState(statePath, { prefix: "0xaa", limit: 16 }),
+      ).toMatchObject({
+        best: { hash: block.hash },
+        cached: { rows, truncated: false },
+      })
+      expect(results().at(-1)?.frame).toMatchObject({
+        block: { hash: block.hash },
+        outcome: {
+          kind: "evaluated",
+          status: total > 256n ? "error" : "ok",
+          message: String(total),
+        },
+      })
+    }
     await until("baseline", () => results().length === 1)
     expect(results()[0]?.frame).toMatchObject({
       outcome: {
@@ -152,6 +172,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         message: "256",
       },
     })
+    await checkState(node.base)
     node.announce(left)
     node.announce(right)
     node.select(left)
@@ -190,6 +211,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         resultId: results()[1]?.frame.id,
       },
     })
+    await checkState(left)
     node.select(right)
     await until("replacement", () => results().length === 4)
     expect(results()[1]?.orphaned).toBe(1)
@@ -216,18 +238,58 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         { kind: "result", blockHash: left.hash, orphaned: 1, status: "error" },
       ],
     })
+    await checkState(right)
+    node.announce(tip)
+    node.select(tip)
+    await until(
+      "replacement descendant",
+      () => results().at(-1)?.frame.block.hash === tip.hash,
+    )
+    await checkState(tip)
     node.finalize(right, [left])
+    const state = new Database(statePath, { readonly: true })
+    try {
+      await until(
+        "durable finality",
+        () =>
+          state
+            .query(
+              "SELECT 1 FROM monitor_checkpoint WHERE json_extract(finalized, '$.hash')=?",
+            )
+            .get(right.hash) !== null,
+      )
+      await until(
+        "finalized undo pruning",
+        () =>
+          state
+            .query("SELECT 1 FROM applied_transitions WHERE target_hash=?")
+            .get(right.hash) === null,
+      )
+      expect(
+        state.query("SELECT target_hash FROM applied_transitions").all(),
+      ).toEqual([{ target_hash: tip.hash }])
+      expect(
+        state
+          .query(
+            "SELECT target_hash, hex(key) AS key, hex(value) AS previous FROM storage_undo",
+          )
+          .all(),
+      ).toEqual([{ target_hash: tip.hash, key: "AA04", previous: "40" }])
+    } finally {
+      state.close()
+    }
     node.follow({ event: "stop" })
-    await until("supervised monitor replacement", () => results().length === 5)
+    await until("supervised monitor replacement", () => results().length === 6)
     expect(node.connections.size).toBe(1)
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
     child = launch()
-    await until("fresh result after restart", () => results().length === 6)
-    expect(results()[5]?.frame).toMatchObject({
-      block: { hash: right.hash },
-      sequence: 5,
-      outcome: { status: "ok", message: "96" },
+    await until("fresh result after restart", () => results().length === 7)
+    await checkState(tip)
+    expect(results()[6]?.frame).toMatchObject({
+      block: { hash: tip.hash },
+      sequence: 6,
+      outcome: { status: "ok", message: "97" },
     })
   } finally {
     child.kill("SIGTERM")

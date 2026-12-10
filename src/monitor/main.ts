@@ -47,6 +47,16 @@ export async function followSelectedHeads(
     for (;;) {
       signal.throwIfAborted()
       if (!buffer.pending && !finalityDirty) {
+        // Reclaim one batch at a time until caught up, yielding to incoming heads between batches.
+        if (
+          repo.cleanup(
+            config.limits.snapshotBatchSize,
+            config.limits.retainedSyncEvents,
+          )
+        ) {
+          await Bun.sleep(0)
+          continue
+        }
         wake = Promise.withResolvers<void>()
         await wake.promise
         continue
@@ -71,10 +81,6 @@ export async function followSelectedHeads(
         const boundary = source.getFinalizedHead()
         finalityDirty = false
         aligned = await writer.advanceFinality(boundary, bounded)
-        repo.cleanup(
-          config.limits.snapshotBatchSize,
-          config.limits.retainedSyncEvents,
-        )
         bounded.throwIfAborted()
       } finally {
         await output.evaluation("finished")

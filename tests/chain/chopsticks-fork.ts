@@ -46,6 +46,8 @@ export function chopsticksFork() {
   })
   const left = node.block(2, node.base)
   const right = node.block(3, node.base)
+  const tip = node.block(4, right)
+  branches.set(tip.hash, "tip")
   branches.set(node.base.hash, "common")
   branches.set(left.hash, "left")
   branches.set(right.hash, "right")
@@ -53,6 +55,24 @@ export function chopsticksFork() {
     node,
     left,
     right,
+    tip,
+    async reference(hash: Hex) {
+      const keys = await call<Hex[]>(hash, null, {
+        kind: "page",
+        prefix: "0xaa",
+        cursor: null,
+        size: 16,
+      })
+      if (keys.length >= 16) throw new Error("Fixture exceeds reference page")
+      const values = await call<(Hex | null)[]>(hash, null, {
+        kind: "values",
+        keys,
+      })
+      return keys.flatMap((key, index) => {
+        const value = values[index]
+        return value == null ? [] : [{ key, value }]
+      })
+    },
     async close() {
       await subprocess.stdin.end()
       lines.close()

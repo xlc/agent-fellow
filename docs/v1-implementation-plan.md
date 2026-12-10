@@ -44,9 +44,7 @@ Paths below are relative to the repository root.
 
 ### Persistence
 
-- `src/db/core-schema.ts`: core Drizzle tables.
 - `src/db/core-repository.ts`: result deduplication, incidents, actions, votes, and notification records.
-- `drizzle.core.config.ts`, `drizzle/core/`: reviewed core migration configuration, SQL, and generated metadata.
 
 ### Core, governance, and notifications
 

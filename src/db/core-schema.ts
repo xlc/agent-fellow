@@ -1,0 +1,117 @@
+import { sql } from "drizzle-orm"
+import {
+  type AnySQLiteColumn,
+  foreignKey,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core"
+import type { DurableFrame } from "../core/protocol.ts"
+import type { Hex, JsonValue } from "../types.ts"
+
+export const observations = sqliteTable(
+  "observations",
+  {
+    genesis: text().$type<Hex>().notNull(),
+    id: text().notNull(),
+    sequence: integer().notNull(),
+    blockHash: text("block_hash").$type<Hex>().notNull(),
+    blockNumber: integer("block_number").notNull(),
+    checkId: text("check_id"),
+    revision: text(),
+    observedAt: integer("observed_at").notNull(),
+    payload: text({ mode: "json" }).$type<DurableFrame>().notNull(),
+    orphaned: integer({ mode: "boolean" }).notNull().default(false),
+    incidentId: text("incident_id").references(
+      (): AnySQLiteColumn => incidents.id,
+    ),
+  },
+  (t) => [
+    primaryKey({ columns: [t.genesis, t.id] }),
+    index("observations_check_sequence").on(t.genesis, t.checkId, t.sequence),
+    index("observations_block").on(t.genesis, t.blockHash),
+  ],
+)
+
+export const incidents = sqliteTable(
+  "incidents",
+  {
+    id: text().primaryKey().notNull(),
+    genesis: text().$type<Hex>().notNull(),
+    checkId: text("check_id").notNull(),
+    opening: text().notNull(),
+    resolution: text(),
+    status: text({ enum: ["open", "resolved", "orphaned"] }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.genesis, t.opening],
+      foreignColumns: [observations.genesis, observations.id],
+    }),
+    foreignKey({
+      columns: [t.genesis, t.resolution],
+      foreignColumns: [observations.genesis, observations.id],
+    }),
+    uniqueIndex("incidents_open_check")
+      .on(t.genesis, t.checkId)
+      .where(sql`${t.status} = 'open'`),
+  ],
+)
+
+export const actions = sqliteTable(
+  "actions",
+  {
+    id: text().primaryKey().notNull(),
+    dedupKey: text("dedup_key").notNull(),
+    incidentId: text("incident_id")
+      .references(() => incidents.id)
+      .notNull(),
+    ruleId: text("rule_id").notNull(),
+    genesis: text().$type<Hex>().notNull(),
+    evidence: text().notNull(),
+    kind: text({ enum: ["notify", "correction", "pause"] }).notNull(),
+    destination: text().notNull(),
+    intent: text({ mode: "json" }).$type<JsonValue>().notNull(),
+    status: text({
+      enum: [
+        "pending",
+        "running",
+        "done",
+        "failed",
+        "unknown",
+        "superseded",
+        "dry-run",
+      ],
+    }).notNull(),
+    nextAttemptAt: integer("next_attempt_at"),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.genesis, t.evidence],
+      foreignColumns: [observations.genesis, observations.id],
+    }),
+    uniqueIndex("actions_dedup").on(t.dedupKey),
+    index("actions_due").on(t.status, t.nextAttemptAt),
+  ],
+)
+
+export const attempts = sqliteTable(
+  "attempts",
+  {
+    id: text().primaryKey().notNull(),
+    actionId: text("action_id")
+      .references(() => actions.id)
+      .notNull(),
+    startedAt: integer("started_at").notNull(),
+    finishedAt: integer("finished_at"),
+    status: text({
+      enum: ["running", "delivered", "retryable", "permanent", "unknown"],
+    }).notNull(),
+    request: text({ mode: "json" }).$type<JsonValue>().notNull(),
+    receipt: text({ mode: "json" }).$type<JsonValue>(),
+  },
+  (t) => [index("attempts_action_status").on(t.actionId, t.status)],
+)

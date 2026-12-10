@@ -1,0 +1,87 @@
+import { pathToFileURL } from "node:url"
+import type { StorageCodecs } from "../chain/codecs.ts"
+import type { Hex, RuntimeDescriptor, WatchPlan } from "../chain/source.ts"
+import type { MonitorConfig } from "../config.ts"
+import type { Value } from "../reactive/computed.ts"
+import type { ReactiveSdk } from "../reactive/settle.ts"
+import type { ControlStorage } from "../reactive/storage.ts"
+import { type CheckOutcome, idSchema, type JsonValue } from "../types.ts"
+
+type Reference = MonitorConfig["invariants"][number]
+
+export type RuntimeContext = {
+  genesis: Hex
+  installed: RuntimeDescriptor
+  execution: RuntimeDescriptor | null
+}
+
+export type CheckContext = Pick<
+  ReturnType<ReactiveSdk["branch"]>,
+  "storage" | "computed"
+>
+type Unavailable = Extract<CheckOutcome, { kind: "deferred" | "unsupported" }>
+
+export type Selection = (
+  | Unavailable
+  | {
+      kind: "run"
+      key: string
+      build(context: CheckContext): Value<CheckOutcome>
+    }
+) & { observation?: JsonValue }
+
+export type SelectionContext = {
+  runtime: Value<RuntimeContext>
+  settings: Value<Reference>
+  storage: ControlStorage
+  previous: JsonValue | null
+  observedAt: number
+  blockNumber: number
+  continuous: boolean
+}
+
+export type Declaration = {
+  /** All raw data needed by this profile's stable and transitional branches. */
+  data: WatchPlan
+  controls: WatchPlan
+  select(context: SelectionContext): Selection
+}
+
+export type InvariantDefinition = {
+  id: string
+  revision: string
+  needsExecutionRuntime?: boolean
+  declare(
+    runtime: RuntimeContext,
+    codecs: StorageCodecs,
+  ): Declaration | Extract<Unavailable, { kind: "unsupported" }>
+}
+
+export function defineInvariant(definition: InvariantDefinition) {
+  idSchema.parse(definition.id)
+  idSchema.parse(definition.revision)
+  if (typeof definition.declare !== "function")
+    throw new Error("Missing invariant declaration")
+  return definition
+}
+
+export type LoadedInvariant = {
+  reference: Reference
+  definition: InvariantDefinition
+}
+
+export async function loadInvariants(
+  config: MonitorConfig,
+): Promise<LoadedInvariant[]> {
+  return Promise.all(
+    config.invariants.map(async (reference) => {
+      const module = await import(pathToFileURL(reference.module).href)
+      const definition = defineInvariant(module.default)
+      if (definition.id !== reference.id)
+        throw new Error(
+          `Invariant ID differs from the configured ID: ${reference.id}`,
+        )
+      return { reference, definition }
+    }),
+  )
+}

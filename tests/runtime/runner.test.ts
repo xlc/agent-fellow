@@ -1,0 +1,186 @@
+import { expect, test } from "bun:test"
+import {
+  defineInvariant,
+  type InvariantDefinition,
+  type LoadedInvariant,
+  type RuntimeContext,
+} from "../../src/invariants/definition.ts"
+import { InvariantRunner } from "../../src/invariants/runner.ts"
+import { StateStore } from "../../src/monitor/state-store.ts"
+import { rawDependencies } from "../../src/reactive/computed.ts"
+import { genesis, otherGenesis } from "../fixtures/monitor-replay.ts"
+import { accounts, change, codec, idKey, row } from "../reactive/fixture.ts"
+
+const context: RuntimeContext = {
+  genesis,
+  installed: {
+    blockHash: genesis,
+    codeHash: genesis,
+    metadataHash: genesis,
+    specName: "test",
+    specVersion: 1,
+    metadata: new Uint8Array(),
+  },
+  execution: null,
+}
+const empty = { keys: [], mainTriePrefixes: [] }
+const control = { childTrie: null, key: "0xff" } as const
+function loaded(definition: InvariantDefinition): LoadedInvariant {
+  return {
+    definition: defineInvariant(definition),
+    reference: { id: definition.id, module: "/fixture", category: "general" },
+  }
+}
+
+test("selectors switch before decoding, retain stable branches, and isolate failures", () => {
+  let builds = 0
+  let contributions = 0
+  const sum = loaded({
+    id: "sum",
+    revision: "1",
+    declare(runtime) {
+      if (runtime.installed.specName !== "test")
+        return { kind: "unsupported", reason: "Unknown descriptors" }
+      return {
+        controls: { keys: [control], mainTriePrefixes: [] },
+        data: { keys: [], mainTriePrefixes: ["0xaa"] },
+        select({ settings, storage }) {
+          settings.get()
+          const marker = storage.value({ address: control, codec }).get()
+          if (marker === 2)
+            return {
+              kind: "deferred",
+              migrationId: "m",
+              reason: "Moving",
+              observation: { phase: "moving" },
+            }
+          if (marker === 3) throw new Error("Unreadable marker")
+          return {
+            kind: "run",
+            key: "stable",
+            build(ctx) {
+              builds++
+              const total = ctx.storage.map(accounts).sum("total", (value) => {
+                contributions++
+                return BigInt(value)
+              })
+              return ctx.computed("outcome", () => ({
+                kind: "evaluated",
+                status: "ok",
+                message: String(total.get()),
+              }))
+            },
+          }
+        },
+      }
+    },
+  })
+  const independent = loaded({
+    id: "other",
+    revision: "1",
+    declare: () => ({
+      data: empty,
+      controls: empty,
+      select: () => ({
+        kind: "run",
+        key: "always",
+        build: (ctx) =>
+          ctx.computed("constant", () => ({
+            kind: "evaluated",
+            status: "ok",
+            message: "alive",
+          })),
+      }),
+    }),
+  })
+  const runner = new InvariantRunner(new StateStore(), [sum, independent])
+  let previous = runner.prepare(context, empty).watch
+  function run(
+    changes: Parameters<InvariantRunner["settle"]>[2],
+    runtime = context,
+  ) {
+    const prepared = runner.prepare(runtime, previous)
+    const result = runner.settle(
+      prepared,
+      { blockHash: runtime.installed.blockHash, covered: prepared.watch },
+      changes,
+      {
+        blockNumber: 1,
+        observedAt: 100,
+        continuous: true,
+        previous: new Map(),
+      },
+    )
+    expect(result.results[1]?.outcome).toMatchObject({ message: "alive" })
+    previous = prepared.watch
+    return result
+  }
+  try {
+    expect(run([row(1, 4), row(2, 6)]).results[0]?.outcome).toMatchObject({
+      message: "10",
+    })
+    const selector = runner.selection("sum")
+    if (!selector) throw new Error("Missing selection")
+    expect(rawDependencies(selector, { nodes: 32, edges: 32 }).inputs).toEqual(
+      expect.arrayContaining([
+        { kind: "address", address: control },
+        { kind: "runtime", name: "pinned runtime" },
+        { kind: "configuration", name: "sum" },
+      ]),
+    )
+    const upgraded: RuntimeContext = {
+      ...context,
+      installed: {
+        ...context.installed,
+        specVersion: 2,
+        metadataHash: otherGenesis,
+      },
+    }
+    expect(run([row(2, 7)], upgraded).results[0]?.outcome).toMatchObject({
+      message: "11",
+    })
+    expect([builds, contributions]).toEqual([1, 3])
+    const deferred = run([
+      change(control.key, 2),
+      { childTrie: null, key: idKey(2), value: Uint8Array.of(2, 2) },
+    ])
+    expect(deferred.results[0]?.outcome).toMatchObject({ kind: "deferred" })
+    expect(deferred.observations).toEqual([
+      { id: "sum", observation: { state: { phase: "moving" } } },
+    ])
+    expect(contributions).toBe(3)
+    expect(run([change(control.key, 3)]).results[0]?.outcome.kind).toBe(
+      "execution-error",
+    )
+    const unknown = run([], {
+      ...context,
+      installed: { ...context.installed, specName: "other" },
+    })
+    expect(unknown.results[0]?.outcome.kind).toBe("unsupported")
+    expect(previous.mainTriePrefixes).toEqual(["0xaa"])
+    const stable = run([
+      change(control.key, null),
+      row(1, null),
+      row(2, 20),
+      row(3, 7),
+    ])
+    expect(stable.results[0]?.outcome).toMatchObject({ message: "27" })
+    expect(builds).toBe(2)
+    expect(() =>
+      runner.settle(
+        runner.prepare(context, empty),
+        { blockHash: genesis, covered: empty },
+        [row(2, 0)],
+        {
+          blockNumber: 2,
+          observedAt: 101,
+          continuous: true,
+          previous: new Map(),
+        },
+      ),
+    ).toThrow("cover")
+    expect(run([]).results[0]?.outcome).toMatchObject({ message: "27" })
+  } finally {
+    runner.dispose()
+  }
+})

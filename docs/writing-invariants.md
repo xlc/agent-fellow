@@ -1,6 +1,6 @@
 # Writing invariants
 
-The examples describe the proposed V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
+The examples use the V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
 ## Reactive SDK and incremental computations
 
@@ -93,6 +93,12 @@ Compare the metadata for each declared storage dependency across upgrades, inclu
 interface InvariantDefinition {
   id: string;
   revision: string;
+  declare(runtime: RuntimeContext, codecs: StorageCodecs): Declaration | Unsupported;
+}
+
+interface Declaration {
+  controls: WatchPlan;
+  data: WatchPlan;
   select(context: SelectionContext): Selection;
 }
 
@@ -131,33 +137,33 @@ export default defineInvariant({
   id: "total-issuance",
   revision: "1",
 
-  select(ctx) {
-    const profile = issuanceProfiles.match(ctx.runtime.get());
-    if (!profile) return unsupported("Unsupported storage layout");
+  declare(runtime, codecs) {
+    const profile = issuanceProfiles.match(runtime, codecs)
+    if (!profile) return { kind: "unsupported", reason: "Unknown storage layout" }
 
-    const phase = profile.accountingPhase(ctx);
-
-    if (phase.kind === "unknown") {
-      return unsupported("Cannot establish the accounting layout");
+    return {
+      controls: profile.controls,
+      data: profile.data,
+      select(ctx) {
+        const phase = profile.accountingPhase(ctx)
+        if (phase.kind === "unknown") {
+          return { kind: "unsupported", reason: "Unknown migration state" }
+        }
+        if (phase.kind !== "stable") {
+          return { kind: "deferred", migrationId: phase.id, reason: phase.kind }
+        }
+        return {
+          kind: "run",
+          key: profile.branchKey(phase),
+          build: profile.stableCheck(phase.layout),
+        }
+      },
     }
-
-    if (phase.kind === "pending" || phase.kind === "stuck") {
-      return defer(phase.id, `Migration is ${phase.kind}`);
-    }
-
-    if (phase.kind === "migrating") {
-      const build = profile.transitionCheck(phase.id);
-      return build
-        ? run(profile.branchKey(phase), build)
-        : defer(phase.id, "Accounting is transitional during migration");
-    }
-
-    return run(profile.branchKey(phase), profile.stableCheck(phase.layout));
   },
 });
 ```
 
-Profiles are project code containing expected storage descriptors, phase detection, codecs, and accounting rules. The example does not assume a universal migration identifier or runtime version.
+The declaration covers the raw keys and prefixes needed by the candidate branches, including migration source and destination stores. The runner verifies coverage at the target hash before applying changes, then calls the selector against the applied controls. Inspect the current selector with `rawDependencies(runner.selection(id), limits)` when a declaration matched. Profiles supply expected storage descriptors, phase detection, codecs and accounting rules. The example does not assume a universal migration identifier or runtime version.
 
 ### Reference issuance calculation
 

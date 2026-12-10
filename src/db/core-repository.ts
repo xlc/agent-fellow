@@ -107,7 +107,7 @@ export function recordFrame(
         })
         .returning()
         .get()
-      observation.incidentId = applyIncident(core, observation, corrected)
+      observation.incidentId = applyIncident(core, frame, corrected)
       apply(observation, corrected)
       return true
     })

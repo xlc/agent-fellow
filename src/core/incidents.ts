@@ -1,8 +1,15 @@
 import { and, eq } from "drizzle-orm"
 import type { DatabaseConnection } from "../db/connection.ts"
-import type { Observation } from "../db/core-repository.ts"
 import { incidents, observations } from "../db/core-schema.ts"
-import type { ResultFrame } from "./protocol.ts"
+import type { DurableFrame, ResultFrame } from "./protocol.ts"
+
+function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
+  core.db
+    .update(incidents)
+    .set({ status: "resolved", resolution: resultId })
+    .where(eq(incidents.id, id))
+    .run()
+}
 
 /** Rebuild episodes after the last surviving pass preceding the corrected result.
  * Observation and action references retain their original incident IDs. */
@@ -19,12 +26,16 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
       )
       .get(genesis, checkId, sequence)?.sequence ?? 0
 
-  native.run(
+  // Look up each incident's opening by primary key. Healthy observations need no incident state.
+  const reset = native.run(
     `UPDATE incidents SET status='orphaned', resolution=NULL
-    WHERE genesis=?1 AND check_id=?2 AND opening IN
-      (SELECT id FROM observations WHERE genesis=?1 AND check_id=?2 AND sequence>?3)`,
+     WHERE genesis=?1 AND check_id=?2 AND EXISTS (
+       SELECT 1 FROM observations WHERE genesis=incidents.genesis AND id=incidents.opening AND sequence>?3
+     )`,
     [genesis, checkId, boundary],
   )
+  if (!reset.changes) return
+
   const decisive = native.query<
     {
       id: string
@@ -42,10 +53,7 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
       if (!row.incidentId) throw new Error("Violation has no recorded incident")
       open ??= row.incidentId
     } else if (open) {
-      db.update(incidents)
-        .set({ status: "resolved", resolution: row.id })
-        .where(eq(incidents.id, open))
-        .run()
+      resolveOnPass(core, open, row.id)
       open = null
     }
   }
@@ -58,15 +66,14 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
 
 export function applyIncident(
   core: DatabaseConnection,
-  observation: Observation,
-  corrected: Observation | null,
+  frame: DurableFrame,
+  corrected: typeof observations.$inferSelect | null,
 ): string | null {
   if (corrected?.payload.kind === "result") {
     if (corrected.payload.outcome.kind === "evaluated")
       correctIncidents(core, corrected.payload)
     return corrected.incidentId
   }
-  const frame = observation.payload
   if (frame.kind !== "result" || frame.outcome.kind !== "evaluated") return null
   const scope = and(
     eq(incidents.genesis, frame.genesis),
@@ -80,11 +87,7 @@ export function applyIncident(
     .get()?.id
   if (frame.outcome.status === "ok") {
     if (!incidentId) return null
-    core.db
-      .update(incidents)
-      .set({ status: "resolved", resolution: frame.id })
-      .where(eq(incidents.id, incidentId))
-      .run()
+    resolveOnPass(core, incidentId, frame.id)
   } else if (!incidentId) {
     incidentId = crypto.randomUUID()
     core.db

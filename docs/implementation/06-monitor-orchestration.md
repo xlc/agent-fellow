@@ -20,7 +20,8 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 **Cold start or rebuild.** Use `prepareColdStart()` for an empty checkpoint. Invoke its activation callback while the target pin and run deadline remain valid. Adopt the returned runner after activation. If an existing rollback path is unusable, rebuild from verified pinned state and include corrections for orphaned observations in the replacement commit. Schedule bounded cleanup of abandoned and retired generations.
 
 
-**Warm start.** Restore the active generation, its watch plan, runtime references, migration observations, and rollback path. Rebuild compatible graphs from restored state using the loaded definitions once their coverage is established. If definitions or settings require new coverage, complete it at the selected target before building those branches. Reconcile using the durable branch and classify any results orphaned during downtime. Commit fresh outcomes for each configured invariant before advertising readiness. At the same hash, preserve ancestry. If the refreshed inputs change stored state above finality, adjust the last reverse delta so undo still restores its original source. Allocate a fresh sequence for this startup evaluation. Routine duplicate heads leave the sequence unchanged.
+**Warm start.** Pass the selected run to `MonitorTransitions.prepare()` and call its synchronous commit under the valid pin. The writer restores persisted state, reselects branches, repairs the last reverse delta on a same-hash refresh and commits corrections ahead of replacement results. Use the returned checkpoint when publishing readiness. Exercise this path through the service entry point after a disconnected interval.
+
 
 ## Prepare the selected state
 

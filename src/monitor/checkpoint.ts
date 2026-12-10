@@ -1,7 +1,16 @@
-import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
+import { isDeepStrictEqual } from "node:util"
+import {
+  type BlockRef,
+  ChainError,
+  type StateSource,
+  type StorageChange,
+} from "../chain/source.ts"
+import type { MonitorConfig } from "../config.ts"
 import type { StateRepository } from "../db/state-repository.ts"
 import {
   type HeadContext,
+  type MonitorCheckpoint,
+  type ObservationChange,
   runtimeIdentity,
   type StagedRollback,
 } from "../db/state-types.ts"
@@ -10,27 +19,56 @@ import type {
   InvariantRegistry,
   PreparedInvariants,
 } from "../runtime/registry.ts"
+import type { JsonValue } from "../types.ts"
 import type { HeadRun } from "./head-buffer.ts"
+import { addressId } from "./prefix-index.ts"
 import { downloadGeneration } from "./snapshot.ts"
 import { StateStore } from "./state-store.ts"
-import { TargetAncestry } from "./synchronizer.ts"
+import { planRollback, TargetAncestry } from "./synchronizer.ts"
 import { prepareStorage } from "./transition.ts"
 
-type Prepared = PreparedInvariants
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
 
-function descriptors(prepared: Prepared) {
+function descriptors(prepared: PreparedInvariants) {
   const { installed, execution } = prepared.runtime
   return execution && runtimeIdentity(execution) !== runtimeIdentity(installed)
     ? [installed, execution]
     : [installed]
 }
 
-function context(block: BlockRef, prepared: Prepared): HeadContext {
+function context(block: BlockRef, prepared: PreparedInvariants): HeadContext {
   return {
     block,
     watch: prepared.watch,
     runtimes: descriptors(prepared).map(runtimeIdentity),
+  }
+}
+
+/** Previously verified finality belongs to the tip. A newer report can also be ahead of it. */
+async function confirmFinality(
+  source: StateSource,
+  run: HeadRun,
+  ancestry: TargetAncestry,
+  verified: BlockRef,
+) {
+  const latest = source.getFinalizedHead()
+  if (latest.hash !== verified.hash) {
+    const compatible =
+      latest.number > ancestry.tip.number
+        ? await new TargetAncestry(latest, source, run.pin.signal).contains(
+            ancestry.tip,
+          )
+        : await ancestry.contains(latest)
+    if (!compatible)
+      throw new ChainError(
+        "incomplete",
+        "Finality conflicts with the evaluation target",
+      )
+  }
+  return () => {
+    run.check()
+    if (source.getFinalizedHead().hash !== latest.hash)
+      throw new ChainError("incomplete", "Finality changed before commit")
   }
 }
 
@@ -105,19 +143,7 @@ export async function prepareColdStart(
         },
       )
     }
-    const latest = source.getFinalizedHead()
-    if (latest.hash !== finalized.hash) {
-      const compatible =
-        latest.number > best.number
-          ? await new TargetAncestry(latest, source, pin.signal).contains(best)
-          : latest.number > finalized.number &&
-            (await ancestry.contains(latest))
-      if (!compatible)
-        throw new ChainError(
-          "incomplete",
-          "Finality changed branches during snapshot preparation",
-        )
-    }
+    const check = await confirmFinality(source, run, ancestry, finalized)
     return () => {
       try {
         run.check()
@@ -144,12 +170,7 @@ export async function prepareColdStart(
               },
             ]
           : []
-        run.check()
-        if (source.getFinalizedHead().hash !== latest.hash)
-          throw new ChainError(
-            "incomplete",
-            "Finality changed before activation",
-          )
+        check()
         const checkpoint = repo.activateGeneration({
           expected,
           generation,
@@ -172,5 +193,212 @@ export async function prepareColdStart(
   } catch (error) {
     discard()
     throw error
+  }
+}
+
+function applyObservations(
+  state: Map<string, JsonValue>,
+  changes: readonly ObservationChange[],
+) {
+  for (const { id, observation } of changes) {
+    if (observation === null) state.delete(id)
+    else state.set(id, observation.state)
+  }
+}
+function observationDiff(
+  from: Map<string, JsonValue>,
+  to: Map<string, JsonValue>,
+) {
+  const changes: ObservationChange[] = []
+  for (const [id, state] of to) {
+    if (!isDeepStrictEqual(from.get(id), state))
+      changes.push({ id, observation: { state } })
+  }
+  for (const id of from.keys())
+    if (!to.has(id)) changes.push({ id, observation: null })
+  return changes
+}
+
+/** The chain's single writer owns this cache. A failed or superseded transition reloads from SQLite. */
+export class MonitorTransitions {
+  #runner?: InvariantRunner
+  constructor(
+    private readonly repo: StateRepository,
+    private readonly source: StateSource,
+    private readonly registry: InvariantRegistry,
+    private readonly config: MonitorConfig,
+  ) {
+    if (repo.genesis !== source.genesisHash)
+      throw new Error("State repository and RPC genesis differ")
+  }
+  dispose() {
+    this.#runner?.dispose()
+    this.#runner = undefined
+  }
+  async prepare(run: HeadRun): Promise<() => MonitorCheckpoint> {
+    const { repo, source, registry } = this
+    const expected = repo.readCheckpoint()
+    const active = expected.active
+    if (!active) {
+      const activate = await prepareColdStart(
+        repo,
+        source,
+        run,
+        registry,
+        this.config.limits.snapshotBatchSize,
+      )
+      return () => {
+        const { runner, checkpoint } = activate()
+        this.#runner = runner
+        return checkpoint
+      }
+    }
+    const { pin } = run
+    const best = pin.block
+    const ancestry = new TargetAncestry(best, source, pin.signal)
+    const { anchor, reverse, orphans } = await planRollback(
+      repo,
+      active,
+      ancestry,
+    )
+    const durable = new Map(
+      repo
+        .readObservations()
+        .map(({ id, observation }) => [id, observation.state]),
+    )
+    const atAnchor = new Map(durable)
+    for (const edge of reverse) applyObservations(atAnchor, edge.observations)
+    const previous = new Map(atAnchor)
+    let from = anchor
+    // Rebuild the last edge on a refresh so undo includes new watches and still reaches its original source.
+    if (
+      anchor.block.hash === best.hash &&
+      best.number > active.finalized.number
+    ) {
+      const edge = repo.findRollback(best.hash)
+      if (!edge)
+        throw new ChainError(
+          "unavailable",
+          "Missing reverse path for refreshed block",
+        )
+      reverse.push(edge)
+      from = edge.from
+      applyObservations(atAnchor, edge.observations)
+    }
+    const raw =
+      this.#runner?.sdk.raw ??
+      new StateStore(repo.iterateState(active.generation))
+    const undone: StorageChange[] = []
+    if (reverse.length) {
+      this.dispose()
+      for (const edge of reverse) {
+        const { changes } = raw.applyTransition(edge.undo)
+        for (const change of changes) undone.push(change)
+      }
+    }
+    this.#runner ??= new InvariantRunner(raw, registry)
+    const current = this.#runner
+    const discard = () => {
+      if (current === this.#runner) this.dispose()
+    }
+    pin.signal.addEventListener("abort", discard, { once: true })
+    try {
+      run.check()
+      const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
+      const head = context(best, prepared)
+      const wait = this.config.trustStorageFeed
+        ? Math.min(250, this.config.connectionTimeoutMs)
+        : 0
+      const changes = await prepareStorage(
+        source,
+        pin,
+        from,
+        prepared.watch,
+        raw,
+        wait,
+        run.recovery !== null,
+      )
+      const check = await confirmFinality(
+        source,
+        run,
+        ancestry,
+        active.finalized,
+      )
+      return () => {
+        try {
+          check()
+          const { delta, results, observations } = current.settle(
+            prepared,
+            { blockHash: best.hash, covered: head.watch },
+            changes,
+            {
+              blockNumber: best.number,
+              observedAt: run.head.observedAt,
+              continuous: best.parentHash === anchor.block.hash,
+              previous,
+            },
+          )
+          const next = new Map(previous)
+          applyObservations(next, observations)
+          for (const id of next.keys())
+            if (!registry.checks.some((c) => c.definition.id === id))
+              next.delete(id)
+          const direct = best.parentHash === from.block.hash
+          const path: StagedRollback[] =
+            from.block.hash === best.hash
+              ? []
+              : [
+                  {
+                    kind: direct ? "direct" : "net",
+                    from,
+                    to: best,
+                    undo: delta.undo,
+                    observations: observationDiff(next, atAnchor),
+                  },
+                ]
+          let writes = delta.changes
+          if (undone.length) {
+            const net = new Map(undone.map((row) => [addressId(row), row]))
+            for (const row of delta.changes) net.set(addressId(row), row)
+            writes = [...net.values()]
+          }
+          const skipped =
+            best.hash !== active.best.block.hash &&
+            (!direct || reverse.length > 0)
+          const metadata = descriptors(prepared).filter(
+            (runtime) => !from.runtimes.includes(runtimeIdentity(runtime)),
+          )
+          const changedObservations = observationDiff(durable, next)
+          check()
+          const checkpoint = repo.commitTransition({
+            expected,
+            best: head,
+            finalized: active.finalized,
+            anchor: from.block,
+            path,
+            changes: writes,
+            metadata,
+            observations: changedObservations,
+            results,
+            orphans,
+            syncEvent: skipped
+              ? {
+                  reason: run.recovery ?? "reconcile",
+                  from: active.best.block,
+                  to: best,
+                }
+              : undefined,
+          })
+          pin.signal.removeEventListener("abort", discard)
+          return checkpoint
+        } catch (error) {
+          discard()
+          throw error
+        }
+      }
+    } catch (error) {
+      discard()
+      throw error
+    }
   }
 }

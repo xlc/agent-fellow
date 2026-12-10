@@ -11,6 +11,7 @@ import {
   type HeadContext,
   type MonitorCheckpoint,
   type ObservationChange,
+  type Rollback,
   runtimeIdentity,
   type StagedRollback,
 } from "../db/state-types.ts"
@@ -235,6 +236,81 @@ export class MonitorTransitions {
     this.#runner?.dispose()
     this.#runner = undefined
   }
+  /** A boundary on an incoming branch waits for the best-head transition to apply it. */
+  async advanceFinality(
+    finalized: BlockRef,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const { repo, source } = this
+    const expected = repo.readCheckpoint()
+    const active = expected.active
+    if (!active) return false
+    const old = active.finalized
+    if (finalized.hash === old.hash) return true
+    const incoming = new TargetAncestry(finalized, source, signal)
+    if (finalized.number <= old.number) {
+      if (await new TargetAncestry(old, source, signal).contains(finalized))
+        return true
+      throw new ChainError("incomplete", "Conflicting finalized ancestry")
+    }
+    const applied = new TargetAncestry(active.best.block, source, signal)
+    if (!(await applied.contains(finalized))) {
+      if (await incoming.contains(old)) return false
+      throw new ChainError("incomplete", "Conflicting finalized ancestry")
+    }
+    const newer: Rollback[] = []
+    let endpoint = active.best
+    while (endpoint.block.number > finalized.number) {
+      const edge = repo.findRollback(endpoint.block.hash)
+      if (!edge)
+        throw new ChainError(
+          "unavailable",
+          "Missing reverse path above finality",
+        )
+      if (edge.from.block.number < finalized.number) {
+        const raw = new StateStore(repo.iterateState(active.generation))
+        for (const prior of newer) raw.applyTransition(prior.undo)
+        await source.withBlock(finalized.hash, signal, async (pin) => {
+          const prepared = await this.registry.prepareAt(
+            repo.genesis,
+            pin,
+            edge.from.watch,
+          )
+          const undo = await prepareStorage(
+            source,
+            pin,
+            endpoint,
+            prepared.watch,
+            raw,
+            0,
+            true,
+          )
+          pin.signal.throwIfAborted()
+          repo.advanceFinality(
+            expected,
+            finalized,
+            {
+              kind:
+                endpoint.block.parentHash === finalized.hash ? "direct" : "net",
+              from: context(finalized, prepared),
+              to: endpoint.block,
+              undo,
+              // Preserve the last actual observations preceding the skipped interval.
+              observations: edge.observations,
+            },
+            descriptors(prepared),
+          )
+        })
+        return true
+      }
+      newer.push(edge)
+      endpoint = edge.from
+    }
+    signal.throwIfAborted()
+    repo.advanceFinality(expected, finalized)
+    return true
+  }
+
   async prepare(run: HeadRun): Promise<() => MonitorCheckpoint> {
     const { repo, source, registry } = this
     const expected = repo.readCheckpoint()

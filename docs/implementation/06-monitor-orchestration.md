@@ -33,12 +33,7 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 
 ## Advance finality
 
-Advance finality only after proving the candidate descends from the durable finalized hash and belongs to the applied best branch. Treat a report of the same boundary, or of a verified older ancestor after reconnect, as a no-op. If the reported finality is ahead of the applied state or on the incoming branch, stay ineligible until a compatible best transition commits. Conflicting finalized ancestry requires source resynchronization before accepting updates. Preserve the old durable boundary until continuity is established.
-
-- **At a retained endpoint:** Advance the boundary and make undo through that endpoint eligible for pruning. Prune result tracking only for results proven finalized. Any outstanding outbox frames remain replayable.
-- **Inside a net transition:** Read the new finalized watched state and control context at its pinned hash. Reconstruct that net transition's target in staging by reversing newer undo records as needed. Replace the net reverse delta with one from that target to the new finalized baseline. Commit the replacement delta and new boundary together, preserving applied best state and newer undo. If the reads fail, retain the previous rollback path for retry or verified rebuild.
-
-Use the same writer for finality maintenance. Finality alone allocates no evaluation sequence and emits no invariant result.
+Run `MonitorTransitions.advanceFinality()` from the single writer, including when the best head stays unchanged. A false result means the boundary is on an incoming branch or ahead of applied state. Revoke readiness and retry after a compatible best transition. Resynchronize the source on conflicting finalized ancestry. The method preserves newer undo when rebasing inside a net interval. Schedule bounded repository cleanup after the durable boundary advances.
 
 ## Apply, settle, and commit
 

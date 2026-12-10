@@ -48,7 +48,9 @@ export function observeMigration(
   }
   if (!("progress" in phase)) return state
   if (phase.progress !== null) state.progressSince = at
-  if (!previous || !(continuous || sameBlock)) return state
+  if (!previous) return state
+  const adjacent = continuous && previous.block.number + 1 === block.number
+  if (!adjacent && !sameBlock) return state
   const prior = previous.phase
   if (!("progress" in prior) || prior.id !== phase.id) return state
   if (

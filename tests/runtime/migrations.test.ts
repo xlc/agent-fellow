@@ -39,6 +39,7 @@ test("migration progress retains its deadline across duplicate heads and resets 
   const afterGap = observeMigration(phase, c, 200, prior, false)
   expect(afterGap.progressSince).toBe(200)
   expect(afterGap.phase).toEqual(phase)
+  expect(observeMigration(phase, c, 201, first, true).progressSince).toBe(201)
 })
 
 test("missing progress, verified restarts, and explicit failure keep their own outcomes", () => {

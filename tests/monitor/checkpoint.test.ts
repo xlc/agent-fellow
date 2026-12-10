@@ -39,10 +39,28 @@ const sum: LoadedInvariant = {
     }),
   },
 }
+function configuration(node: RpcFixture) {
+  const cfg = validateConfig(
+    {
+      chains: [
+        {
+          genesis: node.base.hash,
+          label: "fixture",
+          rpc: "ws://localhost",
+          monitor: { invariants: [sum.reference] },
+        },
+      ],
+    },
+    ".",
+  )
+  const [chain] = cfg.chains
+  if (!chain) throw new Error("Missing test configuration")
+  return monitorConfig(cfg, chain)
+}
 test("cold activation commits only the best result, with reverse state and migration evidence to finality", async () => {
   const f = new RpcFixture()
   f.base.tries.get(null)?.set("0xaa0001", "0x05")
-  const mid = f.block(2, f.base)
+  const mid = f.block(2, f.base, { "0xaa0002": "0x15" })
   const tip = f.block(3, mid, { "0xaa0001": "0x09", "0xaa0002": "0x04" })
   const signal = AbortSignal.timeout(3000)
   const source = await openStateSource(
@@ -105,6 +123,57 @@ test("cold activation commits only the best result, with reverse state and migra
         outcome: { message: "13" },
       },
     ])
+    const worker = new MonitorTransitions(
+      repo,
+      source,
+      new InvariantRegistry([sum]),
+      configuration(f),
+    )
+    try {
+      const later = f.block(4, tip, { "0xaa0003": "0x55" })
+      f.announce(later)
+      f.select(later)
+      for await (const event of source.heads(signal)) {
+        if (event.kind !== "best" || event.block.hash !== later.hash) continue
+        await source.withBlock(later.hash, signal, async (pin) => {
+          const commit = await worker.prepare({
+            head: event,
+            recovery: null,
+            pin,
+            check: () => pin.signal.throwIfAborted(),
+          })
+          commit()
+        })
+        break
+      }
+      const before = repo.readCheckpoint()
+      const outbox = repo.outbox.pending(10)
+      f.finalize(mid)
+      for await (const event of source.heads(signal))
+        if (event.kind === "finalized" && event.block.hash === mid.hash) break
+      const final = source.getFinalizedHead()
+      expect(await worker.advanceFinality(final, signal)).toBe(true)
+      expect(repo.readCheckpoint()).toMatchObject({
+        sequence: before.sequence,
+        active: { best: before.active?.best, finalized: final },
+      })
+      expect(repo.outbox.pending(10)).toEqual(outbox)
+      const state = new StateStore(repo.iterateState(active.generation))
+      for (const block of [later, tip]) {
+        const edge = repo.findRollback(block.hash)
+        if (!edge) throw new Error("Missing rebased edge")
+        state.applyTransition(edge.undo)
+      }
+      expect([
+        ...state.scanPrefix({ childTrie: null, prefix: "0xaa" }),
+      ]).toEqual([row(2, 21)])
+      expect(await worker.advanceFinality(active.finalized, signal)).toBe(true)
+      await expect(
+        worker.advanceFinality({ ...final, hash: tip.hash }, signal),
+      ).rejects.toThrow("Conflicting")
+    } finally {
+      worker.dispose()
+    }
   } finally {
     source.close()
     repo.close()
@@ -126,22 +195,7 @@ test("the single writer restores failed commits, keeps refresh undo and corrects
   )
   const repo = openStateRepository(":memory:", node.base.hash)
   const registry = new InvariantRegistry([sum])
-  const cfg = validateConfig(
-    {
-      chains: [
-        {
-          genesis: node.base.hash,
-          label: "fixture",
-          rpc: "ws://localhost",
-          monitor: { invariants: [sum.reference] },
-        },
-      ],
-    },
-    ".",
-  )
-  const [chain] = cfg.chains
-  if (!chain) throw new Error("Missing test configuration")
-  const monitor = monitorConfig(cfg, chain)
+  const monitor = configuration(node)
   let worker = new MonitorTransitions(repo, source, registry, monitor)
   const go = async (block: FixtureBlock, recovery: HeadRun["recovery"]) => {
     node.select(block)

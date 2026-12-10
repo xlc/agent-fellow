@@ -1,0 +1,446 @@
+import { expect, test } from "bun:test"
+import { Storage } from "@polkadot-api/substrate-bindings"
+import {
+  type ChainSourceOptions,
+  openStateSource,
+} from "../../src/chain/client.ts"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
+import type { Hex, StateSource, WatchPlan } from "../../src/chain/source.ts"
+import { RpcFixture } from "./rpc-fixture.ts"
+
+const main = { childTrie: null, key: "0xaa01" } as const
+const child = { childTrie: "0xab", key: "0xaa01" } as const
+const watch: WatchPlan = {
+  keys: [
+    main,
+    child,
+    { childTrie: null, key: "0xaa09" },
+    { childTrie: null, key: "0x10" },
+  ],
+  mainTriePrefixes: ["0xaa", "0xaa00", "0xbb"],
+  childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }],
+}
+
+function open(node: RpcFixture, overrides: Partial<ChainSourceOptions> = {}) {
+  return openStateSource(
+    {
+      provider: node.provider,
+      expectedGenesisHash: node.base.hash,
+      trustStorageFeed: true,
+      pageSize: 1,
+      ...overrides,
+    },
+    AbortSignal.timeout(3000),
+  )
+}
+
+async function collect(
+  source: StateSource,
+  block: Hex,
+  plan: WatchPlan,
+  signal = AbortSignal.timeout(3000),
+) {
+  return source.withBlock(block, signal, async (pinned) => {
+    const rows = new Map<string, Hex | null>()
+    let complete = false
+    for await (const result of pinned.snapshot(plan)) {
+      if (result.kind === "complete") {
+        expect(result.blockHash).toBe(block)
+        complete = true
+      } else {
+        for (const { key, childTrie, value } of result.rows) {
+          const id = `${childTrie ?? "main"}:${key}`
+          expect(rows.has(id)).toBe(false)
+          rows.set(id, value === null ? null : toHex(value))
+        }
+      }
+    }
+    expect(complete).toBe(true)
+    return Object.fromEntries(rows)
+  })
+}
+
+test("reports independent ordered heads and ties wildcard coverage to the requested block and scope", async () => {
+  const node = new RpcFixture()
+  const source = await open(node)
+  try {
+    const heads = source
+      .heads(AbortSignal.timeout(3000))
+      [Symbol.asyncIterator]()
+    expect((await heads.next()).value).toMatchObject({
+      kind: "finalized",
+      block: { hash: node.base.hash },
+    })
+    expect((await heads.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: node.base.hash },
+    })
+    const left = node.block(2, node.base)
+    const right = node.block(3, node.base)
+    const delayed = Promise.withResolvers<void>()
+    node.pausedHeaders.set(left.hash, delayed.promise)
+    node.writes(left, [
+      ["0xAA01", "0x"],
+      ["0xaa01", "0x"],
+      ["0xaa05", null],
+    ])
+    node.announce(left)
+    node.announce(right)
+    node.select(left)
+    node.select(right)
+    await Bun.sleep(0)
+    expect(source.getBestHead().hash).toBe(node.base.hash)
+    delayed.resolve()
+    expect((await heads.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: left.hash },
+    })
+    expect((await heads.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: right.hash },
+    })
+    expect(source.getFinalizedHead().hash).toBe(node.base.hash)
+
+    const partial = await source.writesAt(
+      left.hash,
+      watch,
+      0,
+      AbortSignal.timeout(1000),
+    )
+    expect(partial.coverage).toBe("partial")
+    expect(partial.covered.keys).toContainEqual(main)
+    expect(partial.covered.keys).not.toContainEqual(child)
+    expect(partial.changes).toEqual([
+      { ...main, value: fromHex("0x") },
+      { childTrie: null, key: "0xaa05", value: null },
+    ])
+    const late = source.writesAt(
+      right.hash,
+      { keys: [main], mainTriePrefixes: [] },
+      1000,
+      AbortSignal.timeout(1500),
+    )
+    node.writes(right, [["0xff", "0x01"]])
+    expect(await late).toMatchObject({
+      blockHash: right.hash,
+      coverage: "complete",
+      changes: [],
+    })
+    node.finalize(right, [left])
+    expect((await heads.next()).value).toMatchObject({
+      kind: "finalized",
+      block: { hash: right.hash },
+    })
+    expect(source.getBestHead().hash).toBe(right.hash)
+    node.writes(left, [[main.key, "0x03"]])
+    expect(
+      (await source.writesAt(left.hash, watch, 0, AbortSignal.timeout(1000)))
+        .changes,
+    ).toEqual([])
+    await heads.return?.()
+  } finally {
+    source.close()
+  }
+})
+
+test("never certifies a missing notification, an invalid batch, or an evicted batch", async () => {
+  const node = new RpcFixture()
+  const source = await open(node, { maxBufferedBlocks: 2 })
+  const mainWatch = { keys: [main], mainTriePrefixes: [] }
+  const signal = AbortSignal.timeout(3000)
+  const next = node.block(2, node.base)
+  const last = node.block(3, next)
+  try {
+    expect(
+      (await source.writesAt(node.base.hash, mainWatch, 2, signal)).coverage,
+    ).toBe("partial")
+    node.writes(node.base, [
+      [main.key, "0x01"],
+      [main.key, "0x02"],
+    ])
+    expect(
+      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("partial")
+    node.writes(next, [[main.key, "0x01"]])
+    node.writes(last, [[main.key, "0x03"]])
+    expect(
+      (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("partial")
+    expect(
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("complete")
+    node.rawWrites({ block: last.hash, changes: [[main.key, "0xz"]] })
+    expect(
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("partial")
+    node.writes(last, [[main.key, "0x03"]])
+    expect(
+      (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("partial")
+    node.follow({ event: "stop" })
+    node.writes(last, [[main.key, "0x03"]])
+    await expect(
+      source.writesAt(last.hash, mainWatch, 0, signal),
+    ).rejects.toMatchObject({ kind: "session-lost" })
+  } finally {
+    source.close()
+  }
+  const reopened = await open(node, { trustStorageFeed: false })
+  try {
+    node.writes(last, [[main.key, "0x03"]])
+    expect(
+      (await reopened.writesAt(last.hash, mainWatch, 0, signal)).coverage,
+    ).toBe("partial")
+  } finally {
+    reopened.close()
+  }
+})
+
+test("snapshots page both tries at the target, preserve absences, and reflect complete range deletions", async () => {
+  const node = new RpcFixture()
+  const left = node.block(
+    2,
+    node.base,
+    { "0xaa": "0x", "0xaa00": "0xff", "0xaa01": "0xf0", "0x10": "0xee" },
+    { "0xaa01": "0x01" },
+  )
+  const right = node.block(3, node.base, { "0xaa01": "0x02", "0xbbff": "0xf1" })
+  node.best = left
+  const source = await open(node, { watch })
+  try {
+    expect(await collect(source, left.hash, watch)).toEqual({
+      "main:0x10": "0xee",
+      "main:0xaa": "0x",
+      "main:0xaa00": "0xff",
+      "main:0xaa01": "0xf0",
+      "main:0xaa09": null,
+      "0xab:0xaa01": "0x01",
+    })
+    node.announce(right)
+    node.select(right)
+    expect(await collect(source, right.hash, watch)).toEqual({
+      "main:0x10": null,
+      "main:0xaa01": "0x02",
+      "main:0xaa09": null,
+      "main:0xbbff": "0xf1",
+      "0xab:0xaa01": null,
+    })
+    node.brokenPageAt = "0xaa"
+    await expect(collect(source, left.hash, watch)).rejects.toMatchObject({
+      kind: "incomplete",
+    })
+  } finally {
+    source.close()
+  }
+})
+
+test("retries discarded exact items and unpins a retired block only after cancellation", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base, { "0x12": "0x", "0x13": "0x01" })
+  const right = node.block(3, node.base)
+  node.best = left
+  const source = await open(node)
+  try {
+    const exact: WatchPlan = {
+      keys: [
+        { childTrie: null, key: "0x12" },
+        { childTrie: null, key: "0x13" },
+        { childTrie: null, key: "0x14" },
+      ],
+      mainTriePrefixes: [],
+    }
+    node.discard = 1
+    expect(await collect(source, left.hash, exact)).toEqual({
+      "main:0x12": "0x",
+      "main:0x13": "0x01",
+      "main:0x14": null,
+    })
+    node.pauseStorage = true
+    node.storageStarted = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    const reading = collect(source, left.hash, exact, controller.signal)
+    void reading.catch(() => undefined)
+    await node.storageStarted.promise
+    node.announce(right)
+    node.select(right)
+    node.finalize(right, [left])
+    expect(
+      node.requests.some(
+        (req) =>
+          req.method === "chainHead_v1_unpin" &&
+          JSON.stringify(req.params).includes(left.hash),
+      ),
+    ).toBe(false)
+    controller.abort()
+    await expect(reading).rejects.toMatchObject({ kind: "cancelled" })
+    expect(
+      node.requests.some((req) => req.method === "chainHead_v1_stopOperation"),
+    ).toBe(true)
+    expect(
+      node.requests.some(
+        (req) =>
+          req.method === "chainHead_v1_unpin" &&
+          JSON.stringify(req.params).includes(left.hash),
+      ),
+    ).toBe(true)
+    node.hiddenBlocks.add(left.hash)
+    await expect(
+      source.headerAt(left.hash, AbortSignal.timeout(1000)),
+    ).rejects.toMatchObject({ kind: "unavailable" })
+  } finally {
+    source.close()
+  }
+  expect(
+    node.requests.some((req) => req.method === "state_unsubscribeStorage"),
+  ).toBe(true)
+  expect(
+    node.requests.some((req) => req.method === "chainHead_v1_unfollow"),
+  ).toBe(true)
+  expect(node.connections.size).toBe(0)
+})
+
+test("distinguishes installed and execution runtime and selects metadata-specific encoders", async () => {
+  const node = new RpcFixture()
+  const next = node.block(2, node.base, {}, {}, 2)
+  node.best = next
+  const source = await open(node)
+  try {
+    await source.withBlock(
+      next.hash,
+      AbortSignal.timeout(1000),
+      async (pinned) => {
+        const installed = await pinned.runtime()
+        const executed = await pinned.executionRuntime()
+        expect(installed.blockHash).toBe(next.hash)
+        expect(installed.specVersion).toBe(2)
+        installed.metadata[0] = 0
+        const fresh = await pinned.runtime()
+        expect(fresh.metadata[0]).toBe(0x6d)
+        expect(executed?.blockHash).toBe(node.base.hash)
+        expect(executed?.specVersion).toBe(1)
+        if (!executed) throw new Error("Missing execution runtime")
+        const codecs = new StorageCodecs()
+        const current = codecs.get(fresh, "Fixture", "Items")
+        const old = codecs.get(executed, "Fixture", "Items")
+        expect(current.prefix()).toBe(
+          bytes(Storage("ActualPrefix")("Items").enc()),
+        )
+        expect(current.decodeKey(current.key(4))).toEqual([4])
+        expect(current.decode(fromHex("0x01000000"))).toBe(1)
+        expect(old.decode(fromHex("0x0100"))).toBe(1)
+        expect(() => old.decode(fromHex("0x01000000"))).toThrow()
+        const opaque = codecs.get(fresh, "Fixture", "Opaque")
+        expect(opaque.decodeKey(opaque.key(4))).toBeNull()
+        expect(() => codecs.get(installed, "Missing", "Items")).toThrow(
+          "Unsupported storage codec",
+        )
+        for await (const event of pinned.snapshot({
+          keys: [],
+          mainTriePrefixes: [],
+        })) {
+          expect(event.kind).toBe("complete")
+        }
+      },
+    )
+  } finally {
+    source.close()
+  }
+})
+
+test("rejects the wrong genesis and a missing mandatory RPC before reporting readiness", async () => {
+  const node = new RpcFixture()
+  const sibling = node.block(2, node.base)
+  await expect(
+    open(node, { expectedGenesisHash: sibling.hash }),
+  ).rejects.toMatchObject({ kind: "genesis-mismatch" })
+  expect(
+    node.requests.some((req) => req.method === "chainHead_v1_follow"),
+  ).toBe(false)
+  node.unsupportedMethod = "chainHead_v1_follow"
+  await expect(open(node)).rejects.toMatchObject({ kind: "unsupported" })
+  node.unsupportedMethod = "state_getKeysPaged"
+  await expect(open(node)).rejects.toMatchObject({ kind: "unsupported" })
+  expect(node.connections.size).toBe(0)
+  expect(bytes(`0x${"00".repeat(3_000_000)}`).length).toBe(6_000_002)
+})
+
+test("keeps the published best and finalized heads readable until replacements are resolved", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  node.best = left
+  const source = await open(node)
+  const signal = AbortSignal.timeout(3000)
+  try {
+    const heads = source.heads(signal)[Symbol.asyncIterator]()
+    await heads.next()
+    await heads.next()
+    const delayed = Promise.withResolvers<void>()
+    node.pausedHeaders.set(right.hash, delayed.promise)
+    node.announce(right)
+    node.select(right)
+    node.finalize(right, [left])
+    expect(source.getBestHead().hash).toBe(left.hash)
+    expect(source.getFinalizedHead().hash).toBe(node.base.hash)
+    await source.withBlock(left.hash, signal, async (block) =>
+      expect(block.block.hash).toBe(left.hash),
+    )
+    await source.withBlock(node.base.hash, signal, async (block) =>
+      expect(block.block.hash).toBe(node.base.hash),
+    )
+    const unpinned = (block: Hex) =>
+      node.requests.some(
+        ({ method, params }) =>
+          method === "chainHead_v1_unpin" &&
+          JSON.stringify(params).includes(block),
+      )
+    expect(unpinned(left.hash)).toBe(false)
+    expect(unpinned(node.base.hash)).toBe(false)
+    delayed.resolve()
+    expect((await heads.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: right.hash },
+    })
+    expect((await heads.next()).value).toMatchObject({
+      kind: "finalized",
+      block: { hash: right.hash },
+    })
+    expect(unpinned(left.hash)).toBe(true)
+    expect(unpinned(node.base.hash)).toBe(true)
+    await heads.return?.()
+  } finally {
+    source.close()
+  }
+})
+
+test("requires pinned coverage for child roots and ranges that contain them", async () => {
+  const node = new RpcFixture()
+  const root = "0x3a6368696c645f73746f726167653a64656661756c743aab"
+  const block = node.block(2, node.base, { [root]: "0x01", [main.key]: "0x20" })
+  node.best = block
+  const source = await open(node, { pageSize: 1024 })
+  const signal = AbortSignal.timeout(3000)
+  try {
+    const declarations: WatchPlan = {
+      keys: [main, { childTrie: null, key: root }],
+      mainTriePrefixes: ["0x3a63", "0xaa"],
+    }
+    node.writes(block, [[main.key, "0x20"]])
+    const writes = await source.writesAt(block.hash, declarations, 0, signal)
+    expect(writes.coverage).toBe("partial")
+    expect(writes.covered).toEqual({ keys: [main], mainTriePrefixes: ["0xaa"] })
+    expect(await collect(source, block.hash, declarations)).toEqual({
+      [`main:${root}`]: "0x01",
+      [`main:${main.key}`]: "0x20",
+    })
+    expect(
+      node.requests.some(
+        ({ method, params }) =>
+          method === "state_getKeysPaged" && params?.[1] === 1000,
+      ),
+    ).toBe(true)
+  } finally {
+    source.close()
+  }
+})

@@ -1,0 +1,101 @@
+import type { Hex } from "../types.ts"
+
+export type { Hex }
+
+export type StorageAddress = {
+  readonly childTrie: Hex | null
+  readonly key: Hex
+}
+
+export type StorageChange = StorageAddress & {
+  readonly value: Uint8Array | null
+}
+
+export type WatchPlan = {
+  readonly keys: readonly StorageAddress[]
+  readonly mainTriePrefixes: readonly Hex[]
+  readonly childTriePrefixes?: readonly {
+    readonly childTrie: Hex
+    readonly prefix: Hex
+  }[]
+}
+
+export type BlockRef = {
+  readonly hash: Hex
+  readonly parentHash: Hex
+  readonly number: number
+  readonly stateRoot: Hex
+}
+
+export type HeadEvent =
+  | { kind: "best" | "finalized"; block: BlockRef }
+  | { kind: "storage-gap" }
+
+export type BlockWrites = {
+  readonly blockHash: Hex
+  // A partial batch may still cover every declared main-trie scope.
+  readonly coverage: "complete" | "partial"
+  readonly covered: WatchPlan
+  readonly changes: readonly StorageChange[]
+}
+
+export type SnapshotEvent =
+  | { kind: "rows"; rows: readonly StorageChange[] }
+  | { kind: "complete"; blockHash: Hex; covered: WatchPlan }
+
+export type RuntimeDescriptor = {
+  readonly blockHash: Hex
+  readonly codeHash: Hex
+  readonly specName: string
+  readonly specVersion: number
+  readonly metadataHash: Hex
+  readonly metadata: Uint8Array
+}
+
+export interface PinnedBlock {
+  readonly block: BlockRef
+  readonly signal: AbortSignal
+  // Rows are provisional until the iterator yields its completion event.
+  snapshot(watch: WatchPlan): AsyncIterable<SnapshotEvent>
+  runtime(): Promise<RuntimeDescriptor>
+  executionRuntime(): Promise<RuntimeDescriptor | null>
+}
+
+export interface StateSource {
+  readonly genesisHash: Hex
+  getBestHead(): BlockRef
+  getFinalizedHead(): BlockRef
+  heads(signal: AbortSignal): AsyncIterable<HeadEvent>
+  headerAt(hash: Hex, signal: AbortSignal): Promise<BlockRef>
+  writesAt(
+    hash: Hex,
+    watch: WatchPlan,
+    waitMs: number,
+    signal: AbortSignal,
+  ): Promise<BlockWrites>
+  withBlock<T>(
+    hash: Hex,
+    signal: AbortSignal,
+    work: (block: PinnedBlock) => Promise<T>,
+  ): Promise<T>
+  close(): void
+}
+
+export type ChainErrorKind =
+  | "genesis-mismatch"
+  | "session-lost"
+  | "unavailable"
+  | "unsupported"
+  | "incomplete"
+  | "cancelled"
+
+export class ChainError extends Error {
+  constructor(
+    readonly kind: ChainErrorKind,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = "ChainError"
+  }
+}

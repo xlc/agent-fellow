@@ -1,0 +1,108 @@
+import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
+import {
+  decAnyMetadata,
+  Storage,
+  unifyMetadata,
+} from "@polkadot-api/substrate-bindings"
+import { bytes, toHex } from "./rpc.ts"
+import { ChainError, type Hex, type RuntimeDescriptor } from "./source.ts"
+
+export type StorageCodec = {
+  readonly identity: string
+  key(...args: unknown[]): Hex
+  prefix(...args: unknown[]): Hex
+  decodeKey(key: Hex): readonly unknown[] | null
+  decode(value: Uint8Array): unknown
+}
+
+const reversibleHashers = new Set([
+  "Identity",
+  "Blake2128Concat",
+  "Twox64Concat",
+])
+
+export class StorageCodecs {
+  readonly #metadata = new Map<Hex, ReturnType<typeof buildMetadataCodecs>>()
+
+  get(runtime: RuntimeDescriptor, pallet: string, entry: string): StorageCodec {
+    try {
+      let cached = this.#metadata.get(runtime.metadataHash)
+      if (!cached) {
+        cached = buildMetadataCodecs(runtime.metadata)
+        if (this.#metadata.size >= 8) {
+          const oldest = this.#metadata.keys().next()
+          if (!oldest.done) this.#metadata.delete(oldest.value)
+        }
+        this.#metadata.set(runtime.metadataHash, cached)
+      }
+      return cached(pallet, entry, runtime.metadataHash)
+    } catch (cause) {
+      throw new ChainError(
+        "unsupported",
+        `Unsupported storage codec for ${pallet}.${entry}`,
+        { cause },
+      )
+    }
+  }
+}
+
+function buildMetadataCodecs(raw: Uint8Array) {
+  const metadata = unifyMetadata(decAnyMetadata(raw))
+  const builder = getDynamicBuilder(getLookupFn(metadata))
+  const entries = new Map<string, StorageCodec>()
+  return (pallet: string, entry: string, identity: Hex): StorageCodec => {
+    const id = JSON.stringify([pallet, entry])
+    const existing = entries.get(id)
+    if (existing) return existing
+    const storage = metadata.pallets.find(
+      (item) => item.name === pallet,
+    )?.storage
+    const item = storage?.items.find((item) => item.name === entry)
+    if (!storage || !item)
+      throw new Error("Storage entry missing from metadata")
+    const codec = builder.buildStorage(pallet, entry)
+    const actualPrefix = Storage(storage.prefix)(entry).enc()
+    const builderPrefix = codec.keys.enc()
+    const invertible =
+      item.type.tag === "plain" ||
+      item.type.value.hashers.every(({ tag }) => reversibleHashers.has(tag))
+
+    const prefix = (...args: unknown[]): Hex => {
+      if (args.length > codec.len)
+        throw new Error("Too many storage key arguments")
+      return bytes(
+        actualPrefix + codec.keys.enc(...args).slice(builderPrefix.length),
+      )
+    }
+    const result: StorageCodec = {
+      identity: JSON.stringify([identity, pallet, entry]),
+      prefix,
+      key(...args) {
+        if (args.length !== codec.len)
+          throw new Error("Incorrect storage key arity")
+        return prefix(...args)
+      },
+      decodeKey(key) {
+        const normalized = bytes(key)
+        if (!normalized.startsWith(actualPrefix))
+          throw new Error("Key is outside this storage entry")
+        if (!invertible) return null
+        const args: unknown[] = codec.keys.dec(
+          builderPrefix + normalized.slice(actualPrefix.length),
+        )
+        if (prefix(...args) !== normalized)
+          throw new Error("Invalid encoded storage key")
+        return args
+      },
+      decode(value) {
+        const decoded: unknown = codec.value.dec(value)
+        if (toHex(codec.value.enc(decoded)) !== toHex(value)) {
+          throw new Error("Invalid SCALE storage value")
+        }
+        return decoded
+      },
+    }
+    entries.set(id, result)
+    return result
+  }
+}

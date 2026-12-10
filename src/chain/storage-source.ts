@@ -1,0 +1,452 @@
+import { setTimeout } from "node:timers/promises"
+import { Storage } from "@polkadot-api/substrate-bindings"
+import {
+  type FollowResponse,
+  OperationLimitError,
+  type SubstrateClient,
+} from "@polkadot-api/substrate-client"
+import { z } from "zod"
+import { childStorageKey } from "./child-storage.ts"
+import {
+  abortable,
+  bytes,
+  checkSignal,
+  fromHex,
+  hash,
+  rpcFailure,
+} from "./rpc.ts"
+import {
+  ChainError,
+  type Hex,
+  type SnapshotEvent,
+  type StorageChange,
+  type WatchPlan,
+} from "./source.ts"
+
+const probeMainKey = bytes(Storage("System")("Number").enc())
+const pageValues = z
+  .array(
+    z.object({
+      block: z.string(),
+      changes: z.array(z.tuple([z.string(), z.string().nullable()])),
+    }),
+  )
+  .length(1)
+
+type Trie = { childTrie: Hex | null; exact: Set<Hex>; prefixes: Set<Hex> }
+
+export function normalizeWatch(watch: WatchPlan): WatchPlan {
+  return describeWatch(groupWatch(watch))
+}
+
+function describeWatch(tries: Map<Hex | null, Trie>): WatchPlan {
+  const main = tries.get(null)
+  return {
+    keys: [...tries.values()].flatMap(({ childTrie, exact }) =>
+      [...exact].map((key) => ({ childTrie, key })),
+    ),
+    mainTriePrefixes: main ? [...main.prefixes] : [],
+    childTriePrefixes: [...tries.values()].flatMap(({ childTrie, prefixes }) =>
+      childTrie === null
+        ? []
+        : [...prefixes].map((prefix) => ({ childTrie, prefix })),
+    ),
+  }
+}
+
+function groupWatch(watch: WatchPlan): Map<Hex | null, Trie> {
+  const tries = new Map<Hex | null, Trie>()
+  const trie = (child: Hex | null) => {
+    const childTrie = child === null ? null : bytes(child)
+    let group = tries.get(childTrie)
+    if (!group) {
+      group = { childTrie, exact: new Set(), prefixes: new Set() }
+      tries.set(childTrie, group)
+    }
+    return group
+  }
+
+  for (const address of watch.keys)
+    trie(address.childTrie).exact.add(bytes(address.key))
+  for (const prefix of watch.mainTriePrefixes)
+    trie(null).prefixes.add(bytes(prefix))
+  for (const { childTrie, prefix } of watch.childTriePrefixes ?? []) {
+    trie(childTrie).prefixes.add(bytes(prefix))
+  }
+  return tries
+}
+
+function disjointPrefixes(prefixes: Set<Hex>): Hex[] {
+  const result: Hex[] = []
+  for (const prefix of [...prefixes].sort()) {
+    const previous = result.at(-1)
+    if (previous === undefined || !prefix.startsWith(previous))
+      result.push(prefix)
+  }
+  return result
+}
+
+export class StorageReader {
+  #previous = Promise.resolve()
+
+  constructor(
+    private readonly client: SubstrateClient,
+    private readonly follow: FollowResponse,
+    private readonly pageSize: number,
+    private readonly requestTimeoutMs: number,
+  ) {}
+
+  async *snapshot(
+    blockHash: Hex,
+    watch: WatchPlan,
+    signal: AbortSignal,
+  ): AsyncGenerator<SnapshotEvent> {
+    const tries = groupWatch(watch)
+    for (const { childTrie, exact, prefixes } of tries.values()) {
+      const ranges = disjointPrefixes(prefixes)
+      const coveredExact = new Set(
+        [...exact].filter((key) =>
+          ranges.some((prefix) => key.startsWith(prefix)),
+        ),
+      )
+      const uncoveredExact = [...exact].filter((key) => !coveredExact.has(key))
+
+      for await (const rows of this.#values(
+        blockHash,
+        childTrie,
+        uncoveredExact,
+        signal,
+      )) {
+        yield { kind: "rows", rows }
+      }
+
+      for (const prefix of ranges) {
+        let cursor: Hex | null = null
+        for (;;) {
+          const page = await this.#page(
+            blockHash,
+            childTrie,
+            prefix,
+            cursor,
+            this.pageSize,
+            signal,
+          )
+          if (page.length === 0) break
+          const rows = await this.#pageValues(
+            blockHash,
+            childTrie,
+            page,
+            signal,
+          )
+          for (const row of rows) coveredExact.delete(row.key)
+          yield { kind: "rows", rows }
+          cursor = page.at(-1) ?? null
+        }
+      }
+
+      const missing = [...coveredExact]
+      for (let offset = 0; offset < missing.length; offset += this.pageSize) {
+        checkSignal(signal)
+        const rows = missing
+          .slice(offset, offset + this.pageSize)
+          .map((key) => ({ childTrie, key, value: null }))
+        yield { kind: "rows", rows }
+      }
+    }
+    checkSignal(signal)
+    yield { kind: "complete", blockHash, covered: describeWatch(tries) }
+  }
+
+  async probe(
+    blockHash: Hex,
+    watch: WatchPlan,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const tries = groupWatch(watch)
+    if (!tries.has(null))
+      tries.set(null, {
+        childTrie: null,
+        exact: new Set(),
+        prefixes: new Set(),
+      })
+    for (const { childTrie, exact, prefixes } of tries.values()) {
+      const prefix = prefixes.values().next().value
+      const key = exact.values().next().value ?? prefix ?? probeMainKey
+      const page = await this.#page(
+        blockHash,
+        childTrie,
+        prefix ?? key,
+        null,
+        1,
+        signal,
+      )
+      if (prefix !== undefined)
+        await this.#pageValues(blockHash, childTrie, page, signal)
+      const probeKey = page[0] ?? key
+      for await (const rows of this.#values(
+        blockHash,
+        childTrie,
+        [probeKey],
+        signal,
+      )) {
+        if (page.length > 0 && rows[0]?.value == null) {
+          throw new ChainError(
+            "incomplete",
+            "A storage capability probe found inconsistent pinned state",
+          )
+        }
+      }
+    }
+  }
+
+  async #page(
+    blockHash: Hex,
+    childTrie: Hex | null,
+    prefix: Hex,
+    cursor: Hex | null,
+    size: number,
+    signal: AbortSignal,
+  ): Promise<Hex[]> {
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(this.requestTimeoutMs),
+    ])
+    const method =
+      childTrie === null ? "state_getKeysPaged" : "childstate_getKeysPaged"
+    const pageParams = [prefix, size, cursor, blockHash]
+    const params =
+      childTrie === null
+        ? pageParams
+        : [childStorageKey(childTrie), ...pageParams]
+    try {
+      checkSignal(deadline)
+      const response = await this.client.request<unknown>(
+        method,
+        params,
+        deadline,
+      )
+      checkSignal(deadline)
+      if (!Array.isArray(response) || response.length > size) {
+        throw new ChainError("incomplete", "Invalid storage key page")
+      }
+      const keys = response.map(bytes)
+      let previous = cursor
+      for (const key of keys) {
+        if (!key.startsWith(prefix) || (previous !== null && key <= previous)) {
+          throw new ChainError(
+            "incomplete",
+            "Storage key page left its range or failed to advance",
+          )
+        }
+        previous = key
+      }
+      return keys
+    } catch (error) {
+      throw rpcFailure(error, deadline)
+    }
+  }
+
+  async #pageValues(
+    block: Hex,
+    childTrie: Hex | null,
+    keys: Hex[],
+    signal: AbortSignal,
+  ): Promise<StorageChange[]> {
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(this.requestTimeoutMs),
+    ])
+    try {
+      checkSignal(deadline)
+      const values =
+        childTrie === null
+          ? await this.#mainPageValues(block, keys, deadline)
+          : await this.client.request<unknown>(
+              "childstate_getStorageEntries",
+              [childStorageKey(childTrie), keys, block],
+              deadline,
+            )
+      checkSignal(deadline)
+      if (!Array.isArray(values) || values.length !== keys.length) {
+        throw new ChainError("incomplete", "Invalid storage value page")
+      }
+      return keys.map((key, index) => ({
+        key,
+        childTrie,
+        value: fromHex(bytes(values[index])),
+      }))
+    } catch (error) {
+      throw rpcFailure(error, deadline)
+    }
+  }
+
+  async #mainPageValues(
+    block: Hex,
+    keys: Hex[],
+    signal: AbortSignal,
+  ): Promise<unknown[]> {
+    const request = await this.client.request<unknown>(
+      "state_queryStorageAt",
+      [keys, block],
+      signal,
+    )
+    // Some nodes omit the empty change set. No values are needed for an empty page.
+    if (keys.length === 0 && Array.isArray(request) && request.length === 0)
+      return []
+    const [page] = pageValues.parse(request)
+    if (
+      !page ||
+      hash(page.block) !== block ||
+      page.changes.length !== keys.length
+    ) {
+      throw new ChainError(
+        "incomplete",
+        "Storage value page did not match the requested block and keys",
+      )
+    }
+    const values = new Map(
+      page.changes.map(([key, value]) => [bytes(key), value]),
+    )
+    return keys.map((key) => values.get(key))
+  }
+
+  async *#values(
+    blockHash: Hex,
+    childTrie: Hex | null,
+    keys: Hex[],
+    signal: AbortSignal,
+  ) {
+    // Each item counts as an operation. Serialize batches to stay within the follow budget.
+    for (let offset = 0; offset < keys.length; offset += 16) {
+      const batch = keys.slice(offset, offset + 16)
+      const deadline = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(this.requestTimeoutMs),
+      ])
+      const previous = this.#previous
+      const result = previous.then(() =>
+        this.#readBatch(blockHash, childTrie, batch, deadline),
+      )
+      this.#previous = result.then(
+        () => undefined,
+        () => undefined,
+      )
+      yield await abortable(result, deadline)
+    }
+  }
+
+  async #readBatch(
+    blockHash: Hex,
+    childTrie: Hex | null,
+    keys: Hex[],
+    signal: AbortSignal,
+  ): Promise<StorageChange[]> {
+    const values = new Map<Hex, Hex>()
+    let pending = keys
+    try {
+      while (pending.length > 0) {
+        checkSignal(signal)
+        try {
+          const discarded = await this.#operation(
+            blockHash,
+            childTrie,
+            pending,
+            values,
+            signal,
+          )
+          checkSignal(signal)
+          pending = pending.slice(pending.length - discarded)
+        } catch (error) {
+          if (!(error instanceof OperationLimitError)) throw error
+          await setTimeout(20, undefined, { signal })
+        }
+      }
+    } catch (error) {
+      throw rpcFailure(error, signal)
+    }
+    return keys.map((key) => {
+      const value = values.get(key)
+      return {
+        key,
+        childTrie,
+        value: value === undefined ? null : fromHex(value),
+      }
+    })
+  }
+
+  #operation(
+    blockHash: Hex,
+    childTrie: Hex | null,
+    pending: Hex[],
+    values: Map<Hex, Hex>,
+    signal: AbortSignal,
+  ): Promise<number> {
+    return new Promise((resolve, reject) => {
+      let discarded = 0
+      let accepted = new Set(pending)
+      let cancel: (() => void) | undefined
+      const fail = (error: unknown) => {
+        signal.removeEventListener("abort", abort)
+        cancel?.()
+        reject(error)
+      }
+      const abort = () => {
+        try {
+          checkSignal(signal)
+        } catch (error) {
+          fail(error)
+        }
+      }
+      signal.addEventListener("abort", abort, { once: true })
+      try {
+        cancel = this.follow.storageSubscription(
+          blockHash,
+          pending.map((key) => ({ key, type: "value" })),
+          childTrie,
+          (items) => {
+            try {
+              for (const item of items) {
+                const key = bytes(item.key)
+                const value = bytes(item.value)
+                if (
+                  !accepted.has(key) ||
+                  (values.has(key) && values.get(key) !== value)
+                ) {
+                  throw new ChainError(
+                    "incomplete",
+                    "Unexpected or conflicting storage result",
+                  )
+                }
+                values.set(key, value)
+              }
+            } catch (error) {
+              fail(error)
+            }
+          },
+          fail,
+          () => {
+            signal.removeEventListener("abort", abort)
+            resolve(discarded)
+          },
+          (count) => {
+            if (
+              !Number.isInteger(count) ||
+              count < 0 ||
+              count >= pending.length
+            ) {
+              fail(
+                new ChainError("incomplete", "Invalid discarded storage count"),
+              )
+              return
+            }
+            discarded = count
+            if (count > 0) accepted = new Set(pending.slice(0, -count))
+          },
+        )
+        if (signal.aborted) abort()
+      } catch (error) {
+        fail(error)
+      }
+    })
+  }
+}

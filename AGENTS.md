@@ -1,0 +1,23 @@
+# Contributor instructions for agent-fellow
+
+## Design references
+
+- Use the [architecture](docs/architecture.md) for process ownership, state transitions, persistence, and governance.
+- Use [Writing invariants](docs/writing-invariants.md) for storage dependencies, incremental operators, runtime profiles, and migrations.
+- Use [Operations](docs/operations.md) for synchronization, configuration, and recovery behavior.
+- Use the [V1 implementation plan](docs/v1-implementation-plan.md) for planned module boundaries, implementation order, and acceptance criteria. Its interfaces and file paths describe the intended implementation.
+
+## Implementation constraints
+
+- Use Bun and strict TypeScript for the service. Use PAPI for chain access and SCALE codecs, MobX for synchronous derived computations, and Drizzle with `bun:sqlite` for persistence. Keep core and monitor migrations separate.
+- Keep one monitor subprocess and one state-transition writer per chain. Use the genesis hash as chain identity. Apply only complete finalized transitions covering main and child storage. Recover to the latest finalized state using a complete diff or a fresh snapshot.
+- Resolve runtime and migration branches before affected decoding. Settle incremental operators before evaluating checks. Keep settlement and SQLite transactions synchronous.
+- Commit raw state, checkpoint, migration observations, and result outbox together before sending results. Rebuild in-memory state from the durable checkpoint if transition processing or its commit leaves state inconsistent.
+- Keep runtime compatibility explicit. Preserve evaluated, deferred, unsupported, and execution-error outcomes. Only a current, supported, evaluated violation can authorize an accounting-triggered Pause action.
+- Keep signing and rule evaluation in the core. Construct transactions from owner configuration, revalidate eligibility before signing, and reconcile uncertain submissions before retrying. Keep the primary Fellowship key outside the service and exclude signing secrets from script environments.
+
+## Verification
+
+- Follow the [V1 acceptance criteria](docs/v1-implementation-plan.md#verification-and-performance-acceptance) for the behavior being changed. Compare incremental output with an independent full calculation and exercise recovery around durable commits.
+- Verify RPC capabilities and runtime compatibility against the intended chain before documenting support. Measure capacity on representative workloads before publishing performance budgets.
+- Once the package scripts exist, use the repository's typecheck, lint, and test commands. Run Chopsticks integration fixtures under Node.js while keeping the monitored service on Bun.

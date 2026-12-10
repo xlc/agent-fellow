@@ -1,0 +1,223 @@
+# Writing invariants
+
+The examples describe the proposed V1 invariant SDK. Checks share the raw replica and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
+
+## Reactive SDK and incremental computations
+
+### Raw state and storage atoms
+
+Keep raw bytes in ordinary maps, outside deep MobX observability. Use canonical content-based storage identities; distinct `Uint8Array` objects containing the same key must resolve to the same entry.
+
+Create named MobX atoms lazily for observed addresses and observed collection membership. Reads call `reportObserved()`; changed bytes call `reportChanged()`. `createAtom` is the documented extension point for external data. [2]
+
+Track absent-key reads too: creating a previously missing key must invalidate its readers. Prefix membership must react to additions and deletions. Cache decoded entries by storage address, raw-value version, and codec identity.
+
+The store owns byte buffers; scripts must not mutate cached raw or decoded values. Reuse compatible decoded views across checks.
+
+### Public computation API
+
+```ts
+interface Value<T> {
+  get(): T;
+}
+
+interface ReactiveMap<K, V> {
+  get(key: K): V | undefined;
+  has(key: K): boolean;
+  entries(): Iterable<[K, V]>;
+
+  map<U>(name: string, project: (value: V, key: K) => U): ReactiveMap<K, U>;
+  filter(name: string, test: (value: V, key: K) => boolean): ReactiveMap<K, V>;
+  sum(name: string, project: (value: V, key: K) => bigint): Value<bigint>;
+  count(name: string, test?: (value: V, key: K) => boolean): Value<number>;
+}
+```
+
+Provide named `computed` helpers backed directly by MobX. `entries()` is supported, but a calculation that enumerates every entry has collection-wide cost.
+
+Implement a focused `reduceIncremental` helper only for reducers with explicit `initial`, `project`, `add`, and `remove` operations. Do not imply arbitrary reducers can be updated in constant time.
+
+### Collection operators
+
+Each observed collection entry has a cached projection and previous contribution. For a sum:
+
+```ts
+nextTotal = previousTotal - oldContribution + newContribution;
+```
+
+Insertion adds a contribution; deletion removes it and disposes the entry's subscriptions. Filters update both value and membership when their predicate changes.
+
+A projection may read other reactive values. Changing one account normally affects one contribution; changing a shared exchange rate may affect every contribution that reads it. Costs follow affected dependencies.
+
+Process changed entries through per-entry indexes, not repeated full collection scans. Coalesce each entry's changes to its final value for the accepted transition. Publish aggregate changes after their contribution updates settle.
+
+### Cache lifetime and error handling
+
+MobX suspends unobserved computeds. Keep active invariant roots and projection nodes observed through lifecycle-owned subscriptions. Dispose them when entries disappear, branches change, or checks unload. Avoid global `keepAlive` settings. [1]
+
+Derived calculations must be synchronous and deterministic. Asynchronous network calls belong outside the graph. Runtime identity, migration markers, block context, and immutable configuration are explicit inputs.
+
+Capture reaction/projection errors explicitly. A failed contribution invalidates its dependent check; the previous aggregate must not be presented as a successful current result. MobX's default reaction error logging is insufficient for this service. [14]
+
+### Dependency provenance
+
+Maintain direct dependency links and expose `explain(value)` and `rawDependencies(value)`.
+
+Use MobX's public dependency inspection for ordinary computed edges. Add explicit SDK edges for incremental operators: an aggregate maintained through callbacks does not automatically retain a MobX dependency edge to every contribution. [3]
+
+Provenance includes:
+
+- Aggregate to source collection membership and contributing projections.
+- Projection to its reactive reads.
+- Storage atom to its raw storage address.
+- Runtime/migration selectors to their underlying control keys.
+- Explicit metadata, block, and configuration inputs where these are not raw storage values.
+
+Include prefix-membership dependencies so an explanation accounts for future keys. Do not copy complete transitive key sets into every node. Inspect large graphs lazily with output limits, and use public APIs rather than MobX internals or production `spy` instrumentation.
+
+## Runtime-aware invariants
+
+### Runtime context
+
+Expose observable runtime context containing chain identity, installed code hash, `specName`, `specVersion`, metadata identity, relevant pallet storage versions, and migration control state.
+
+Distinguish code installed in a block's post-state from the code that executed that block when the distinction matters. Code installation, upgrade-hook execution, and multi-block migration completion are separate phases. Runtime adapters must establish the valid storage layout from current-state markers; a new `specVersion` alone is insufficient. [15]
+
+Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
+
+Unknown runtime versions or ambiguous layouts produce `unsupported`, while raw replication continues. Support explicit tested version ranges or compatibility predicates rather than assuming every future version is compatible.
+
+### Two-stage invariant definition
+
+```ts
+interface InvariantDefinition {
+  id: string;
+  revision: string;
+  select(context: SelectionContext): Selection;
+}
+
+type Selection =
+  | {
+      kind: "run";
+      key: string;
+      build: (context: CheckContext) => Value<CheckOutcome>;
+    }
+  | { kind: "deferred"; migrationId: string; reason: string }
+  | { kind: "unsupported"; reason: string };
+
+type CheckOutcome =
+  | {
+      kind: "evaluated";
+      status: "ok" | "warning" | "error";
+      message: string;
+      details?: JsonValue;
+    }
+  | { kind: "deferred"; migrationId: string; reason: string }
+  | { kind: "unsupported"; reason: string }
+  | { kind: "execution-error"; message: string };
+```
+
+`select()` is reactive and reads only runtime/control-state inputs, not the large aggregate it guards. It runs before affected collection decoding. Its branch key incorporates the invariant revision and relevant runtime/layout/codec identity. Build once per branch; do not reconstruct it on every block.
+
+Example selector using chain-specific profiles. Only an explicitly stable phase selects stable accounting:
+
+```ts
+type AccountingPhase =
+  | { kind: "stable"; layout: "legacy" | "current" }
+  | { kind: "pending" | "migrating" | "stuck"; id: string }
+  | { kind: "unknown" };
+
+export default defineInvariant({
+  id: "total-issuance",
+  revision: "1",
+
+  select(ctx) {
+    const profile = issuanceProfiles.match(ctx.runtime.get());
+    if (!profile) return unsupported("Unsupported runtime version");
+
+    const phase = profile.accountingPhase(ctx);
+
+    if (phase.kind === "unknown") {
+      return unsupported("Cannot establish the accounting layout");
+    }
+
+    if (phase.kind === "pending" || phase.kind === "stuck") {
+      return defer(phase.id, `Migration is ${phase.kind}`);
+    }
+
+    if (phase.kind === "migrating") {
+      const build = profile.transitionCheck(phase.id);
+      return build
+        ? run(profile.branchKey(phase), build)
+        : defer(phase.id, "Accounting is transitional during migration");
+    }
+
+    return run(profile.branchKey(phase), profile.stableCheck(phase.layout));
+  },
+});
+```
+
+Profiles are project code containing tested runtime ranges, phase detection, codecs, and accounting rules. The example does not assume a universal migration identifier or runtime version.
+
+### Reference issuance calculation
+
+A stable profile can construct this graph:
+
+```ts
+const accounts = ctx.storage.map(profile.accounts);
+const issuance = ctx.storage.value(profile.totalIssuance);
+
+const accountTotal = accounts.sum("account-total", profile.balanceOf);
+const difference = ctx.computed("issuance-difference", () =>
+  issuance.get() - accountTotal.get(),
+);
+
+return ctx.computed("issuance-result", () => ({
+  kind: "evaluated" as const,
+  status: difference.get() === 0n ? "ok" as const : "error" as const,
+  message: difference.get() === 0n
+    ? "Issuance matches balances"
+    : "Issuance mismatch",
+  details: { difference: difference.get().toString() },
+}));
+```
+
+The profile must verify the real account store and accounting formula for the chosen chain/runtime. Document which balances, temporary stores, and adjustments count, and which fields overlap. Do not assume every balance-looking field is additive.
+
+## Multi-block migrations
+
+### Detect current phase from state
+
+Implement runtime-specific migration adapters. For supported FRAME runtimes, `pallet-migrations` exposes persistent cursor/progress state and completed migration records. Other pallets can use different mechanisms. Detect the deployed runtime's actual interface rather than assuming every chain has the latest SDK API. [16]
+
+Normalize phases such as `pending`, `running`, `complete`, `stuck`, and `unknown`.
+
+Completion requires the migration's documented state predicates: target storage versions, completion records where meaningful, and any necessary postconditions. Cursor disappearance alone is insufficient; the SDK includes failure handling that can clear it. An empty affected-prefix list can also mean unknown coverage. [16]
+
+Events supplement diagnostics. They are not required to recover phase after a gap or a fresh snapshot.
+
+### Per-invariant behavior
+
+Every affected invariant chooses one of two approaches:
+
+1. **Evaluate during migration.** Use a reviewed transitional formula and explicit codecs for each layout. For copied accounts, use the migration's authoritative ownership/progress markers to avoid counting both representations.
+2. **Defer during migration.** Stop evaluating the affected mathematical assertion, retain its control-state dependencies, and continue applying/persisting every raw state update.
+
+Unaffected invariants continue normally. An unknown migration affecting a check produces `unsupported` or a known explicit deferral, never an assumed pass.
+
+`deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause and do not resolve an existing violation. Only a subsequent evaluated passing result resolves that incident.
+
+### Resume and monitor progress
+
+When completion is established, dispose obsolete branch resources, build the selected stable branch from the current snapshot, and perform one full calculation over its affected data. This includes changes received while the check was deferred. Then resume incremental updates.
+
+Add a separate migration-health invariant for explicit failure/stuck markers and profile-configured progress deadlines. Persist observation history where needed, label unknown start times after recovery, and avoid treating missed events as evidence of failure.
+
+A deadline raises a migration-health result; it does not imply completion or make the accounting check pass. Do not use a fixed number of ignored blocks as the migration protocol.
+
+[1]: https://mobx.js.org/computeds.html "MobX computed caching and suspension"
+[2]: https://mobx.js.org/custom-observables.html "MobX custom atoms"
+[3]: https://mobx.js.org/analyzing-reactivity.html "MobX dependency inspection"
+[14]: https://mobx.js.org/reactions.html "MobX reaction scheduling, errors, and disposal"
+[15]: https://paritytech.github.io/polkadot-sdk/master/src/frame_executive/lib.rs.html "FRAME runtime upgrade execution"
+[16]: https://paritytech.github.io/polkadot-sdk/master/src/pallet_migrations/lib.rs.html "FRAME multi-block migration state and failure handling"

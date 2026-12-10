@@ -165,7 +165,7 @@ Rebuild computation caches after restart. Do not serialize TypeScript closures o
 
 MobX actions delay reactions until the outer action completes, but a chain of custom incremental operators still needs an explicit settlement boundary. `observe()` ignores transactions, so it must not publish check results. [14], [17]
 
-For each complete best-head transition:
+Each evaluation run has a wall-clock deadline covering reads, computation, and settlement. Only a complete evaluation can advance the checkpoint. For each complete best-head transition:
 
 1. Retrieve all raw changes and required runtime metadata before mutation.
 2. Apply raw changes and control context inside a synchronous outer MobX action.
@@ -195,7 +195,7 @@ A result contains a stable ID, chain genesis hash, committed transition sequence
 
 The monitor persists results before sending. The core records a result and its planned actions atomically before acknowledging it. Unacknowledged results are resent. When a duplicate ID is already durably recorded, acknowledge it again without recreating actions. Acknowledgement permits outbox cleanup.
 
-This provides at-least-once delivery. Old queued results remain useful history, but governance requires a current, sufficiently fresh, supported evaluated result. Revalidate action eligibility before signing; discard superseded pending actions.
+This provides at-least-once delivery. A governance submission requires a supported, evaluated violation detected at a selected best head. A processing or delivery delay of a few blocks is acceptable within the configured freshness limit. Revalidate eligibility before signing and discard superseded pending actions. Historical replay serves recovery and incident history.
 
 ### Core behavior
 

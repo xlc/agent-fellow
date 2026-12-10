@@ -59,7 +59,11 @@ Rebuild the declared coverage from the latest best state when the checkpoint is 
 
 Record the source and target of skipped intervals for diagnostics. The service promises assessment of the states it actually observes, not detection of every transient historical violation.
 
-Use bounded prefetch and one state-transition writer. Coalesce pending best heads when behind and discard superseded evaluations. Pin one target hash until its reads complete. Publish complete evaluations for the selected best head and update previously delivered alerts with the fork status of their source blocks.
+Give each evaluation run a wall-clock deadline. An occasional run can take several block intervals. While it runs, keep a small buffer of best-head updates and their available writes. On the same branch, finish the pinned evaluation and process buffered heads in order. On a fork, reconcile to the replacement branch.
+
+When the buffer fills and another head arrives, discard stale unfinished work and queued heads. Start fresh at the latest best hash, reconciling from the last durable checkpoint. A timeout or discarded run must never publish a partial result. Previously committed violations keep their block hashes and delivery history.
+
+V1 assumes that average processing time per block is shorter than the chain’s average block interval. Verify this on a representative workload before deployment. A failed benchmark calls for fixing the bot.
 
 Migration detection and invariant selection must work from current state even when all migration events were missed.
 

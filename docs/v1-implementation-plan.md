@@ -12,7 +12,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Build receipt and supervision against a fake monitor, then connect the production monitor from 06. |
 | [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
 | [09. Notifications](implementation/09-notifications.md) | Verify adapters and build against the executable and action contracts from 07. |
-| [10. Integration and operations](implementation/10-integration-and-operations.md) | Exercise the assembled service in a controlled fork and live dry run. Run benchmarks and validate deployment and recovery. |
+| [10. Integration and operations](implementation/10-integration-and-operations.md) | Exercise the assembled service in a Chopsticks monitoring dry run and verify the intended full node with read-only checks. Run benchmarks and validate deployment and recovery. |
 
 ## Files and main implementation responsibilities
 
@@ -23,7 +23,7 @@ Paths below are relative to the repository root.
 - `src/monitor/index.ts`: public monitor and invariant SDK exports.
 - `src/monitor/main.ts`: monitor subprocess entry point.
 - `src/monitor/monitor.ts`: `start()`, `stop()`, `status()`, result delivery.
-- `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, bounded best-head coalescing, common-ancestor discovery, rollback, and replay.
+- `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, a bounded head buffer, common-ancestor discovery, rollback, and replay.
 - `src/monitor/snapshot.ts`: `downloadGeneration()`, `restoreGeneration()`, `activateGeneration()`.
 - `src/monitor/transition.ts`: atomic computation/commit orchestration and failure recovery.
 
@@ -78,6 +78,7 @@ Paths below are relative to the repository root.
 
 - `tests/monitor/replication.test.ts`: complete watched coverage, new prefix members, deletions, exact child keys, and complete pinned prefix reads after a gap.
 - `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, rollback across a runtime change, restart, and finality-driven undo pruning.
+- Exercise a slow evaluation that spans a few heads and then catches up in order. Exercise deadline expiry and buffer overflow separately. Verify that partial work produces no result and that overflow resumes at the latest best head from the durable checkpoint.
 - `tests/runtime/migrations.test.ts`: installed-but-not-yet-migrated code, mixed encodings, startup mid-migration, missed completion events, force-cleared cursors, unknown phases, resumed full rebuild.
 - `tests/core/actions.test.ts`: evaluated violations versus execution failures/deferral, stale-result rejection, deduplication, uncertain submissions, proxy failures.
 - `tests/integration/chain.test.ts`: production monitor and core on a controlled fork. Compare pinned state with an independent read, then verify pre-finality delivery, correction, and restart. Validate the assembled service on the intended full node.
@@ -95,11 +96,12 @@ Measure actual chain workloads plus synthetic large maps:
 - Per-transition fetch, decode, projection, settlement, and commit time separately.
 - Number of changed entries versus recalculated contributions.
 - Unrelated key updates, shared-input fan-out, migration rebuilds, and deletion churn.
-- Time from receipt of a best-head event to the initial alert and from a best-head switch to the correction. Measure sustained lag against the best head under load.
+- Time from receipt of a best-head event to the initial alert and from a best-head switch to the correction. On a representative sequence of blocks, include unchanged blocks and compare average end-to-end processing time per block with the chain’s average block interval.
 
 Acceptance properties:
 
 - Incremental values exactly match the independent full calculation.
+- Average processing time per block is below the chain’s average block interval. Individual evaluations may span several intervals within their deadline.
 - For a warm independent account sum, contribution work scales with the number of changed accounts as total cardinality grows.
 - Storage and graph memory remain bounded by live state and active computations.
 - No result is delivered before its checkpoint commit.

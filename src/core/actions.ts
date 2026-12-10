@@ -85,10 +85,11 @@ export function claimNotification(
     .immediate()
 }
 
+/** A null result records that the process stopped before it could persist a receipt. */
 export function finishNotification(
   core: DatabaseConnection,
   attemptId: string,
-  result: NotificationResult,
+  result: NotificationResult | null,
   retry: Notification["retry"] | undefined,
   now: number,
 ) {
@@ -108,14 +109,15 @@ export function finishNotification(
       if (!action || action.kind === "pause")
         throw new Error("Expected a notification action")
       const request = notificationRequestSchema.parse(attempt.request)
+      const outcome = result?.status ?? "unknown"
       core.db
         .update(attempts)
-        .set({ status: result.status, finishedAt: now, receipt: result })
+        .set({ status: outcome, finishedAt: now, receipt: result })
         .where(eq(attempts.id, attemptId))
         .run()
       let status: typeof actions.$inferSelect.status = "failed"
       let nextAttemptAt: number | null = null
-      if (result.status === "delivered") {
+      if (result?.status === "delivered") {
         status = "done"
         const correction = orphanCorrection(core, request)
         if (correction)
@@ -127,10 +129,10 @@ export function finishNotification(
             correction,
             now,
           )
-      } else if (result.status === "unknown") {
+      } else if (outcome === "unknown") {
         status = "unknown"
         if (request.operation === "send") nextAttemptAt = now
-      } else if (result.status === "retryable" && retry) {
+      } else if (result?.status === "retryable" && retry) {
         const sends =
           core.db
             .select({ n: sql<number>`count(*)` })
@@ -167,41 +169,19 @@ export function finishNotification(
 /** Run once on startup, before this core starts claiming work. A lookup interrupted
  * after its claim leaves the original submission for operator review. */
 export function recoverNotifications(core: DatabaseConnection, now: number) {
-  return core.native
-    .transaction(() => {
-      const interrupted = core.db
-        .select({
-          id: attempts.id,
-          actionId: actions.id,
-          request: attempts.request,
-        })
-        .from(actions)
-        .innerJoin(attempts, eq(attempts.actionId, actions.id))
-        .where(
-          and(
-            eq(actions.status, "running"),
-            sql`${actions.kind} IN ('notify','correction')`,
-            eq(attempts.status, "running"),
-          ),
-        )
-        .all()
-      for (const row of interrupted) {
-        const request = notificationRequestSchema.parse(row.request)
-        core.db
-          .update(attempts)
-          .set({ status: "unknown", finishedAt: now })
-          .where(eq(attempts.id, row.id))
-          .run()
-        core.db
-          .update(actions)
-          .set({
-            status: "unknown",
-            nextAttemptAt: request.operation === "send" ? now : null,
-          })
-          .where(eq(actions.id, row.actionId))
-          .run()
-      }
-      return interrupted.length
-    })
-    .immediate()
+  const interrupted = core.db
+    .select({ id: attempts.id })
+    .from(actions)
+    .innerJoin(attempts, eq(attempts.actionId, actions.id))
+    .where(
+      and(
+        eq(actions.status, "running"),
+        sql`${actions.kind} IN ('notify','correction')`,
+        eq(attempts.status, "running"),
+      ),
+    )
+    .all()
+  for (const { id } of interrupted)
+    finishNotification(core, id, null, undefined, now)
+  return interrupted.length
 }

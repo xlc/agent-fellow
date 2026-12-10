@@ -549,6 +549,15 @@ test("a crash during a reconciliation leaves the send for review without another
     expect(recoverNotifications(core, 3)).toBe(1)
     expect(claimNotification(core, 4)).toBeNull()
     expect(recoverNotifications(core, 5)).toBe(0)
+    expect(
+      core.db
+        .select({ status: attempts.status, receipt: attempts.receipt })
+        .from(attempts)
+        .all(),
+    ).toEqual([
+      { status: "unknown", receipt: null },
+      { status: "unknown", receipt: null },
+    ])
   } finally {
     core.close()
   }

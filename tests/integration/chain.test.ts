@@ -27,6 +27,45 @@ import {
   waitForCli,
 } from "../fixtures/service-rpc.ts"
 
+function pauseFixture(genesis: string, port: number | undefined) {
+  return {
+    chain: {
+      genesis,
+      label: "fixture",
+      rpc: `ws://127.0.0.1:${port}`,
+      governance: {
+        track: 19,
+        allowProposal: true,
+        signer: {
+          proxyFor: "fixture",
+          secretEnv: "UNSET_FIXTURE_DELEGATE",
+        },
+      },
+      monitor: {
+        invariants: [
+          {
+            id: "fixture-accounting",
+            category: "accounting",
+            module: join(root, "tests/fixtures/accounting-invariant.ts"),
+          },
+        ],
+      },
+    },
+    rule: {
+      id: "pause",
+      sourceGenesis: genesis,
+      checkId: "fixture-accounting",
+      status: "error",
+    },
+    action: {
+      kind: "pause",
+      targetGenesis: genesis,
+      propose: true,
+      proposal: { id: "fixture-pause" },
+    },
+  }
+}
+
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
   const { node, left, right, tip, reference, close } = chopsticksFork()
   const server = loopback(node)
@@ -41,6 +80,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     `const {deliveryId} = await Bun.stdin.json()
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
+  const pause = pauseFixture(node.base.hash, server.port)
   const configure = (dataDirectory: string) =>
     writeFile(
       configFile,
@@ -58,40 +98,17 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           ],
           rules: [
             {
-              id: "alert",
-              checkId: "fixture-accounting",
-              sourceGenesis: node.base.hash,
-              status: "error",
+              ...pause.rule,
               actions: [
                 { kind: "notify", notificationId: "fixture" },
-                {
-                  kind: "pause",
-                  targetGenesis: node.base.hash,
-                  propose: true,
-                  proposal: { id: "fixture-pause" },
-                },
+                pause.action,
               ],
             },
           ],
           chains: [
             {
-              genesis: node.base.hash,
-              label: "fixture",
-              governance: { track: 19, allowProposal: true },
+              ...pause.chain,
               retry: { attempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
-              rpc: `ws://127.0.0.1:${server.port}`,
-              monitor: {
-                invariants: [
-                  {
-                    id: "fixture-accounting",
-                    category: "accounting",
-                    module: join(
-                      root,
-                      "tests/fixtures/accounting-invariant.ts",
-                    ),
-                  },
-                ],
-              },
             },
           ],
         }),
@@ -633,52 +650,15 @@ test("an eligible live Pause records the missing verified runtime adapter and le
   const config = join(directory, "config.ts")
   const corePath = join(directory, "agent.sqlite")
   const log = Bun.file(join(directory, "service.log"))
+  const pause = pauseFixture(node.base.hash, server.port)
   await Bun.write(
     config,
     "export default " +
       JSON.stringify({
         dataDirectory: directory,
         dryRun: false,
-        chains: [
-          {
-            genesis: node.base.hash,
-            label: "fixture",
-            rpc: `ws://127.0.0.1:${server.port}`,
-            governance: {
-              track: 19,
-              allowProposal: true,
-              signer: {
-                proxyFor: "fixture",
-                secretEnv: "UNSET_FIXTURE_DELEGATE",
-              },
-            },
-            monitor: {
-              invariants: [
-                {
-                  id: "fixture-accounting",
-                  module: join(root, "tests/fixtures/accounting-invariant.ts"),
-                  category: "accounting",
-                },
-              ],
-            },
-          },
-        ],
-        rules: [
-          {
-            id: "pause",
-            checkId: "fixture-accounting",
-            sourceGenesis: node.base.hash,
-            status: "error",
-            actions: [
-              {
-                kind: "pause",
-                targetGenesis: node.base.hash,
-                propose: true,
-                proposal: { id: "fixture" },
-              },
-            ],
-          },
-        ],
+        chains: [pause.chain],
+        rules: [{ ...pause.rule, actions: [pause.action] }],
       }),
   )
   const child = launchCli(config, log)

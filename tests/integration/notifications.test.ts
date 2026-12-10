@@ -6,7 +6,9 @@ import { type Notification, validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
+  recoverNotifications,
 } from "../../src/core/actions.ts"
+import { NotificationDispatcher } from "../../src/core/notification-dispatcher.ts"
 import {
   encodeFrame,
   MonitorReadiness,
@@ -15,7 +17,12 @@ import {
 import { handleResult } from "../../src/core/rules.ts"
 import { runNotification } from "../../src/core/scripts.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
-import { actions, incidents, observations } from "../../src/db/core-schema.ts"
+import {
+  actions,
+  attempts,
+  incidents,
+  observations,
+} from "../../src/db/core-schema.ts"
 import {
   type NotificationRequest,
   notificationRequestSchema,
@@ -456,6 +463,123 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
       nextAttemptAt: null,
     })
   } finally {
+    core.close()
+  }
+})
+
+test("the dispatcher reconciles an interrupted send from disk and uses its original destination for the correction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fellow-notify-reopen-"))
+  dirs.push(dir)
+  const path = join(dir, "agent.sqlite")
+  const config = alertConfig()
+  const runner = notifier(`import {appendFileSync} from "node:fs"
+    const request=await Bun.stdin.json()
+    appendFileSync("requests.ndjson",JSON.stringify(request)+"\\n")
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:"local-accepted"}}))`)
+  config.notifications = [runner]
+  const { result, correction } = monitorReplayFixture()
+  let core = openCoreDatabase(path)
+  const stop = new AbortController()
+  let worker: Promise<void> | undefined
+  try {
+    handleResult(core, config, result, 1)
+    const original = claimNotification(core, 1)
+    if (!original) throw new Error("Missing initial claim")
+    core.close()
+    core = openCoreDatabase(path)
+    handleResult(core, config, correction, 2)
+    runner.destination = "another-room"
+    const dispatcher = new NotificationDispatcher(core, config)
+    worker = dispatcher.run(stop.signal)
+    const until = AbortSignal.timeout(3000)
+    const done = () =>
+      core.db
+        .select()
+        .from(actions)
+        .all()
+        .filter((a) => a.status === "done").length
+    while (done() !== 2) {
+      until.throwIfAborted()
+      await Bun.sleep(5)
+    }
+    const requests = (
+      await Bun.file(join(runner.command.cwd, "requests.ndjson")).text()
+    )
+      .trim()
+      .split("\n")
+      .map((line) => notificationRequestSchema.parse(JSON.parse(line)))
+    expect(
+      requests.map((r) => [r.operation, r.notice.kind, r.destination]),
+    ).toEqual([
+      ["reconcile", "alert", original.destination],
+      ["send", "correction", original.destination],
+    ])
+    expect(requests[0]).toMatchObject({
+      sendAttemptId: original.attemptId,
+      deliveryId: original.deliveryId,
+    })
+    // Wake the sleeping worker for a new committed result.
+    handleResult(
+      core,
+      config,
+      { ...result, sequence: 3, block: correction.block, id: "new" },
+      3,
+    )
+    dispatcher.notify()
+    while (done() !== 3) {
+      until.throwIfAborted()
+      await Bun.sleep(5)
+    }
+  } finally {
+    stop.abort()
+    await worker
+    core.close()
+  }
+})
+
+test("a crash during a reconciliation leaves the send for review without another invocation", () => {
+  const core = openCoreDatabase(":memory:")
+  try {
+    handleResult(core, alertConfig(), monitorReplayFixture().result, 1)
+    const send = claimNotification(core, 1)
+    if (!send) throw new Error("Missing send")
+    expect(recoverNotifications(core, 2)).toBe(1)
+    const reconcile = claimNotification(core, 2)
+    expect(reconcile?.operation).toBe("reconcile")
+    expect(recoverNotifications(core, 3)).toBe(1)
+    expect(claimNotification(core, 4)).toBeNull()
+    expect(recoverNotifications(core, 5)).toBe(0)
+  } finally {
+    core.close()
+  }
+})
+
+test("worker wakes for a persisted retry deadline without a new block", async () => {
+  const config = alertConfig()
+  const route = notifier(`import {existsSync,writeFileSync} from "node:fs"
+    const first=!existsSync("tried")
+    writeFileSync("tried","yes")
+    console.log(JSON.stringify(first?{status:"retryable",retryAfterMs:60}:{status:"delivered"}))`)
+  config.notifications = [route]
+  const core = openCoreDatabase(":memory:")
+  const stop = new AbortController()
+  handleResult(core, config, monitorReplayFixture().result)
+  const worker = new NotificationDispatcher(core, config).run(stop.signal)
+  try {
+    const until = AbortSignal.timeout(3000)
+    while (core.db.select().from(actions).get()?.status !== "done") {
+      until.throwIfAborted()
+      await Bun.sleep(10)
+    }
+    const runs = core.db.select().from(attempts).all()
+    expect(runs.map((r) => r.status)).toEqual(["retryable", "delivered"])
+    const [first, second] = runs
+    if (!first?.finishedAt || !second)
+      throw new Error("Missing attempt timings")
+    expect(second.startedAt - first.finishedAt).toBeGreaterThanOrEqual(60)
+  } finally {
+    stop.abort()
+    await worker
     core.close()
   }
 })

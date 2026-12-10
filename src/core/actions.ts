@@ -89,7 +89,7 @@ export function finishNotification(
   core: DatabaseConnection,
   attemptId: string,
   result: NotificationResult,
-  retry: Notification["retry"],
+  retry: Notification["retry"] | undefined,
   now: number,
 ) {
   return core.native
@@ -130,7 +130,7 @@ export function finishNotification(
       } else if (result.status === "unknown") {
         status = "unknown"
         if (request.operation === "send") nextAttemptAt = now
-      } else if (result.status === "retryable") {
+      } else if (result.status === "retryable" && retry) {
         const sends =
           core.db
             .select({ n: sql<number>`count(*)` })
@@ -160,6 +160,48 @@ export function finishNotification(
         .where(eq(actions.id, action.id))
         .run()
       return true
+    })
+    .immediate()
+}
+
+/** Run once on startup, before this core starts claiming work. A lookup interrupted
+ * after its claim leaves the original submission for operator review. */
+export function recoverNotifications(core: DatabaseConnection, now: number) {
+  return core.native
+    .transaction(() => {
+      const interrupted = core.db
+        .select({
+          id: attempts.id,
+          actionId: actions.id,
+          request: attempts.request,
+        })
+        .from(actions)
+        .innerJoin(attempts, eq(attempts.actionId, actions.id))
+        .where(
+          and(
+            eq(actions.status, "running"),
+            sql`${actions.kind} IN ('notify','correction')`,
+            eq(attempts.status, "running"),
+          ),
+        )
+        .all()
+      for (const row of interrupted) {
+        const request = notificationRequestSchema.parse(row.request)
+        core.db
+          .update(attempts)
+          .set({ status: "unknown", finishedAt: now })
+          .where(eq(attempts.id, row.id))
+          .run()
+        core.db
+          .update(actions)
+          .set({
+            status: "unknown",
+            nextAttemptAt: request.operation === "send" ? now : null,
+          })
+          .where(eq(actions.id, row.actionId))
+          .run()
+      }
+      return interrupted.length
     })
     .immediate()
 }

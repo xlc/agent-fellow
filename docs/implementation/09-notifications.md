@@ -30,7 +30,7 @@ A timeout, crash, cancellation, invalid result, or restart with an unfinished se
 
 ### Dispatch and fork handling
 
-Connect the dispatch loop to `claimNotification()`, `runNotification()`, and `finishNotification()`. Claim only when a worker slot is free. Recover interrupted attempts before claiming new work, including read-only reconciliation using the original send payload. Keep the original notifier account and destination usable for corrections after a configuration change. Validate this path with the bundled adapters and the service restart fixture.
+Start `NotificationDispatcher` in the core service and wake it after each receipt commits. It recovers interrupted attempts before claiming work, runs one executable at a time, and wakes at durable retry deadlines. Keep the original notifier account and destination usable for corrections after a configuration change. Validate this path with the bundled adapters and the service restart fixture.
 
 ### Bundled adapters
 

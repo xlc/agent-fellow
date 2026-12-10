@@ -7,7 +7,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | Work | Order and dependencies |
 | --- | --- |
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Investigate the pinned issuance discrepancy. Keep native DOT accounting diagnostic until the formula is verified. |
-| [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Verify an integrated runtime-layout fork and measure the production writer. |
+| [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Measure the production writer with the intended watch set. |
 | [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Connect governance dispatch and recovery to current monitor evidence. |
 | [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
 | [09. Notifications](implementation/09-notifications.md) | Verify notification delivery against the deployment destinations. |
@@ -47,7 +47,7 @@ The monitor commits transitions and result frames through `src/db/state-reposito
 ### Correctness tests
 
 - `tests/monitor/replication.test.ts`: integrate pinned reconciliation with direct-child feed application, changed watch declarations, and fork recovery.
-- `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, rollback across a runtime change, restart, and finality-driven undo pruning.
+- `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, restart and finality-driven undo pruning. The [runtime fork fixture](../tests/integration/layout.test.ts) checks durable coverage, migration state and decoded outcomes across a layout change.
 - Exercise a slow evaluation that spans a few heads and then catches up in order. Exercise deadline expiry and buffer overflow separately. Verify that partial work produces no result and that overflow resumes at the latest best head from the durable checkpoint.
 - `tests/runtime/migrations.test.ts`: installed-but-not-yet-migrated code, mixed encodings, startup mid-migration, missed completion events, force-cleared cursors, unknown phases, resumed full rebuild.
 - `tests/core/actions.test.ts`: evaluated violations versus execution failures/deferral, stale-result rejection, deduplication, uncertain submissions, proxy failures.

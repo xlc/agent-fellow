@@ -125,6 +125,30 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.
 
+### Back up and restore a release
+
+Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, Bun version and matching owner configuration. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. On a Unix host, with `DATA_DIR` pointing to that directory and `BACKUP` set to a new archive path:
+
+```sh
+umask 077
+tar -C "$DATA_DIR" -cpf "$BACKUP" .
+```
+
+Extract into a fresh directory accessible to the service account. Keep the backup intact when testing migrations or returning to the earlier release.
+
+```sh
+mkdir -m 700 "$RESTORED_DIR"
+tar -C "$RESTORED_DIR" -xpf "$BACKUP"
+bun scripts/inspect-state.ts --database "$RESTORED_DIR/agent.sqlite" --limit 10
+bun scripts/inspect-state.ts --database "$RESTORED_DIR/chains/$GENESIS/state.sqlite" --limit 10
+```
+
+Start one instance of the matching release with `dataDirectory` pointing at the restored copy. Set `dryRun: true`, omit signing credentials and isolate outbound notification providers during the drill. Dry-run still dispatches notifications. Use the local fixture notifier or isolate egress at the host. Compare the restored best and finalized hashes, sequence, pending frames, and recent observations. Confirm the monitor reaches a fresh ready checkpoint. Reconcile live provider deliveries and chain submissions since the backup before enabling those destinations or signing.
+
+For an upgrade, start the new release on a copy of the backup so each process can apply its own migrations. If migration fails, stop the new release and use the prior release with its saved configuration and backup. An interrupted snapshot resumes from the last active checkpoint and obsolete staging rows are reclaimed. If chain history needed to classify prior evidence is unavailable, restore access to the required history before treating that evidence as current.
+
+The CLI integration test runs this stopped-writer copy and restart procedure with a local notifier, checks both restored databases, and verifies the original data and delivery receipts. [CLI restore drill](../tests/integration/chain.test.ts)
+
 ## Fellowship Pause support
 
 The read-only check on 10 December 2026 found the proposed bot Pause flow unavailable on Polkadot Collectives and Asset Hub. Use the following finalized samples when comparing a later deployment.

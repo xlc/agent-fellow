@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -46,63 +46,70 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-service-"))
   const configFile = join(directory, "config.ts")
-  const path = join(directory, "agent.sqlite")
+  const original = join(directory, "original")
+  const restored = join(directory, "restored")
+  const path = join(original, "agent.sqlite")
   const notifier = join(directory, "notify.ts")
   await writeFile(
     notifier,
     `const {deliveryId} = await Bun.stdin.json()
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
-  await writeFile(
-    configFile,
-    "export default " +
-      JSON.stringify({
-        dataDirectory: directory,
-        heartbeatTimeoutMs: 2000,
-        notifications: [
-          {
-            id: "fixture",
-            destination: "loopback",
-            command: { runtime: "bun", entry: notifier },
-          },
-        ],
-        rules: [
-          {
-            id: "alert",
-            checkId: "fixture-accounting",
-            sourceGenesis: node.base.hash,
-            status: "error",
-            actions: [
-              { kind: "notify", notificationId: "fixture" },
-              {
-                kind: "pause",
-                targetGenesis: node.base.hash,
-                propose: true,
-                proposal: { id: "fixture-pause" },
-              },
-            ],
-          },
-        ],
-        chains: [
-          {
-            genesis: node.base.hash,
-            label: "fixture",
-            governance: { track: 19, allowProposal: true },
-            retry: { attempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
-            rpc: `ws://127.0.0.1:${server.port}`,
-            monitor: {
-              invariants: [
+  const configure = (dataDirectory: string) =>
+    writeFile(
+      configFile,
+      "export default " +
+        JSON.stringify({
+          dataDirectory,
+          dryRun: true,
+          heartbeatTimeoutMs: 2000,
+          notifications: [
+            {
+              id: "fixture",
+              destination: "loopback",
+              command: { runtime: "bun", entry: notifier },
+            },
+          ],
+          rules: [
+            {
+              id: "alert",
+              checkId: "fixture-accounting",
+              sourceGenesis: node.base.hash,
+              status: "error",
+              actions: [
+                { kind: "notify", notificationId: "fixture" },
                 {
-                  id: "fixture-accounting",
-                  category: "accounting",
-                  module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                  kind: "pause",
+                  targetGenesis: node.base.hash,
+                  propose: true,
+                  proposal: { id: "fixture-pause" },
                 },
               ],
             },
-          },
-        ],
-      }),
-  )
+          ],
+          chains: [
+            {
+              genesis: node.base.hash,
+              label: "fixture",
+              governance: { track: 19, allowProposal: true },
+              retry: { attempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
+              rpc: `ws://127.0.0.1:${server.port}`,
+              monitor: {
+                invariants: [
+                  {
+                    id: "fixture-accounting",
+                    category: "accounting",
+                    module: join(
+                      root,
+                      "tests/fixtures/accounting-invariant.ts",
+                    ),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    )
   const launch = () =>
     Bun.spawn(
       [
@@ -114,6 +121,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
       ],
       { stdout: "ignore", stderr: "pipe", timeout: 12000 },
     )
+  await configure(original)
   let child = launch()
   let db: Database | undefined
   async function until(
@@ -146,12 +154,13 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           frame: JSON.parse(r.payload) as DurableFrame,
           orphaned: r.orphaned,
         })) ?? []
-    const statePath = join(directory, "chains", node.base.hash, "state.sqlite")
-    const checkState = async (block: BlockRef) => {
+    const stateFile = join("chains", node.base.hash, "state.sqlite")
+    const statePath = join(original, stateFile)
+    const checkState = async (block: BlockRef, monitorPath = statePath) => {
       const rows = await reference(block.hash)
       const total = rows.reduce((sum, row) => sum + BigInt(row.value), 0n)
       expect(
-        inspectState(statePath, { prefix: "0xaa", limit: 16 }),
+        inspectState(monitorPath, { prefix: "0xaa", limit: 16 }),
       ).toMatchObject({
         best: { hash: block.hash },
         cached: { rows, truncated: false },
@@ -264,10 +273,33 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     expect(node.connections.size).toBe(1)
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
+    const originalDeliveries = deliveries()
+    db.close()
+    db = undefined
+    // Copy the entire stopped data directory, including any SQLite sidecars, to a fresh location.
+    await cp(original, restored, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    })
+    const restoredCore = join(restored, "agent.sqlite")
+    expect(inspectState(restoredCore, { limit: 10 })).toEqual(
+      inspectState(path, { limit: 10 }),
+    )
+    const restoredState = join(restored, stateFile)
+    expect(inspectState(restoredState, { prefix: "0xaa", limit: 16 })).toEqual(
+      inspectState(statePath, { prefix: "0xaa", limit: 16 }),
+    )
+    await configure(restored)
+    db = new Database(restoredCore, { readonly: true })
     child = launch()
-    await until("fresh result after restart", () => results().length === 7)
-    await checkState(tip)
+    await until("fresh result after restore", () => results().length === 7)
+    await checkState(tip, restoredState)
     expect(results().at(-1)?.frame.sequence).toBe(6)
+    expect(deliveries()).toEqual(originalDeliveries)
+    expect(inspectState(path, { limit: 1 })).toMatchObject({
+      observations: [{ sequence: 5 }],
+    })
   } finally {
     child.kill("SIGTERM")
     await child.exited

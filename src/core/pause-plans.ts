@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
@@ -109,16 +109,16 @@ export type PauseEvidence = {
   revision: string
 }
 
-/** Re-read the exact evidence and active owner rule after every asynchronous preparation step. */
-export function eligiblePause(
-  core: DatabaseConnection,
-  config: Config,
-  session: MonitorReadiness,
-  claim: PauseEvidence,
-  now = Date.now(),
-) {
-  const row = core.db
-    .select({ action: actions, observation: observations })
+function pauseRows(core: DatabaseConnection, filter: SQL | undefined) {
+  return core.db
+    .select({
+      id: actions.id,
+      incident: actions.incidentId,
+      identity: actions.dedupKey,
+      payload: observations.payload,
+      checkId: observations.checkId,
+      revision: observations.revision,
+    })
     .from(actions)
     .innerJoin(
       observations,
@@ -129,30 +129,56 @@ export function eligiblePause(
     )
     .where(
       and(
-        eq(actions.id, claim.actionId),
         eq(actions.kind, "pause"),
-        eq(actions.evidence, claim.evidence),
-        sql`${actions.status} IN ('pending','running')`,
+        eq(observations.orphaned, false),
+        isNull(observations.scriptState),
+        filter,
       ),
     )
-    .get()
-  if (!row || row.observation.orphaned || row.observation.scriptState !== null)
-    return
-  const frame = row.observation.payload
-  if (frame.kind !== "result" || !row.observation.checkId) return
+    .all()
+}
+
+function authorizedPlan(
+  config: Config,
+  session: MonitorReadiness,
+  row: ReturnType<typeof pauseRows>[number],
+  revision: string | null,
+  now: number,
+) {
+  const frame = row.payload
+  if (frame.kind !== "result" || !row.checkId || !revision) return
   if (
     !session.allowsAccountingViolation(
       frame,
-      row.observation.checkId,
-      claim.revision,
+      row.checkId,
+      revision,
       config.freshnessMs,
       now,
     )
   )
     return
   return configuredPlans(config, frame).find(
-    (plan) => planKey(row.action.incidentId, plan) === row.action.dedupKey,
+    (plan) => planKey(row.incident, plan) === row.identity,
   )
+}
+
+/** Re-read the exact evidence and active owner rule after every asynchronous preparation step. */
+export function eligiblePause(
+  core: DatabaseConnection,
+  config: Config,
+  session: MonitorReadiness,
+  claim: PauseEvidence,
+  now = Date.now(),
+) {
+  const [row] = pauseRows(
+    core,
+    and(
+      eq(actions.id, claim.actionId),
+      eq(actions.evidence, claim.evidence),
+      sql`${actions.status} IN ('pending','running')`,
+    ),
+  )
+  if (row) return authorizedPlan(config, session, row, claim.revision, now)
 }
 
 /** Dry-run decisions remain auditable under a separate identity from live work. */
@@ -164,25 +190,22 @@ export function recordDryRunDecisions(
   now = Date.now(),
 ) {
   if (!config.dryRun) return
-  const pending = core.native
-    .query<
-      PauseEvidence,
-      [string, number]
-    >(`SELECT a.id AS actionId, a.evidence, o.revision
-    FROM actions a JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
-    WHERE a.kind='pause' AND a.status='pending' AND o.genesis=? AND o.sequence=?`)
-    .all(session.genesis, sequence)
-  if (!pending.length) return
-  core.native
-    .transaction(() => {
-      for (const claim of pending) {
-        if (eligiblePause(core, config, session, claim, now))
-          core.db
-            .update(actions)
-            .set({ status: "dry-run" })
-            .where(eq(actions.id, claim.actionId))
-            .run()
-      }
-    })
-    .immediate()
+  core.native.transaction(() => {
+    const pending = pauseRows(
+      core,
+      and(
+        eq(actions.status, "pending"),
+        eq(actions.genesis, session.genesis),
+        eq(observations.sequence, sequence),
+      ),
+    )
+    for (const row of pending) {
+      if (authorizedPlan(config, session, row, row.revision, now))
+        core.db
+          .update(actions)
+          .set({ status: "dry-run" })
+          .where(eq(actions.id, row.id))
+          .run()
+    }
+  })()
 }

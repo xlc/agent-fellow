@@ -28,18 +28,15 @@ async function supervise(
 ) {
   const log = createLogger().child({ genesis: chain.genesis, role })
   let failures = 0
-  let delay = chain.retry.initialDelayMs
   while (!signal.aborted) {
     try {
       log.info("Starting chain session")
       let synchronized = false
       await session((checkpoint) => {
-        if (!synchronized) {
-          log.info(checkpoint ?? {}, "Chain session ready")
-          synchronized = true
-        }
+        if (synchronized) return
+        log.info(checkpoint ?? {}, "Chain session ready")
+        synchronized = true
         failures = 0
-        delay = chain.retry.initialDelayMs
       })
       if (!signal.aborted) throw new Error("Session ended")
     } catch {
@@ -48,10 +45,13 @@ async function supervise(
         log.error({ failures: failures + 1 }, "Session restart limit reached")
         return
       }
+      const delay = Math.min(
+        chain.retry.initialDelayMs * 2 ** failures,
+        chain.retry.maxDelayMs,
+      )
       failures++
       log.warn({ retry: failures, delay }, "Restarting session")
       await sleep(delay, undefined, { signal })
-      delay = Math.min(delay * 2, chain.retry.maxDelayMs)
     }
   }
 }

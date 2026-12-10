@@ -6,12 +6,12 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 
 | Work | Order and dependencies |
 | --- | --- |
-| [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Use pinned chain data and the reactive SDK. Verify the first Asset Hub profile. |
-| [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Use the chain source, repository, and reactive SDK with the runtime runner from 05. Exercise orchestration with fixtures while the profile is developed. |
-| [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Build receipt and supervision against a fake monitor, then connect the production monitor from 06. |
+| [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Investigate the pinned issuance discrepancy. Keep native DOT accounting diagnostic until the formula is verified. |
+| [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Extend the production monitor’s failure and recovery fixtures. |
+| [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Exercise offline script forks and connect governance dispatch to current monitor evidence. |
 | [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
 | [09. Notifications](implementation/09-notifications.md) | Verify adapters and build against the executable and action contracts from 07. |
-| [10. Integration and operations](implementation/10-integration-and-operations.md) | Exercise the assembled service in a Chopsticks monitoring dry run and verify the intended full node with read-only checks. Run benchmarks and validate deployment and recovery. |
+| [10. Integration and operations](implementation/10-integration-and-operations.md) | Measure representative replication, restart and delivery workloads. Verify remaining deployment and provider scenarios. |
 
 ## Files and main implementation responsibilities
 
@@ -19,48 +19,22 @@ Paths below are relative to the repository root.
 
 ### State monitor
 
-- `src/monitor/index.ts`: public monitor and invariant SDK exports.
-- `src/monitor/main.ts`: monitor subprocess entry point.
-- `src/monitor/monitor.ts`: `start()`, `stop()`, `status()`, result delivery.
-- `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, a bounded head buffer, common-ancestor discovery, rollback, and replay.
-- `src/monitor/snapshot.ts`: integrate streamed generation import with graph restoration and atomic activation.
-- `src/monitor/transition.ts`: atomic computation/commit orchestration and failure recovery.
+The monitor entry point in `src/monitor/main.ts` runs one transition writer. `monitor.ts` and `output.ts` own the pipe session. `head-buffer.ts` coalesces or queues heads and enforces the run deadline. `checkpoint.ts` prepares and commits generation changes and coordinates rollback with `synchronizer.ts`. Pinned reads and feed application live in `snapshot.ts` and `transition.ts`.
 
 ### Runtime and invariant lifecycle
 
-- `src/runtime/context.ts`: `resolveContext()`, observable version/layout inputs.
-- `src/runtime/registry.ts`: supported runtime/profile selection.
-- `src/runtime/metadata.ts`: resolve metadata for runtime selection from pinned reads or the durable repository, using the chain codec cache.
-- `src/runtime/migrations.ts`: normalized phases, completion predicates, observation bookkeeping.
-- `src/runtime/frame-migrations.ts`: adapter for supported deployed FRAME migration interfaces.
-- `src/invariants/definition.ts`: `defineInvariant()`, outcome/selection types.
-- `src/invariants/runner.ts`: `selectBranch()`, `buildBranch()`, `evaluate()`, `disposeBranch()`.
-- `checks/total-issuance/index.ts`: storage-layout and migration-phase selection.
-- `checks/total-issuance/profiles.ts`: supported storage descriptors and accounting rules.
-- `checks/total-issuance/legacy.ts`, `current.ts`: supported stable formulas.
-- `checks/total-issuance/transitions.ts`: reviewed formulas for known migrations, when available.
-- `checks/migration-health.ts`: migration failure and progress checks.
-- `checks/example-executable.ts`: one-shot JSON contract example.
+`src/runtime/registry.ts` resolves pinned installed and execution metadata, codecs and watch declarations. `src/invariants/runner.ts` owns selection, branch lifetime and settlement. `src/runtime/migrations.ts` tracks migration observations, with the Asset Hub control adapter in `frame-migrations.ts`. The shipped `checks/total-issuance/index.ts` calculates the diagnostic difference and `checks/migration-health.ts` evaluates migration progress.
 
 ### Persistence
 
-- `src/db/core-repository.ts`: result deduplication, incidents, actions, votes, and notification records.
+The monitor commits transitions and result frames through `src/db/state-repository.ts` and `outbox.ts`. The core records observations and incidents through `src/db/core-repository.ts`. The operations guide describes read-only inspection of both databases.
 
-### Core, governance, and notifications
+### Core governance and notifications
 
-- `src/core/service.ts`: `startService()`, `handleResult()`, health/freshness management.
-- `src/core/supervisor.ts`: `startMonitor()`, `restartMonitor()`, shutdown/backoff.
-- `src/core/scripts.ts`: `runCheck()`, `runNotification()`.
-- `src/core/rules.ts`: `evaluateRules()`, `checkActionEligibility()`.
-- `src/core/actions.ts`: dispatch, deduplication, reconciliation, retry handling.
-- `src/governance/proposals.ts`: approved call construction and preimage handling.
-- `src/governance/referenda.ts`: matching, submission, current status.
-- `src/governance/executor.ts`: proxy validation, vote execution, inner-result checks.
-- `src/governance/signer.ts`: protected key loading, serialized submissions, nonce management.
-- `src/notifications/chat.ts`: configured Chat SDK adapters and formatting.
-- `src/notifications/state.ts`: durable notifier state adapter.
-- `scripts/notify.ts`: replaceable notification executable.
-- `scripts/inspect-state.ts`: inspect checkpoint, raw entries, check status, and dependency diagnostics.
+`src/core/service.ts` supervises monitor and executable sessions. `rules.ts` applies owner rules during receipt. `pause-plans.ts` checks current accounting evidence and `governance-attempts.ts` owns durable reservations and settlement. Notification delivery uses `notification-dispatcher.ts`, `actions.ts`, and the bounded runner in `scripts.ts`.
+
+- Connect `src/governance/referenda.ts`, `proposals.ts` and `reconcile.ts` to verified runtime reads, the restricted signer and the executor. See [governance](implementation/08-governance.md).
+- Supply `scripts/notify.ts` and its adapter and state modules under `src/notifications/`. See [notification delivery](implementation/09-notifications.md).
 
 ### Documentation and deployment
 

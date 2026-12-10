@@ -110,6 +110,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           ],
         }),
     )
+  const serviceLog = Bun.file(join(directory, "service.log"))
   const launch = () =>
     Bun.spawn(
       [
@@ -119,7 +120,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         "--config",
         configFile,
       ],
-      { stdout: "ignore", stderr: "pipe", timeout: 12000 },
+      { stdout: "ignore", stderr: serviceLog, timeout: 12000 },
     )
   await configure(original)
   let child = launch()
@@ -132,7 +133,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     while (!(await predicate())) {
       if (child.exitCode !== null)
         throw new Error(
-          `Service exited while waiting for ${description}: ${await new Response(child.stderr).text()}`,
+          `Service exited while waiting for ${description}: ${await serviceLog.text()}`,
         )
       if (performance.now() >= expires)
         throw new Error(`Timed out waiting for ${description}`)
@@ -271,6 +272,26 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     node.follow({ event: "stop" })
     await until("supervised monitor replacement", () => results().length === 6)
     expect(node.connections.size).toBe(1)
+    await until("ready checkpoint after monitor replacement", async () => {
+      const contents = await serviceLog.text()
+      // Only parse complete lines while the logger is still writing.
+      const ready = contents
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line))
+        .filter((line) => line.msg === "Chain session ready")
+      if (ready.length < 2) return false
+      expect(ready).toMatchObject([
+        { role: "monitor", genesis: node.base.hash },
+        {
+          role: "monitor",
+          genesis: node.base.hash,
+          block: { hash: tip.hash },
+          sequence: 5,
+        },
+      ])
+      return true
+    })
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
     const originalDeliveries = deliveries()

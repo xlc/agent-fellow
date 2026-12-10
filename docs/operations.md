@@ -148,6 +148,12 @@ systemctl stop agent-fellow.service
 
 Both entries ran the shipped migration-health check against the private Asset Hub node on 10 December 2026. Compose ran as UID 1000, stopped with exit code 0, and resumed its retained generation from block 24,220,279 through 24,220,289. On Debian 12, `systemd-analyze verify` accepted the unit, the service stopped with `ExecMainStatus=0`, and the same generation advanced from block 24,220,330 to 24,220,336 after restart. These runs exercised the migration control keys with dry-run enabled.
 
+### Check service and monitor health
+
+A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the retry and backoff. `Session restart limit reached` means that chain role has stopped and needs operator attention.
+
+Use the inspection command to compare subsequent committed results with the current monitor checkpoint. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Inspect persisted state](#inspect-persisted-state)
+
 ### Back up and restore a release
 
 Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, Bun version and matching owner configuration. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. On a Unix host, with `DATA_DIR` pointing to that directory and `BACKUP` set to a new archive path:

@@ -40,8 +40,7 @@ Measure integrated alert latency from receipt of the best-head event to the succ
 
 ## Deployment and recovery
 
-1. Expose startup, readiness, and failure through existing service status and logs. Document how to distinguish a healthy node, a live child, and a synchronized monitor. Use the currently applied hash and transition sequence to correlate a result with the exact ready checkpoint. Describe what operators see while catching up or when a result is stale, deferred, unsupported, or an execution error. Readiness and action eligibility follow [07](07-core-incidents-and-scripts.md#startup-supervision-and-durable-receipt).
-2. Repeat the [backup and restore drill](../operations.md#back-up-and-restore-a-release) with the deployment image, release configuration and provider state. The CLI fixture covers the file-backed monitor, core, and local notification receipts.
+Repeat the [backup and restore drill](../operations.md#back-up-and-restore-a-release) with the deployment image, release configuration and provider state. The CLI fixture covers the file-backed monitor, core, and local notification receipts.
 
 ## Acceptance
 

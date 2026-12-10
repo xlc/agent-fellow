@@ -8,7 +8,7 @@ import type { StartService } from "../main.ts"
 import { discardUnsignedAttempts } from "./governance-attempts.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import { recordDryRunDecisions } from "./pause-plans.ts"
-import type { DurableFrame } from "./protocol.ts"
+import type { DurableFrame, ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
 import {
@@ -22,14 +22,22 @@ async function supervise(
   chain: Config["chains"][number],
   role: "monitor" | "executable",
   signal: AbortSignal,
-  session: (ready: () => void) => Promise<void>,
+  session: (
+    ready: (checkpoint?: Pick<ResultFrame, "block" | "sequence">) => void,
+  ) => Promise<void>,
 ) {
   const log = createLogger().child({ genesis: chain.genesis, role })
   let failures = 0
   let delay = chain.retry.initialDelayMs
   while (!signal.aborted) {
     try {
-      await session(() => {
+      log.info("Starting chain session")
+      let synchronized = false
+      await session((checkpoint) => {
+        if (!synchronized) {
+          log.info(checkpoint ?? {}, "Chain session ready")
+          synchronized = true
+        }
         failures = 0
         delay = chain.retry.initialDelayMs
       })
@@ -74,7 +82,10 @@ export const startService: StartService = async ({
             record,
             status(frame, session) {
               if (frame.kind === "health" && frame.state.kind === "ready") {
-                ready()
+                ready({
+                  block: frame.state.block,
+                  sequence: frame.state.sequence,
+                })
                 recordDryRunDecisions(
                   core,
                   config,

@@ -409,3 +409,77 @@ test("head events drive pre-finality publication, sibling corrections and finali
     repo.close()
   }
 })
+
+test.each(["intermediate", "target"] as const)(
+  "a long cold import preserves its rollback boundary when finality reaches the %s block",
+  async (boundary) => {
+    const node = new RpcFixture()
+    const middle = node.block(2, node.base)
+    const tip = node.block(3, middle, { "0xaa0001": "0x05" })
+    const nextFinal = boundary === "target" ? tip : middle
+    const signal = AbortSignal.timeout(3000)
+    const source = await openStateSource(
+      { provider: node.provider, expectedGenesisHash: node.base.hash },
+      signal,
+    )
+    const repo = openStateRepository(":memory:", node.base.hash)
+    try {
+      node.announce(middle)
+      node.announce(tip)
+      node.select(tip)
+      for await (const event of source.heads(signal))
+        if (event.kind === "best" && event.block.hash === tip.hash) break
+      await source.withBlock(tip.hash, signal, async (pin) => {
+        const commit = await prepareGeneration(
+          repo,
+          source,
+          {
+            head: source.getBestObservation(),
+            recovery: "startup",
+            check: () => pin.signal.throwIfAborted(),
+            pin: {
+              ...pin,
+              async *snapshot(watch) {
+                for await (const part of pin.snapshot(watch)) {
+                  if (part.kind === "complete") {
+                    node.finalize(nextFinal)
+                    for await (const event of source.heads(signal))
+                      if (
+                        event.kind === "finalized" &&
+                        event.block.hash === nextFinal.hash
+                      )
+                        break
+                  }
+                  yield part
+                }
+              },
+            },
+          },
+          new InvariantRegistry([sum]),
+          1,
+        )
+        const { checkpoint, runner } = commit()
+        try {
+          expect(checkpoint.active?.best.block.hash).toBe(tip.hash)
+          const anchor = checkpoint.active?.finalized
+          const edge = repo.findRollback(tip.hash)
+          if (boundary === "target") {
+            expect(anchor?.hash).toBe(tip.hash)
+            expect(edge).toBeUndefined()
+          } else {
+            expect(anchor?.hash).toBe(node.base.hash)
+            expect(edge?.from.block.hash).toBe(anchor?.hash)
+            expect(Array.from(edge?.undo ?? [])).toEqual([
+              { childTrie: null, key: "0xaa0001", value: null },
+            ])
+          }
+        } finally {
+          runner.dispose()
+        }
+      })
+    } finally {
+      source.close()
+      repo.close()
+    }
+  },
+)

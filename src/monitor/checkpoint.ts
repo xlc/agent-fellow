@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import {
   type BlockRef,
   ChainError,
+  type PinnedBlock,
   type StateSource,
   type StorageChange,
 } from "../chain/source.ts"
@@ -89,10 +90,27 @@ export async function prepareGeneration(
   registry: InvariantRegistry,
   batchSize: number,
 ) {
+  const finalized = source.getFinalizedHead()
+  const prepare = (base: PinnedBlock) =>
+    preparePinnedGeneration(repo, source, run, registry, batchSize, base)
+  // Acquire the rollback baseline before awaiting the snapshot. Finality may advance during import.
+  return finalized.hash === run.pin.block.hash
+    ? prepare(run.pin)
+    : source.withBlock(finalized.hash, run.pin.signal, prepare)
+}
+
+async function preparePinnedGeneration(
+  repo: StateRepository,
+  source: StateSource,
+  run: HeadRun,
+  registry: InvariantRegistry,
+  batchSize: number,
+  base: PinnedBlock,
+) {
   const expected = repo.readCheckpoint()
   const { pin } = run
   const best = pin.block
-  const finalized = source.getFinalizedHead()
+  let finalized = base.block
   const ancestry = new TargetAncestry(best, source, pin.signal)
   if (!(await ancestry.contains(finalized)))
     throw new ChainError(
@@ -144,37 +162,31 @@ export async function prepareGeneration(
     const head = context(best, prepared)
     const metadata = descriptors(prepared)
     let edge: Omit<StagedRollback, "observations"> | undefined
-    if (best.hash !== finalized.hash) {
-      edge = await source.withBlock(
-        finalized.hash,
-        pin.signal,
-        async (base) => {
-          const prior = await registry.prepareAt(
-            repo.genesis,
-            base,
-            previousWatch,
-          )
-          const undo = await prepareStorage(
-            source,
-            base,
-            head,
-            prior.watch,
-            raw,
-            0,
-            true,
-          )
-          metadata.push(...descriptors(prior))
-          return {
-            from: context(base.block, prior),
-            to: best,
-            undo,
-            kind:
-              best.parentHash === base.block.hash
-                ? ("direct" as const)
-                : ("net" as const),
-          }
-        },
+    const latest = source.getFinalizedHead()
+    if (
+      latest.number >= best.number &&
+      (await new TargetAncestry(latest, source, pin.signal).contains(best))
+    ) {
+      // The downloaded snapshot itself is now a finalized baseline.
+      finalized = best
+    } else if (best.hash !== finalized.hash) {
+      const prior = await registry.prepareAt(repo.genesis, base, previousWatch)
+      const undo = await prepareStorage(
+        source,
+        base,
+        head,
+        prior.watch,
+        raw,
+        0,
+        true,
       )
+      metadata.push(...descriptors(prior))
+      edge = {
+        from: context(base.block, prior),
+        to: best,
+        undo,
+        kind: best.parentHash === base.block.hash ? "direct" : "net",
+      }
     }
     const check = await confirmFinality(source, run, ancestry, finalized)
     return () => {

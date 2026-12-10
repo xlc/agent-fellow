@@ -19,6 +19,18 @@ All nodes use warp sync and ParityDB. State and block pruning use the same block
 
 In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover the storage feed and account updates, with full invariant evaluation, durable commits, and notification delivery still to be measured. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
 
+### Verify the chain adapter
+
+From the trusted RPC network, compare pinned snapshots, feed updates, and reconnect recovery with independent RPC reads.
+
+```sh
+bun tests/chain/live.ts <private-asset-hub-ws-url> <expected-genesis-hash>
+```
+
+The probe explicitly enables trusted stock-node feed coverage. The adapter defaults to pinned reconciliation until that capability is verified.
+
+On 2026-12-10 the stock `stable2611` node (`1.26.0-ab6dc25243a`, runtime `2007000`) matched independent reads for 7,663 account entries and `Timestamp.Now` across three feed-applied heads, a skipped feed update, and a reconnect. Exact and paged reads also matched on a populated child trie. A separate raw `System.Account` scan streamed 1,957,464 rows in 31.5 seconds at block `0xf39cfc9e0588dce32573d8e251e6eaceb3f1e632d078aac86abba4d361636f89` using 512 keys per page.
+
 ## Startup, recovery, and latest-state behavior
 
 ### Cold start
@@ -52,6 +64,11 @@ Use bounded prefetch and one state-transition writer. Coalesce pending best head
 Migration detection and invariant selection must work from current state even when all migration events were missed.
 
 ## Configuration surface
+
+Start the service with `bun run start --config ./config.ts`. Relative paths
+passed to `--config` start from the directory you run the command in. Relative
+paths inside the file, including the data directory, invariant modules, and
+command entries and working directories, start from the config file's directory.
 
 Expose operational choices rather than switches for already-fixed architectural decisions.
 

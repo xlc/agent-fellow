@@ -11,7 +11,7 @@ V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incrementa
 | [Architecture](docs/architecture.md) | Process boundaries, state replication, atomic commits, result delivery, and governance |
 | [Writing invariants](docs/writing-invariants.md) | The proposed reactive SDK, incremental operators, runtime profiles, and migration handling |
 | [Operations](docs/operations.md) | Startup, recovery, configuration, and deployment requirements |
-| [V1 implementation plan](docs/v1-implementation-plan.md) | Technology decisions, planned modules, implementation sequence, and acceptance criteria |
+| [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining work, implementation sequence, and acceptance criteria |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
 
 ## Development

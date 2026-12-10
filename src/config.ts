@@ -148,8 +148,11 @@ export function defineConfig(config: ConfigInput): ConfigInput {
   return config
 }
 
-export async function loadConfig(path: string): Promise<Config> {
-  const file = resolve(path)
+export async function loadConfig(
+  path: string,
+  workingDirectory = ".",
+): Promise<Config> {
+  const file = resolve(workingDirectory, path)
   if (![".ts", ".mts"].includes(extname(file))) {
     throw new ConfigurationError(
       "Configuration must be a local TypeScript file",

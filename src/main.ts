@@ -34,7 +34,7 @@ export async function runCli(
       .option("config", {
         type: "string",
         requiresArg: true,
-        describe: "Path to the service configuration",
+        describe: "Path to the service configuration, relative to the caller",
       })
       .strict()
       .help()
@@ -69,7 +69,10 @@ export async function runCli(
         once: true,
       })
     })
-    const config = await Promise.race([loadConfig(configPath), cancelled])
+    const config = await Promise.race([
+      loadConfig(configPath, process.env.AGENT_FELLOW_CONFIG_CWD),
+      cancelled,
+    ])
     if (config && !controller.signal.aborted) {
       await startService({
         config,

@@ -27,6 +27,24 @@ test("the start script rejects unknown arguments", () => {
   expect(result.stderr.toString()).toContain("Unknown argument: unknown")
 })
 
+test("the start script resolves the config path from the caller's directory", async () => {
+  const directory = await mkdtemp(join(projectRoot, "tests", "config path "))
+  try {
+    await writeFile(join(directory, "service.ts"), "export default {}")
+    const result = Bun.spawnSync(
+      [execPath, "run", "start", "--config", "./service.ts"],
+      { cwd: directory },
+    )
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr.toString()).toContain(
+      "Invalid configuration at chains",
+    )
+  } finally {
+    await rm(directory, { recursive: true })
+  }
+})
+
 test("the default invocation shows help without loading a service", () => {
   const result = runCli()
   expect(result.exitCode).toBe(0)

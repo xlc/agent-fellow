@@ -7,7 +7,7 @@
     "bun": "1.x"
   },
   "scripts": {
-    "start": "bun src/main.ts",
+    "start": "AGENT_FELLOW_CONFIG_CWD=\"$npm_config_local_prefix\" bun src/main.ts",
     "typecheck": "tsc --noEmit",
     "check": "biome check . && bun run typecheck",
     "format": "biome check --write .",

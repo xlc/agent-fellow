@@ -11,6 +11,7 @@ import {
   reconcileSnapshot,
 } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
+import { prepareStorage } from "../../src/monitor/transition.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
 
@@ -151,4 +152,113 @@ test("cold import stages batches until coverage completes and releases an interr
   } finally {
     repo.close()
   }
+})
+
+test("direct writes update retained scopes and pinned reads supply new and child scopes", async () => {
+  const oldWatch: WatchPlan = { keys: [], mainTriePrefixes: ["0xaa", "0xdd"] }
+  const nextWatch: WatchPlan = {
+    keys: [change("0xdd02", null)],
+    mainTriePrefixes: ["0xaa", "0xbb"],
+    childTriePrefixes: [{ childTrie: "0x01", prefix: "0xaa" }],
+  }
+  const parent = {
+    block: { ...block, hash: block.parentHash, number: block.number - 1 },
+    watch: oldWatch,
+    runtimes: [],
+  }
+  const childRow = { ...change("0xaa01", 6), childTrie: "0x01" as const }
+  const raw = new StateStore([
+    change("0xaa01", 1),
+    change("0xdd01", 2),
+    change("0xdd02", 3),
+  ])
+  const requests: WatchPlan[] = []
+  const target = {
+    ...pinned([]),
+    async *snapshot(w: WatchPlan): AsyncGenerator<SnapshotEvent> {
+      requests.push(w)
+      yield { kind: "rows", rows: [change("0xbb01", 5), childRow] }
+      yield { kind: "complete", covered: w, blockHash: block.hash }
+    },
+  }
+  const feed = {
+    async writesAt() {
+      return {
+        blockHash: block.hash,
+        coverage: "partial" as const,
+        covered: { ...nextWatch, childTriePrefixes: [] },
+        changes: [change("0xaa01", 4), change("0xbb01", 9)],
+      }
+    },
+  }
+  const staged = await prepareStorage(feed, target, parent, nextWatch, raw, 10)
+  expect(requests).toEqual([
+    {
+      keys: [],
+      mainTriePrefixes: ["0xbb"],
+      childTriePrefixes: nextWatch.childTriePrefixes,
+    },
+  ])
+  const delta = raw.applyTransition(staged)
+  expect(delta.changes).toEqual([
+    change("0xaa01", 4),
+    change("0xbb01", 5),
+    childRow,
+    change("0xdd01", null),
+  ])
+  raw.applyTransition(delta.undo)
+  expect(raw.get(change("0xdd01", 0))).toEqual(Uint8Array.of(2))
+  expect(raw.has(childRow)).toBe(false)
+})
+
+test("complete empty feed avoids scans while a missing main scope or a wrong hash requires the full pin", async () => {
+  const previous = {
+    block: { ...block, hash: block.parentHash, number: block.number - 1 },
+    watch,
+    runtimes: [],
+  }
+  const raw = new StateStore([change("0xaa01", 1)])
+  const requests: WatchPlan[] = []
+  const target = {
+    ...pinned([]),
+    async *snapshot(w: WatchPlan): AsyncGenerator<SnapshotEvent> {
+      requests.push(w)
+      yield { kind: "complete", blockHash: block.hash, covered: w }
+    },
+  }
+  const batch = {
+    coverage: "complete" as const,
+    covered: watch,
+    blockHash: block.hash,
+    changes: [],
+  }
+  const feed = { writesAt: async () => batch }
+  expect(await prepareStorage(feed, target, previous, watch, raw, 0)).toEqual(
+    [],
+  )
+  expect(requests).toEqual([])
+  expect(raw.prefixScans).toBe(0)
+  for (const invalid of [
+    { ...batch, blockHash: block.parentHash },
+    { ...batch, covered: { keys: [], mainTriePrefixes: ["0xaa" as const] } },
+  ]) {
+    expect(
+      await prepareStorage(
+        { writesAt: async () => invalid },
+        target,
+        previous,
+        watch,
+        raw,
+        0,
+      ),
+    ).toEqual([change("0xaa01", null)])
+  }
+  const unused = {
+    writesAt: async () => {
+      throw new Error("unexpected feed read")
+    },
+  }
+  await prepareStorage(unused, target, previous, watch, raw, 0, true)
+  await prepareStorage(unused, target, { ...previous, block }, watch, raw, 0)
+  expect(requests).toEqual([watch, watch, watch, watch])
 })

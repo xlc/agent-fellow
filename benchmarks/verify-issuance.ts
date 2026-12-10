@@ -2,7 +2,11 @@ import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import { parseArgs } from "node:util"
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
-import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
+import {
+  decAnyMetadata,
+  Storage,
+  unifyMetadata,
+} from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
 import { bytes, fromHex, hash } from "../src/chain/rpc.ts"
@@ -23,18 +27,24 @@ export async function verifyIssuance(
       await client.request("chainSpec_v1_genesisHash", [], signal),
       assetHubGenesis,
     )
-    const metadata = bytes(
+    const encoded = bytes(
       await client.request("state_getMetadata", [block], signal),
     )
-    const builder = getDynamicBuilder(
-      getLookupFn(unifyMetadata(decAnyMetadata(fromHex(metadata)))),
-    )
-    const account = builder.buildStorage("System", "Account")
-    const prefix = account.keys.enc()
-    const issuance = builder.buildStorage("Balances", "TotalIssuance")
+    const metadata = unifyMetadata(decAnyMetadata(fromHex(encoded)))
+    const builder = getDynamicBuilder(getLookupFn(metadata))
+    const entry = (pallet: string, name: string) => {
+      const storage = metadata.pallets.find(
+        (entry) => entry.name === pallet,
+      )?.storage
+      assert(storage, `Missing storage for ${pallet}`)
+      const { value, fallback } = builder.buildStorage(pallet, name)
+      return { value, fallback, prefix: Storage(storage.prefix)(name).enc() }
+    }
+    const account = entry("System", "Account")
+    const issuance = entry("Balances", "TotalIssuance")
     const raw = await client.request<Hex | null>(
       "state_getStorage",
-      [issuance.keys.enc(), block],
+      [issuance.prefix, block],
       signal,
     )
     const reported = raw === null ? issuance.fallback : issuance.value.dec(raw)
@@ -52,6 +62,7 @@ export async function verifyIssuance(
       )
       .get(block)
     let last = saved?.cursor ?? null
+    assert(last === null || last.startsWith(account.prefix))
     let rows = saved?.rows ?? 0
     let free = BigInt(saved?.free ?? 0)
     let reserved = BigInt(saved?.reserved ?? 0)
@@ -63,13 +74,13 @@ export async function verifyIssuance(
     for (;;) {
       const keys: Hex[] = await client.request(
         "state_getKeysPaged",
-        [prefix, 1000, last, block],
+        [account.prefix, 1000, last, block],
         signal,
       )
       assert(Array.isArray(keys))
       if (!keys.length) break
       for (const key of keys) {
-        assert(key.startsWith(prefix) && key > (last ?? ""))
+        assert(key.startsWith(account.prefix) && key > (last ?? ""))
         last = key
       }
       const pages = await client.request<

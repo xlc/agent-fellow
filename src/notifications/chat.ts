@@ -150,6 +150,13 @@ export async function deliverNotification(
   request: NotificationRequest,
 ): Promise<NotificationResult> {
   if (request.operation === "reconcile") return { status: "unknown" }
+  if (request.destination.startsWith("matrix:")) {
+    const { deliverMatrix } = await import("./matrix.ts")
+    return deliverMatrix(
+      request.destination.slice("matrix:".length),
+      renderNotification(request),
+    )
+  }
   let route: Awaited<ReturnType<typeof openDestination>>
   let posting = false
   try {

@@ -15,6 +15,7 @@
     "bench:issuance": "bun benchmarks/issuance.ts"
   },
   "dependencies": {
+    "@beeper/chat-adapter-matrix": "0.2.0",
     "@chat-adapter/slack": "4.47.0",
     "@chat-adapter/state-memory": "4.47.0",
     "@chat-adapter/telegram": "4.47.0",
@@ -24,6 +25,8 @@
     "@polkadot-api/ws-provider": "0.9.2",
     "chat": "4.47.0",
     "drizzle-orm": "0.45.4",
+    "indexeddbshim": "19.0.9",
+    "matrix-js-sdk": "41.9.0",
     "mobx": "6.11.0",
     "pino": "10.4.0",
     "yargs": "^18.2.1",

@@ -10,7 +10,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Extend the production monitor’s failure and recovery fixtures. |
 | [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Exercise offline script forks and connect governance dispatch to current monitor evidence. |
 | [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
-| [09. Notifications](implementation/09-notifications.md) | Verify adapters and build against the executable and action contracts from 07. |
+| [09. Notifications](implementation/09-notifications.md) | Verify notification delivery against the deployment destinations. |
 | [10. Integration and operations](implementation/10-integration-and-operations.md) | Measure representative replication, restart and delivery workloads. Verify remaining deployment and provider scenarios. |
 
 ## Files and main implementation responsibilities
@@ -34,7 +34,7 @@ The monitor commits transitions and result frames through `src/db/state-reposito
 `src/core/service.ts` supervises monitor and executable sessions. `rules.ts` applies owner rules during receipt. `pause-plans.ts` checks current accounting evidence and `governance-attempts.ts` owns durable reservations and settlement. Notification delivery uses `notification-dispatcher.ts`, `actions.ts`, and the bounded runner in `scripts.ts`.
 
 - Connect `src/governance/referenda.ts`, `proposals.ts` and `reconcile.ts` to verified runtime reads, the restricted signer and the executor. See [governance](implementation/08-governance.md).
-- Add the Matrix adapter and its persistent state to `scripts/notify.ts`, and verify the shipped Slack and Telegram routes against test destinations. See [notification delivery](implementation/09-notifications.md).
+- Verify the bundled adapters against the deployment destinations and include the Matrix device store in the release restore drill. See [notification delivery](implementation/09-notifications.md).
 
 ### Documentation and deployment
 

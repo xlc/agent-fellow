@@ -724,3 +724,82 @@ test.each(["slack", "telegram"] as const)(
   },
   20000,
 )
+
+test("Matrix routes sharing a device retry before posting, and a killed owner releases its private store", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fellow-matrix-"))
+  dirs.push(root)
+  let whoami = 0
+  let otherRequests = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname.endsWith("/account/whoami")) {
+        whoami++
+        return Response.json({ user_id: "@bot:local", device_id: "D" })
+      }
+      otherRequests++
+      return Response.json({ errcode: "M_FORBIDDEN" }, { status: 403 })
+    },
+  })
+  const base = server.url.origin
+  const moduleUrl = new URL("../../src/notifications/state.ts", import.meta.url)
+    .href
+  const childScript = `import { MatrixState } from ${JSON.stringify(moduleUrl)}
+    const state = new MatrixState(process.argv[1], process.argv[2], "@bot:local", "D")
+    if(process.argv[3] === "read") {
+      console.log(JSON.stringify(await state.get("checkpoint")))
+    } else {
+      await state.set("checkpoint",{sync:"since-41"})
+      console.log("holding")
+      await Bun.stdin.text()
+    }`
+  const start = (mode: string) =>
+    Bun.spawn(
+      [process.execPath, "--no-env-file", "-e", childScript, root, base, mode],
+      {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 10000,
+      },
+    )
+  const holder = start("hold")
+  try {
+    const first = await holder.stdout.getReader().read()
+    expect(new TextDecoder().decode(first.value).trim()).toBe("holding")
+    const destination = "matrix:!first:local"
+    const route = notifier("")
+    route.destination = destination
+    route.command.entry = fileURLToPath(
+      new URL("../../scripts/notify.ts", import.meta.url),
+    )
+    const env = {
+      MATRIX_STATE_DIR: root,
+      MATRIX_ACCESS_TOKEN: "fixture",
+      MATRIX_BASE_URL: base,
+    }
+    route.credentialEnv = Object.keys(env)
+    for (const room of [destination, "matrix:!second:local"]) {
+      expect(
+        await runNotification(
+          route,
+          { ...send, destination: room },
+          AbortSignal.timeout(6000),
+          env,
+        ),
+      ).toEqual({ status: "retryable" })
+    }
+    expect(whoami).toBe(2)
+    expect(otherRequests).toBe(0)
+    holder.kill("SIGKILL")
+    await holder.exited
+    const next = start("read")
+    expect(await next.exited).toBe(0)
+    expect(await new Response(next.stdout).json()).toEqual({ sync: "since-41" })
+  } finally {
+    holder.kill()
+    await holder.exited
+    await server.stop(true)
+  }
+}, 15000)

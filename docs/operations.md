@@ -108,6 +108,14 @@ Configure a notification command with `runtime: "bun"` and `entry: "./scripts/no
 
 The bundled notifier uses Chat SDK 4.47.0. Each invocation initializes the selected adapter and sends one bounded text message. It includes the original block, result, incident, and delivery IDs. A fork correction includes the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors a rate-limit retry delay. If acceptance is uncertain, these adapters return `unknown` on reconciliation and the core retains the attempt for operator review. The local HTTP fixtures verify the posted data, receipt and error handling under Bun. Credentialed provider delivery remains to be verified. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
 
+### Send alerts to encrypted Matrix rooms
+
+Set the destination to `matrix:<room ID>`, for example `matrix:!ops:example.org`. Provide `MATRIX_ACCESS_TOKEN` in the route's `credentialEnv`. Pass `MATRIX_BASE_URL` and `MATRIX_STATE_DIR` through the notification command's `env`. Use an HTTPS homeserver URL and an absolute private directory under the service data directory. The notifier accepts HTTP on loopback for local fixtures. Give the bot a device-bound access token and join it to the encrypted room before starting the service.
+
+Every route using that device must point to the same state directory and homeserver URL. The notifier looks up the token's account and device, takes the exclusive device lock, restores sync and encryption state, then waits for a server sync. A second invocation finding the device busy returns a retryable rejection. An unencrypted or unjoined room returns a permanent rejection. Preserve the latest device state during a move. When restoring an older backup after the device has sent more messages, provision a fresh device and token before resuming delivery.
+
+Two separate Bun 1.4.4 processes in the Linux arm64 service image sent to an isolated Synapse 1.140.0 private room. The homeserver returned two distinct event IDs containing `m.room.encrypted` events with the same Megolm session and sender key. Each process issued a JSON receipt, wrote no diagnostics and exited with code zero. A plaintext room was rejected. The process-lock fixture also verifies that killing a lock owner makes the last committed checkpoint available to a new invocation. These checks used Beeper adapter 0.2.0, Matrix JS SDK 41.9.0 and IndexedDBShim 19.0.9. Reconciliation returns `unknown` for sends without a receipt. [Beeper Matrix adapter](https://github.com/beeper/chat-adapter-matrix)
+
 ### Limits and defaults
 
 Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe integers. Positive counts start at 1. Retry counts and diagnostic retention also accept zero.

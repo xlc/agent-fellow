@@ -2,7 +2,7 @@
 
 ## Plans, attempts, and delivery
 
-Connect the [governance executor](08-governance.md) to the core service once its runtime adapter is available. The [governance attempt repository](../../src/core/governance-attempts.ts) already reserves the signer, persists signed evidence and settles the original attempt. The [Pause gate](../../src/core/pause-plans.ts) checks current evidence and records dry-run decisions.
+Connect the [governance executor](08-governance.md) to the core service once its runtime adapter is available. The [governance attempt repository](../../src/core/governance-attempts.ts) already reserves the signer, persists signed evidence and settles the original attempt. The [Pause gate](../../src/core/pause-plans.ts) checks current evidence, records dry-run decisions and reports unsupported live targets through the read-only state inspector.
 
 1. Start and stop the dispatcher with `startService()`. Open a read-only connection for each configured governance target and verify its genesis. Keep monitoring and notification delivery running while a target is unavailable.
 2. Pass the live monitor session, captured evidence ID and check revision to the gate for each signing step. Recheck after asynchronous preparation and signing. Submit only a still-eligible operation against the same target. Keep a short same-branch delay within the original freshness budget.

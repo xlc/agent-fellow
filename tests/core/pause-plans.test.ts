@@ -14,7 +14,8 @@ import {
 } from "../../src/core/governance-attempts.ts"
 import {
   eligiblePause,
-  recordDryRunDecisions,
+  readyPauseClaims,
+  recordPauseDecision,
 } from "../../src/core/pause-plans.ts"
 import { MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
@@ -147,13 +148,15 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
     target.allowVote = false
     expect(allowed()).toBeUndefined()
     target.allowVote = true
-    recordDryRunDecisions(
+    const claims = readyPauseClaims(
       core,
       config,
       session,
       result.sequence,
       result.observedAt,
     )
+    expect(claims).toEqual([claim])
+    for (const item of claims) recordPauseDecision(core, item, "dry-run", null)
     expect(list()[0]?.status).toBe("dry-run")
     expect(
       core.native.query("SELECT count(*) AS n FROM attempts").get(),
@@ -163,12 +166,30 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
     const newer = { ...result, id: "newer", sequence: 3 }
     handleResult(core, config, newer)
     expect(list().map((p) => p.status)).toEqual(["dry-run", "pending"])
+    const live = list().find((row) => row.status === "pending")
+    if (!live) throw new Error("Expected live action")
+    const liveClaim = { ...claim, actionId: live.id, evidence: newer.id }
+    expect(
+      recordPauseDecision(core, liveClaim, "blocked", {
+        reason: "unavailable",
+      }),
+    ).toBe(true)
+    const latest = { ...newer, sequence: 4, id: "latest" }
+    handleResult(core, config, latest)
+    expect(list().find((row) => row.id === live.id)).toMatchObject({
+      status: "pending",
+      evidence: latest.id,
+      governanceDecision: null,
+    })
+    expect(
+      recordPauseDecision(core, liveClaim, "blocked", { reason: "stale" }),
+    ).toBe(false)
     handleResult(core, config, {
       ...correction,
-      sequence: 4,
-      orphanedResultId: newer.id,
+      sequence: 5,
+      orphanedResultId: latest.id,
     })
-    handleResult(core, config, { ...replacement, sequence: 4 })
+    handleResult(core, config, { ...replacement, sequence: 5 })
     expect(list().map((p) => p.status)).toEqual(["dry-run", "superseded"])
   } finally {
     core.close()

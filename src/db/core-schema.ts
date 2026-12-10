@@ -90,10 +90,14 @@ export const actions = sqliteTable(
         "unknown",
         "superseded",
         "dry-run",
+        "blocked",
       ],
     }).notNull(),
     nextAttemptAt: integer("next_attempt_at"),
     referendumIndex: integer("referendum_index"),
+    governanceDecision: text("governance_decision", {
+      mode: "json",
+    }).$type<JsonValue>(),
   },
   (t) => [
     foreignKey({

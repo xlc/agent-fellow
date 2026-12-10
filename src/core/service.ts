@@ -7,7 +7,7 @@ import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
 import { discardUnsignedAttempts } from "./governance-attempts.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
-import { recordDryRunDecisions } from "./pause-plans.ts"
+import { readyPauseClaims, recordPauseDecision } from "./pause-plans.ts"
 import type { DurableFrame, ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
@@ -86,12 +86,19 @@ export const startService: StartService = async ({
                   block: frame.state.block,
                   sequence: frame.state.sequence,
                 })
-                recordDryRunDecisions(
+                for (const claim of readyPauseClaims(
                   core,
                   config,
                   session,
                   frame.state.sequence,
-                )
+                )) {
+                  if (config.dryRun)
+                    recordPauseDecision(core, claim, "dry-run", null)
+                  else
+                    recordPauseDecision(core, claim, "blocked", {
+                      reason: "no-verified-runtime-adapter",
+                    })
+                }
               }
             },
           }),

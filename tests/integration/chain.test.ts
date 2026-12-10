@@ -624,3 +624,90 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
     await rm(directory, { recursive: true, force: true })
   }
 }, 18000)
+
+test("an eligible live Pause records the missing verified runtime adapter and leaves the signer unused", async () => {
+  const node = new RpcFixture()
+  node.best = node.block(2, node.base, { "0xaa01": "0xff", "0xaa02": "0x03" })
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-live-pause-"))
+  const config = join(directory, "config.ts")
+  const corePath = join(directory, "agent.sqlite")
+  const log = Bun.file(join(directory, "service.log"))
+  await Bun.write(
+    config,
+    "export default " +
+      JSON.stringify({
+        dataDirectory: directory,
+        dryRun: false,
+        chains: [
+          {
+            genesis: node.base.hash,
+            label: "fixture",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            governance: {
+              track: 19,
+              allowProposal: true,
+              signer: {
+                proxyFor: "fixture",
+                secretEnv: "UNSET_FIXTURE_DELEGATE",
+              },
+            },
+            monitor: {
+              invariants: [
+                {
+                  id: "fixture-accounting",
+                  module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                  category: "accounting",
+                },
+              ],
+            },
+          },
+        ],
+        rules: [
+          {
+            id: "pause",
+            checkId: "fixture-accounting",
+            sourceGenesis: node.base.hash,
+            status: "error",
+            actions: [
+              {
+                kind: "pause",
+                targetGenesis: node.base.hash,
+                propose: true,
+                proposal: { id: "fixture" },
+              },
+            ],
+          },
+        ],
+      }),
+  )
+  const child = launchCli(config, log)
+  const until = waitForCli(() => child, log)
+  try {
+    await until("monitor startup", () => node.connections.size === 1)
+    await until("unsupported runtime decision", () => {
+      const view = inspectState(corePath, { limit: 5 })
+      return (
+        "governance" in view &&
+        !!view.governance?.some(
+          (x) =>
+            x.status === "blocked" &&
+            x.decision?.reason === "no-verified-runtime-adapter",
+        )
+      )
+    })
+    const core = new Database(corePath, { readonly: true })
+    try {
+      expect(core.query("SELECT count(*) AS n FROM attempts").get()).toEqual({
+        n: 0,
+      })
+    } finally {
+      core.close()
+    }
+  } finally {
+    child.kill("SIGTERM")
+    await child.exited
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+})

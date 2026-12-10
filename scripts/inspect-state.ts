@@ -109,7 +109,27 @@ export function inspectState(path: string, options: Selection) {
            FROM observations ORDER BY rowid DESC LIMIT ?`,
         )
         .all(limit)
-      return { database: "core", observations }
+      const governance = db
+        .query<
+          {
+            id: string
+            evidence: string
+            destination: string
+            status: string
+            referendumIndex: number | null
+            decision: string | null
+          },
+          [number]
+        >(
+          "SELECT id, evidence, destination, status, referendum_index AS referendumIndex, governance_decision AS decision FROM actions WHERE kind='pause' ORDER BY rowid DESC LIMIT ?",
+        )
+        .all(limit)
+        .map((row) => ({
+          ...row,
+          decision:
+            typeof row.decision === "string" ? JSON.parse(row.decision) : null,
+        }))
+      return { database: "core", observations, governance }
     })()
   } finally {
     db.close()

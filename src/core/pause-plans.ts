@@ -66,13 +66,13 @@ export function updatePausePlans(
   const frame = observation.payload
   if (frame.kind === "correction") {
     core.native.run(
-      "UPDATE actions SET status='superseded' WHERE kind='pause' AND status='pending' AND genesis=? AND evidence=?",
+      "UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked') AND genesis=? AND evidence=?",
       [frame.genesis, frame.orphanedResultId],
     )
     return
   }
   core.native.run(
-    `UPDATE actions SET status='superseded' WHERE kind='pause' AND status='pending' AND genesis=?1
+    `UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked') AND genesis=?1
     AND EXISTS (SELECT 1 FROM incidents i WHERE i.id=actions.incident_id AND i.check_id=?2)`,
     [frame.genesis, frame.checkId],
   )
@@ -96,7 +96,7 @@ export function updatePausePlans(
       })
       .onConflictDoUpdate({
         target: actions.dedupKey,
-        set: { evidence, status: "pending" },
+        set: { evidence, status: "pending", governanceDecision: null },
         setWhere: eq(actions.status, "superseded"),
       })
       .run()
@@ -184,31 +184,48 @@ export function eligiblePause(
   if (plan) return { ...plan, referendumIndex: row.referendumIndex }
 }
 
-/** Dry-run decisions remain auditable under a separate identity from live work. */
-export function recordDryRunDecisions(
+/** Capture only currently authorized work from the monitor's ready checkpoint. */
+export function readyPauseClaims(
   core: DatabaseConnection,
   config: Config,
   session: MonitorReadiness,
   sequence: number,
   now = Date.now(),
+): PauseEvidence[] {
+  const rows = pauseRows(
+    core,
+    and(
+      eq(actions.status, "pending"),
+      eq(actions.genesis, session.genesis),
+      eq(observations.sequence, sequence),
+    ),
+  )
+  return rows.flatMap((row) =>
+    row.revision && authorizedPlan(config, session, row, row.revision, now)
+      ? [{ actionId: row.id, evidence: row.payload.id, revision: row.revision }]
+      : [],
+  )
+}
+
+/** Guard writes made after runtime reads against a later observation or fork. */
+export function recordPauseDecision(
+  core: DatabaseConnection,
+  claim: PauseEvidence,
+  status: "pending" | "done" | "blocked" | "dry-run",
+  decision: typeof actions.$inferInsert.governanceDecision,
 ) {
-  if (!config.dryRun) return
-  core.native.transaction(() => {
-    const pending = pauseRows(
-      core,
-      and(
-        eq(actions.status, "pending"),
-        eq(actions.genesis, session.genesis),
-        eq(observations.sequence, sequence),
-      ),
-    )
-    for (const row of pending) {
-      if (authorizedPlan(config, session, row, row.revision, now))
-        core.db
-          .update(actions)
-          .set({ status: "dry-run" })
-          .where(eq(actions.id, row.id))
-          .run()
-    }
-  })()
+  return (
+    core.db
+      .update(actions)
+      .set({ status, governanceDecision: decision })
+      .where(
+        and(
+          eq(actions.id, claim.actionId),
+          eq(actions.evidence, claim.evidence),
+          eq(actions.status, "pending"),
+        ),
+      )
+      .returning({ id: actions.id })
+      .get() !== undefined
+  )
 }

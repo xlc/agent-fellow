@@ -124,6 +124,7 @@ export const startMonitor: MonitorWork = async (session) => {
       startupTimeoutMs: config.connectionTimeoutMs,
       maxBufferedBlocks: config.limits.maxBufferedHeads,
       pageSize: config.limits.snapshotBatchSize,
+      fetchConcurrency: config.limits.fetchConcurrency,
     },
     signal,
   )

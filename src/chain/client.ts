@@ -60,6 +60,7 @@ export type ChainSourceOptions = {
   maxPinnedBlocks?: number
   maxBufferedBlocks?: number
   maxBufferedBytes?: number
+  fetchConcurrency?: number
   pageSize?: number
 } & ({ endpoint: string } | { provider: JsonRpcProvider })
 
@@ -80,6 +81,7 @@ export async function openStateSource(
     pins: positive(options.maxPinnedBlocks, 128),
     blocks: positive(options.maxBufferedBlocks, 128),
     bytes: positive(options.maxBufferedBytes, 32 * 1024 * 1024),
+    fetchConcurrency: positive(options.fetchConcurrency, 1),
     page: Math.min(positive(options.pageSize, 256), 1_000),
   }
   const expectedGenesisHash = hash(options.expectedGenesisHash)
@@ -160,6 +162,7 @@ class ChainSource implements StateSource {
       pins: number
       blocks: number
       bytes: number
+      fetchConcurrency: number
       page: number
     },
     private readonly trustedFeed: boolean,
@@ -193,6 +196,7 @@ class ChainSource implements StateSource {
       follow,
       this.limits.page,
       this.limits.request,
+      this.limits.fetchConcurrency,
     )
     this.#reader = reader
     const combined = AbortSignal.any([signal, this.#session.signal])

@@ -573,3 +573,37 @@ test("a slow head subscriber resumes on the live session at its latest best and 
     source.close()
   }
 })
+
+test("snapshot value pages use the configured concurrency and preserve pinned key order", async () => {
+  const keys: Hex[] = ["0xaa01", "0xaa02", "0xaa03", "0xaa04", "0xaa05"]
+  let active = 0
+  let peak = 0
+  const node = new RpcFixture({
+    async page(_block, _trie, prefix, cursor, size) {
+      return keys
+        .filter((k) => k.startsWith(prefix) && (cursor === null || k > cursor))
+        .slice(0, size)
+    },
+    async values(_block, _trie, requested) {
+      active++
+      peak = Math.max(peak, active)
+      try {
+        await Bun.sleep(requested[0] === keys[0] ? 6 : 1)
+        return requested.map((key) => (keys.includes(key) ? "0x01" : null))
+      } finally {
+        active--
+      }
+    },
+  })
+  const source = await open(node, { fetchConcurrency: 2 })
+  try {
+    const rows = await collect(source, node.base.hash, {
+      keys: [],
+      mainTriePrefixes: ["0xaa"],
+    })
+    expect(Object.keys(rows)).toEqual(keys.map((key) => `main:${key}`))
+    expect(peak).toBe(2)
+  } finally {
+    source.close()
+  }
+})

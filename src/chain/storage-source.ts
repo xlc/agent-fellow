@@ -94,6 +94,7 @@ export class StorageReader {
     private readonly follow: FollowResponse,
     private readonly pageSize: number,
     private readonly requestTimeoutMs: number,
+    private readonly fetchConcurrency: number,
   ) {}
 
   async *snapshot(
@@ -121,26 +122,14 @@ export class StorageReader {
       }
 
       for (const prefix of ranges) {
-        let cursor: Hex | null = null
-        for (;;) {
-          const page = await this.#page(
-            blockHash,
-            childTrie,
-            prefix,
-            cursor,
-            this.pageSize,
-            signal,
-          )
-          if (page.length === 0) break
-          const rows = await this.#pageValues(
-            blockHash,
-            childTrie,
-            page,
-            signal,
-          )
+        for await (const rows of this.#prefixRows(
+          blockHash,
+          childTrie,
+          prefix,
+          signal,
+        )) {
           for (const row of rows) coveredExact.delete(row.key)
           yield { kind: "rows", rows }
-          cursor = page.at(-1) ?? null
         }
       }
 
@@ -196,6 +185,47 @@ export class StorageReader {
           )
         }
       }
+    }
+  }
+
+  async *#prefixRows(
+    block: Hex,
+    trie: Hex | null,
+    prefix: Hex,
+    signal: AbortSignal,
+  ) {
+    let cursor: Hex | null = null
+    const stop = new AbortController()
+    const bounded = AbortSignal.any([signal, stop.signal])
+    try {
+      for (;;) {
+        const pages: Hex[][] = []
+        while (pages.length < this.fetchConcurrency) {
+          const keys: Hex[] = await this.#page(
+            block,
+            trie,
+            prefix,
+            cursor,
+            this.pageSize,
+            bounded,
+          )
+          const last = keys.at(-1)
+          if (last === undefined) break
+          pages.push(keys)
+          cursor = last
+        }
+        // Key cursors are sequential. The values for these pages are independent at this hash.
+        const batches = await Promise.all(
+          pages.map((keys) => this.#pageValues(block, trie, keys, bounded)),
+        )
+        for (const rows of batches) {
+          checkSignal(bounded)
+          yield rows
+        }
+        if (pages.length < this.fetchConcurrency) return
+      }
+    } finally {
+      stop.abort()
     }
   }
 

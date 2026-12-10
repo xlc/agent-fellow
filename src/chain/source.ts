@@ -82,6 +82,8 @@ export interface StateSource {
     waitMs: number,
     signal: AbortSignal,
   ): Promise<BlockWrites>
+  /** Keep a selected head available until its buffered work runs or is discarded. */
+  retainBlock(hash: Hex): () => void
   withBlock<T>(
     hash: Hex,
     signal: AbortSignal,

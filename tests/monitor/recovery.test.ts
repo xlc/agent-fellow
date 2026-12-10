@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { openStateSource } from "../../src/chain/client.ts"
 import type { StateSource } from "../../src/chain/source.ts"
 import { BestHeadBuffer, type HeadRun } from "../../src/monitor/head-buffer.ts"
 import { TargetAncestry } from "../../src/monitor/synchronizer.ts"
@@ -65,8 +66,9 @@ test("ancestry stays unknown if an intermediate header is missing or disconnecte
   )
 })
 
-function pins(f: RpcFixture): Pick<StateSource, "withBlock"> {
+function pins(f: RpcFixture): Pick<StateSource, "withBlock" | "retainBlock"> {
   return {
+    retainBlock: () => () => {},
     async withBlock(hash, signal, work) {
       const block = f.blocks.get(hash)
       if (!block) throw new Error("Unknown fixture block")
@@ -210,4 +212,68 @@ test("a skipped best-head interval selects the latest head for reconciliation", 
       expect(run.pin.signal.aborted).toBe(false)
     }
   })
+})
+
+test("buffered heads keep their pins and trusted writes until evaluation, including after finality", async () => {
+  const node = new RpcFixture()
+  const one = node.block(2, node.base)
+  const two = node.block(3, one)
+  const three = node.block(4, two)
+  const signal = AbortSignal.timeout(3000)
+  const source = await openStateSource(
+    {
+      provider: node.provider,
+      expectedGenesisHash: node.base.hash,
+      trustStorageFeed: true,
+    },
+    signal,
+  )
+  const buffer = new BestHeadBuffer(source, {
+    maxBufferedHeads: 4,
+    evaluationTimeoutMs: 1000,
+  })
+  try {
+    for (const block of [one, two, three]) {
+      node.announce(block)
+      node.writes(block, [["0xaa", "0x01"]])
+      node.select(block)
+      for await (const event of source.heads(signal)) {
+        if (event.kind === "best" && event.block.hash === block.hash) {
+          buffer.observe(event)
+          break
+        }
+      }
+    }
+    node.finalize(one)
+    node.finalize(two)
+    node.finalize(three)
+    for await (const event of source.heads(signal))
+      if (event.kind === "finalized" && event.block.hash === three.hash) break
+    const seen: string[] = []
+    while (
+      await buffer.runNext(signal, async (run) => {
+        const id = run.pin.block.hash
+        const feed = await source.writesAt(
+          id,
+          { keys: [], mainTriePrefixes: ["0xaa"] },
+          0,
+          signal,
+        )
+        expect(feed.coverage).toBe("complete")
+        expect(feed.changes).toHaveLength(1)
+        return () => {
+          seen.push(id)
+        }
+      })
+    ) {}
+    expect(seen).toEqual([one.hash, two.hash, three.hash])
+    const unpinned = node.requests
+      .filter((req) => req.method === "chainHead_v1_unpin")
+      .flatMap((req) => req.params?.[1] ?? [])
+    expect(unpinned).toContain(one.hash)
+    expect(unpinned).toContain(two.hash)
+  } finally {
+    buffer.clear()
+    source.close()
+  }
 })

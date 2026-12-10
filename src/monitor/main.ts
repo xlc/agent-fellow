@@ -87,12 +87,12 @@ export async function followSelectedHeads(
       }
       if (last) {
         const { checkpoint } = last
+        const committed = checkpoint.active?.best.block
+        const selected =
+          committed?.hash === source.getBestHead().hash ? committed : null
         const ready = aligned && !finalityDirty && last.epoch === epoch
         void output
-          .publish(
-            checkpoint.sequence,
-            ready ? (checkpoint.active?.best.block ?? null) : null,
-          )
+          .publish(checkpoint.sequence, ready ? selected : null)
           .catch(fail)
       }
     }
@@ -106,6 +106,7 @@ export async function followSelectedHeads(
     revoke()
     signal.removeEventListener("abort", notify)
     await Promise.allSettled(tasks)
+    buffer.clear()
     writer.dispose()
     await output.revoke()
   }
@@ -122,7 +123,15 @@ export const startMonitor: MonitorWork = async (session) => {
       trustStorageFeed: config.trustStorageFeed,
       requestTimeoutMs: config.connectionTimeoutMs,
       startupTimeoutMs: config.connectionTimeoutMs,
-      maxBufferedBlocks: config.limits.maxBufferedHeads,
+      // Keep room for the selected queue alongside the node's normal fork and finality window.
+      maxPinnedBlocks: Math.min(
+        Number.MAX_SAFE_INTEGER,
+        128 + config.limits.maxBufferedHeads,
+      ),
+      maxBufferedBlocks: Math.min(
+        Number.MAX_SAFE_INTEGER,
+        config.limits.maxBufferedHeads + 1,
+      ),
       pageSize: config.limits.snapshotBatchSize,
       fetchConcurrency: config.limits.fetchConcurrency,
     },

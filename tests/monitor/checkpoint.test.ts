@@ -483,3 +483,54 @@ test.each(["intermediate", "target"] as const)(
     }
   },
 )
+
+test("catch-up publishes each observed result and grants readiness only at the selected head", async () => {
+  const node = new RpcFixture()
+  const first = node.block(2, node.base)
+  const latest = node.block(3, first)
+  const stop = new AbortController()
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const repo = openStateRepository(":memory:", node.base.hash)
+  const results: string[] = []
+  const ready: string[] = []
+  let started = false
+  const output = new MonitorOutput(repo.outbox, async (bytes) => {
+    const frame: MonitorFrame = JSON.parse(new TextDecoder().decode(bytes))
+    if (frame.kind === "evaluation" && frame.phase === "started" && !started) {
+      started = true
+      for (const block of [first, latest]) {
+        node.announce(block)
+        node.select(block)
+      }
+      for await (const event of source.heads(signal))
+        if (event.kind === "best" && event.block.hash === latest.hash) break
+    } else if (frame.kind === "result") {
+      results.push(frame.block.hash)
+    } else if (frame.kind === "health" && frame.state.kind === "ready") {
+      ready.push(frame.state.block.hash)
+      if (frame.state.block.hash === latest.hash) stop.abort()
+    }
+  })
+  try {
+    try {
+      await followSelectedHeads(source, new InvariantRegistry([sum]), {
+        config: configuration(node),
+        repo,
+        output,
+        signal,
+      })
+    } catch (error) {
+      if (!stop.signal.aborted) throw error
+    }
+    expect(results).toEqual([node.base.hash, first.hash, latest.hash])
+    expect(ready).toEqual([latest.hash])
+  } finally {
+    stop.abort()
+    repo.close()
+    source.close()
+  }
+})

@@ -268,8 +268,24 @@ class ChainSource implements StateSource {
       for (;;) {
         checkSignal(combined)
         const event = pending.shift()
-        if (event) yield event
-        else await waitForChange(this.#headListeners, combined)
+        if (!event) {
+          await waitForChange(this.#headListeners, combined)
+          continue
+        }
+        const selected =
+          event.kind === "best"
+            ? event.block
+            : event.kind === "head-gap"
+              ? event.best.block
+              : undefined
+        if (selected && !this.#pins.has(selected.hash)) {
+          pending.length = 0
+          yield {
+            kind: "head-gap",
+            best: this.getBestObservation(),
+            finalized: this.getFinalizedHead(),
+          }
+        } else yield event
       }
     } finally {
       this.#headListeners.delete(push)
@@ -320,6 +336,11 @@ class ChainSource implements StateSource {
       covered: emptyWatch,
       changes: [],
     }
+  }
+
+  retainBlock(target: Hex) {
+    checkSignal(this.#session.signal)
+    return this.#hold(target)
   }
 
   async withBlock<T>(
@@ -570,7 +591,6 @@ class ChainSource implements StateSource {
     const pin = this.#pins.get(block)
     if (!pin) return
     pin.kept = false
-    this.#feed.retire(block)
     this.#release(block, pin)
   }
 
@@ -579,6 +599,7 @@ class ChainSource implements StateSource {
     // The last published heads stay readable while replacement headers resolve.
     if (this.#best?.block.hash === block || this.#finalized?.hash === block)
       return
+    this.#feed.retire(block)
     this.#pins.delete(block)
     this.#unpin([block])
   }

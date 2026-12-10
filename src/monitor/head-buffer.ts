@@ -26,11 +26,11 @@ export type HeadRun = Target & {
 /** One consumer owns transitions. The head subscription keeps feeding this buffer during I/O. */
 export class BestHeadBuffer {
   #latest?: BestHeadEvent
-  #queued: Target[] = []
+  #queued: (Target & { release: () => void })[] = []
   #active?: AbortController
 
   constructor(
-    private readonly source: Pick<StateSource, "withBlock">,
+    private readonly source: Pick<StateSource, "withBlock" | "retainBlock">,
     private readonly limits: Pick<
       MonitorConfig["limits"],
       "maxBufferedHeads" | "evaluationTimeoutMs"
@@ -61,17 +61,29 @@ export class BestHeadBuffer {
       return this.#recover("branch-change")
     if (this.#queued.length >= this.limits.maxBufferedHeads)
       return this.#recover("overflow")
-    this.#queued.push({ head, recovery: null })
+    this.#enqueue(head, null)
     return null
+  }
+
+  #enqueue(head: BestHeadEvent, recovery: Recovery | null) {
+    this.#queued.push({
+      head,
+      recovery,
+      release: this.source.retainBlock(head.block.hash),
+    })
+  }
+
+  clear() {
+    for (const item of this.#queued) item.release()
+    this.#queued.length = 0
   }
 
   #recover(reason: Recovery): Recovery {
     this.#active?.abort(
       new ChainError("cancelled", `Head work superseded by ${reason}`),
     )
-    this.#queued = this.#latest
-      ? [{ head: this.#latest, recovery: reason }]
-      : []
+    this.clear()
+    if (this.#latest) this.#enqueue(this.#latest, reason)
     return reason
   }
 
@@ -105,7 +117,12 @@ export class BestHeadBuffer {
                 "Head evaluation deadline elapsed",
               )
           }
-          const commit = await prepare({ ...target, pin, check })
+          const commit = await prepare({
+            head: target.head,
+            recovery: target.recovery,
+            pin,
+            check,
+          })
           check()
           commit()
         },
@@ -117,6 +134,7 @@ export class BestHeadBuffer {
         throw error
       }
     } finally {
+      target.release()
       this.#active = undefined
     }
     return true

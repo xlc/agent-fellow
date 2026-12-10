@@ -25,6 +25,12 @@ Run `bun run bench:issuance` from the repository root. Pass account counts to ch
 
 With Bun 1.4.4 on macOS arm64, changing 16 accounts recomputed 16 contributions at both sizes. An unrelated write recomputed zero. Changing an input read by every eighth account recomputed 125 and 1,250 contributions. The output also reports elapsed milliseconds, decoder calls and process RSS for each phase. Use a deployment-host replication run to measure RPC, SQLite and end-to-end block latency. [Synthetic benchmark](../benchmarks/issuance.ts)
 
+### Measure file-backed replication
+
+Run `bun run bench:replication [accounts] [heads]`. The default workload uses 2,000 one-byte balances, 20 transitions and seed 1701. The production writer uses a temporary SQLite database and an in-process RPC fixture. The benchmark compares every committed raw row and the emitted sum against the selected block's own data. Its JSON output includes page reads, combined pin and storage preparation time, decoder and projection callback time, the SQLite checkpoint commit, remaining settlement overhead and file sizes. Snapshot preparation includes the staging writes. [Replication benchmark](../benchmarks/replication.ts)
+
+On macOS arm64 with Bun 1.4.4, cold activation took 25.57 ms. Nine changed feed heads averaged 0.76 ms and nine unchanged heads averaged 0.55 ms. The missing-feed sample took 255.45 ms including the configured feed wait. The sibling replacement took 15.66 ms. The 20 warm transitions averaged 14.14 ms. This synthetic workload has no independent block clock. Compare observed head intervals and delivery latency separately on the deployment host.
+
 ### Verify the chain adapter
 
 From the trusted RPC network, compare pinned snapshots, feed updates, and reconnect recovery with independent RPC reads.

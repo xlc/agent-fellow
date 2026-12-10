@@ -20,6 +20,10 @@ import { MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { actions } from "../../src/db/core-schema.ts"
+import {
+  type SubmissionClient,
+  submitGovernanceStep,
+} from "../../src/governance/executor.ts"
 import type { SubmissionEvidence } from "../../src/governance/reconcile.ts"
 import {
   monitorReplayFixture,
@@ -385,3 +389,108 @@ test("selecting an existing referendum during preparation cancels obsolete propo
     core.close()
   }
 })
+
+test.each([
+  "before-sign",
+  "during-sign",
+  "target-changed",
+  "lost-reply",
+  "accepted",
+] as const)(
+  "the governance executor preserves the signing boundary for %s",
+  async (scenario) => {
+    const core = openCoreDatabase(":memory:")
+    const { config } = liveSettings()
+    config.freshnessMs = 10000
+    const result = { ...fixture.result, observedAt: Date.now() }
+    const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
+    const operation = {
+      kind: "note-preimage",
+      callHash: otherGenesis,
+      length: 4,
+    } as const
+    try {
+      handleResult(core, config, result)
+      session.observe(result)
+      session.observe(fixture.ready)
+      const action = core.db.select().from(actions).get()
+      if (!action) throw new Error("Missing live action")
+      let signed = false
+      let called = false
+      const client: SubmissionClient = {
+        genesis: otherGenesis,
+        delegate: result.block.hash,
+        async prepare(_operation, target) {
+          expect(target.proposal).toEqual({
+            id: "owned",
+            settings: { target: "configured" },
+          })
+          expect(
+            core.native.query("SELECT status FROM attempts").get(),
+          ).toEqual({ status: "preparing" })
+          if (scenario === "before-sign") session.observe(fixture.syncing)
+          return {
+            evidence: {
+              nonce: 0,
+              runtime: otherGenesis,
+              birth: 1,
+              death: 16,
+              finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
+            },
+            current: () => scenario !== "target-changed" || !signed,
+            async sign() {
+              signed = true
+              if (scenario === "during-sign")
+                handleResult(core, config, fixture.replacement)
+              return "0x01020304"
+            },
+          }
+        },
+        async broadcast(encoded) {
+          expect(encoded).toBe("0x01020304")
+          expect(outstandingSubmissions(core)).toMatchObject([
+            {
+              signed: {
+                operation,
+                delegate: result.block.hash,
+                genesis: otherGenesis,
+              },
+            },
+          ])
+          called = true
+          if (scenario === "lost-reply") throw new Error("Disconnected")
+        },
+      }
+      const send = () =>
+        submitGovernanceStep(
+          core,
+          config,
+          session,
+          {
+            actionId: action.id,
+            evidence: result.id,
+            revision: result.revision,
+          },
+          operation,
+          client,
+          AbortSignal.timeout(1000),
+        )
+      if (scenario === "lost-reply")
+        await expect(send()).rejects.toThrow("Disconnected")
+      else if (scenario === "accepted") expect(await send()).toBeString()
+      else expect(await send()).toBeNull()
+      expect(signed).toBe(scenario !== "before-sign")
+      expect(called).toBe(scenario === "accepted" || scenario === "lost-reply")
+      if (called) {
+        expect(await send()).toBeNull()
+        expect(outstandingSubmissions(core)).toHaveLength(1)
+      } else {
+        expect(core.native.query("SELECT status FROM attempts").get()).toEqual({
+          status: "cancelled",
+        })
+      }
+    } finally {
+      core.close()
+    }
+  },
+)

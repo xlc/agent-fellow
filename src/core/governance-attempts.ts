@@ -30,7 +30,7 @@ const signedRequest = z.strictObject({
 })
 
 /** A selected poll makes preimage and proposal work obsolete, including an in-flight signature. */
-function eligibleOperation(
+export function eligibleOperation(
   core: DatabaseConnection,
   config: Config,
   session: MonitorReadiness,
@@ -52,7 +52,11 @@ function eligibleOperation(
     if (plan.referendumIndex !== null || !plan.action.propose) return
     if (operation.kind === "submit" && plan.track !== operation.track) return
   }
-  return { genesis: plan.action.targetGenesis, proxyFor: plan.proxyFor }
+  return {
+    genesis: plan.action.targetGenesis,
+    proxyFor: plan.proxyFor,
+    proposal: plan.action.proposal,
+  }
 }
 
 /** A preparation owns its delegate lane before performing nonce, fee or signing work. */
@@ -96,7 +100,8 @@ export function reserveGovernanceAttempt(
             status: "preparing",
             request: {
               ...claim,
-              ...target,
+              genesis: target.genesis,
+              proxyFor: target.proxyFor,
               delegate,
               operation: operationSchema.parse(operation),
             },

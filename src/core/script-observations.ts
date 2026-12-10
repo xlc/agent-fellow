@@ -113,7 +113,7 @@ export async function classifyScriptResults(
         canonical && row.number > finalized.number ? "provisional" : "settled"
       core.native
         .transaction(() => {
-          const observation = core.db
+          const update = core.db
             .update(observations)
             .set({ scriptState: state })
             .where(
@@ -122,11 +122,14 @@ export async function classifyScriptResults(
                 eq(observations.id, row.id),
               ),
             )
-            .returning()
-            .get()
-          if (!observation) throw new Error("Missing executable observation")
-          if (row.state === "pending")
+          if (row.state === "pending") {
+            const observation = update.returning().get()
+            if (!observation) throw new Error("Missing executable observation")
             enqueueAlerts(core, config, observation, Date.now())
+          } else {
+            // A branch recheck needs only the new membership, not the stored script output.
+            update.run()
+          }
           if (canonical) return
           handleResult(
             core,

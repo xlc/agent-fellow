@@ -37,6 +37,12 @@ Run `bun run bench:restart [accounts]`. Four production monitor subprocesses use
 
 With 2,000 accounts on macOS arm64 and Bun 1.4.4, cold readiness took 131 ms, warm readiness 105 ms, catch-up across two missed heads 106 ms and generation rebuild 117 ms. Each warm process replayed its first pending monitor result within 71 ms. Rebuild replayed all three earlier results, acknowledged them and ended with an empty outbox. These are single samples from a local synthetic workload.
 
+### Measure fixed-cardinality retention
+
+Run `bun run bench:retention 4096 16000` on a host with `ps`. One production monitor receives a trusted one-key update per synthetic block with finality advanced every eight blocks. The harness checks each result against a fresh sum of all 4,096 balances. It samples the separate monitor process after finalized rollback rows, retractable results and acknowledged outbox frames have been reclaimed. [Retention benchmark](../benchmarks/retention.ts)
+
+On macOS arm64 with Bun 1.4.4, all 16,000 updates matched. The stopped database occupied 548,864 bytes. Each checkpoint sample retained 4,096 raw rows and zero undo, transition, retractable-result and outbox rows. Peak RSS was 252,919,808 bytes. Resident memory rose during the accelerated run and was 252,739,584 bytes after five idle seconds. Use the checkpoint samples to compare allocator behavior and WAL reuse on the deployment host.
+
 ### Measure the live Asset Hub monitor
 
 Run `bun run bench:live <trusted-ws-url> full 12` from the checkout on the private RPC network. The command starts the shipped monitor with an empty temporary database, subscribes to the verified feed and times receipt of durable results after catch-up. It then independently enumerates every account at the final sample hash and checks the reported issuance, free-plus-reserved sum and signed difference. Use `controls` to measure only migration health. [Live benchmark](../benchmarks/live-monitor.ts) · [Independent scan](../benchmarks/verify-issuance.ts)

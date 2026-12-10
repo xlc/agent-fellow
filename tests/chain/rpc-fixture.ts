@@ -215,10 +215,19 @@ export class RpcFixture {
   }
 
   finalize(block: FixtureBlock, pruned: FixtureBlock[] = []): void {
+    const hashes: Hex[] = []
+    let cursor = block
+    while (cursor.hash !== this.finalized.hash) {
+      hashes.push(cursor.hash)
+      const parent = this.blocks.get(cursor.parentHash)
+      if (!parent)
+        throw new Error("Finalized fixture block has no path to prior finality")
+      cursor = parent
+    }
     this.finalized = block
     this.follow({
       event: "finalized",
-      finalizedBlockHashes: [block.hash],
+      finalizedBlockHashes: hashes.reverse(),
       prunedBlockHashes: pruned.map(({ hash }) => hash),
     })
   }

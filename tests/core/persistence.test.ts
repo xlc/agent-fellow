@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -98,6 +99,26 @@ test("core receipt and action history survive reopen as one transaction", () => 
     const monitorPath = join(dir, "monitor.sqlite")
     openStateRepository(monitorPath, genesis).close()
     expect(() => openCoreDatabase(monitorPath)).toThrow("not a migrated core")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("recover a core database interrupted before its first migration transaction", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fellow-core-startup-"))
+  const path = join(dir, "agent.sqlite")
+  try {
+    const interrupted = new Database(path)
+    interrupted.run(
+      "CREATE TABLE __drizzle_migrations(id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)",
+    )
+    interrupted.close()
+    const recovered = openCoreDatabase(path)
+    try {
+      expect(recovered.db.select().from(observations).all()).toEqual([])
+    } finally {
+      recovered.close()
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

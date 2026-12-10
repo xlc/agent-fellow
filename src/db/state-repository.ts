@@ -1,8 +1,7 @@
-import { Database } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, gt, sql } from "drizzle-orm"
-import { migrate } from "drizzle-orm/bun-sqlite/migrator"
 import type {
   BlockRef,
   RuntimeDescriptor,
@@ -97,17 +96,10 @@ export function openStateRepository(
   expectedGenesis: Hex,
 ): StateRepository {
   const genesis = hashSchema.parse(expectedGenesis)
-  if (path !== ":memory:") {
-    // Probe an existing file read-only before changing its journal mode or running migrations.
-    if (Bun.file(path).size > 0) {
-      using existing = new Database(path, { readonly: true })
-      checkIdentity(existing, genesis)
-    }
-  }
-  const connection = openDatabase(path)
+  const connection = openDatabase(path, migrationsFolder, (native, tables) =>
+    checkIdentity(native, tables, genesis),
+  )
   try {
-    checkIdentity(connection.native, genesis)
-    migrate(connection.db, { migrationsFolder })
     connection.db
       .insert(checkpoint)
       .values({ singleton: 1, genesis, sequence: 0 })
@@ -122,23 +114,16 @@ export function openStateRepository(
   }
 }
 
-function checkIdentity(native: Database, genesis: Hex) {
-  const names = native
-    .query<{ name: string }, []>(
-      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-    )
-    .all()
-  if (names.some(({ name }) => name === "monitor_checkpoint")) {
-    const stored = native
-      .query<{ genesis: string }, []>(
-        "SELECT genesis FROM monitor_checkpoint WHERE singleton = 1",
-      )
-      .get()
-    if (stored && stored.genesis !== genesis)
-      throw new Error("Monitor database genesis mismatch")
-  } else if (names.some(({ name }) => name !== "__drizzle_migrations")) {
+function checkIdentity(native: Database, tables: Set<string>, genesis: Hex) {
+  if (!tables.has("monitor_checkpoint"))
     throw new Error("Existing database is not a monitor database")
-  }
+  const stored = native
+    .query<{ genesis: string }, []>(
+      "SELECT genesis FROM monitor_checkpoint WHERE singleton = 1",
+    )
+    .get()
+  if (stored && stored.genesis !== genesis)
+    throw new Error("Monitor database genesis mismatch")
 }
 
 export class StateRepository {

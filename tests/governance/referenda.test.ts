@@ -32,11 +32,11 @@ function view(rows: ReferendumCandidate[], complete = true): ReferendaView {
   return {
     genesis: proposal.genesis,
     blockHash: "0x10",
-    pages: (async function* () {
+    async *pages() {
       yield { kind: "ongoing" as const, rows }
       if (complete)
         yield { kind: "complete" as const, blockHash: "0x10" as const }
-    })(),
+    },
   }
 }
 test("only one equivalent ongoing referendum agreed at best and finality is reused", async () => {
@@ -118,4 +118,30 @@ test("incomplete, wrong-chain, and canceled scans cannot authorize creation", as
   await expect(
     selectReferendum(proposal, view([]), view([]), true, AbortSignal.abort()),
   ).rejects.toThrow()
+})
+
+test("a deadline interrupts a blocked page read before it can select a proposal", async () => {
+  const stop = new AbortController()
+  const unblock = Promise.withResolvers<void>()
+  const stalled: ReferendaView = {
+    ...view([]),
+    async *pages(signal) {
+      expect(signal).toBe(stop.signal)
+      await unblock.promise
+      yield { kind: "complete", blockHash: "0x10" }
+    },
+  }
+  const decision = selectReferendum(
+    proposal,
+    stalled,
+    view([]),
+    true,
+    stop.signal,
+  )
+  stop.abort()
+  try {
+    await expect(decision).rejects.toMatchObject({ kind: "cancelled" })
+  } finally {
+    unblock.resolve()
+  }
 })

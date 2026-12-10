@@ -1,5 +1,5 @@
 import { Blake2256 } from "@polkadot-api/substrate-bindings"
-import { bytes, fromHex, toHex } from "../chain/rpc.ts"
+import { abortable, bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 
 type CallIdentity = { hash: Hex; length: number }
@@ -21,7 +21,7 @@ type Page =
 export type ReferendaView = {
   genesis: Hex
   blockHash: Hex
-  pages: AsyncIterable<Page>
+  pages(signal: AbortSignal): AsyncIterable<Page>
 }
 type Selection =
   | { kind: "reuse"; index: number }
@@ -31,6 +31,8 @@ type Selection =
 
 function callIdentity(call: Hex): CallIdentity {
   const encoded = fromHex(bytes(call))
+  if (encoded.length < 2)
+    throw new ChainError("incomplete", "Call is missing its pallet or variant")
   return { hash: toHex(Blake2256(encoded)), length: encoded.length }
 }
 
@@ -48,7 +50,8 @@ async function equivalent(
     )
   const matches = new Set<number>()
   let complete = false
-  for await (const page of view.pages) {
+  const origin = bytes(proposal.origin)
+  for await (const page of view.pages(signal)) {
     signal.throwIfAborted()
     if (complete)
       throw new ChainError(
@@ -65,8 +68,7 @@ async function equivalent(
       continue
     }
     for (const row of page.rows) {
-      if (row.track !== proposal.track || row.origin !== proposal.origin)
-        continue
+      if (row.track !== proposal.track || bytes(row.origin) !== origin) continue
       if (
         row.enactment.kind !== proposal.enactment.kind ||
         row.enactment.blocks !== proposal.enactment.blocks
@@ -74,7 +76,7 @@ async function equivalent(
         continue
       const identity =
         row.call.kind === "inline" ? callIdentity(row.call.bytes) : row.call
-      if (identity.hash === call.hash && identity.length === call.length)
+      if (hash(identity.hash) === call.hash && identity.length === call.length)
         matches.add(row.index)
     }
   }
@@ -96,8 +98,10 @@ export async function selectReferendum(
   signal: AbortSignal,
 ): Promise<Selection> {
   const call = callIdentity(proposal.call)
-  const current = await equivalent(proposal, call, best, signal)
-  const settled = await equivalent(proposal, call, finalized, signal)
+  const scan = (view: ReferendaView) =>
+    abortable(equivalent(proposal, call, view, signal), signal)
+  const current = await scan(best)
+  const settled = await scan(finalized)
   if (current.size > 1 || settled.size > 1)
     return { kind: "blocked", reason: "ambiguous" }
   const [index] = current

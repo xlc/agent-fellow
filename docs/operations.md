@@ -109,6 +109,17 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.
 
+## Fellowship Pause support
+
+The read-only check on 10 December 2026 found the proposed bot Pause flow unavailable on Polkadot Collectives and Asset Hub. Use the following finalized samples when comparing a later deployment.
+
+| Chain | Finalized block | Runtime and evidence |
+| --- | --- | --- |
+| Polkadot Collectives | [10,303,546](https://collectives-polkadot.subscan.io/block/0xb5441c7e53bf9d68d1495e2793104beb58e18a59cbff606f4e9f4beb8ac4458d) | Genesis `0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2`, spec `collectives/2007000`, code `0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332`, metadata Blake2-256 `0x4bc863accafb1cd5307c534b22ce9b04521e23d70eb69a9c47baea89ea302d00`. Decoded `FellowshipReferenda.Tracks` contains ranks 1–9, retention 11–16, promotion 21–26 and fast promotion 31–33. It has no Pause track. |
+| Polkadot Asset Hub | [24,219,611](https://assethub-polkadot.subscan.io/block/0xfd4f75c34c500d055c970b7fec36ca7dc8c145541535841dcb99b31d7aec0792) | Spec `2007000` and code `0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136` match the earlier pinned issuance scan. That runtime’s metadata contains neither `KillSwitch` nor `TxPause`. |
+
+At the Collectives sample, `FellowshipCollective.Members` returned rank 3 for `16a357f5Sxab3V2ne4emGQvqJaCLeYpTMx3TCjnQhmJQ71DX`. Its `Proxy.Proxies` entry contained a single delegation to `13TRAXTALwNp5vApqwiE74fg8G8ypMyaF9TxRfs4RwrCwxUE`, type `Fellowship`, delay 0. These public accounts provide a lookup example. The v2.7.0 proxy filter covers Fellowship referenda, collective, core and other calls, which exceeds the planned bot permissions. A later live deployment needs its own operator-controlled delegate, verified track, enactment origin and destination call. [Runtime proxy filter](https://github.com/polkadot-fellows/runtimes/blob/cec3194db707123041a20ad9105987cf7eec1971/system-parachains/collectives/collectives-polkadot/src/lib.rs#L420-L428) · [Upstream kill-switch rollout](https://github.com/polkadot-fellows/runtimes/pull/1344)
+
 ## Inspect persisted state
 
 Run the inspection command against the core database or a single chain’s monitor database. Each invocation opens the existing file read-only and reads one SQLite snapshot while the service is running.

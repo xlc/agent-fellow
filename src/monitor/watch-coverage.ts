@@ -13,7 +13,7 @@ export class WatchCoverage {
   readonly keys: readonly StorageAddress[]
   readonly prefixes: readonly StoragePrefix[]
 
-  constructor(watch: WatchPlan) {
+  constructor(readonly watch: WatchPlan) {
     this.keys = watch.keys.map(canonicalAddress)
     this.prefixes = [
       ...watch.mainTriePrefixes.map((prefix) => ({ childTrie: null, prefix })),

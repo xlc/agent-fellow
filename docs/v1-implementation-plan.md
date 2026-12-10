@@ -23,7 +23,7 @@ Paths below are relative to the repository root.
 - `src/monitor/main.ts`: monitor subprocess entry point.
 - `src/monitor/monitor.ts`: `start()`, `stop()`, `status()`, result delivery.
 - `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, a bounded head buffer, common-ancestor discovery, rollback, and replay.
-- `src/monitor/snapshot.ts`: `downloadGeneration()`, `restoreGeneration()`, `activateGeneration()`.
+- `src/monitor/snapshot.ts`: integrate streamed generation import with graph restoration and atomic activation.
 - `src/monitor/transition.ts`: atomic computation/commit orchestration and failure recovery.
 
 ### Runtime and invariant lifecycle

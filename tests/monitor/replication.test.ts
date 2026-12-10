@@ -2,9 +2,14 @@ import { expect, test } from "bun:test"
 import type {
   PinnedBlock,
   SnapshotEvent,
+  StorageChange,
   WatchPlan,
 } from "../../src/chain/source.ts"
-import { reconcileSnapshot } from "../../src/monitor/snapshot.ts"
+import { openStateRepository } from "../../src/db/state-repository.ts"
+import {
+  downloadGeneration,
+  reconcileSnapshot,
+} from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
@@ -108,4 +113,42 @@ test("keeps staged page bytes and compares storage addresses by content", async 
   raw.applyTransition(changes)
   expect(raw.get({ childTrie: null, key: "0xaaff" })).toEqual(Uint8Array.of(2))
   expect(raw.get({ childTrie: null, key: "0xaa04" })).toEqual(Uint8Array.of(3))
+})
+
+test("cold import stages batches until coverage completes and releases an interrupted generation", async () => {
+  const repo = openStateRepository(":memory:", block.hash)
+  const rows: SnapshotEvent = {
+    kind: "rows",
+    rows: [change("0xaa01", 1), change("0xaa02", 2)],
+  }
+  try {
+    await expect(
+      downloadGeneration(repo, pinned([rows]), watch, 1),
+    ).rejects.toMatchObject({ kind: "incomplete" })
+    expect(repo.readCheckpoint().active).toBeNull()
+    expect(repo.cleanup(10, 0)).toBeGreaterThan(0)
+    const generation = await downloadGeneration(
+      repo,
+      pinned([rows, complete]),
+      watch,
+      1,
+    )
+    expect(repo.readCheckpoint().active).toBeNull()
+    expect<readonly StorageChange[]>([
+      ...repo.iterateState(generation),
+    ]).toEqual(rows.rows)
+    repo.activateGeneration({
+      expected: repo.readCheckpoint(),
+      generation,
+      best: { block, watch, runtimes: [] },
+      finalized: block,
+      changes: [],
+      results: [],
+      observations: [],
+      path: [],
+    })
+    expect(repo.readCheckpoint().active?.generation).toBe(generation)
+  } finally {
+    repo.close()
+  }
 })

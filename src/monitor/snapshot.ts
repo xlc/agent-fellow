@@ -6,18 +6,18 @@ import {
   type StorageChange,
   type WatchPlan,
 } from "../chain/source.ts"
+import type { StateRepository } from "../db/state-repository.ts"
 import { addressId, canonicalAddress } from "./prefix-index.ts"
 import type { StateStore } from "./state-store.ts"
 import { WatchCoverage } from "./watch-coverage.ts"
 
 /** Consumers stage these batches. Full coverage is established only after normal exhaustion. */
-export async function* readSnapshot(
+async function* readSnapshot(
   block: PinnedBlock,
-  watch: WatchPlan,
+  required: WatchCoverage,
 ): AsyncGenerator<readonly StorageChange[]> {
-  const required = new WatchCoverage(watch)
   let complete = false
-  for await (const event of block.snapshot(watch)) {
+  for await (const event of block.snapshot(required.watch)) {
     checkSignal(block.signal)
     if (complete)
       throw new ChainError("incomplete", "Snapshot continued after completion")
@@ -58,7 +58,7 @@ export async function reconcileSnapshot(
   const covered = new WatchCoverage(watch)
   const seen = new Set<string>()
   const changes: StorageChange[] = []
-  for await (const rows of readSnapshot(block, watch)) {
+  for await (const rows of readSnapshot(block, covered)) {
     for (const row of rows) {
       const id = addressId(row)
       if (seen.has(id))
@@ -83,4 +83,30 @@ export async function reconcileSnapshot(
       missing({ childTrie: prefix.childTrie, key })
   }
   return changes
+}
+
+/** Leave the complete generation inactive until evaluation and rollback preparation finish. */
+export async function downloadGeneration(
+  repo: StateRepository,
+  block: PinnedBlock,
+  watch: WatchPlan,
+  batchSize: number,
+) {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1)
+    throw new RangeError("Invalid snapshot batch size")
+  checkSignal(block.signal)
+  const generation = repo.beginGeneration(block.block)
+  try {
+    for await (const rows of readSnapshot(block, new WatchCoverage(watch))) {
+      for (let i = 0; i < rows.length; i += batchSize) {
+        repo.writeSnapshotBatch(generation, rows.slice(i, i + batchSize))
+      }
+    }
+    checkSignal(block.signal)
+    repo.completeGeneration(generation, block.block.hash)
+    return generation
+  } catch (error) {
+    repo.abandonGeneration(generation)
+    throw error
+  }
 }

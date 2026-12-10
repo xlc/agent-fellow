@@ -47,19 +47,19 @@ Track the latest best head and bound the buffer of writes while downloading. If 
 
 ### Warm start
 
-Open the database, validate its chain identity and local schema, and restore the applied best head, finalized boundary, and undo history. Rebuild invariant graphs and reconcile with the latest best head. Retract previously delivered alerts invalidated by a fork during downtime.
+Open the database, validate its chain identity and local schema, and restore the applied best head, finalized boundary, and undo history. Rebuild invariant graphs and reconcile with the latest best head. Update the branch status of previously reported violations whose blocks were orphaned during downtime.
 
 Warm startup avoids the network snapshot download. Large aggregates still require an initial O(M) calculation over their M relevant entries.
 
 ### Recovery after gaps or lag
 
-Use complete buffered writes when available. For a fork, find the common ancestor, reverse orphaned writes, then apply the replacement branch. If any writes are missing, reconcile the cache against the pinned latest best state. Use verified bucket commitments to limit reads to changed buckets and include newly discovered or deleted keys.
+Use complete buffered writes when available. For a fork, find the common ancestor, reverse orphaned writes, then apply the replacement branch. If any writes are missing, reconcile the cache against the pinned latest best state. Reread all declared exact keys and enumerate every declared prefix at that hash. Apply additions and deletions and advance the checkpoint only after all reads complete.
 
 Rebuild the declared coverage from the latest best state when the checkpoint is unavailable or rebuilding is cheaper. Preserve the previous durable generation until activation. Keep a recoverable finalized baseline when a gap is represented by a single net transition. When finality passes into that interval, rebase on pinned finalized state before pruning undo data needed to recover the best branch.
 
 Record the source and target of skipped intervals for diagnostics. The service promises assessment of the states it actually observes, not detection of every transient historical violation.
 
-Use bounded prefetch and one state-transition writer. Coalesce pending best heads when behind and discard superseded evaluations. Pin one target hash until its reads complete. Publish complete evaluations for the selected best head and send corrections for previously delivered alerts invalidated by a fork.
+Use bounded prefetch and one state-transition writer. Coalesce pending best heads when behind and discard superseded evaluations. Pin one target hash until its reads complete. Publish complete evaluations for the selected best head and update previously delivered alerts with the fork status of their source blocks.
 
 Migration detection and invariant selection must work from current state even when all migration events were missed.
 
@@ -94,7 +94,7 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 - Keep the data directory on persistent storage. Budget space for the active state, an incoming snapshot generation, and the SQLite WAL. Reclaim obsolete generations in bounded batches after activation.
 - Apply the core and monitor migrations before starting writers. Restore each monitor from its active generation and synchronize it to the latest best state before allowing automated actions.
-- Exercise startup, recovery, and action eligibility in dry-run mode before enabling proposal and voting permissions. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
+- Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. The dry run ends at the eligibility decision. V1 acceptance assumes transaction submission works. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.

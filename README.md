@@ -1,6 +1,6 @@
 # agent-fellow
 
-`agent-fellow` is a planned self-hosted service for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and corrects them if a fork removes the result. Owners can configure notifications and Fellowship Pause-track proposals and votes through a restricted proxy.
+`agent-fellow` is a planned self-hosted service for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners can configure notifications and Fellowship Pause-track proposals and votes through a restricted proxy.
 
 V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The planned core service records incidents and revalidates result freshness before authorizing governance actions.
 

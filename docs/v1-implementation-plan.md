@@ -6,7 +6,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 
 | Work | Order and dependencies |
 | --- | --- |
-| [02. Chain access follow-ups](implementation/02-chain-access.md) | Verify remaining failure paths. Use the initial replication benchmarks to decide whether to add bucket reuse. |
+| [02. Chain access follow-ups](implementation/02-chain-access.md) | Verify remaining failure paths and complete pinned reads after feed gaps. |
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Use pinned chain data and the reactive SDK. Verify the first Asset Hub profile. |
 | [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Use the chain source, repository, and reactive SDK with the runtime runner from 05. Exercise orchestration with fixtures while the profile is developed. |
 | [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Build receipt and supervision against a fake monitor, then connect the production monitor from 06. |
@@ -36,8 +36,8 @@ Paths below are relative to the repository root.
 - `src/runtime/frame-migrations.ts`: adapter for supported deployed FRAME migration interfaces.
 - `src/invariants/definition.ts`: `defineInvariant()`, outcome/selection types.
 - `src/invariants/runner.ts`: `selectBranch()`, `buildBranch()`, `evaluate()`, `disposeBranch()`.
-- `checks/total-issuance/index.ts`: version/phase-aware selector.
-- `checks/total-issuance/profiles.ts`: tested runtime ranges, storage descriptors, accounting rules.
+- `checks/total-issuance/index.ts`: storage-layout and migration-phase selection.
+- `checks/total-issuance/profiles.ts`: supported storage descriptors and accounting rules.
 - `checks/total-issuance/legacy.ts`, `current.ts`: supported stable formulas.
 - `checks/total-issuance/transitions.ts`: reviewed formulas for known migrations, when available.
 - `checks/migration-health.ts`: migration failure and progress checks.
@@ -76,15 +76,14 @@ Paths below are relative to the repository root.
 
 ### Correctness tests
 
-- `tests/monitor/replication.test.ts`: complete watched coverage, new prefix members, deletions, exact child keys, and unchanged-bucket reuse if enabled.
+- `tests/monitor/replication.test.ts`: complete watched coverage, new prefix members, deletions, exact child keys, and complete pinned prefix reads after a gap.
 - `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, rollback across a runtime change, restart, and finality-driven undo pruning.
 - `tests/runtime/migrations.test.ts`: installed-but-not-yet-migrated code, mixed encodings, startup mid-migration, missed completion events, force-cleared cursors, unknown phases, resumed full rebuild.
 - `tests/core/actions.test.ts`: evaluated violations versus execution failures/deferral, stale-result rejection, deduplication, uncertain submissions, proxy failures.
 - `tests/integration/chain.test.ts`: production monitor and core on a controlled fork. Compare pinned state with an independent read, then verify pre-finality delivery, correction, and restart. Validate the assembled service on the intended full node.
-- `tests/integration/governance.test.ts`: forked-chain proposal/voting flow.
-- `tests/integration/notifications.test.ts`: alert delivery before finality, corrective delivery after reorgs, cancelled pending alerts, and delivery retries across restart.
+- `tests/integration/notifications.test.ts`: alert delivery before finality, branch-status updates after reorgs, delivery of pending alerts for orphaned blocks, and delivery retries across restart.
 
-Use the Node-hosted Chopsticks fixture for pinned state and control best-head selection and finality independently. Run the service on Bun.
+Use the Node-hosted Chopsticks fixture for pinned state and control best-head selection and finality independently. Run the service on Bun. Governance verification covers the service’s eligibility, deduplication, and reconciliation logic. Transaction submission is assumed to work.
 
 ### Benchmarks
 
@@ -105,7 +104,7 @@ Acceptance properties:
 - Storage and graph memory remain bounded by live state and active computations.
 - No result is delivered before its checkpoint commit.
 - Restart and missing history recover monitoring of the current best branch.
-- A reorg restores the same invariant result as a clean calculation on the replacement best head. Alerts for orphaned results are corrected, and finality only advances the undo-retention boundary.
+- A reorg restores the same invariant result as a clean calculation on the replacement best head. Observed violations remain in incident history with their source block hashes and updated branch status, and finality only advances the undo-retention boundary.
 - Migration deferral never appears as a healthy accounting result.
 - Runtime incompatibility cannot become a false issuance violation.
 

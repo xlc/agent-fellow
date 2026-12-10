@@ -16,7 +16,7 @@ Decisions:
 - Run one monitor subprocess per chain; share raw state, decoded views, and computations across its invariants.
 - Maintain the persisted snapshot continuously as accepted state transitions arrive.
 - Keep reactive graphs and intermediate computation caches in memory; rebuild them from local state after restart.
-- Follow the best chain selected by the configured provider. Send alerts for its best head before finality and correct results orphaned by a fork.
+- Follow the best chain selected by the configured provider. Send alerts for its best head before finality and preserve observed violations and update the branch status of their blocks after a fork.
 - Use the finalized head as the rollback boundary. Keep enough history to reverse every applied transition above it.
 - Recover by reconciling watched values at the latest best block. Rebuild the watched snapshot if its cached state or declarations are unusable.
 - Make invariants explicitly aware of runtime versions, storage layouts, and migration phases.
@@ -109,7 +109,7 @@ Use `bestBlockChanged` from `chainHead_v1_follow` to select the target and retai
 
 - Use the storage-change feed for high-cardinality watches such as `System.Account`. Deduplicate exact keys and use a pinned, batched read where that is cheaper. Treat absent keys as dependencies so later creations are visible.
 - Enumerate each declared main-trie prefix at baseline. Use disjoint subprefixes to bound the size of each read for large fixed-width maps. Include empty buckets so later creations are visible.
-- Use scoped reconciliation when the feed has a gap. Compare watched bucket commitments with the cache and read changed buckets. Verify the trie path for variable-width keys or enumerate the affected prefix. [13]
+- When the feed has a gap, pin the target block, read the declared exact keys, and enumerate every declared prefix. Reconcile insertions, updates, and deletions against the cache. [13]
 - Verify coverage of all declarations before advancing the checkpoint. A missing result from a successful exact read is an absent value. A canceled or incomplete operation leaves the checkpoint intact.
 
 Declare child-trie dependencies with their child identifiers. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
@@ -125,7 +125,7 @@ Advance the rollback boundary when the source reports a descendant of the previo
 
 ### Validation
 
-Validate chain identity, runtime layout, target hash, ancestry, operation completion, and declared storage coverage. A hosted write feed is trusted for the values it supplies unless the resulting state is checked against proof-backed commitments. Record the configured trust model and use proof-backed reconciliation for missing or inconsistent writes. A fork fixture supplies best-head and finality events independently while Chopsticks serves simulated storage.
+Validate chain identity, runtime layout, target hash, ancestry, operation completion, and declared storage coverage. Record which full node the monitor trusts for storage values. Recover missing or inconsistent writes with complete pinned reads from that node. A fork fixture supplies best-head and finality events independently while Chopsticks serves simulated storage.
 
 No cryptographic trie reconstruction or multiple-provider verification is required for V1. An interrupted stream is not a complete snapshot or diff.
 
@@ -203,7 +203,7 @@ Persist check outcomes, incidents, action attempts, referendum IDs, votes, and n
 
 Rules map an evaluated warning/error to configured actions. Deduplicate by ongoing incident, not just block. Keep notification retries independent from governance retries.
 
-Notify as soon as a best-head result commits. Include the block hash and the provisional status. If a fork orphans an alert, supersede undelivered messages and send a correction for any alert already sent. Reconcile the incident from the replacement branch and invalidate any pending actions based on the orphaned result.
+Notify as soon as a best-head result commits. Include the block hash and the provisional status. If a fork orphans the block, retain the violation and its block hash as bug evidence. Include the updated branch status in queued alerts and send a follow-up for alerts already delivered. Record the replacement evaluation separately and revalidate pending actions before signing.
 
 The governance executor:
 

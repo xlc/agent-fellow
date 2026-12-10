@@ -85,7 +85,7 @@ Distinguish code installed in a block's post-state from the code that executed t
 
 Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
 
-Unknown runtime versions or ambiguous layouts produce `unsupported`, while raw replication continues. Support explicit tested version ranges or compatibility predicates rather than assuming every future version is compatible.
+Compare the metadata for each declared storage dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Compare type structure across metadata versions because type IDs are local to each version. When those descriptors remain compatible, use the same invariant with the new runtime. A change in `specVersion` alone requires no new profile. If no supported layout matches, report `unsupported` and continue raw replication.
 
 ### Two-stage invariant definition
 
@@ -133,7 +133,7 @@ export default defineInvariant({
 
   select(ctx) {
     const profile = issuanceProfiles.match(ctx.runtime.get());
-    if (!profile) return unsupported("Unsupported runtime version");
+    if (!profile) return unsupported("Unsupported storage layout");
 
     const phase = profile.accountingPhase(ctx);
 
@@ -157,7 +157,7 @@ export default defineInvariant({
 });
 ```
 
-Profiles are project code containing tested runtime ranges, phase detection, codecs, and accounting rules. The example does not assume a universal migration identifier or runtime version.
+Profiles are project code containing expected storage descriptors, phase detection, codecs, and accounting rules. The example does not assume a universal migration identifier or runtime version.
 
 ### Reference issuance calculation
 
@@ -205,7 +205,7 @@ Every affected invariant chooses one of two approaches:
 
 Unaffected invariants continue normally. An unknown migration affecting a check produces `unsupported` or a known explicit deferral, never an assumed pass.
 
-`deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork removes the violation's block, the core retracts that result and reconciles the incident on the replacement branch.
+`deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork orphans the source block, the core preserves the observed violation with its block hash and records the replacement branch’s outcome separately.
 
 ### Resume and monitor progress
 

@@ -1,10 +1,8 @@
 import { defineConfig } from "./src/config.ts"
+import { assetHubGenesis } from "./src/runtime/frame-migrations.ts"
 
-// Replace example hashes and use the modules supplied by the corresponding implementation units.
-const monitoredChain =
-  "0x1111111111111111111111111111111111111111111111111111111111111111"
 const governanceChain =
-  "0x2222222222222222222222222222222222222222222222222222222222222222"
+  "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
 
 export default defineConfig({
   dryRun: true,
@@ -13,7 +11,7 @@ export default defineConfig({
   heartbeatTimeoutMs: 15_000,
   chains: [
     {
-      genesis: monitoredChain,
+      genesis: assetHubGenesis,
       label: "Asset Hub",
       rpc: "ws://asset-hub-polkadot:9944",
       monitor: {
@@ -50,8 +48,9 @@ export default defineConfig({
     },
     {
       genesis: governanceChain,
-      label: "Governance",
-      rpc: "wss://governance.example.invalid",
+      label: "Polkadot Collectives",
+      rpc: "ws://collectives-polkadot:9944",
+      // Select a verified Pause track before enabling either permission.
       governance: { track: 0, allowProposal: false, allowVote: false },
     },
   ],
@@ -69,7 +68,7 @@ export default defineConfig({
   rules: [
     {
       id: "issuance-violation",
-      sourceGenesis: monitoredChain,
+      sourceGenesis: assetHubGenesis,
       checkId: "total-issuance",
       status: "error",
       actions: [
@@ -84,8 +83,15 @@ export default defineConfig({
       ],
     },
     {
+      id: "migration-stuck",
+      sourceGenesis: assetHubGenesis,
+      checkId: "migration-health",
+      status: "error",
+      actions: [{ kind: "notify", notificationId: "ops" }],
+    },
+    {
       id: "migration-warning",
-      sourceGenesis: monitoredChain,
+      sourceGenesis: assetHubGenesis,
       checkId: "migration-health",
       status: "warning",
       actions: [{ kind: "notify", notificationId: "ops" }],

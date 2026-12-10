@@ -159,7 +159,7 @@ passed to `--config` start from the directory you run the command in. Relative
 paths inside the file, including the data directory, invariant modules, and
 command entries and working directories, start from the config file's directory.
 
-Expose operational choices rather than switches for already-fixed architectural decisions.
+The [example configuration](../config.example.ts) uses the Polkadot Asset Hub and Collectives genesis hashes and their Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example routes both migration stalls (warning) and a stuck cursor (error) to notifications. An unsupported issuance diagnostic creates no action. Governance permissions are disabled.
 
 Configure:
 

@@ -10,6 +10,9 @@ import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { StorageChange, WatchPlan } from "../../src/chain/source.ts"
 import { loadConfig, monitorConfig } from "../../src/config.ts"
+import { handleResult } from "../../src/core/rules.ts"
+import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import { actions } from "../../src/db/core-schema.ts"
 import {
   loadInvariants,
   type RuntimeContext,
@@ -47,7 +50,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     metadata,
   } as const
   const runtime: RuntimeContext = {
-    genesis: assetHubGenesis,
+    genesis: chain.genesis,
     installed,
     execution: null,
   }
@@ -87,6 +90,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
   let previous = new Map<string, JsonValue>()
   let watch: WatchPlan = { keys: [], mainTriePrefixes: [] }
   let height = 0
+  const core = openCoreDatabase(":memory:")
   const snapshot = new Map<Hex, Uint8Array>()
   function run(rows: StorageChange[], ctx = runtime, blocksSinceLast = 1) {
     height += blocksSinceLast
@@ -117,6 +121,17 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     previous = new Map(
       output.observations.map((item) => [item.id, item.observation.state]),
     )
+    for (const result of output.results) {
+      handleResult(core, config, {
+        ...result,
+        kind: "result",
+        version: 1,
+        genesis: target.genesis,
+        block: { hash: target.installed.blockHash, number: height },
+        sequence: height,
+        id: `${height}-${result.checkId}`,
+      })
+    }
     return output.results.map((r) => r.outcome)
   }
   try {
@@ -177,6 +192,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     })
     expect(upgraded[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const stuck = run([raw(cursor, Uint8Array.of(1))], applied)
+    const stuckHeight = height
     expect(stuck[0]).toMatchObject({ kind: "deferred" })
     expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
     for (const result of [
@@ -185,7 +201,24 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
     ]) {
       expect(result.map((o) => o.kind)).toEqual(["unsupported", "unsupported"])
     }
+    expect(
+      core.db
+        .select({
+          kind: actions.kind,
+          rule: actions.ruleId,
+          evidence: actions.evidence,
+        })
+        .from(actions)
+        .all(),
+    ).toEqual([
+      {
+        kind: "notify",
+        rule: "migration-stuck",
+        evidence: `${stuckHeight}-migration-health`,
+      },
+    ])
   } finally {
+    core.close()
     runner.dispose()
   }
 })

@@ -61,7 +61,6 @@ test("monitor frames round-trip all outcomes across split UTF-8 and combined inp
     correction,
     ready,
     heartbeat,
-    { kind: "metrics", version, genesis, values: { rows: 42 } },
   ]
   const stream = Buffer.concat(frames.map((frame) => encodeFrame(frame)))
   const utf8 = stream.indexOf(Buffer.from("Δ"))

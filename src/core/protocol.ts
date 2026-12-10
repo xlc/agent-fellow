@@ -54,11 +54,6 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     kind: z.literal("evaluation"),
     phase: z.enum(["started", "finished"]),
   }),
-  z.strictObject({
-    ...envelope,
-    kind: z.literal("metrics"),
-    values: z.record(idSchema, z.number()),
-  }),
 ])
 
 const coreFrameSchema = z.discriminatedUnion("kind", [
@@ -262,8 +257,6 @@ export class MonitorReadiness {
       case "result":
       case "correction":
         this.updateCheckpoint(frame, false)
-        return
-      case "metrics":
         return
     }
   }

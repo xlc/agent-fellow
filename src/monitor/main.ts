@@ -112,7 +112,7 @@ export async function followSelectedHeads(
   }
 }
 
-export function openMonitorSource({
+function openMonitorSource({
   config,
   repo,
   signal,

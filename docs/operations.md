@@ -19,25 +19,23 @@ All nodes use warp sync and ParityDB. State and block pruning use the same block
 
 In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover storage feed and account updates. The full monitor and local delivery measurements follow below. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
 
-### Measure incremental accounting work
+### Historical performance measurements
 
-Run `bun run bench:issuance` from the repository root. Pass account counts to change the default 1,000 and 10,000. The synthetic balance map uses seed 1701 and the production reactive storage and settlement code. Each timed phase is followed by an independent full calculation and a check of the exact number of recomputed contributions.
+#### Incremental accounting
 
-With Bun 1.4.4 on macOS arm64, changing 16 accounts recomputed 16 contributions at both sizes. An unrelated write recomputed zero. Changing an input read by every eighth account recomputed 125 and 1,250 contributions. The output also reports elapsed milliseconds, decoder calls and process RSS for each phase. Use a deployment-host replication run to measure RPC, SQLite and end-to-end block latency. [Synthetic benchmark](../benchmarks/issuance.ts)
+With Bun 1.4.4 on macOS arm64, changing 16 accounts recomputed 16 contributions in synthetic maps of 1,000 and 10,000 accounts. An unrelated write recomputed zero. Changing an input read by every eighth account recomputed 125 and 1,250 contributions.
 
-### Measure file-backed replication
+#### File-backed replication
 
-Run `bun run bench:replication [accounts] [heads]`. The default workload uses 2,000 one-byte balances, 20 transitions and seed 1701. The production writer uses a temporary SQLite database and an in-process RPC fixture. The benchmark compares every committed raw row and the emitted sum against the selected block's own data. Its JSON output includes page reads, combined pin and storage preparation time, decoder and projection callback time, the SQLite checkpoint commit, remaining settlement overhead and file sizes. Snapshot preparation includes the staging writes. [Replication benchmark](../benchmarks/replication.ts)
+The synthetic workload used 2,000 one-byte balances, 20 transitions, a temporary SQLite database, and an in-process RPC fixture. Each committed raw row and emitted sum matched the selected block’s data.
 
 On macOS arm64 with Bun 1.4.4, cold activation took 25.57 ms. Nine changed feed heads averaged 0.76 ms and nine unchanged heads averaged 0.55 ms. The missing-feed sample took 255.45 ms including the configured feed wait. The sibling replacement took 15.66 ms. The 20 warm transitions averaged 14.14 ms. This synthetic workload has no independent block clock. Compare observed head intervals and delivery latency separately on the deployment host.
 
-### Measure monitor restarts
-
-Run `bun run bench:restart [accounts]`. Four production monitor subprocesses use the same temporary SQLite database and loopback RPC source. The benchmark checks every cached balance, the evaluated total, the active generation and the IDs of unacknowledged results replayed before readiness. It reports elapsed time from process launch, the first replay time, peak process RSS, WAL bytes at readiness and database bytes after clean shutdown. [Restart benchmark](../benchmarks/restart.ts)
+#### Monitor restarts
 
 With 2,000 accounts on macOS arm64 and Bun 1.4.4, cold readiness took 131 ms, warm readiness 105 ms, catch-up across two missed heads 106 ms and generation rebuild 117 ms. Each warm process replayed its first pending monitor result within 71 ms. Rebuild replayed all three earlier results, acknowledged them and ended with an empty outbox. These are single samples from a local synthetic workload.
 
-Run `bun run bench:live-restart <trusted-ws-url>` to measure the full migration-health and native issuance watch set. Four monitor subprocesses share one disposable directory. Each restart verifies and acknowledges the previous process’s pending frames in order. The harness checks the first new block after an eight-second outage, removes a rollback edge with the writer stopped to force a rebuild and independently scans the balances at each ready hash. [Live restart benchmark](../benchmarks/live-restart.ts)
+The live run tested replay of pending results, catch-up after an eight-second outage, and rebuild after removal of a rollback edge. An independent scan verified the balances at each ready hash.
 
 On the private `stable2611` Asset Hub node with runtime 2007000, Linux arm64 and Bun 1.4.4, the four-CPU monitor container had a 7 GiB memory limit.
 
@@ -50,21 +48,21 @@ On the private `stable2611` Asset Hub node with runtime 2007000, Linux arm64 and
 
 First replay took 64 ms on warm restart, 107 ms after the outage and 67 ms on rebuild. The warm and catch-up runs retained the original generation. The rebuild activated a new generation and the stopped database occupied 1,420,955,648 bytes, including space allocated to the earlier generation. Allow space for both generations during rebuild.
 
-### Measure fixed-cardinality retention
+#### Fixed-cardinality retention
 
-Run `bun run bench:retention 4096 16000` on a host with `ps`. One production monitor receives a trusted one-key update per synthetic block with finality advanced every eight blocks. The harness checks each result against a fresh sum of all 4,096 balances. It samples the separate monitor process after finalized rollback rows, retractable results and acknowledged outbox frames have been reclaimed. [Retention benchmark](../benchmarks/retention.ts)
+The monitor received a trusted one-key update per synthetic block. Finality advanced every eight blocks and a fresh sum of all 4,096 balances verified each result.
 
 On macOS arm64 with Bun 1.4.4, all 16,000 updates matched. The stopped database occupied 548,864 bytes. Each checkpoint sample retained 4,096 raw rows and zero undo, transition, retractable-result and outbox rows. Peak RSS was 252,919,808 bytes. Resident memory rose during the accelerated run and was 252,739,584 bytes after five idle seconds. Use the checkpoint samples to compare allocator behavior and WAL reuse on the deployment host.
 
-### Measure the live Asset Hub monitor
+#### Live Asset Hub monitor
 
-Run `bun run bench:live <trusted-ws-url> full 12` from the checkout on the private RPC network. The command starts the shipped monitor with an empty temporary database, subscribes to the verified feed and samples consecutive heads after catch-up. Timing starts when the monitor observes the head and ends when the benchmark reads the last configured check’s result from the monitor’s output. The monitor has committed its checkpoint and outbox by then. After timing, it verifies the parent hash across every sampled interval. A full run independently enumerates every account at the final sample hash and checks the reported issuance, free-plus-reserved sum and signed difference. Use `controls` to measure only migration health. [Live benchmark](../benchmarks/live-monitor.ts) · [Independent scan](../benchmarks/verify-issuance.ts)
+Timing started when the monitor observed a head and ended when its last configured check emitted a result after committing the checkpoint and outbox. The sample was checked for consecutive parent hashes and the last result was verified by an independent account scan.
 
 On 10 December 2026 UTC, Linux arm64 with Bun 1.4.4 and monitor revision `78a9c0a` reached readiness in 45.70 seconds at block 24,222,362. The private `stable2611` Asset Hub node used runtime `statemint/2007000`. The monitor container had four CPUs and a 7 GiB memory limit. The run used 1,000 keys per snapshot page, four parallel value reads, a 128-head buffer and a 240-second evaluation deadline. Both shipped invariants ran. Across 12 consecutive post-readiness intervals ending at block 24,222,375, the benchmark received the issuance result a mean of 16.92 ms after head observation, with a maximum of 34 ms. Mean observed block interval was 2,004.50 ms. Peak monitor RSS was 1.87 GiB. The stopped SQLite database occupied 710,848,512 bytes.
 
 At block `0x66e2ec45536a84d8f4fd311a13592bd2db2f74cdef9a9f1d906636abfeefead8`, the independent scan decoded 1,957,862 accounts. Free and reserved totals were 7,561,630,512,577,775,563 and 9,598,842,756,361,076,264 plancks. Their sum and the reported issuance of 17,160,468,127,457,473,951 plancks matched the monitor. The signed difference was again −5,141,481,377,876 plancks.
 
-Run `bun run bench:live <trusted-ws-url> full 3 feed-gap` or replace `feed-gap` with `overflow`. After cold startup, the harness withholds one real block’s writes from the monitor. For overflow it temporarily sets the pending-head capacity to two until the monitor discards the interrupted scan. Both runs use the production writer, collect three further consecutive head intervals after recovery, and compare the last result with an independent scan. [Fault injection](../benchmarks/recovery-monitor.ts)
+The recovery samples withheld one block’s writes or forced the monitor to discard an interrupted scan by limiting the pending queue to two heads. Both samples verified the final issuance result with an independent scan.
 
 | Fault on the private Asset Hub node | Return to current best | Peak monitor RSS | Post-recovery verification |
 | --- | --- | --- | --- |
@@ -73,9 +71,9 @@ Run `bun run bench:live <trusted-ws-url> full 3 feed-gap` or replace `feed-gap` 
 
 The overflow record advances directly from 24,222,995 to 24,222,999. Both final scans reproduced the signed issuance difference of −5,141,481,377,876 plancks. Both samples used the same 4 CPU and 7 GiB limits as the steady-state run. [Missing-feed final block](https://assethub-polkadot.subscan.io/block/0xf888df723c75e5d7debd59511a7af431bb27e54269d68a54eb4bdc0edd0b4b43) · [Overflow final block](https://assethub-polkadot.subscan.io/block/0x20495a51d2dd2dc5e0022869494de94a5069aa51398d6327e43675948b1c3254)
 
-### Measure provisional alert and correction delivery
+#### Provisional alert and correction delivery
 
-Run `bun run bench:delivery [fork-pairs]`. The service processes each violating head and its healthy sibling using separate monitor, core and local notifier processes. The benchmark measures from each head’s recorded observation time to the committed successful delivery receipt, verifies the correction references the original delivery and holds finality until both receipts exist. [Delivery benchmark](../benchmarks/delivery.ts)
+The local run timed delivery from head observation to the committed receipt. Each correction referenced the original alert.
 
 On macOS arm64 with Bun 1.4.4, 12 alerts and 12 corrections completed with zero failed attempts over a 552 ms sample window. Alert latency was 16 ms at p50 and 19 ms at p95. Correction latency was 17 ms at p50 and 19 ms at p95. Both maxima were 19 ms. These measurements cover the local notifier.
 
@@ -130,8 +128,6 @@ Full scans of `System.Account` found the same signed difference at the start and
 | [10,259,208 · migration finished](https://assethub-polkadot.subscan.io/block/0x526b3c3ec9a92f9c701565971f77f36ec9890b2eaf3e84f86ddbe21be43f1e3b) | 3,794,210 | 7,270,005,352,817,557,492 | 9,064,973,106,427,795,401 | 16,334,973,157,975,712,811 | −5,301,269,640,082 |
 
 Each scan exhausted the account prefix at the pinned hash. The Polkadot and Selvage public archives agreed on both block hashes, metadata and 64 sampled account keys and values per block. The Polkadot archive also confirmed the reported issuance and the end of each scan. By block 24,216,168 the signed difference had increased by 159,788,262,206 plancks. The endpoints establish the net changes across those intervals. Identifying the individual operations requires finer historical evidence.
-
-To audit another retained hash, run `bun benchmarks/verify-issuance.ts <archive-ws> <block-hash>`. The scanner checks chain identity, uses that block’s metadata and applies the tolerance to the scanned totals. Supply the monitor’s evaluated outcome as JSON in the third argument to compare the status and accounting details. Each standalone run has a 15-minute deadline. For a large historical snapshot, add `--checkpoint /path/to/issuance-audit.sqlite` to save the cursor and sums after each complete page. Repeat the command with the same audit database and block hash to resume. Only a final `scanned` or `verified` record reports the complete result.
 
 ## Startup, recovery, and latest-state behavior
 
@@ -253,7 +249,7 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 - Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. Use a verified test adapter to also exercise unsigned transaction export. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
-Use the [benchmark commands](#measure-incremental-accounting-work) to establish budgets for your host and watch set.
+Measure capacity on the deployment host with the intended watch set before setting budgets.
 
 ### Run the service
 

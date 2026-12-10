@@ -36,13 +36,6 @@ export default defineConfig({
           },
         ],
       },
-      checks: [
-        {
-          id: "executable-example",
-          intervalMs: 60_000,
-          command: { runtime: "bun", entry: "./checks/example-executable.ts" },
-        },
-      ],
     },
     {
       genesis: collectivesGenesis,

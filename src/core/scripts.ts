@@ -113,7 +113,7 @@ export async function runJsonCommand(
   }
 }
 
-export type CheckInput = {
+type CheckInput = {
   genesis: Hex
   label: string
   checkId: string

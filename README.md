@@ -40,4 +40,4 @@ The production CLI starts a monitor on a local WebSocket endpoint backed by Node
 docker compose -f deploy/compose.yaml up -d asset-hub-polkadot
 ```
 
-This starts Asset Hub and its shared Polkadot relay node. The monitor can connect over the private Docker network. See [running the full nodes](docs/operations.md#running-the-full-nodes) for access, readiness, and benchmark results.
+This starts Asset Hub and its shared Polkadot relay node. The monitor can connect over the private Docker network. See [running the full nodes](docs/operations.md#running-the-full-nodes) for access, readiness, and historical performance measurements.

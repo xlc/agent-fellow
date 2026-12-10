@@ -11,14 +11,7 @@
     "typecheck": "tsc --noEmit",
     "check": "biome check . && bun run typecheck",
     "format": "biome check --write .",
-    "test": "bun test",
-    "bench:issuance": "bun benchmarks/issuance.ts",
-    "bench:replication": "bun benchmarks/replication.ts",
-    "bench:retention": "bun benchmarks/retention.ts",
-    "bench:restart": "bun benchmarks/restart.ts",
-    "bench:delivery": "bun benchmarks/delivery.ts",
-    "bench:live-restart": "bun benchmarks/live-restart.ts",
-    "bench:live": "bun benchmarks/live-monitor.ts"
+    "test": "bun test"
   },
   "dependencies": {
     "@beeper/chat-adapter-matrix": "0.2.0",

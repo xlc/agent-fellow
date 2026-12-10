@@ -74,16 +74,20 @@ type EventReceipt = {
   /** Index emitted by the referendum submission. */
   referendum: number | null
 }
-type Body = { block: Block; parentHash: Hex; extrinsics: readonly Hex[] | null }
+export type FinalizedBody = {
+  block: Block
+  parentHash: Hex
+  extrinsics: readonly Hex[] | null
+}
 export type FinalizedHistory = {
   genesis: Hex
   tip: Block
   /** Canonical hash at or below this finalized tip. */
   hashAt(number: number, signal: AbortSignal): Promise<Hex | null>
-  block(hash: Hex, signal: AbortSignal): Promise<Body | null>
+  block(hash: Hex, signal: AbortSignal): Promise<FinalizedBody | null>
   /** Decode only events in ApplyExtrinsic(index), with metadata for the runtime that executed the block. */
   receipt(
-    hash: Hex,
+    body: FinalizedBody,
     index: number,
     signal: AbortSignal,
   ): Promise<EventReceipt | null>
@@ -179,7 +183,7 @@ export async function reconcileSubmission(
     for (let height = last; height >= first; height--) {
       signal.throwIfAborted()
       if (!hash) return { status: "unresolved", reason: "history" }
-      const body: Body | null = await abortable(
+      const body: FinalizedBody | null = await abortable(
         history.block(hash, signal),
         signal,
       )
@@ -196,7 +200,7 @@ export async function reconcileSubmission(
           return { status: "unresolved", reason: "conflict" }
         if (index !== undefined)
           return inclusion(
-            await abortable(history.receipt(hash, index, signal), signal),
+            await abortable(history.receipt(body, index, signal), signal),
             attempt.operation,
             body.block,
             index,

@@ -54,8 +54,8 @@ function history(
         extrinsics: n === inclusion ? ["0xaa", extrinsic] : ["0xaa"],
       }
     },
-    receipt: async (h, index) => {
-      expect([h, index]).toEqual([hash(inclusion ?? 0), 1])
+    receipt: async (body, index) => {
+      expect([body.block.hash, index]).toEqual([hash(inclusion ?? 0), 1])
       return receipt
     },
     ...overrides,

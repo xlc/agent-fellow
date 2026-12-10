@@ -33,7 +33,7 @@ The upstream Asset Hub kill-switch work describes the Collectives fast tracks an
 
 ## 4. Recover before retrying
 
-Run the same reconciliation on timeout, disconnect, restart and best-chain reorg. Use the attempt's original chain and target even if current configuration or eligibility has changed. Record settlement by attempt ID through unit 07 so late results cannot reactivate a superseded action.
+Supply `reconcileSubmission()` with canonical finalized headers, complete block bodies, and phase-scoped event decoding for the execution runtime. Call it on timeout, disconnect, restart and best-chain reorg. Use the attempt's original chain and target even if current configuration or eligibility has changed. Record settlement by attempt ID through unit 07 so late results cannot reactivate a superseded action.
 
 | Evidence | Decision |
 | --- | --- |

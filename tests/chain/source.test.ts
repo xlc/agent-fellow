@@ -183,8 +183,18 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
     expect(
       (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
     ).toBe("partial")
+    const heads = source.heads(signal)[Symbol.asyncIterator]()
+    await heads.next()
+    await heads.next()
     node.writes(next, [[main.key, "0x01"]])
     node.writes(last, [[main.key, "0x03"]])
+    node.announce(next)
+    node.announce(last)
+    node.select(last)
+    expect((await heads.next()).value).toMatchObject({
+      kind: "best",
+      block: { hash: last.hash },
+    })
     expect(
       (await source.writesAt(node.base.hash, mainWatch, 0, signal)).coverage,
     ).toBe("partial")
@@ -192,6 +202,8 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
       (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
     ).toBe("complete")
     node.rawWrites({ block: last.hash, changes: [[main.key, "0xz"]] })
+    expect((await heads.next()).value).toMatchObject({ kind: "storage-gap" })
+    await heads.return?.()
     expect(
       (await source.writesAt(last.hash, mainWatch, 0, signal)).coverage,
     ).toBe("partial")

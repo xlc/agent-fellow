@@ -134,14 +134,13 @@ export class StorageFeed {
     this.#remove(blockHash)
     this.#blocks.set(blockHash, batch)
     this.#size += batch?.size ?? 0
-    let overflow = false
     while (this.#blocks.size > this.maxBlocks || this.#size > this.maxBytes) {
       const oldest = this.#blocks.keys().next()
       if (oldest.done) break
       this.#remove(oldest.value)
-      overflow = true
     }
-    this.changed(overflow || batch === null)
+    // Evicted hashes already fall back to pinned reads when requested.
+    this.changed(batch === null)
   }
 }
 

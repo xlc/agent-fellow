@@ -52,13 +52,7 @@ export function telegramWebhook(
     concurrency: "concurrent",
     logger,
   })
-  const execute = commandHandler(
-    core,
-    config,
-    id,
-    commands.channelIds.map((channel) => `telegram:${channel}`),
-    commands.ownerUserIds,
-  )
+  const execute = commandHandler(core, config, provider, commands)
   const replies = commandReplies(id)
   const handle = (...args: Parameters<typeof commandEvent>) => {
     const event = commandEvent(...args)

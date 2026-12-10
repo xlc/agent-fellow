@@ -58,13 +58,7 @@ export function slackWebhook(
     credential(commands.signingSecretEnv, id),
   )
   const replies = commandReplies(id)
-  const execute = commandHandler(
-    core,
-    config,
-    id,
-    commands.channelIds.map((channel) => `slack:${channel}`),
-    commands.ownerUserIds,
-  )
+  const execute = commandHandler(core, config, provider, commands)
 
   function handle(
     channelId: string,

@@ -21,14 +21,16 @@ import {
 
 const entry = fileURLToPath(new URL("./matrix-worker.ts", import.meta.url))
 
+type MatrixSession = {
+  child: Bun.Subprocess
+  receipts: EventTarget
+  closed: AbortController
+}
+
 export class MatrixCommands {
-  #child?: Bun.Subprocess
-  #ready = new EventTarget()
+  #session?: MatrixSession
+  #startup = new EventTarget()
   #unavailable = false
-  #pending?: {
-    attemptId: string
-    resolve: (result: NotificationResult) => void
-  }
 
   constructor(
     private readonly core: DatabaseConnection,
@@ -39,14 +41,13 @@ export class MatrixCommands {
 
   async run(signal: AbortSignal) {
     const { id, baseUrl, accessTokenEnv, stateDirectory } = this.provider
-    const { channelIds, ownerUserIds } = this.commands
+    const { channelIds } = this.commands
     const log = createLogger().child({ provider: id })
     const execute = commandHandler(
       this.core,
       this.config,
-      id,
-      channelIds.map((room) => `matrix:${room}`),
-      ownerUserIds,
+      this.provider,
+      this.commands,
     )
     const env = {
       MATRIX_BASE_URL: baseUrl,
@@ -64,15 +65,18 @@ export class MatrixCommands {
         ipc: (message: MatrixResponse, source) => {
           if (message.kind === "ready") {
             if (signal.aborted) return
-            this.#child = source
-            this.#ready.dispatchEvent(new Event("ready"))
-          } else if (message.kind === "receipt") {
-            if (this.#pending?.attemptId === message.attemptId) {
-              const parsed = notificationResultSchema.safeParse(message.result)
-              this.#pending.resolve(
-                parsed.success ? parsed.data : { status: "unknown" },
-              )
+            this.#session = {
+              child: source,
+              receipts: new EventTarget(),
+              closed: new AbortController(),
             }
+            this.#startup.dispatchEvent(new Event("settled"))
+          } else if (message.kind === "receipt") {
+            const session = this.#session
+            if (session?.child === source)
+              session.receipts.dispatchEvent(
+                new CustomEvent(message.attemptId, { detail: message.result }),
+              )
           } else if (message.kind === "command" && !signal.aborted) {
             const room = matrixRoom(message.event.destination)
             if (!room) return
@@ -109,12 +113,11 @@ export class MatrixCommands {
       const code = await child.exited
       signal.removeEventListener("abort", stop)
       clearTimeout(deadline)
-      this.#markUnavailable(child)
-      this.#pending?.resolve({ status: "unknown" })
+      this.#closeSession(child)
       if (signal.aborted) return
       if (code === matrixUnavailableExitCode) {
         this.#unavailable = true
-        this.#ready.dispatchEvent(new Event("ready"))
+        this.#startup.dispatchEvent(new Event("settled"))
         log.error("Matrix device authentication failed")
         return
       }
@@ -123,9 +126,11 @@ export class MatrixCommands {
     }
   }
 
-  #markUnavailable(child: Bun.Subprocess) {
-    if (this.#child !== child) return
-    this.#child = undefined
+  #closeSession(child: Bun.Subprocess) {
+    const session = this.#session
+    if (session?.child !== child) return
+    this.#session = undefined
+    session.closed.abort()
   }
 
   async deliver(
@@ -139,17 +144,16 @@ export class MatrixCommands {
     signal.throwIfAborted()
     const deadline = AbortSignal.timeout(30_000)
     const stopped = AbortSignal.any([signal, deadline])
-    if (!this.#child && !this.#unavailable) {
+    if (!this.#session && !this.#unavailable) {
       try {
-        await once(this.#ready, "ready", { signal: stopped })
+        await once(this.#startup, "settled", { signal: stopped })
       } catch {
         return { status: "retryable" }
       }
     }
     if (this.#unavailable) return { status: "permanent" }
-    const child = this.#child
-    if (!child || stopped.aborted || this.#pending)
-      return { status: "retryable" }
+    const session = this.#session
+    if (!session || stopped.aborted) return { status: "retryable" }
 
     const text =
       renderNotification(request) +
@@ -157,16 +161,7 @@ export class MatrixCommands {
         ? `\nReact with ✅ or send !fellow ack-alert ${request.deliveryId}`
         : "")
     const { attemptId } = request
-    const { promise, resolve } = Promise.withResolvers<NotificationResult>()
-    this.#pending = { attemptId, resolve }
-    const stop = () => {
-      if (deadline.aborted) {
-        this.#markUnavailable(child)
-        child.kill("SIGKILL")
-      }
-      resolve({ status: "unknown" })
-    }
-    stopped.addEventListener("abort", stop, { once: true })
+    const { child } = session
     try {
       child.send({
         kind: "send",
@@ -174,12 +169,17 @@ export class MatrixCommands {
         room,
         text,
       } satisfies MatrixRequest)
-      return await promise
+      const [receipt] = await once(session.receipts, attemptId, {
+        signal: AbortSignal.any([stopped, session.closed.signal]),
+      })
+      const result = notificationResultSchema.safeParse(receipt.detail)
+      return result.success ? result.data : { status: "unknown" }
     } catch {
+      if (deadline.aborted) {
+        this.#closeSession(child)
+        child.kill("SIGKILL")
+      }
       return { status: "unknown" }
-    } finally {
-      stopped.removeEventListener("abort", stop)
-      this.#pending = undefined
     }
   }
 }

@@ -1,5 +1,10 @@
 import type { Author, WebhookOptions } from "chat"
-import { type Config, ConfigurationError } from "../config.ts"
+import {
+  type ChatProvider,
+  type Config,
+  ConfigurationError,
+  type ScriptProvider,
+} from "../config.ts"
 import { type ChatCommand, executeChatCommand } from "../core/chat-commands.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { createLogger } from "../logger.ts"
@@ -26,11 +31,21 @@ export function commandEvent(
 export function commandHandler(
   core: DatabaseConnection,
   config: Config,
-  providerId: string,
-  destinations: readonly string[],
-  ownerUserIds: readonly string[],
+  {
+    id: providerId,
+    kind,
+  }: Pick<Exclude<ChatProvider, ScriptProvider>, "id" | "kind">,
+  {
+    channelIds,
+    ownerUserIds,
+  }: {
+    channelIds: readonly string[]
+    ownerUserIds: readonly string[]
+  },
 ) {
-  const allowedDestinations = new Set(destinations)
+  const allowedDestinations = new Set(
+    channelIds.map((channel) => `${kind}:${channel}`),
+  )
   const owners = new Set(ownerUserIds)
   return (event: CommandEvent): string | undefined => {
     if (

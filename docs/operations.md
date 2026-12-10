@@ -246,15 +246,25 @@ Every route using that device must point to the same state directory and homeser
 
 Two separate Bun 1.4.4 processes in the Linux arm64 service image sent to an isolated Synapse 1.140.0 private room. The homeserver returned two distinct event IDs containing `m.room.encrypted` events with the same Megolm session and sender key. Each process issued a JSON receipt, wrote no diagnostics and exited with code zero. A plaintext room was rejected. The process-lock fixture also verifies that killing a lock owner makes the last committed checkpoint available to a new invocation. These checks used Beeper adapter 0.2.0, Matrix JS SDK 41.9.0 and IndexedDBShim 19.0.9. Reconciliation returns `unknown` for sends without a receipt. [Beeper Matrix adapter](https://github.com/beeper/chat-adapter-matrix)
 
-### Acknowledge known issues in Slack
+### Acknowledge known issues in chat
 
 Declare each issue in `knownIssues` with an `id`, chain `genesis`, `checkId`, `revision`, `condition`, and `status` of `warning` or `error`. Use the condition ID emitted by the check. The issuance check emits `issuance-shortfall` and `issuance-excess` as separate conditions.
 
-1. Set `chatWebhook: { port: 8080 }` and add a `commands` object to the Slack provider with `signingSecretEnv`, `teamId`, `channelIds`, and `ownerUserIds`. The listener defaults to `127.0.0.1`.
-2. Route public HTTPS requests for `/chat/<providerId>` to that listener. With Compose and a host reverse proxy, bind the listener to `0.0.0.0` inside the container and publish the port on host loopback.
-3. Set the Slack app's slash-command, event, and interactivity request URLs to that HTTPS endpoint. Register `/fellow` and subscribe to `app_mention`. Grant `commands`, `app_mentions:read`, and `chat:write` and invite the bot to each configured channel. [Slack adapter setup](https://chat-sdk.dev/adapters/official/slack)
+Enable a built-in provider's `commands` with `channelIds` and `ownerUserIds`. Use provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`.
 
-Use `/fellow status` to list issues, `/fellow status <issue-id>` to see its acknowledgment and latest check result, and `/fellow ack <issue-id>` to acknowledge it. The same commands work in a message beginning with a mention of the bot. Slack alerts for currently matching known issues in allowed channels have an **Acknowledge known issue** button. The bot sends an ephemeral confirmation after the core commits.
+| Provider | Command prefix | Acknowledge a matching alert | Reply |
+| --- | --- | --- | --- |
+| Slack | `/fellow` | **Acknowledge known issue** button | Ephemeral |
+| Telegram | `/fellow` | **Acknowledge known issue** button | In the chat or topic |
+| Matrix | `!fellow` | ✅ reaction on the alert | Encrypted in the room |
+
+Append `status` to list issues, `status <issue-id>` to see its acknowledgment and latest result, or `ack <issue-id>` to acknowledge it. Use `ack-alert <delivery-id>` to acknowledge a particular alert. You can also begin a message with a mention of the bot followed by the command text. The core commits the acknowledgment before responding.
+
+For Slack and Telegram, set `chatWebhook: { port: 8080 }` and route public HTTPS requests for `/chat/<providerId>` to the listener. It defaults to `127.0.0.1`. With Compose and a host reverse proxy, bind it to `0.0.0.0` inside the container and publish the port on host loopback.
+
+- **Slack.** Set `signingSecretEnv` and `teamId` in `commands`. Point the app's slash-command, event, and interactivity request URLs to the endpoint. Register `/fellow`, subscribe to `app_mention`, grant `commands`, `app_mentions:read`, and `chat:write`, and invite the bot to the channels. [Slack adapter setup](https://chat-sdk.dev/adapters/official/slack)
+- **Telegram.** Set `signingSecretEnv` in `commands` and register the same value as the webhook's `secret_token`. Allow `message` and `callback_query` updates and register `fellow` in the bot's command menu. [Telegram adapter setup](https://chat-sdk.dev/adapters/official/telegram)
+- **Matrix.** Join the bot to the allowed encrypted rooms. A single subprocess receives commands and sends alerts with the same Matrix device. Configure one provider per device and preserve its state directory across restarts. [Beeper Matrix adapter](https://github.com/beeper/chat-adapter-matrix)
 
 Owners can acknowledge the configured condition before it first occurs or while it is open. The acknowledgment suppresses new alerts and reminders for that exact scope. The core retains observations, previously queued deliveries, and corrections. A surviving evaluated pass ends the acknowledgment, allowing a later recurrence to alert. A fork that orphans the pass restores the acknowledgment. Deferred, unsupported, and execution-error outcomes preserve it. The original governance rules continue to apply.
 

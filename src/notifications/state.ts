@@ -5,7 +5,7 @@ import { join, sep } from "node:path"
 import { MemoryStateAdapter } from "@chat-adapter/state-memory"
 import installIndexedDB from "indexeddbshim"
 
-// Each notifier invocation owns exactly one Matrix device. The adapter uses
+// Each notifier process owns exactly one Matrix device. The adapter uses
 // get/set/delete for its sync store. Rust crypto owns its IndexedDB files.
 export class MatrixState extends MemoryStateAdapter {
   private readonly db: Database
@@ -34,7 +34,7 @@ export class MatrixState extends MemoryStateAdapter {
       })
       if (typeof globals.indexedDB?.open !== "function")
         throw new Error("Matrix encryption storage unavailable")
-      // Keep a strong reference until the one-shot notifier exits.
+      // Keep the device lock until the notifier process exits.
       process.once("exit", () => this.db.close())
     } catch (error) {
       this.db.close()

@@ -2,7 +2,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ChatProvider, Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { slackChannel } from "../notifications/destinations.ts"
+import type { MatrixCommands } from "../notifications/matrix-commands.ts"
 import type {
   NotificationRequest,
   NotificationResult,
@@ -48,6 +48,7 @@ export class NotificationDispatcher {
   constructor(
     private readonly core: DatabaseConnection,
     private readonly config: Config,
+    private readonly matrix = new Map<string, MatrixCommands>(),
   ) {}
 
   notify() {
@@ -95,24 +96,28 @@ export class NotificationDispatcher {
     if (request.operation === "reconcile") return { status: "unknown" }
     // A provider ID is bound to its original account and kind.
     if (!request.destination.startsWith(`${provider.kind}:`)) return unavailable
-    const env = builtInEnvironment(provider, this.config.dataDirectory)
-    if (!env) return unavailable
-    const argv = [process.execPath, "--no-env-file", entry]
     const { notice } = request
-    const commands = provider.kind === "slack" ? provider.commands : undefined
+    const commands = provider.commands
+    let includeAck = false
     if (
       commands &&
       notice.kind === "alert" &&
       notice.branch.kind === "provisional"
     ) {
-      const channel = slackChannel(request.destination)
+      const channel = request.destination.slice(provider.kind.length + 1)
       if (
         channel &&
         commands.channelIds.includes(channel) &&
         issueForResult(this.core, this.config, request.genesis, notice.resultId)
       )
-        argv.push("--ack-button")
+        includeAck = true
     }
+    const matrix = this.matrix.get(provider.id)
+    if (matrix) return matrix.deliver(request, includeAck, signal)
+    const env = builtInEnvironment(provider, this.config.dataDirectory)
+    if (!env) return unavailable
+    const argv = [process.execPath, "--no-env-file", entry]
+    if (includeAck) argv.push("--ack-button")
     return runBundledNotification(
       { argv, cwd: this.config.dataDirectory, env },
       limits,

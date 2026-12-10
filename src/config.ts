@@ -71,6 +71,21 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     kind: z.literal("telegram"),
     botTokenEnv: environmentKey,
+    commands: z
+      .strictObject({
+        signingSecretEnv: environmentKey,
+        channelIds: z
+          .array(
+            z
+              .string()
+              .refine((id) =>
+                validateChatDestination("telegram", `telegram:${id}`),
+              ),
+          )
+          .min(1),
+        ownerUserIds: z.array(z.string().regex(/^[1-9]\d*$/)).min(1),
+      })
+      .optional(),
   }),
   z.strictObject({
     id: idSchema,
@@ -78,6 +93,20 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     accessTokenEnv: environmentKey,
     baseUrl: z.string().refine((value) => matrixBaseUrl(value) !== undefined),
     stateDirectory: pathText.optional(),
+    commands: z
+      .strictObject({
+        channelIds: z
+          .array(
+            z
+              .string()
+              .refine((id) =>
+                validateChatDestination("matrix", `matrix:${id}`),
+              ),
+          )
+          .min(1),
+        ownerUserIds: z.array(z.string().regex(/^@[^\s:]+:[^\s]+$/)).min(1),
+      })
+      .optional(),
   }),
 ])
 
@@ -226,6 +255,8 @@ export type Notification = Config["notifications"][number]
 export type ChatProvider = Config["chatProviders"][number]
 export type ScriptProvider = Extract<ChatProvider, { kind: "script" }>
 export type SlackProvider = Extract<ChatProvider, { kind: "slack" }>
+export type TelegramProvider = Extract<ChatProvider, { kind: "telegram" }>
+export type MatrixProvider = Extract<ChatProvider, { kind: "matrix" }>
 export type KnownIssue = Config["knownIssues"][number]
 
 export class ConfigurationError extends Error {}
@@ -294,7 +325,10 @@ export function validateConfig(
     const keys = providerCredentialKeys(provider)
     validateEnvironment(keys, coreEnv, field)
     for (const key of keys) checkEnv.add(key.toUpperCase())
-    if (provider.kind === "slack" && provider.commands) {
+    if (
+      (provider.kind === "slack" || provider.kind === "telegram") &&
+      provider.commands
+    ) {
       if (!config.chatWebhook)
         throw new ConfigurationError(
           `Chat webhook required at ${field}.commands`,
@@ -472,7 +506,6 @@ function providerCredentialKeys(provider: ChatProvider): string[] {
     case "matrix":
       return [provider.accessTokenEnv]
     case "telegram":
-      return [provider.botTokenEnv]
     case "slack":
       return provider.commands
         ? [provider.botTokenEnv, provider.commands.signingSecretEnv]

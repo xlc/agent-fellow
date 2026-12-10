@@ -1,11 +1,18 @@
-import { ConsoleLogger } from "chat"
+import {
+  Actions,
+  type AdapterPostableMessage,
+  Button,
+  type CardElement,
+  CardText,
+  ConsoleLogger,
+} from "chat"
 import { z } from "zod"
 import {
   matrixRoom,
   slackChannel,
   telegramDestination,
 } from "./destinations.ts"
-import { renderNotification } from "./message.ts"
+import { ackActionId, ackLabel, renderNotification } from "./message.ts"
 import {
   acceptedMessage,
   type NotificationDelivery,
@@ -85,8 +92,16 @@ async function prepareSend(
       longMessages: "truncate",
       logger,
     })
+    const message = telegramAlert(
+      text,
+      ackButton &&
+        request.notice.kind === "alert" &&
+        request.notice.branch.kind === "provisional"
+        ? request.deliveryId
+        : undefined,
+    )
     return async () =>
-      (await adapter.postChannelMessage(destination, { raw: text })).id
+      (await adapter.postChannelMessage(destination, message)).id
   }
 }
 
@@ -107,5 +122,23 @@ export async function deliverNotification(
     return send ? acceptedMessage(await send()) : { status: "permanent" }
   } catch (error) {
     return classify(error, send !== undefined)
+  }
+}
+
+export function telegramAlert(
+  text: string,
+  deliveryId?: string,
+): AdapterPostableMessage {
+  if (!deliveryId) return { raw: text }
+  return {
+    card: {
+      type: "card",
+      children: [
+        CardText(text),
+        Actions([
+          Button({ id: ackActionId, label: ackLabel, value: deliveryId }),
+        ]),
+      ],
+    } satisfies CardElement,
   }
 }

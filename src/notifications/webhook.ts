@@ -1,20 +1,20 @@
 import { once } from "node:events"
 import type { Author } from "chat"
 import { z } from "zod"
-import {
-  type Config,
-  ConfigurationError,
-  type SlackProvider,
-} from "../config.ts"
-import {
-  executeChatCommand,
-  parseAlertAction,
-  parseChatCommand,
-} from "../core/chat-commands.ts"
+import type { Config, SlackProvider } from "../config.ts"
+import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { createLogger } from "../logger.ts"
+import {
+  commandEvent,
+  commandHandler,
+  commandReplies,
+  credential,
+  runWebhook,
+} from "./commands.ts"
 import { slackChannel } from "./destinations.ts"
-import { ackActionId, createSlackCommandChat } from "./slack.ts"
+import { ackActionId } from "./message.ts"
+import { createSlackCommandChat } from "./slack.ts"
+import { telegramWebhook } from "./telegram.ts"
 
 const envelope = z.object({
   type: z.string(),
@@ -46,15 +46,6 @@ async function acceptsTeam(request: Request, teamId: string) {
   return event.data.team_id === teamId && !event.data.is_ext_shared_channel
 }
 
-function credential(key: string, providerId: string) {
-  const value = process.env[key]
-  if (!value)
-    throw new ConfigurationError(
-      `Missing chat credential ${key} for provider ${providerId}`,
-    )
-  return value
-}
-
 export function slackWebhook(
   core: DatabaseConnection,
   config: Config,
@@ -62,12 +53,18 @@ export function slackWebhook(
   commands: NonNullable<SlackProvider["commands"]>,
 ) {
   const { id } = provider
-  const log = createLogger().child({ provider: id })
   const { adapter, chat } = createSlackCommandChat(
     credential(provider.botTokenEnv, id),
     credential(commands.signingSecretEnv, id),
   )
-  const replies = new Set<Promise<unknown>>()
+  const replies = commandReplies(id)
+  const execute = commandHandler(
+    core,
+    config,
+    id,
+    commands.channelIds.map((channel) => `slack:${channel}`),
+    commands.ownerUserIds,
+  )
 
   function handle(
     channelId: string,
@@ -76,32 +73,18 @@ export function slackWebhook(
     command: ReturnType<typeof parseChatCommand>,
   ) {
     const channel = slackChannel(channelId)
-    if (!channel || !commands.channelIds.includes(channel)) return
-    if (
-      author.isBot ||
-      author.isMe ||
-      !commands.ownerUserIds.includes(author.userId)
-    )
-      return
-    if (!eventId || eventId.length > 512) return
-    const text = command
-      ? executeChatCommand(
-          core,
-          config,
-          { providerId: id, eventId, ownerUserId: author.userId },
-          command,
-        )
-      : "Use status [issue-id] or ack <issue-id>."
-    const reply = adapter.webClient.chat
-      .postEphemeral({
-        channel,
-        user: author.userId,
-        text,
-        blocks: [{ type: "section", text: { type: "plain_text", text } }],
-      })
-      .catch(() => log.warn("Chat command reply failed"))
-    replies.add(reply)
-    void reply.then(() => replies.delete(reply))
+    if (!channel) return
+    const event = commandEvent(channelId, author, eventId, command)
+    const text = event && execute(event)
+    if (text)
+      replies.track(
+        adapter.webClient.chat.postEphemeral({
+          channel,
+          user: author.userId,
+          text,
+          blocks: [{ type: "section", text: { type: "plain_text", text } }],
+        }),
+      )
   }
 
   chat.onSlashCommand("/fellow", (event) => {
@@ -143,30 +126,10 @@ export function slackWebhook(
         return new Response(null, { status: 400 })
       }
       if (!accepted) return new Response(null, { status: 403 })
-      const work: Promise<boolean>[] = []
-      const response = await chat.webhooks
-        .slack(request, {
-          // SQLite owns command deduplication across process restarts.
-          deduplicate: false,
-          propagateHandlerErrors: true,
-          waitUntil(task) {
-            work.push(
-              task.then(
-                () => true,
-                () => false,
-              ),
-            )
-          },
-        })
-        .catch(() => undefined)
-      // Drain every command before responding. Ephemeral replies run separately.
-      const settled = await Promise.all(work)
-      if (response && settled.every(Boolean)) return response
-      log.warn("Chat command processing failed")
-      return new Response(null, { status: 500 })
+      return runWebhook(request, chat.webhooks.slack, id)
     },
     async close() {
-      await Promise.all(replies)
+      await replies.drain()
       await chat.shutdown()
     },
   }
@@ -185,6 +148,11 @@ export async function runChatWebhook(
         routes.set(
           `/chat/${provider.id}`,
           slackWebhook(core, config, provider, provider.commands),
+        )
+      if (provider.kind === "telegram" && provider.commands)
+        routes.set(
+          `/chat/${provider.id}`,
+          telegramWebhook(core, config, provider, provider.commands),
         )
     }
     if (!routes.size) return

@@ -30,82 +30,128 @@ async function waitForSync(client: MatrixClient) {
   }
 }
 
+export function matrixSettings() {
+  const { MATRIX_BASE_URL, MATRIX_ACCESS_TOKEN, MATRIX_STATE_DIR } = process.env
+  const baseUrl = MATRIX_BASE_URL ? matrixBaseUrl(MATRIX_BASE_URL) : undefined
+  if (!baseUrl || !MATRIX_ACCESS_TOKEN) return
+  if (!MATRIX_STATE_DIR || !isAbsolute(MATRIX_STATE_DIR)) return
+  return {
+    baseUrl,
+    accessToken: MATRIX_ACCESS_TOKEN,
+    stateDirectory: MATRIX_STATE_DIR,
+  }
+}
+
+export function matrixFailure(
+  error: unknown,
+  posting = false,
+): NotificationResult {
+  if (error instanceof HTTPError && error.isRateLimitError())
+    return rateLimited(safeGetRetryAfterMs(error, 0))
+  if (
+    error instanceof MatrixError &&
+    [
+      "M_UNKNOWN_TOKEN",
+      "M_MISSING_TOKEN",
+      "M_FORBIDDEN",
+      "M_NOT_FOUND",
+    ].includes(error.errcode ?? "")
+  )
+    return { status: "permanent" }
+  return { status: posting ? "unknown" : "retryable" }
+}
+
+export async function openMatrix(
+  {
+    baseUrl,
+    accessToken,
+    stateDirectory,
+  }: NonNullable<ReturnType<typeof matrixSettings>>,
+  rooms: string[],
+  bind?: (
+    chat: Chat,
+    canUse: (room: string) => Promise<boolean>,
+    botUserId: string,
+  ) => void,
+) {
+  const auth = new MatrixClient({ baseUrl, accessToken })
+  const { user_id: userId, device_id: deviceId } = await auth.whoami()
+  if (!userId || !deviceId) return
+  const state = new MatrixState(stateDirectory, baseUrl, userId, deviceId)
+  let client: MatrixClient | undefined
+  const adapter = createMatrixAdapter({
+    baseURL: baseUrl,
+    auth: { type: "accessToken", accessToken, userID: userId },
+    deviceID: deviceId,
+    roomAllowlist: rooms,
+    commandPrefix: "!",
+    logger,
+    matrixSDKLogLevel: "error",
+    e2ee: { useIndexedDB: true },
+    createClient(options) {
+      if (!options?.store) throw new Error("Matrix sync storage unavailable")
+      client = new MatrixClient(options)
+      return client
+    },
+  })
+  const chat = new Chat({
+    userName: "agent-fellow",
+    adapters: { matrix: adapter },
+    state,
+    logger,
+  })
+  async function close() {
+    await adapter.shutdown().catch(() => {})
+    await chat.shutdown().catch(() => {})
+  }
+  async function canUse(room: string) {
+    if (client?.getRoom(room)?.getMyMembership() !== "join") return false
+    return !!(await client?.getCrypto()?.isEncryptionEnabledInRoom(room))
+  }
+  try {
+    bind?.(chat, canUse, userId)
+    await chat.initialize()
+    if (!client) throw new Error("Matrix client unavailable")
+    const session = client
+    return {
+      close,
+      async send(room: string, text: string): Promise<NotificationResult> {
+        let posting = false
+        try {
+          await waitForSync(session)
+          if (!(await canUse(room))) return { status: "permanent" }
+          posting = true
+          const sent = await adapter.postChannelMessage(
+            adapter.encodeThreadId({ roomID: room }),
+            { raw: text },
+          )
+          return acceptedMessage(sent.id)
+        } catch (error) {
+          return matrixFailure(error, posting)
+        }
+      },
+    }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
 export async function deliverMatrix(
   room: string,
   text: string,
 ): Promise<NotificationResult> {
-  const { MATRIX_BASE_URL, MATRIX_ACCESS_TOKEN, MATRIX_STATE_DIR } = process.env
-  const baseUrl = MATRIX_BASE_URL ? matrixBaseUrl(MATRIX_BASE_URL) : undefined
-  if (!baseUrl) return { status: "permanent" }
-  if (
-    !MATRIX_ACCESS_TOKEN ||
-    !MATRIX_STATE_DIR ||
-    !isAbsolute(MATRIX_STATE_DIR)
-  )
-    return { status: "permanent" }
-  let adapter: ReturnType<typeof createMatrixAdapter> | undefined
-  let chat: Chat | undefined
-  let posting = false
+  const settings = matrixSettings()
+  if (!settings) return { status: "permanent" }
   try {
-    const auth = new MatrixClient({ baseUrl, accessToken: MATRIX_ACCESS_TOKEN })
-    const { user_id: userId, device_id: deviceId } = await auth.whoami()
-    if (!userId || !deviceId) return { status: "permanent" }
-    const state = new MatrixState(MATRIX_STATE_DIR, baseUrl, userId, deviceId)
-    let client: MatrixClient | undefined
-    adapter = createMatrixAdapter({
-      baseURL: baseUrl,
-      auth: {
-        type: "accessToken",
-        accessToken: MATRIX_ACCESS_TOKEN,
-        userID: userId,
-      },
-      deviceID: deviceId,
-      roomAllowlist: [room],
-      logger,
-      matrixSDKLogLevel: "error",
-      e2ee: { useIndexedDB: true },
-      createClient(options) {
-        if (!options?.store) throw new Error("Matrix sync storage unavailable")
-        client = new MatrixClient(options)
-        return client
-      },
-    })
-    chat = new Chat({
-      userName: "agent-fellow",
-      adapters: { matrix: adapter },
-      state,
-      logger,
-    })
-    await chat.initialize()
-    if (!client) throw new Error("Matrix client unavailable")
-    await waitForSync(client)
-    if (client.getRoom(room)?.getMyMembership() !== "join")
-      return { status: "permanent" }
-    if (!(await client.getCrypto()?.isEncryptionEnabledInRoom(room)))
-      return { status: "permanent" }
-    posting = true
-    const sent = await adapter.postChannelMessage(
-      adapter.encodeThreadId({ roomID: room }),
-      { raw: text },
-    )
-    return acceptedMessage(sent.id)
-  } catch (error) {
-    if (error instanceof HTTPError && error.isRateLimitError()) {
-      return rateLimited(safeGetRetryAfterMs(error, 0))
+    const session = await openMatrix(settings, [room])
+    if (!session) return { status: "permanent" }
+    try {
+      return await session.send(room, text)
+    } finally {
+      await session.close()
     }
-    if (
-      error instanceof MatrixError &&
-      [
-        "M_UNKNOWN_TOKEN",
-        "M_MISSING_TOKEN",
-        "M_FORBIDDEN",
-        "M_NOT_FOUND",
-      ].includes(error.errcode ?? "")
-    )
-      return { status: "permanent" }
-    return { status: posting ? "unknown" : "retryable" }
-  } finally {
-    await adapter?.shutdown().catch(() => {})
-    await chat?.shutdown().catch(() => {})
+  } catch (error) {
+    return matrixFailure(error)
   }
 }

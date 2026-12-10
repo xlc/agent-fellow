@@ -5,6 +5,7 @@ import { type Config, monitorConfig } from "../config.ts"
 import { openCoreDatabase } from "../db/core-repository.ts"
 import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
+import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
 import {
   GovernanceDispatcher,
@@ -68,7 +69,15 @@ export async function startService(
   onClose(core.close)
   const stop = new AbortController()
   const running = AbortSignal.any([signal, stop.signal])
-  const notifications = new NotificationDispatcher(core, config)
+  const matrix = new Map<string, MatrixCommands>()
+  for (const provider of config.chatProviders) {
+    if (provider.kind === "matrix" && provider.commands)
+      matrix.set(
+        provider.id,
+        new MatrixCommands(core, config, provider, provider.commands),
+      )
+  }
+  const notifications = new NotificationDispatcher(core, config, matrix)
   const record = (frame: DurableFrame): undefined => {
     if (handleResult(core, config, frame)) notifications.notify()
   }
@@ -78,6 +87,7 @@ export async function startService(
     notifications.run(running),
     governance.run(running),
     runChatWebhook(core, config, running),
+    ...Array.from(matrix.values(), (session) => session.run(running)),
   ]
   for (const chain of config.chains) {
     if (chain.monitor) {

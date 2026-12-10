@@ -1,9 +1,8 @@
 import { SlackAdapter } from "@chat-adapter/slack"
 import { createMemoryState } from "@chat-adapter/state-memory"
 import { Chat, ConsoleLogger } from "chat"
+import { ackActionId, ackLabel } from "./message.ts"
 import type { NotificationDelivery } from "./protocol.ts"
-
-export const ackActionId = "agent-fellow-ack"
 
 const logger = new ConsoleLogger("silent")
 const webClientOptions = {
@@ -73,8 +72,8 @@ export function renderSlackAlert(
           {
             type: "button",
             action_id: ackActionId,
-            text: { type: "plain_text", text: "Acknowledge known issue" },
-            value: `${request.genesis}/${request.notice.resultId}`,
+            text: { type: "plain_text", text: ackLabel },
+            value: request.deliveryId,
           },
         ],
       },

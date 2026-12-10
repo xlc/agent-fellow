@@ -1,8 +1,14 @@
 import { and, desc, eq, sql } from "drizzle-orm"
 import type { Config, KnownIssue } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { chatCommands, observations } from "../db/core-schema.ts"
-import { findingScope, type Hex, hashSchema, idSchema } from "../types.ts"
+import {
+  actions,
+  attempts,
+  chatCommands,
+  observations,
+} from "../db/core-schema.ts"
+import { notificationDeliverySchema } from "../notifications/protocol.ts"
+import { findingScope, type Hex, idSchema } from "../types.ts"
 import type { ResultFrame } from "./protocol.ts"
 
 function matchesIssue(
@@ -99,10 +105,11 @@ export function issueForResult(
   if (observation.sequence > passSequence) return { issue, passSequence }
 }
 
-type ChatCommand =
+export type ChatCommand =
   | { kind: "status"; issueId?: string }
   | { kind: "ack"; issueId: string }
-  | { kind: "ack-alert"; genesis: Hex; resultId: string }
+  | { kind: "ack-alert"; deliveryId: string }
+  | { kind: "ack-message"; messageId: string }
 
 export function parseChatCommand(text: string): ChatCommand | undefined {
   if (text.length > 150) return
@@ -112,24 +119,60 @@ export function parseChatCommand(text: string): ChatCommand | undefined {
   if (target === undefined || !idSchema.safeParse(target).success) return
   if (verb === "status" || verb === "ack")
     return { kind: verb, issueId: target }
+  if (verb === "ack-alert") return parseAlertAction(target)
 }
 
 export function parseAlertAction(value: string): ChatCommand | undefined {
-  if (value.length > 195) return
-  const [hash, resultId, extra] = value.split("/")
-  const genesis = hashSchema.safeParse(hash)
-  if (extra !== undefined || !genesis.success || !resultId) return
-  if (idSchema.safeParse(resultId).success)
-    return { kind: "ack-alert", genesis: genesis.data, resultId }
+  if (idSchema.safeParse(value).success)
+    return { kind: "ack-alert", deliveryId: value }
+}
+
+type CommandIdentity = {
+  providerId: string
+  eventId: string
+  ownerUserId: string
+  destination: string
+}
+
+function alertEvidence(
+  core: DatabaseConnection,
+  identity: CommandIdentity,
+  command: Extract<ChatCommand, { kind: "ack-alert" | "ack-message" }>,
+) {
+  const lookup =
+    command.kind === "ack-alert"
+      ? eq(actions.id, command.deliveryId)
+      : sql`EXISTS (
+      SELECT 1 FROM ${attempts} WHERE action_id=${actions.id}
+        AND status='delivered' AND json_extract(receipt,'$.receipt.messageId')=${command.messageId}
+    )`
+  const intent = core.db
+    .select({ intent: actions.intent })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "notify"),
+        eq(actions.notificationProviderId, identity.providerId),
+        eq(actions.destination, identity.destination),
+        lookup,
+      ),
+    )
+    .get()?.intent
+  if (intent) return notificationDeliverySchema.parse(intent)
 }
 
 function resolveAcknowledgment(
   core: DatabaseConnection,
   config: Config,
+  identity: CommandIdentity,
   command: Exclude<ChatCommand, { kind: "status" }>,
 ) {
-  if (command.kind === "ack-alert")
-    return issueForResult(core, config, command.genesis, command.resultId)
+  if (command.kind !== "ack") {
+    const alert = alertEvidence(core, identity, command)
+    if (alert)
+      return issueForResult(core, config, alert.genesis, alert.notice.resultId)
+    return
+  }
   const issue = config.knownIssues.find(({ id }) => id === command.issueId)
   if (issue) return { issue, passSequence: latestPass(core, issue) }
 }
@@ -137,7 +180,7 @@ function resolveAcknowledgment(
 export function executeChatCommand(
   core: DatabaseConnection,
   config: Config,
-  identity: { providerId: string; eventId: string; ownerUserId: string },
+  identity: CommandIdentity,
   command: ChatCommand,
 ) {
   if (command.kind === "status")
@@ -156,17 +199,26 @@ export function executeChatCommand(
         .get()
       if (handled) return handled.reply
 
-      const acknowledgment = resolveAcknowledgment(core, config, command)
+      const acknowledgment = resolveAcknowledgment(
+        core,
+        config,
+        identity,
+        command,
+      )
       const issue = acknowledgment?.issue
+      // A Matrix reaction can be an ordinary reaction to a room message.
+      if (!issue && command.kind === "ack-message") return
       const reply = issue
         ? `Acknowledgment recorded for ${issue.id}.`
-        : command.kind === "ack-alert"
+        : command.kind !== "ack"
           ? "This alert no longer identifies an open known issue."
           : "Unknown issue."
       core.db
         .insert(chatCommands)
         .values({
-          ...identity,
+          providerId: identity.providerId,
+          eventId: identity.eventId,
+          ownerUserId: identity.ownerUserId,
           issueScope: issue && findingScope(issue),
           passSequence: acknowledgment?.passSequence,
           reply,

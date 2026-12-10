@@ -1,0 +1,99 @@
+import type { Author, WebhookOptions } from "chat"
+import { type Config, ConfigurationError } from "../config.ts"
+import { type ChatCommand, executeChatCommand } from "../core/chat-commands.ts"
+import type { DatabaseConnection } from "../db/connection.ts"
+import { createLogger } from "../logger.ts"
+
+const log = createLogger()
+
+export type CommandEvent = {
+  destination: string
+  ownerUserId: string
+  eventId: string
+  command?: ChatCommand
+}
+
+export function commandEvent(
+  destination: string,
+  author: Author,
+  eventId: string | undefined,
+  command: ChatCommand | undefined,
+): CommandEvent | undefined {
+  if (author.isBot === true || author.isMe || !eventId) return
+  return { destination, ownerUserId: author.userId, eventId, command }
+}
+
+export function commandHandler(
+  core: DatabaseConnection,
+  config: Config,
+  providerId: string,
+  destinations: readonly string[],
+  ownerUserIds: readonly string[],
+) {
+  const allowedDestinations = new Set(destinations)
+  const owners = new Set(ownerUserIds)
+  return (event: CommandEvent): string | undefined => {
+    if (
+      !allowedDestinations.has(event.destination) ||
+      !owners.has(event.ownerUserId)
+    )
+      return
+    if (!event.eventId || event.eventId.length > 512) return
+    return event.command
+      ? executeChatCommand(
+          core,
+          config,
+          { ...event, providerId },
+          event.command,
+        )
+      : "Use status [issue-id] or ack <issue-id>."
+  }
+}
+
+export function credential(key: string, providerId: string) {
+  const value = process.env[key]
+  if (!value)
+    throw new ConfigurationError(
+      `Missing chat credential ${key} for provider ${providerId}`,
+    )
+  return value
+}
+
+export function commandReplies(providerId: string) {
+  const log = createLogger().child({ provider: providerId })
+  const pending = new Set<Promise<unknown>>()
+  return {
+    track(task: Promise<unknown>) {
+      const reply = task.catch(() => log.warn("Chat command reply failed"))
+      pending.add(reply)
+      void reply.then(() => pending.delete(reply))
+    },
+    async drain() {
+      await Promise.all(pending)
+    },
+  }
+}
+
+export async function runWebhook(
+  request: Request,
+  handle: (request: Request, options: WebhookOptions) => Promise<Response>,
+  providerId: string,
+) {
+  const work: Promise<boolean>[] = []
+  const response = await handle(request, {
+    deduplicate: false,
+    propagateHandlerErrors: true,
+    waitUntil: (task) =>
+      work.push(
+        task.then(
+          () => true,
+          () => false,
+        ),
+      ),
+  }).catch(() => undefined)
+  // Commit commands before accepting the delivery. Provider replies are separate.
+  const settled = await Promise.all(work)
+  if (response && settled.every(Boolean)) return response
+  log.warn({ provider: providerId }, "Chat command processing failed")
+  return new Response(null, { status: 500 })
+}

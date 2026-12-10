@@ -939,8 +939,8 @@ test.each(["slack", "telegram"] as const)(
             type: "actions",
             elements: [
               {
-                action_id: "agent-fellow-ack",
-                value: `${alert.genesis}/${alert.notice.resultId}`,
+                action_id: "a",
+                value: alert.deliveryId,
               },
             ],
           },

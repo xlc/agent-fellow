@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createTelegramAdapter } from "@chat-adapter/telegram"
 import { validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
@@ -20,7 +21,10 @@ import {
   chatCommands,
   observations,
 } from "../../src/db/core-schema.ts"
-import { ackActionId } from "../../src/notifications/slack.ts"
+import { telegramAlert } from "../../src/notifications/chat.ts"
+import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
+import { ackActionId } from "../../src/notifications/message.ts"
+import { telegramWebhook } from "../../src/notifications/telegram.ts"
 import { slackWebhook } from "../../src/notifications/webhook.ts"
 import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
@@ -51,14 +55,12 @@ const violation = {
   condition: issue.condition,
 } as const
 
-function fixtureConfig() {
+function fixtureConfig(provider: unknown = slack, destination = "slack:C10") {
   return validateConfig(
     {
-      chatProviders: [slack],
+      chatProviders: [provider],
       chatWebhook: { port: 8080 },
-      notifications: [
-        { id: "ops", providerId: "ops", destination: "slack:C10" },
-      ],
+      notifications: [{ id: "ops", providerId: "ops", destination }],
       knownIssues: [issue],
       chains: [
         {
@@ -93,6 +95,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     providerId: "ops",
     eventId: "slash:fixture",
     ownerUserId: "U10",
+    destination: "slack:C10",
   }
   const ack = { kind: "ack", issueId: issue.id } as const
   const observe = (
@@ -188,6 +191,303 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
   }
 })
 
+test("Telegram commands and inline acknowledgment share the scoped owner contract", async () => {
+  const destination = "telegram:-123:41"
+  const secret = "fixture_telegram_secret"
+  const config = fixtureConfig(
+    {
+      id: "ops",
+      kind: "telegram",
+      botTokenEnv: "TEST_CHAT_BOT_TOKEN",
+      commands: {
+        signingSecretEnv: "TEST_CHAT_SIGNING_SECRET",
+        channelIds: ["-123:41", "-123:42"],
+        ownerUserIds: ["10"],
+      },
+    },
+    destination,
+  )
+  const provider = config.chatProviders[0]
+  if (provider?.kind !== "telegram" || !provider.commands)
+    throw new Error("Missing Telegram commands")
+  const chat = { id: -123, type: "supergroup", is_forum: true }
+  const bot = {
+    id: 99,
+    is_bot: true,
+    first_name: "Bot",
+    username: "fixture_bot",
+  }
+  const user = { id: 10, is_bot: false, first_name: "Owner" }
+  const posts: Array<{
+    text: string
+    message_thread_id?: number
+    reply_markup?: {
+      inline_keyboard: [{ callback_data?: string }[]]
+    }
+  }> = []
+  const api = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/getMe"))
+        return Response.json({ ok: true, result: bot })
+      if (path.endsWith("/answerCallbackQuery"))
+        return Response.json({ ok: true, result: true })
+      if (!path.endsWith("/sendMessage"))
+        return new Response(null, { status: 404 })
+      const data = (await request.json()) as (typeof posts)[number]
+      posts.push(data)
+      return Response.json({
+        ok: true,
+        result: {
+          message_id: 5,
+          date: 1,
+          chat,
+          from: bot,
+          is_topic_message: true,
+          message_thread_id: data.message_thread_id,
+          text: data.text,
+        },
+      })
+    },
+  })
+  const env = {
+    TELEGRAM_API_BASE_URL: api.url.origin,
+    TEST_CHAT_BOT_TOKEN: "123:fixture_bot",
+    TEST_CHAT_SIGNING_SECRET: secret,
+  }
+  const prior = Object.fromEntries(
+    Object.keys(env).map((name) => [name, process.env[name]]),
+  )
+  for (const [name, value] of Object.entries(env)) process.env[name] = value
+  const core = openCoreDatabase(":memory:")
+  const webhook = telegramWebhook(core, config, provider, provider.commands)
+  const deliver = (update: unknown, token = secret) =>
+    webhook.fetch(
+      new Request("http://localhost/chat/ops", {
+        method: "POST",
+        headers: { "x-telegram-bot-api-secret-token": token },
+        body: JSON.stringify(update),
+      }),
+    )
+  const incoming = {
+    message_id: 7,
+    date: 1,
+    from: user,
+    chat,
+    is_topic_message: true,
+    message_thread_id: 41,
+  }
+  const slash = {
+    update_id: 11,
+    message: {
+      ...incoming,
+      text: `/fellow status ${issue.id}`,
+      entities: [{ type: "bot_command", offset: 0, length: 7 }],
+    },
+  }
+  try {
+    await webhook.initialize()
+    handleResult(core, config, { ...result, outcome: violation })
+    const alert = core.db.select().from(actions).get()
+    if (!alert) throw new Error("Alert missing")
+    const outbound = createTelegramAdapter({
+      botToken: env.TEST_CHAT_BOT_TOKEN,
+    })
+    await outbound.postChannelMessage(
+      destination,
+      telegramAlert("Known issue", alert.id),
+    )
+    const data = posts[0]?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data
+    if (!data) throw new Error("Missing Telegram acknowledgment button")
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64)
+    expect((await deliver(slash, "wrong-secret")).status).toBe(401)
+    expect((await deliver(slash)).ok).toBe(true)
+    expect(
+      (
+        await deliver({
+          update_id: 12,
+          message: {
+            ...incoming,
+            message_id: 8,
+            text: `@fixture_bot status ${issue.id}`,
+            entities: [{ type: "mention", offset: 0, length: 12 }],
+          },
+        })
+      ).ok,
+    ).toBe(true)
+    const click = (thread: number, from = user) => ({
+      update_id: 13,
+      callback_query: {
+        id: `click-${thread}-${from.id}`,
+        from,
+        data,
+        chat_instance: "fixture",
+        message: {
+          ...incoming,
+          from: bot,
+          message_id: 5,
+          message_thread_id: thread,
+          text: "Known issue",
+        },
+      },
+    })
+    expect((await deliver(click(42))).ok).toBe(true)
+    expect((await deliver(click(41, { ...user, id: 11 }))).ok).toBe(true)
+    expect(isAcknowledged(core, issue)).toBe(false)
+    expect(core.db.select().from(chatCommands).all()).toMatchObject([
+      { eventId: "button:click-42-10", issueScope: null },
+    ])
+    core.native.exec(
+      "CREATE TEMP TRIGGER fail_chat_commit BEFORE INSERT ON chat_commands BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    )
+    expect((await deliver(click(41))).status).toBe(500)
+    core.native.exec("DROP TRIGGER fail_chat_commit")
+    expect((await deliver(click(41))).ok).toBe(true)
+    expect((await deliver(click(41))).ok).toBe(true)
+    expect(isAcknowledged(core, issue)).toBe(true)
+    expect(core.db.select().from(chatCommands).all()).toHaveLength(2)
+    await webhook.close()
+    expect(
+      posts.filter((post) => post.text.includes("Latest check result")),
+    ).toHaveLength(2)
+    expect(posts.find((post) => post.message_thread_id === 42)?.text).toContain(
+      "no longer identifies",
+    )
+    expect(
+      posts
+        .filter((post) => post.text.includes("Acknowledgment recorded"))
+        .every((post) => post.message_thread_id === 41),
+    ).toBe(true)
+  } finally {
+    await webhook.close()
+    for (const [name, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    await api.stop(true)
+    core.close()
+  }
+})
+
+test("Matrix reactions to ordinary messages leave no command, reply, or acknowledgment", () => {
+  const core = openCoreDatabase(":memory:")
+  const destination = "matrix:!alerts:fixture.invalid"
+  const owner = {
+    providerId: "ops",
+    ownerUserId: "@owner:fixture.invalid",
+    destination,
+  }
+  const config = fixtureConfig(
+    {
+      id: "ops",
+      kind: "matrix",
+      accessTokenEnv: "MATRIX_TEST_TOKEN",
+      baseUrl: "http://127.0.0.1:8080",
+    },
+    destination,
+  )
+  try {
+    handleResult(core, config, { ...result, outcome: violation }, 1)
+    const send = claimNotification(core, 1)?.request
+    if (!send) throw new Error("Missing alert")
+    finishNotification(
+      core,
+      send.attemptId,
+      {
+        status: "delivered",
+        receipt: { messageId: "$alert" },
+      },
+      undefined,
+      2,
+    )
+    expect(
+      executeChatCommand(
+        core,
+        config,
+        { ...owner, eventId: "$reaction-1" },
+        {
+          kind: "ack-message",
+          messageId: "$conversation",
+        },
+      ),
+    ).toBeUndefined()
+    expect(core.db.select().from(chatCommands).all()).toHaveLength(0)
+    expect(isAcknowledged(core, issue)).toBe(false)
+    const identity = { ...owner, eventId: "$reaction-2" }
+    const reaction = { kind: "ack-message", messageId: "$alert" } as const
+    expect(executeChatCommand(core, config, identity, reaction)).toContain(
+      "Acknowledgment recorded",
+    )
+    expect(executeChatCommand(core, config, identity, reaction)).toContain(
+      "Acknowledgment recorded",
+    )
+    expect(core.db.select().from(chatCommands).all()).toHaveLength(1)
+    expect(isAcknowledged(core, issue)).toBe(true)
+  } finally {
+    core.close()
+  }
+})
+
+test("a claimed Matrix alert waits for startup and a rejected device stops retrying", async () => {
+  const secretEnv = "TEST_MATRIX_REJECTED_TOKEN"
+  const original = process.env[secretEnv]
+  process.env[secretEnv] = "fixture-token"
+  const core = openCoreDatabase(":memory:")
+  const api = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      await Bun.sleep(50)
+      return Response.json(
+        { errcode: "M_UNKNOWN_TOKEN", error: "fixture" },
+        { status: 401 },
+      )
+    },
+  })
+  const destination = "matrix:!alerts:fixture.invalid"
+  const owner = "@owner:fixture.invalid"
+  const config = fixtureConfig(
+    {
+      id: "ops",
+      kind: "matrix",
+      accessTokenEnv: secretEnv,
+      baseUrl: api.url.origin,
+      commands: {
+        channelIds: ["!alerts:fixture.invalid"],
+        ownerUserIds: [owner],
+      },
+    },
+    destination,
+  )
+  const provider = config.chatProviders[0]
+  if (provider?.kind !== "matrix" || !provider.commands)
+    throw new Error("Missing Matrix commands")
+  const commands = new MatrixCommands(core, config, provider, provider.commands)
+  const stop = new AbortController()
+  const run = commands.run(stop.signal)
+  try {
+    handleResult(core, config, { ...result, outcome: violation }, 1)
+    const request = claimNotification(core, 1)?.request
+    if (!request) throw new Error("Missing alert")
+    expect(
+      await commands.deliver(request, true, AbortSignal.timeout(3000)),
+    ).toEqual({ status: "permanent" })
+    expect(await commands.deliver(request, true, stop.signal)).toEqual({
+      status: "permanent",
+    })
+    await run
+  } finally {
+    stop.abort()
+    await run
+    await api.stop(true)
+    core.close()
+    if (original === undefined) delete process.env[secretEnv]
+    else process.env[secretEnv] = original
+  }
+})
+
 test("Slack SDK accepts signed slash, mention and button events for owners in the configured conversation", async () => {
   const core = openCoreDatabase(":memory:")
   const config = fixtureConfig()
@@ -267,14 +567,13 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
           user: { id: "U10" },
           container: { type: "message", message_ts: "4.0" },
           trigger_id: trigger,
-          actions: [
-            { action_id: ackActionId, value: `${issue.genesis}/${result.id}` },
-          ],
+          actions: [{ action_id: ackActionId, value: deliveryId }],
         }),
       }).toString(),
       "application/x-www-form-urlencoded",
     )
   const commands = () => core.db.select().from(chatCommands).all()
+  let deliveryId = ""
   const mention = (eventId: string, text: string, retry = 0) =>
     signed(
       JSON.stringify({
@@ -302,6 +601,7 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     expect(commands()).toHaveLength(0)
 
     handleResult(core, config, { ...result, outcome: violation })
+    deliveryId = core.db.select().from(actions).get()?.id ?? ""
     expect((await button("click")).ok).toBe(true)
     expect(commands().map(({ eventId }) => eventId)).toEqual(["button:click"])
     expect((await button("click")).ok).toBe(true)

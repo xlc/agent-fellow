@@ -6,7 +6,7 @@ The examples describe the proposed V1 invariant SDK. Checks share the raw watch 
 
 ### Raw state and storage atoms
 
-Declare the exact keys and main-trie prefixes a supported runtime branch can read. Declare a map prefix for invariants that must include future entries, such as an account-balance sum. An exact-key declaration covers a missing value, and a child-trie key declaration includes its child identifier. Evaluate only when the required state is available at the selected best block hash. On a fork, the SDK restores state and reevaluates against the replacement branch.
+Declare the exact keys and prefixes a supported runtime branch can read. Declare a map prefix for invariants that must include future entries, such as an account-balance sum. An exact-key declaration covers a missing value, and a child-trie declaration includes its child identifier. Evaluate only when the required state is available at the selected best block hash. On a fork, the SDK restores state and reevaluates against the replacement branch.
 
 Keep raw bytes in ordinary maps, outside deep MobX observability. Use canonical content-based storage identities; distinct `Uint8Array` objects containing the same key must resolve to the same entry.
 
@@ -35,9 +35,9 @@ interface ReactiveMap<K, V> {
 }
 ```
 
-Provide named `computed` helpers backed directly by MobX. `entries()` is supported, but a calculation that enumerates every entry has collection-wide cost.
+Named `computed` helpers are backed directly by MobX. A calculation that uses `entries()` to enumerate every row has collection-wide cost. Iteration order may differ across snapshots and restores, so sort explicitly for order-sensitive calculations.
 
-Implement a focused `reduceIncremental` helper only for reducers with explicit `initial`, `project`, `add`, and `remove` operations. Do not imply arbitrary reducers can be updated in constant time.
+`reduceIncremental` requires explicit `initial`, `project`, `add`, and `remove` operations. Start from the empty accumulator and remove each entry's old contribution on replacement or deletion. Results must depend on the current contributions independently of their arrival order. Update cost depends on the reducer's operations.
 
 ### Collection operators
 
@@ -63,9 +63,7 @@ Capture reaction/projection errors explicitly. A failed contribution invalidates
 
 ### Dependency provenance
 
-Maintain direct dependency links and expose `explain(value)` and `rawDependencies(value)`.
-
-Use MobX's public dependency inspection for ordinary computed edges. Add explicit SDK edges for incremental operators: an aggregate maintained through callbacks does not automatically retain a MobX dependency edge to every contribution. [3]
+Expose `explain(value)` and `rawDependencies(value)` using direct links recorded at SDK reads and links already present in the incremental indexes. Use public MobX dependency inspection to verify tracking on small fixtures. Its eager tree traversal makes it unsuitable for bounded production diagnostics. An aggregate maintained through callbacks needs explicit links to its contributions. [3]
 
 Provenance includes:
 

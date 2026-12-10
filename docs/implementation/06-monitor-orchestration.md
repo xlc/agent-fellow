@@ -49,7 +49,7 @@ Give each evaluation one wall-clock deadline from the start of pinned reads thro
 ## Deliver committed frames
 
 - Use one ordered NDJSON writer and a cancellable stdin reader. Invalidate readiness at startup, on a branch switch, buffer overflow, entry to recovery, or source loss. Send ineligible health at the next available write boundary when readiness is revoked. Respect backpressure and keep diagnostic logs on stderr.
-- Drive the outbox's ordered pending query with a per-session cursor so newer frames can proceed while earlier ACKs are outstanding. Route validated ACKs to the repository. Start a new pipe session by replaying pending frames with their persisted IDs and original observation times.
+- Create a fresh `MonitorOutput` per pipe session. Revoke readiness and publish the durable sequence with a null ready block on startup. After a commit, publish its sequence and eligible best block. Call `revoke()` on a fork or gap while delivery is in progress. Route validated ACKs to the repository.
 - Send ready health only for the committed hash, number, and sequence after all pending frames through that checkpoint have been written. Before writing ready, verify the session and that the committed target remains on the selected branch within the bounded catch-up window. Ordinary descendant arrivals can leave this checkpoint eligible while its successor is evaluated. On a lost session, orphaned target, or overflow, revoke readiness until reconciliation completes. Readiness describes synchronization. The core checks the individual outcome and its age before signing. Heartbeats report liveness and leave the original observation time intact. Alerts and corrections can be delivered before finality.
 
 ## Acceptance

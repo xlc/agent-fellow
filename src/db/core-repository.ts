@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, sql } from "drizzle-orm"
+import { applyIncident } from "../core/incidents.ts"
 import type { DurableFrame } from "../core/protocol.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
 import { observations } from "./core-schema.ts"
@@ -106,6 +107,7 @@ export function recordFrame(
         })
         .returning()
         .get()
+      observation.incidentId = applyIncident(core, observation, corrected)
       apply(observation, corrected)
       return true
     })

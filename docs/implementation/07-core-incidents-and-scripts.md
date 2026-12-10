@@ -17,15 +17,7 @@ Wire the service CLI to one supervised monitor per monitored genesis hash. Turn 
 
 ## Incidents and forks
 
-Use source genesis and check ID as the incident scope. Keep the latest observation distinct from the incident's last decisive outcome.
-
-| Observation | Incident and rule effect |
-| --- | --- |
-| Evaluated `warning` or `error` | Open an incident on the first violation and match its configured source, check, and status. Record subsequent violating observations under the same incident ID. |
-| Evaluated `ok` | Resolve the open incident. A later violation opens a new incident. |
-| `deferred`, `unsupported`, or `execution-error` | Record the outcome, preserve the open incident if one exists, and clear accounting eligibility for that check. |
-
-Associate each decisive violation with its incident ID. On a correction, mark the referenced observation orphaned and derive the affected incident from the latest surviving decisive outcome by transition sequence. An orphaned opening remains recorded as a bug on its source block. An orphaned pass can restore an earlier open incident on the surviving branch. Preserve the original alert and action history. Update the branch status of pending alerts, follow up on alerts already sent, and revoke pending governance work that lost eligibility. Process the replacement observation separately. A replacement that defers preserves any surviving open incident. Re-selection of a formerly orphaned block uses its new sequence and result ID.
+Use the incident ID on the recorded observation to match and deduplicate actions. `recordFrame()` opens or resolves the incident on evaluated outcomes and recomputes its status from surviving evidence on a correction. Each observation retains its original block and incident identity. Wire action effects into the same transaction to update pending alerts, follow up on delivered alerts, and revoke ineligible governance work. Process the replacement observation separately.
 
 ## Plans, attempts, and delivery
 

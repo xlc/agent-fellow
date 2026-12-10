@@ -52,7 +52,6 @@ Paths below are relative to the repository root.
 - `src/core/supervisor.ts`: `startMonitor()`, `restartMonitor()`, shutdown/backoff.
 - `src/core/scripts.ts`: `runCheck()`, `runNotification()`.
 - `src/core/rules.ts`: `evaluateRules()`, `checkActionEligibility()`.
-- `src/core/incidents.ts`: `openOrUpdate()`, `resolveOnPass()`.
 - `src/core/actions.ts`: dispatch, deduplication, reconciliation, retry handling.
 - `src/governance/proposals.ts`: approved call construction and preimage handling.
 - `src/governance/referenda.ts`: matching, submission, current status.

@@ -33,6 +33,45 @@ const pageValues = z
   )
   .length(1)
 
+export async function mainStorageValues(
+  client: SubstrateClient,
+  block: Hex,
+  keys: Hex[],
+  signal: AbortSignal,
+): Promise<(string | null)[]> {
+  const request = await client.request<unknown>(
+    "state_queryStorageAt",
+    [keys, block],
+    signal,
+  )
+  // Some nodes omit the empty change set. No values are needed for an empty page.
+  if (keys.length === 0 && Array.isArray(request) && request.length === 0)
+    return []
+  const [page] = pageValues.parse(request)
+  if (
+    !page ||
+    hash(page.block) !== block ||
+    page.changes.length !== keys.length
+  ) {
+    throw new ChainError(
+      "incomplete",
+      "Storage value page did not match the requested block and keys",
+    )
+  }
+  const values = new Map(
+    page.changes.map(([key, value]) => [bytes(key), value]),
+  )
+  return keys.map((key) => {
+    const value = values.get(key)
+    if (value === undefined)
+      throw new ChainError(
+        "incomplete",
+        "Storage response omitted a requested key",
+      )
+    return value
+  })
+}
+
 type Trie = { childTrie: Hex | null; exact: Set<Hex>; prefixes: Set<Hex> }
 
 export function normalizeWatch(watch: WatchPlan): WatchPlan {
@@ -290,7 +329,7 @@ export class StorageReader {
       checkSignal(deadline)
       const values =
         childTrie === null
-          ? await this.#mainPageValues(block, keys, deadline)
+          ? await mainStorageValues(this.client, block, keys, deadline)
           : await this.client.request<unknown>(
               "childstate_getStorageEntries",
               [childStorageKey(childTrie), keys, block],
@@ -308,36 +347,6 @@ export class StorageReader {
     } catch (error) {
       throw rpcFailure(error, deadline)
     }
-  }
-
-  async #mainPageValues(
-    block: Hex,
-    keys: Hex[],
-    signal: AbortSignal,
-  ): Promise<unknown[]> {
-    const request = await this.client.request<unknown>(
-      "state_queryStorageAt",
-      [keys, block],
-      signal,
-    )
-    // Some nodes omit the empty change set. No values are needed for an empty page.
-    if (keys.length === 0 && Array.isArray(request) && request.length === 0)
-      return []
-    const [page] = pageValues.parse(request)
-    if (
-      !page ||
-      hash(page.block) !== block ||
-      page.changes.length !== keys.length
-    ) {
-      throw new ChainError(
-        "incomplete",
-        "Storage value page did not match the requested block and keys",
-      )
-    }
-    const values = new Map(
-      page.changes.map(([key, value]) => [bytes(key), value]),
-    )
-    return keys.map((key) => values.get(key))
   }
 
   async *#values(

@@ -8,7 +8,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | --- | --- |
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Investigate the pinned issuance discrepancy. Keep native DOT accounting diagnostic until the formula is verified. |
 | [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Extend the production monitor’s failure and recovery fixtures. |
-| [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Exercise source loss during script classification and connect governance dispatch to current monitor evidence. |
+| [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Connect governance dispatch and recovery to current monitor evidence. |
 | [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
 | [09. Notifications](implementation/09-notifications.md) | Verify notification delivery against the deployment destinations. |
 | [10. Integration and operations](implementation/10-integration-and-operations.md) | Measure representative replication, restart and delivery workloads. Verify remaining deployment and provider scenarios. |

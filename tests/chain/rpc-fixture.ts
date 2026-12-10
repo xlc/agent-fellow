@@ -130,8 +130,11 @@ export class RpcFixture {
   storageStarted = Promise.withResolvers<void>()
   #operationId = 0
 
-  constructor(private readonly storage?: FixtureStorage) {
-    this.base = this.block(1)
+  constructor(
+    private readonly storage?: FixtureStorage,
+    genesisTag = 1,
+  ) {
+    this.base = this.block(genesisTag)
     this.best = this.base
     this.finalized = this.base
   }

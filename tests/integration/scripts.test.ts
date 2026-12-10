@@ -138,12 +138,23 @@ test("the core schedules one pinned executable per interval and corrects a fork 
   }
 }, 10000)
 
-test("after an offline fork the CLI corrects the delivered script alert only in its original destination", async () => {
+test("a second chain delivers through an outage while the CLI recovers an offline fork on the original route", async () => {
   const node = new RpcFixture()
   const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
+  const sibling = node.block(3, node.base)
+  const right = node.block(4, sibling)
+  const other = new RpcFixture(undefined, 8)
+  const violation = other.block(9, other.base)
   node.select(left)
-  const server = loopback(node)
+  let historyUnavailable = true
+  let disconnected = false
+  const server = loopback(node, (req) => {
+    if (req.method !== "chain_getHeader" || req.params?.[0] !== sibling.hash)
+      return false
+    if (historyUnavailable) disconnected = true
+    return historyUnavailable
+  })
+  const otherServer = loopback(other)
   const directory = await mkdtemp(join(tmpdir(), "fellow-offline-script-"))
   const configPath = join(directory, "config.ts")
   const entry = join(directory, "check.ts")
@@ -160,25 +171,32 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     `const {deliveryId} = await Bun.stdin.json()
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
+  const sources = [
+    { genesis: node.base.hash, port: server.port, trigger: left.hash },
+    {
+      genesis: other.base.hash,
+      port: otherServer.port,
+      trigger: violation.hash,
+    },
+  ]
   const configure = (destination: string) =>
     writeFile(
       configPath,
       `export default ${JSON.stringify({
         dataDirectory: directory,
-        chains: [
-          {
-            genesis: node.base.hash,
-            label: "Fixture",
-            rpc: `ws://127.0.0.1:${server.port}`,
-            checks: [
-              {
-                id: "external",
-                intervalMs: 60000,
-                command: { runtime: "bun", entry, args: [left.hash] },
-              },
-            ],
-          },
-        ],
+        chains: sources.map((source) => ({
+          genesis: source.genesis,
+          label: "Fixture",
+          rpc: `ws://127.0.0.1:${source.port}`,
+          retry: { attempts: 8, initialDelayMs: 100, maxDelayMs: 400 },
+          checks: [
+            {
+              id: "external",
+              intervalMs: 60000,
+              command: { runtime: "bun", entry, args: [source.trigger] },
+            },
+          ],
+        })),
         notifications: [
           {
             id: "ops",
@@ -186,15 +204,13 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
             command: { runtime: "bun", entry: notifier },
           },
         ],
-        rules: [
-          {
-            id: "alert",
-            sourceGenesis: node.base.hash,
-            checkId: "external",
-            status: "error",
-            actions: [{ kind: "notify", notificationId: "ops" }],
-          },
-        ],
+        rules: sources.map((source) => ({
+          id: source.genesis,
+          sourceGenesis: source.genesis,
+          checkId: "external",
+          status: "error",
+          actions: [{ kind: "notify", notificationId: "ops" }],
+        })),
       })}`,
     )
   await configure("original")
@@ -207,6 +223,7 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     db.exec("PRAGMA busy_timeout = 2000")
     await until("script alert", () => deliveredNotifications(db).length === 1)
     const [alert] = deliveredNotifications(db)
+    if (!alert) throw new Error("Missing original alert")
     expect(alert).toMatchObject({
       destination: "original",
       notice: { kind: "alert", block: { hash: left.hash } },
@@ -214,8 +231,25 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
     node.select(right)
+    other.select(violation)
     await configure("new")
     child = launchCli(configPath, log)
+    await until(
+      "source loss during historical classification",
+      () => disconnected,
+    )
+    await until("independent chain alert", () =>
+      deliveredNotifications(db).some((r) => r.genesis === other.base.hash),
+    )
+    expect(
+      db
+        .query("SELECT script_state FROM observations WHERE id=?")
+        .get(alert.notice.resultId),
+    ).toEqual({ script_state: "recheck" })
+    expect(
+      deliveredNotifications(db).filter((r) => r.genesis === node.base.hash),
+    ).toEqual([alert])
+    historyUnavailable = false
     await until("script fork correction", () =>
       deliveredNotifications(db).some((r) => r.notice.kind === "correction"),
     )
@@ -228,20 +262,24 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
           )
           .get(right.hash),
     )
-    expect(deliveredNotifications(db)[1]).toMatchObject({
+    expect(
+      deliveredNotifications(db).find((r) => r.notice.kind === "correction"),
+    ).toMatchObject({
       destination: "original",
       notice: {
         kind: "correction",
         block: { hash: left.hash },
         replacement: { hash: right.hash },
-        originalDeliveryId: alert?.deliveryId,
-        originalReceipt: { messageId: alert?.deliveryId },
+        originalDeliveryId: alert.deliveryId,
+        originalReceipt: { messageId: alert.deliveryId },
       },
     })
     expect(
       db
-        .query("SELECT kind, destination, status FROM actions ORDER BY rowid")
-        .all(),
+        .query(
+          "SELECT kind, destination, status FROM actions WHERE genesis=? ORDER BY rowid",
+        )
+        .all(node.base.hash),
     ).toEqual([
       { kind: "notify", destination: "original", status: "done" },
       { kind: "correction", destination: "original", status: "done" },
@@ -249,13 +287,13 @@ test("after an offline fork the CLI corrects the delivered script alert only in 
     expect(
       db
         .query("SELECT orphaned,script_state FROM observations WHERE id=?")
-        .get(alert?.notice.resultId ?? ""),
+        .get(alert.notice.resultId),
     ).toEqual({ orphaned: 1, script_state: "settled" })
   } finally {
     child.kill("SIGTERM")
     await child.exited
     db?.close()
-    await server.stop(true)
+    await Promise.all([server.stop(true), otherServer.stop(true)])
     await rm(directory, { recursive: true, force: true })
   }
 }, 12000)

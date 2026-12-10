@@ -1,0 +1,542 @@
+import { expect, test } from "bun:test"
+import { monitorConfig, validateConfig } from "../src/config.ts"
+import {
+  type CoreFrame,
+  type DurableFrame,
+  encodeFrame,
+  type MonitorFrame,
+  MonitorReadiness,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  readCoreFrames,
+  readMonitorFrames,
+  receiveMonitor,
+  writeFrame,
+} from "../src/core/protocol.ts"
+import { createLogger } from "../src/logger.ts"
+import {
+  genesis,
+  monitorReplayFixture,
+  observedAt,
+  otherGenesis,
+} from "./fixtures/monitor-replay.ts"
+
+const version = PROTOCOL_VERSION
+const {
+  oldResult,
+  result,
+  ready,
+  heartbeat,
+  syncing,
+  replacement,
+  correction,
+  replacementReady,
+} = monitorReplayFixture()
+
+async function* chunks(...values: Uint8Array[]) {
+  yield* values
+}
+
+async function collect<T>(frames: AsyncIterable<T>) {
+  const received = []
+  for await (const frame of frames) received.push(frame)
+  return received
+}
+
+test("monitor frames round-trip all outcomes across split UTF-8 and combined input", async () => {
+  const frames: MonitorFrame[] = [
+    result,
+    {
+      ...result,
+      branch: null,
+      outcome: { kind: "deferred", migrationId: "m", reason: "In progress" },
+    },
+    replacement,
+    {
+      ...result,
+      runtime: null,
+      branch: null,
+      outcome: { kind: "execution-error", message: "Failed" },
+    },
+    correction,
+    ready,
+    heartbeat,
+    { kind: "metrics", version, genesis, values: { rows: 42 } },
+  ]
+  const stream = Buffer.concat(frames.map((frame) => encodeFrame(frame)))
+  const utf8 = stream.indexOf(Buffer.from("Δ"))
+  expect(utf8).toBeGreaterThan(0)
+  expect(
+    await collect(
+      readMonitorFrames(
+        chunks(stream.subarray(0, utf8 + 1), stream.subarray(utf8 + 1)),
+        genesis,
+      ),
+    ),
+  ).toEqual(frames)
+})
+
+test("JSON details retain keys that coincide with JavaScript object properties", async () => {
+  const details = JSON.parse(
+    '{"__proto__":{"balance":"1"},"constructor":"check"}',
+  )
+  const frame: MonitorFrame = {
+    ...result,
+    outcome: {
+      kind: "evaluated",
+      status: "error",
+      message: "Mismatch",
+      details,
+    },
+  }
+  const [received] = await collect(
+    readMonitorFrames(chunks(encodeFrame(frame)), genesis),
+  )
+  if (received?.kind !== "result" || received.outcome.kind !== "evaluated") {
+    throw new Error("Expected an evaluated result")
+  }
+  expect(JSON.stringify(received.outcome.details)).toBe(JSON.stringify(details))
+})
+
+test("core frames require init first and bind ACKs and shutdown to its genesis", async () => {
+  const config = validateConfig(
+    {
+      chains: [
+        {
+          genesis,
+          rpc: "ws://localhost:9944",
+          label: "fixture",
+          monitor: { invariants: [{ id: "issuance", module: "fixture.ts" }] },
+          governance: {
+            track: 0,
+            signer: { secretEnv: "TEST_SIGNING_KEY", proxyFor: "test" },
+          },
+        },
+      ],
+    },
+    "/fixture",
+  )
+  const [chain] = config.chains
+  if (!chain) throw new Error("Missing chain")
+  const init: CoreFrame = {
+    kind: "init",
+    version,
+    genesis,
+    config: monitorConfig(config, chain),
+  }
+  const ack: CoreFrame = { kind: "ack", version, genesis, id: result.id }
+  const shutdown: CoreFrame = { kind: "shutdown", version, genesis }
+  let readAfterShutdown = false
+  async function* stillOpenCorePipe() {
+    yield encodeFrame(init)
+    yield encodeFrame(shutdown)
+    readAfterShutdown = true
+  }
+  expect(await collect(readCoreFrames(stillOpenCorePipe()))).toEqual([
+    init,
+    shutdown,
+  ])
+  expect(readAfterShutdown).toBe(false)
+  expect(Buffer.from(encodeFrame(init)).toString()).not.toContain(
+    "TEST_SIGNING_KEY",
+  )
+  expect(
+    await collect(
+      readCoreFrames(
+        chunks(encodeFrame(init), encodeFrame(ack), encodeFrame(shutdown)),
+      ),
+    ),
+  ).toEqual([init, ack, shutdown])
+  await expect(
+    collect(readCoreFrames(chunks(encodeFrame(ack)))),
+  ).rejects.toMatchObject({ reason: "unexpected-frame" })
+  await expect(
+    collect(readCoreFrames(chunks(encodeFrame(init), encodeFrame(init)))),
+  ).rejects.toMatchObject({
+    reason: "unexpected-frame",
+  })
+  await expect(
+    collect(
+      readCoreFrames(
+        chunks(
+          encodeFrame(init),
+          encodeFrame({ ...ack, genesis: otherGenesis }),
+        ),
+      ),
+    ),
+  ).rejects.toMatchObject({ reason: "wrong-genesis" })
+})
+
+test("monitor decoder fails with a bounded diagnostic on invalid data", async () => {
+  const invalid: [string, string][] = [
+    ["{broken:private:fixture-secret}\n", "invalid-json"],
+    [
+      `${JSON.stringify({ ...heartbeat, version: 9 })}\n`,
+      "incompatible-version",
+    ],
+    [
+      `${JSON.stringify({ ...heartbeat, genesis: otherGenesis })}\n`,
+      "wrong-genesis",
+    ],
+    [
+      `${JSON.stringify({ ...heartbeat, kind: "ack", id: "example" })}\n`,
+      "invalid-payload",
+    ],
+    [`${JSON.stringify({ ...result, sequence: -1 })}\n`, "invalid-payload"],
+    [`${JSON.stringify({ ...result, runtime: null })}\n`, "invalid-payload"],
+    [
+      `${JSON.stringify({
+        ...result,
+        outcome: { ...result.outcome, details: { balance: 1e25 } },
+      })}\n`,
+      "invalid-payload",
+    ],
+    [JSON.stringify(heartbeat), "truncated-frame"],
+  ]
+  for (const [wire, reason] of invalid) {
+    await expect(
+      collect(readMonitorFrames(chunks(Buffer.from(wire)), genesis)),
+    ).rejects.toMatchObject({ reason })
+  }
+  await expect(
+    collect(readMonitorFrames(chunks(Uint8Array.of(255, 10)), genesis)),
+  ).rejects.toMatchObject({
+    reason: "invalid-json",
+  })
+  const bytes = encodeFrame(heartbeat)
+  expect(
+    await collect(readMonitorFrames(chunks(bytes), genesis, bytes.length - 1)),
+  ).toEqual([heartbeat])
+  await expect(
+    collect(
+      readMonitorFrames(
+        chunks(bytes.subarray(0, 3), bytes),
+        genesis,
+        bytes.length - 1,
+      ),
+    ),
+  ).rejects.toMatchObject({ reason: "frame-too-large" })
+  expect(() => encodeFrame(heartbeat, 5)).toThrow(ProtocolError)
+})
+
+test("writer awaits the pipe before returning", async () => {
+  const gate = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<Uint8Array>()
+  const writer = new WritableStream<Uint8Array>({
+    async write(bytes) {
+      entered.resolve(bytes)
+      await gate.promise
+    },
+  }).getWriter()
+  let completed = false
+  const sending = writeFrame(writer, heartbeat).then(() => {
+    completed = true
+  })
+  expect(await entered.promise).toEqual(encodeFrame(heartbeat))
+  expect(completed).toBe(false)
+  gate.resolve()
+  await sending
+  expect(completed).toBe(true)
+  await writer.close()
+})
+
+test("durable replay is processed before readiness and fork correction survives ineligibility", async () => {
+  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  const firstReceipt = Promise.withResolvers<void>()
+  const firstFrame = Promise.withResolvers<void>()
+  const acked: string[] = []
+  const durable = new Map<string, DurableFrame>()
+  const corrected: string[] = []
+  const eligible = (frame: typeof result, revision = "2") =>
+    readiness.allowsAccountingViolation(
+      frame,
+      "issuance",
+      revision,
+      200,
+      observedAt,
+    )
+  let observedStatus = 0
+  const received = receiveMonitor(
+    chunks(
+      Buffer.concat(
+        [
+          oldResult,
+          result,
+          ready,
+          oldResult,
+          syncing,
+          correction,
+          replacement,
+          replacementReady,
+        ].map((frame) => encodeFrame(frame)),
+      ),
+    ),
+    readiness,
+    {
+      async record(frame) {
+        if (durable.size === 0) {
+          firstFrame.resolve()
+          await firstReceipt.promise
+        }
+        if (durable.has(frame.id)) return
+        durable.set(frame.id, frame)
+        if (frame.kind === "correction") {
+          expect(eligible(result)).toBe(false)
+          corrected.push(frame.orphanedResultId)
+        }
+      },
+      async ack(frame) {
+        expect(durable.has(frame.id)).toBe(true)
+        acked.push(frame.id)
+      },
+      onStatus() {
+        observedStatus++
+        if (observedStatus === 1) {
+          expect(eligible(result)).toBe(true)
+          expect(eligible(oldResult, "1")).toBe(false)
+        }
+        if (observedStatus === 3) {
+          expect(eligible(replacement)).toBe(false)
+        }
+      },
+    },
+  )
+  await firstFrame.promise
+  expect(observedStatus).toBe(0)
+  expect(acked).toEqual([])
+  expect(eligible(result)).toBe(false)
+  firstReceipt.resolve()
+  await expect(received).rejects.toMatchObject({ reason: "session-closed" })
+  expect(acked).toEqual([
+    oldResult.id,
+    result.id,
+    oldResult.id,
+    correction.id,
+    replacement.id,
+  ])
+  expect(corrected).toEqual([result.id])
+  expect(durable.size).toBe(4)
+  expect(observedStatus).toBe(3)
+  expect(eligible(result)).toBe(false)
+})
+
+test("heartbeats preserve session liveness but cannot renew any result or another chain", () => {
+  let elapsed = 0
+  const readiness = new MonitorReadiness(genesis, 100, () => elapsed)
+  const independent = new MonitorReadiness(otherGenesis, 1000, () => elapsed)
+  const otherResult: typeof result = { ...result, genesis: otherGenesis }
+  expect(ready.kind).toBe("health")
+  independent.observe({ ...ready, genesis: otherGenesis })
+  readiness.observe(ready)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt - 1,
+    ),
+  ).toBe(false)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "wrong",
+      30,
+      observedAt,
+    ),
+  ).toBe(false)
+  elapsed = 90
+  readiness.observe(heartbeat)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt + 31,
+    ),
+  ).toBe(false)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt + 30,
+    ),
+  ).toBe(true)
+  elapsed = 190
+  readiness.observe(heartbeat)
+  readiness.observe(ready)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt,
+    ),
+  ).toBe(false)
+  expect(
+    independent.allowsAccountingViolation(
+      otherResult,
+      "issuance",
+      "2",
+      30,
+      observedAt,
+    ),
+  ).toBe(true)
+  expect(
+    independent.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt,
+    ),
+  ).toBe(false)
+})
+
+test("a failed correction receipt closes readiness and leaves its frame unacknowledged", async () => {
+  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  readiness.observe(ready)
+  const eligible = () =>
+    readiness.allowsAccountingViolation(result, "issuance", "2", 30, observedAt)
+  expect(eligible()).toBe(true)
+  const acked: string[] = []
+  await expect(
+    receiveMonitor(chunks(encodeFrame(correction)), readiness, {
+      async record() {
+        expect(eligible()).toBe(false)
+        throw new Error("Receipt failed")
+      },
+      async ack(frame) {
+        acked.push(frame.id)
+      },
+      onStatus() {},
+    }),
+  ).rejects.toThrow("Receipt failed")
+  expect(acked).toEqual([])
+  expect(eligible()).toBe(false)
+})
+
+test("stale and conflicting ready checkpoints cannot authorize a previously observed violation", () => {
+  const readiness = new MonitorReadiness(genesis, 100, () => 0)
+  readiness.observe(ready)
+  readiness.observe(correction)
+  expect(() => readiness.observe(ready)).toThrow("unexpected-checkpoint")
+  readiness.observe(replacementReady)
+  expect(
+    readiness.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt,
+    ),
+  ).toBe(false)
+
+  const conflicting = new MonitorReadiness(genesis, 100, () => 0)
+  conflicting.observe(result)
+  expect(() =>
+    conflicting.observe({
+      kind: "health",
+      version,
+      genesis,
+      state: {
+        kind: "ready",
+        sequence: result.sequence,
+        block: replacement.block,
+      },
+    }),
+  ).toThrow("unexpected-checkpoint")
+  expect(
+    conflicting.allowsAccountingViolation(
+      result,
+      "issuance",
+      "2",
+      30,
+      observedAt,
+    ),
+  ).toBe(false)
+})
+
+test.each([
+  { bytes: encodeFrame(oldResult), message: "Broken ACK pipe" },
+  { bytes: Buffer.from("{broken}\n"), message: "invalid-json" },
+])(
+  "failure ($message) revokes readiness before transport cleanup",
+  async ({ bytes, message }) => {
+    const readiness = new MonitorReadiness(genesis, 100, () => 0)
+    const closing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    async function* delayedCleanup() {
+      try {
+        yield bytes
+      } finally {
+        closing.resolve()
+        await release.promise
+      }
+    }
+    readiness.observe(ready)
+    const received = receiveMonitor(delayedCleanup(), readiness, {
+      record() {},
+      async ack() {
+        throw new Error("Broken ACK pipe")
+      },
+      onStatus() {},
+    })
+    await closing.promise
+    try {
+      expect(
+        readiness.allowsAccountingViolation(
+          result,
+          "issuance",
+          "2",
+          30,
+          observedAt,
+        ),
+      ).toBe(false)
+    } finally {
+      release.resolve()
+      await expect(received).rejects.toThrow(message)
+    }
+  },
+)
+
+test("Pino redacts credential-bearing endpoints and raw diagnostics", () => {
+  const logs: string[] = []
+  const logger = createLogger({
+    write: (line) => {
+      logs.push(line)
+    },
+  })
+  logger.warn(
+    {
+      rpc: "wss://proxy:password@example.invalid/private?token=credential",
+      config: {
+        chain: {
+          governance: { signer: { secret: "private-fixture-signing-key" } },
+        },
+      },
+      rawFrame: "malformed raw input",
+      reason: new ProtocolError("invalid-payload").reason,
+    },
+    "Monitor session failed",
+  )
+  expect(logs).toHaveLength(1)
+  const line = logs.join("")
+  expect(JSON.parse(line)).toMatchObject({
+    msg: "Monitor session failed",
+    reason: "invalid-payload",
+  })
+  for (const secret of [
+    "password",
+    "credential",
+    "private-fixture-signing-key",
+    "malformed raw input",
+  ]) {
+    expect(line).not.toContain(secret)
+  }
+})

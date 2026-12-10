@@ -1,0 +1,324 @@
+import { expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  type ConfigInput,
+  loadConfig,
+  monitorConfig,
+  monitorInvocation,
+  notificationInvocation,
+  validateConfig,
+} from "../src/config.ts"
+
+const source =
+  "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const target =
+  "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+function settings(): ConfigInput {
+  return {
+    chains: [
+      {
+        genesis: source,
+        label: "Source",
+        rpc: "ws://localhost:9944",
+        monitor: {
+          invariants: [
+            {
+              id: "issuance",
+              module: "checks/issuance.ts",
+              category: "accounting",
+            },
+          ],
+        },
+      },
+      {
+        genesis: target,
+        label: "Target",
+        rpc: "wss://example.invalid",
+        governance: { track: 0 },
+      },
+    ],
+    rules: [
+      {
+        id: "issuance",
+        sourceGenesis: source,
+        checkId: "issuance",
+        status: "error",
+        actions: [
+          {
+            kind: "pause",
+            targetGenesis: target,
+            proposal: { id: "demo" },
+            propose: true,
+            vote: "aye",
+          },
+        ],
+      },
+    ],
+  }
+}
+
+test("the dry-run example validates and keeps signer settings out of monitor configuration", async () => {
+  const config = await loadConfig(
+    join(import.meta.dir, "..", "config.example.ts"),
+  )
+  expect(config.dryRun).toBe(true)
+  const chain = config.chains[0]
+  if (!chain) throw new Error("Missing example monitor")
+  const projection = monitorConfig(config, chain)
+  expect(projection.statePath).toBe(
+    join(config.dataDirectory, "chains", chain.genesis, "state.sqlite"),
+  )
+  expect(projection.invariants[0]?.module).toBe(
+    join(import.meta.dir, "..", "checks/total-issuance/index.ts"),
+  )
+  expect(Object.keys(projection).sort()).toEqual([
+    "connectionTimeoutMs",
+    "invariants",
+    "limits",
+    "retry",
+    "rpc",
+    "statePath",
+    "trustStorageFeed",
+  ])
+  expect(config.chains[1]?.monitor).toBeUndefined()
+})
+
+test("duplicate genesis hashes are rejected after normalization", () => {
+  const config = settings()
+  config.chains.push({
+    genesis: `0x${"A".repeat(64)}`,
+    label: "Duplicate",
+    rpc: "ws://localhost:9944",
+  })
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Duplicate chain at chains.2.genesis",
+  )
+})
+
+test("a cyclic invariant setting reports the configuration field", () => {
+  const config = settings()
+  const invariant = config.chains[0]?.monitor?.invariants[0]
+  if (!invariant) throw new Error("Missing invariant")
+  const self: { self?: typeof self } = {}
+  self.self = self
+  invariant.settings = self
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "chains.0.monitor.invariants.0.settings",
+  )
+})
+
+test("missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely", () => {
+  const config = settings()
+  const [chain] = config.chains
+  if (!chain) throw new Error("Missing source chain")
+  expect(() =>
+    validateConfig({ ...config, freshnessMs: 0 }, "/fixture"),
+  ).toThrow("freshnessMs")
+  expect(() =>
+    validateConfig(
+      {
+        ...config,
+        chains: [{ ...chain, rpc: "private:invalid-credential" }],
+      },
+      "/fixture",
+    ),
+  ).toThrow(/^Invalid configuration at chains.0.rpc$/)
+  expect(() =>
+    validateConfig(
+      {
+        ...config,
+        chains: [{ ...chain, retry: { initialDelayMs: 1000, maxDelayMs: 10 } }],
+      },
+      "/fixture",
+    ),
+  ).toThrow("maxDelayMs")
+  expect(() =>
+    validateConfig(
+      {
+        ...config,
+        chains: [
+          {
+            ...chain,
+            checks: [
+              {
+                id: "issuance",
+                intervalMs: 10,
+                command: { runtime: "exec", entry: "run" },
+              },
+            ],
+          },
+        ],
+      },
+      "/fixture",
+    ),
+  ).toThrow("Duplicate ID at chains.0.checks.0.id")
+  expect(() =>
+    validateConfig(
+      {
+        ...config,
+        chains: [
+          {
+            ...chain,
+            checks: [
+              {
+                id: "script",
+                intervalMs: 10,
+                command: { runtime: "exec", entry: "run", args: "bad" },
+              },
+            ],
+          },
+        ],
+      },
+      "/fixture",
+    ),
+  ).toThrow("command.args")
+  expect(() =>
+    validateConfig(
+      { ...config, chains: [{ ...chain, monitor: undefined }] },
+      "/fixture",
+    ),
+  ).toThrow("Unknown check")
+  expect(() =>
+    validateConfig({ ...config, chains: [chain] }, "/fixture"),
+  ).toThrow("Unknown governance target")
+})
+
+test("proposal and vote permissions are independently enforced for live cross-chain rules", () => {
+  const config = settings()
+  const [monitored, governance] = config.chains
+  if (!monitored || !governance?.governance) throw new Error("Missing chain")
+  expect(validateConfig(config, "/fixture").dryRun).toBe(true)
+
+  config.dryRun = false
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Proposal permission required",
+  )
+  governance.governance.allowProposal = true
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Vote permission required",
+  )
+  governance.governance.allowVote = true
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Signing configuration required",
+  )
+  governance.governance.signer = {
+    secretEnv: "PROXY_KEY",
+    proxyFor: "fixture-account",
+  }
+  expect(validateConfig(config, "/fixture").dryRun).toBe(false)
+
+  const action = config.rules?.[0]?.actions[0]
+  if (action?.kind !== "pause") throw new Error("Missing Pause rule")
+  governance.governance.allowProposal = false
+  action.propose = false
+  expect(validateConfig(config, "/fixture").rules[0]?.actions[0]).toMatchObject(
+    { vote: "aye", propose: false },
+  )
+
+  const invariant = monitored.monitor?.invariants[0]
+  if (!invariant) throw new Error("Missing invariant")
+  expect(invariant.category).toBe("accounting")
+})
+
+test("checks and notifiers cannot request signing or Bun option variables", () => {
+  const config = settings()
+  const targetChain = config.chains[1]
+  if (!targetChain?.governance) throw new Error("Missing target chain")
+  targetChain.governance.signer = {
+    secretEnv: "PROXY_KEY",
+    proxyFor: "fixture-account",
+  }
+  targetChain.checks = [
+    {
+      id: "probe",
+      intervalMs: 1000,
+      command: { runtime: "bun", entry: "probe.ts", env: ["proxy_key"] },
+    },
+  ]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Protected environment variable",
+  )
+  const [check] = targetChain.checks
+  if (!check) throw new Error("Missing executable check")
+  check.command.env = ["NOTIFIER_TOKEN"]
+  config.notifications = [
+    {
+      id: "notify",
+      destination: "fixture",
+      command: { runtime: "bun", entry: "notify.ts" },
+      credentialEnv: ["NOTIFIER_TOKEN"],
+    },
+  ]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Protected environment variable at chains.1.checks.0.command.env",
+  )
+  targetChain.checks = []
+  const [notification] = config.notifications
+  if (!notification) throw new Error("Missing notifier")
+  notification.credentialEnv = ["BUN_OPTIONS"]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Protected environment variable",
+  )
+})
+
+test("Bun subprocesses use explicit environments and skip automatic env-file loading", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-env-"))
+  try {
+    await writeFile(
+      join(directory, ".env"),
+      "FILE_SECRET=fixture-file-secret\n",
+    )
+    const entry = join(directory, "probe.ts")
+    await writeFile(
+      entry,
+      `console.log(JSON.stringify({
+      signing: Boolean(process.env.PROXY_KEY), file: Boolean(process.env.FILE_SECRET),
+      notifier: Boolean(process.env.NOTIFIER_TOKEN),
+    }))`,
+    )
+    const config = validateConfig(
+      {
+        ...settings(),
+        notifications: [
+          {
+            id: "notify",
+            destination: "fixture",
+            command: {
+              runtime: "bun",
+              entry: "./probe.ts",
+            },
+            credentialEnv: ["NOTIFIER_TOKEN"],
+          },
+        ],
+      },
+      directory,
+    )
+    const notification = config.notifications[0]
+    if (!notification) throw new Error("Missing notifier")
+    const notifier = notificationInvocation(notification, {
+      PROXY_KEY: "signer",
+      NOTIFIER_TOKEN: "fixture",
+    })
+    for (const [invocation, receivesToken] of [
+      [notifier, true],
+      [monitorInvocation(entry), false],
+    ] as const) {
+      const child = Bun.spawn(invocation.argv, {
+        cwd: invocation.cwd,
+        env: invocation.env,
+        stdout: "pipe",
+      })
+      expect(JSON.parse(await child.stdout.text())).toEqual({
+        signing: false,
+        file: false,
+        notifier: receivesToken,
+      })
+      expect(await child.exited).toBe(0)
+    }
+  } finally {
+    await rm(directory, { recursive: true })
+  }
+})

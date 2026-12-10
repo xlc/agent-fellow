@@ -1,5 +1,16 @@
 import type { BlockRef } from "../chain/source.ts"
-import { type Command, commandInvocation } from "../config.ts"
+import {
+  type Command,
+  commandInvocation,
+  type Notification,
+  notificationInvocation,
+} from "../config.ts"
+import {
+  type NotificationRequest,
+  type NotificationResult,
+  notificationRequestSchema,
+  notificationResultSchema,
+} from "../notifications/protocol.ts"
 import {
   type CheckOutcome,
   checkResultSchema,
@@ -122,5 +133,33 @@ export async function runCheck(
           ? error.message
           : "Executable check failed",
     }
+  }
+}
+
+export async function runNotification(
+  notification: Notification,
+  request: NotificationRequest,
+  signal: AbortSignal,
+  environment = process.env,
+): Promise<NotificationResult> {
+  signal.throwIfAborted()
+  // A pre-spawn failure says nothing about an earlier send under reconciliation.
+  const unsent = request.operation === "send" ? "permanent" : "unknown"
+  const payload = notificationRequestSchema.safeParse(request)
+  if (notification.id !== request.notificationId || !payload.success)
+    return { status: unsent }
+  try {
+    const result = await runJsonCommand(
+      notificationInvocation(notification, environment),
+      notification.command,
+      payload.data,
+      signal,
+    )
+    const parsed = notificationResultSchema.safeParse(result)
+    return parsed.success ? parsed.data : { status: "unknown" }
+  } catch (error) {
+    if (error instanceof ScriptFailure && error.kind === "spawn")
+      return { status: unsent }
+    return { status: "unknown" }
   }
 }

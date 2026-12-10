@@ -11,7 +11,7 @@ Deliver provisional alerts from committed best-head results. If a fork orphans t
 
 ### Executable contract
 
-Use `notificationInvocation()` and the unit 07 runner. Pass one versioned JSON object on stdin per invocation. Require exit zero and exactly one UTF-8 JSON result on stdout. Share the runtime schemas between the core and the bundled executable without loading adapters in the core. Use the configured time and output limits and the notifier's explicit environment. Keep credentials, raw provider responses, and raw SDK errors out of the payload, receipts, and diagnostics.
+Use the shared request and result schemas in `src/notifications/protocol.ts` in the bundled executable. Dispatch through `runNotification()`, which supplies the notification environment and enforces the time and output limits. Build reconciliation input from the persisted send with `reconcileRequest()`. Keep credentials, raw provider responses, and raw SDK errors out of the payload, receipts, and diagnostics.
 
 - **Common input.** Carry `version` (`1`), `operation` (`send` or `reconcile`), `deliveryId`, `attemptId`, `notificationId`, a non-secret `destination`, chain genesis and label, check ID and revision, and incident ID. Keep the delivery ID and original observation stable. Persist the payload used by each send attempt so an uncertain attempt can be reconciled after restart. Allocate a fresh attempt ID per invocation and use it to apply its completion.
 - **Alert.** Carry `kind: "alert"`, original result ID, block hash and number, evaluated `warning` or `error`, and a short message. Include the block hash, delivery ID, and known branch status. If the block was orphaned before dispatch, include the replacement hash and report the violation on its original block.

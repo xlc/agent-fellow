@@ -1,6 +1,9 @@
 import { StorageCodecs } from "../chain/codecs.ts"
+import { checkSignal } from "../chain/rpc.ts"
 import {
   ChainError,
+  type Hex,
+  type PinnedBlock,
   type StorageChange,
   type WatchPlan,
 } from "../chain/source.ts"
@@ -135,6 +138,33 @@ export class InvariantRunner {
   constructor(raw: StateStore, checks: readonly LoadedInvariant[]) {
     this.sdk = new ReactiveSdk(raw)
     this.#checks = checks.map((check) => new CheckInstance(check, this.sdk))
+  }
+
+  async prepareAt(genesis: Hex, pin: PinnedBlock, previous: WatchPlan) {
+    const installed = await pin.runtime()
+    let execution: RuntimeContext["execution"] = null
+    if (
+      this.#checks.some(
+        (check) => check.loaded.definition.needsExecutionRuntime,
+      )
+    ) {
+      try {
+        execution = await pin.executionRuntime()
+      } catch (error) {
+        if (!(error instanceof ChainError && error.kind === "unavailable"))
+          throw error
+      }
+    }
+    checkSignal(pin.signal)
+    if (
+      installed.blockHash !== pin.block.hash ||
+      (execution && execution.blockHash !== pin.block.parentHash)
+    )
+      throw new ChainError(
+        "incomplete",
+        "Runtime descriptor belongs to a different block",
+      )
+    return this.prepare({ genesis, installed, execution }, previous)
   }
 
   /** Identify all raw watches before the monitor fetches changes or mutates live state. */

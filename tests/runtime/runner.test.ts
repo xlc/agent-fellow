@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { ChainError, type PinnedBlock } from "../../src/chain/source.ts"
 import {
   defineInvariant,
   type InvariantDefinition,
@@ -180,6 +181,69 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       ),
     ).toThrow("cover")
     expect(run([]).results[0]?.outcome).toMatchObject({ message: "27" })
+  } finally {
+    runner.dispose()
+  }
+})
+
+test("pinned preparation binds both descriptors to their blocks and tolerates a pruned parent", async () => {
+  const runner = new InvariantRunner(new StateStore(), [
+    loaded({
+      id: "hooks",
+      revision: "1",
+      needsExecutionRuntime: true,
+      declare: () => ({ kind: "unsupported", reason: "fixture" }),
+    }),
+  ])
+  const parent = { ...context.installed, blockHash: otherGenesis } as const
+  const pin: PinnedBlock = {
+    block: {
+      hash: genesis,
+      parentHash: otherGenesis,
+      stateRoot: genesis,
+      number: 10,
+    },
+    signal: new AbortController().signal,
+    runtime: async () => context.installed,
+    executionRuntime: async () => parent,
+    async *snapshot() {},
+  }
+  try {
+    const exact = await runner.prepareAt(genesis, pin, empty)
+    expect(exact.runtime.execution).toBe(parent)
+    const pruned = await runner.prepareAt(
+      genesis,
+      {
+        ...pin,
+        executionRuntime: async () => {
+          throw new ChainError("unavailable", "Historical state pruned")
+        },
+      },
+      empty,
+    )
+    expect(pruned.runtime.execution).toBe(null)
+    await expect(
+      runner.prepareAt(genesis, { ...pin, runtime: async () => parent }, empty),
+    ).rejects.toThrow("different block")
+    await expect(
+      runner.prepareAt(
+        genesis,
+        { ...pin, executionRuntime: async () => context.installed },
+        empty,
+      ),
+    ).rejects.toThrow("different block")
+    await expect(
+      runner.prepareAt(
+        genesis,
+        {
+          ...pin,
+          executionRuntime: async () => {
+            throw new ChainError("session-lost", "Disconnected")
+          },
+        },
+        empty,
+      ),
+    ).rejects.toThrow("Disconnected")
   } finally {
     runner.dispose()
   }

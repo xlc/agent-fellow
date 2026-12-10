@@ -4,7 +4,11 @@ import { blockIdentitySchema, type CheckOutcome, idSchema } from "../types.ts"
 
 const phaseSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("idle") }),
-  z.object({ kind: z.literal("unknown"), reason: z.string() }),
+  z.object({
+    kind: z.literal("unknown"),
+    id: idSchema.optional(),
+    reason: z.string(),
+  }),
   z.object({ kind: z.enum(["complete", "stuck"]), id: idSchema }),
   z.object({
     kind: z.enum(["pending", "running"]),

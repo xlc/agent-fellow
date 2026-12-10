@@ -14,7 +14,11 @@ import {
 /** Asset Hub Polkadot v2.7.0, finalized block 24,216,168. See the pinned evidence in Operations. */
 export const assetHubGenesis =
   "0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f"
-const unverifiedCursor = "The migration has no verified completion evidence"
+const unresolved = {
+  kind: "unknown",
+  id: "frame-migrations",
+  reason: "The migration has no verified completion evidence",
+} as const
 
 export function frameMigrationControls(
   runtime: RuntimeContext,
@@ -56,17 +60,13 @@ export function frameMigrationControls(
       | undefined
     if (current?.type === "Stuck")
       return { kind: "stuck", id: "frame-migrations" }
-    if (current !== undefined)
-      return {
-        kind: "unknown",
-        reason: unverifiedCursor,
-      }
     const prior = previous?.phase
     if (
+      current !== undefined ||
       prior?.kind === "stuck" ||
-      (prior?.kind === "unknown" && prior.reason === unverifiedCursor)
+      (prior?.kind === "unknown" && prior.id === unresolved.id)
     )
-      return { kind: "unknown", reason: unverifiedCursor }
+      return unresolved
     if (
       applied?.spec_name !== installed.specName ||
       applied.spec_version !== installed.specVersion

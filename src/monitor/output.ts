@@ -47,13 +47,19 @@ export class MonitorOutput {
   }
 
   evaluation(phase: "started" | "finished") {
+    if (phase === "finished") this.#invalidate()
     return this.#enqueue(() => this.#frame({ kind: "evaluation", phase }))
   }
 
-  revoke() {
+  #invalidate() {
     if (this.#target) this.#target.ready = null
-    if (this.#ineligible) return this.#tail
     this.#ineligible = true
+  }
+
+  revoke() {
+    const alreadyIneligible = this.#ineligible
+    this.#invalidate()
+    if (alreadyIneligible) return this.#tail
     return this.#enqueue(() =>
       this.#frame({ kind: "health", state: { kind: "ineligible" } }),
     )

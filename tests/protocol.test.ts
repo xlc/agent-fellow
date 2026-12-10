@@ -533,11 +533,16 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   now = 8
   session.observe(heartbeat)
   expect(eligible()).toBe(true)
+  session.observe({ ...evaluation, phase: "finished" })
+  expect(eligible()).toBe(false)
+  session.observe(ready)
+  expect(eligible()).toBe(true)
+  session.observe({ ...evaluation, phase: "started" })
   now = 30
   expect(eligible()).toBe(false)
   session.observe(heartbeat)
   expect(eligible()).toBe(false)
-  expect(session.remainingMs()).toBe(20)
+  expect(session.remainingMs()).toBe(28)
   session.observe({ ...evaluation, phase: "finished" })
   expect(session.remainingMs()).toBe(10)
   session.observe(ready)

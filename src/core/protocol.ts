@@ -247,6 +247,7 @@ export class MonitorReadiness {
           this.close()
           throw new ProtocolError("unexpected-frame")
         }
+        if (!entering) this.ready = false
         this.runDeadline = entering ? now + this.evaluationTimeoutMs : undefined
         this.heartbeatDeadline = now + this.heartbeatTimeoutMs
         return

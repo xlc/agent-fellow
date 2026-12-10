@@ -117,3 +117,33 @@ test("a blocked pipe retains fork evidence, drops obsolete readiness and replays
     repo.close()
   }
 })
+
+test("finishing a new evaluation suppresses an older ready marker behind a blocked write", async () => {
+  const repo = openStateRepository(":memory:", genesis)
+  const outputFrames: MonitorFrame[] = []
+  const hold = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<void>()
+  const output = new MonitorOutput(repo.outbox, async (bytes) => {
+    const frame: MonitorFrame = JSON.parse(new TextDecoder().decode(bytes))
+    outputFrames.push(frame)
+    if (frame.kind === "evaluation" && frame.phase === "started") {
+      entered.resolve()
+      await hold.promise
+    }
+  })
+  try {
+    const start = output.evaluation("started")
+    await entered.promise
+    const last = output.publish(1, monitorReplayFixture().result.block)
+    const finish = output.evaluation("finished")
+    hold.resolve()
+    await Promise.all([start, last, finish])
+    expect(outputFrames.map((f) => f.kind)).toEqual([
+      "evaluation",
+      "evaluation",
+    ])
+  } finally {
+    hold.resolve()
+    repo.close()
+  }
+})

@@ -1,6 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { openStateSource } from "../chain/client.ts"
-import type { StateSource } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
@@ -17,44 +16,39 @@ export async function runScheduledChecks(
   core: DatabaseConnection,
   config: Config,
   chain: Chain,
-  source: StateSource,
   signal: AbortSignal,
   notify: () => void,
   ready: () => void,
 ) {
-  if (source.genesisHash !== chain.genesis)
-    throw new Error("Executable chain genesis mismatch")
+  const source = await openStateSource(
+    {
+      endpoint: chain.rpc,
+      expectedGenesisHash: chain.genesis,
+      requestTimeoutMs: chain.connectionTimeoutMs,
+      startupTimeoutMs: chain.connectionTimeoutMs,
+    },
+    signal,
+  )
   const stop = new AbortController()
   const running = AbortSignal.any([signal, stop.signal])
   let changed = Promise.withResolvers<void>()
-  let dirty = true
-  const refresh = () => {
-    dirty = true
-    changed.resolve()
-  }
-  async function classify() {
-    await classifyScriptResults(
-      core,
-      config,
-      source,
-      AbortSignal.any([
-        running,
-        AbortSignal.timeout(chain.connectionTimeoutMs),
-      ]),
-    )
-    ready()
-    notify()
-  }
+  const refresh = () => changed.resolve()
   async function reconcile() {
     for (;;) {
+      await changed.promise
       running.throwIfAborted()
-      if (!dirty) {
-        changed = Promise.withResolvers<void>()
-        await changed.promise
-        continue
-      }
-      dirty = false
-      await classify()
+      changed = Promise.withResolvers<void>()
+      await classifyScriptResults(
+        core,
+        config,
+        source,
+        AbortSignal.any([
+          running,
+          AbortSignal.timeout(chain.connectionTimeoutMs),
+        ]),
+      )
+      ready()
+      notify()
     }
   }
   async function follow() {
@@ -114,38 +108,16 @@ export async function runScheduledChecks(
   running.addEventListener("abort", refresh, { once: true })
   const tasks: Promise<void>[] = []
   try {
+    refresh()
     tasks.push(follow(), reconcile())
     // Install the subscription and classifiers before the first script can finish.
     for (const check of chain.checks) tasks.push(schedule(check))
     await Promise.race(tasks)
   } finally {
     stop.abort()
+    source.close()
     invalidateScriptResults(core, chain.genesis)
     await Promise.allSettled(tasks)
     running.removeEventListener("abort", refresh)
-  }
-}
-
-export async function openScriptSession(
-  core: DatabaseConnection,
-  config: Config,
-  chain: Chain,
-  signal: AbortSignal,
-  notify: () => void,
-  ready: () => void,
-) {
-  const source = await openStateSource(
-    {
-      endpoint: chain.rpc,
-      expectedGenesisHash: chain.genesis,
-      requestTimeoutMs: chain.connectionTimeoutMs,
-      startupTimeoutMs: chain.connectionTimeoutMs,
-    },
-    signal,
-  )
-  try {
-    await runScheduledChecks(core, config, chain, source, signal, notify, ready)
-  } finally {
-    source.close()
   }
 }

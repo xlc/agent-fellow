@@ -8,7 +8,7 @@ import type { StartService } from "../main.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import type { DurableFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
-import { openScriptSession } from "./scheduled-checks.ts"
+import { runScheduledChecks } from "./scheduled-checks.ts"
 import {
   hasScriptWork,
   invalidateScriptResults,
@@ -80,7 +80,7 @@ export const startService: StartService = async ({
     if (chain.checks.length || hasScriptWork(core, chain.genesis)) {
       tasks.push(
         supervise(chain, "executable", running, (ready) =>
-          openScriptSession(
+          runScheduledChecks(
             core,
             config,
             chain,

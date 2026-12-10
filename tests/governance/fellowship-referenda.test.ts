@@ -100,7 +100,9 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
       selectReferendum(proposal, view, view, true, signal),
     ).rejects.toThrow("page")
     mode = "count"
-    await expect(Array.fromAsync(view.pages(signal))).rejects.toThrow("count")
+    await expect(Array.fromAsync(view.pages(signal))).rejects.toThrow(
+      "Invalid SCALE",
+    )
   } finally {
     client.destroy()
   }

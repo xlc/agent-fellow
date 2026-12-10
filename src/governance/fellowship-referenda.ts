@@ -1,6 +1,7 @@
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
 import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
+import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 import { storageLayout } from "../chain/storage-layout.ts"
@@ -70,12 +71,9 @@ export async function fellowshipReferenda(
         signal,
       )
       const limit: number =
-        encoded === null ? count.fallback : count.value.dec(bytes(encoded))
-      if (encoded !== null && toHex(count.value.enc(limit)) !== bytes(encoded))
-        throw new ChainError(
-          "incomplete",
-          "Incomplete Fellowship count decoding",
-        )
+        encoded === null
+          ? count.fallback
+          : decodeStorageValue(count.value, fromHex(bytes(encoded)))
       const pageSize = 128
       for (let first = 0; first < limit; first += pageSize) {
         const keys = Array.from(
@@ -86,13 +84,7 @@ export async function fellowshipReferenda(
         const rows: ReferendumCandidate[] = []
         for (const [offset, value] of values.entries()) {
           if (value === null) continue
-          const raw = bytes(value)
-          const poll = polls.value.dec(raw)
-          if (toHex(polls.value.enc(poll)) !== raw)
-            throw new ChainError(
-              "incomplete",
-              "Incomplete Fellowship poll decoding",
-            )
+          const poll = decodeStorageValue(polls.value, fromHex(bytes(value)))
           if (poll.type !== "Ongoing") continue
           const { track, origin, proposal, enactment } = poll.value
           if (proposal.type === "Legacy")

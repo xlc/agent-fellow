@@ -1,12 +1,21 @@
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
 import {
+  type Codec,
   decAnyMetadata,
   Storage,
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
-import { bytes, toHex } from "./rpc.ts"
+import { bytes } from "./rpc.ts"
 import { ChainError, type Hex, type RuntimeDescriptor } from "./source.ts"
 import { storageLayout } from "./storage-layout.ts"
+
+/** Reject trailing bytes and values that do not round-trip under the selected storage layout. */
+export function decodeStorageValue<T>(codec: Codec<T>, raw: Uint8Array): T {
+  const decoded = codec.dec(raw)
+  if (Buffer.compare(codec.enc(decoded), raw) !== 0)
+    throw new ChainError("incomplete", "Invalid SCALE storage value")
+  return decoded
+}
 
 export type StorageCodec = {
   readonly layout: Hex
@@ -98,11 +107,7 @@ function buildMetadataCodecs(raw: Uint8Array) {
         return args
       },
       decode(value) {
-        const decoded: unknown = codec.value.dec(value)
-        if (toHex(codec.value.enc(decoded)) !== toHex(value)) {
-          throw new Error("Invalid SCALE storage value")
-        }
-        return decoded
+        return decodeStorageValue(codec.value, value)
       },
     }
     entries.set(id, result)

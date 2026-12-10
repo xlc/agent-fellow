@@ -7,6 +7,7 @@ import {
 } from "@polkadot-api/substrate-bindings"
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
 import { z } from "zod"
+import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError } from "../chain/source.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
@@ -87,9 +88,7 @@ export async function extrinsicEvents(
     "System",
     "Events",
   ).value
-  const records = codec.dec(raw)
-  if (toHex(codec.enc(records)) !== raw)
-    throw new ChainError("incomplete", "Incomplete event decoding")
+  const records = decodeStorageValue(codec, fromHex(raw))
   const events: RuntimeEvent[] = []
   for (const { phase, event } of records) {
     if (phase.type === "ApplyExtrinsic" && phase.value === index)

@@ -5,10 +5,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { inspectState } from "../../scripts/inspect-state.ts"
+import { validateConfig } from "../../src/config.ts"
 import type { DurableFrame } from "../../src/core/protocol.ts"
+import { startService } from "../../src/core/service.ts"
 import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
-import type { RpcFixture } from "../chain/rpc-fixture.ts"
+import { RpcFixture } from "../chain/rpc-fixture.ts"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
 
@@ -120,16 +122,10 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     }
   }
   try {
-    await until("core database", () => Bun.file(path).exists())
+    // The production core finishes its migrations before it launches this RPC client.
+    await until("monitor RPC connection", () => node.connections.size === 1)
     db = new Database(path, { readonly: true })
     db.exec("PRAGMA busy_timeout = 2000")
-    await until(
-      "receipt schema",
-      () =>
-        !!db
-          ?.query("SELECT name FROM sqlite_schema WHERE name='observations'")
-          .get(),
-    )
     const results = () =>
       db
         ?.query<{ payload: string; orphaned: number }, []>(
@@ -224,3 +220,127 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await rm(directory, { recursive: true, force: true })
   }
 }, 20000)
+
+test("the core schedules one pinned executable per interval and corrects a fork during its run", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  node.select(left)
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-scheduled-"))
+  const entry = join(directory, "check.ts")
+  await writeFile(
+    entry,
+    `import {open,unlink} from "node:fs/promises"
+    const {block} = await Bun.stdin.json()
+    const lock = await open("lock","wx")
+    try {
+      await Bun.write("started",block.hash)
+      while (!(await Bun.file("release").exists())) await Bun.sleep(5)
+      console.log(JSON.stringify({status:block.hash === process.argv.at(-1) ? "error" : "ok",message:block.hash}))
+    } finally {
+      await lock.close()
+      await unlink("lock")
+    }`,
+  )
+  const config = validateConfig(
+    {
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis: node.base.hash,
+          rpc: `ws://127.0.0.1:${server.port}`,
+          label: "Fixture",
+          checks: [
+            {
+              id: "external",
+              revision: "rev-2",
+              intervalMs: 15,
+              command: {
+                runtime: "bun",
+                entry,
+                args: [left.hash],
+                cwd: directory,
+              },
+            },
+          ],
+        },
+      ],
+    },
+    directory,
+  )
+  const stop = new AbortController()
+  const cleanups: (() => void | Promise<void>)[] = []
+  const service = startService({
+    config,
+    signal: stop.signal,
+    onClose: (close) => cleanups.push(close),
+  })
+  async function until(check: () => boolean | Promise<boolean>) {
+    const deadline = performance.now() + 4000
+    while (!(await check())) {
+      if (performance.now() >= deadline)
+        throw new Error("Timed out waiting for executable check")
+      await Bun.sleep(5)
+    }
+  }
+  let db: Database | undefined
+  try {
+    await until(() => Bun.file(join(directory, "started")).exists())
+    await Bun.sleep(65)
+    db = new Database(join(directory, "agent.sqlite"), { readonly: true })
+    const results = () =>
+      db
+        ?.query<
+          { payload: string; orphaned: number; script_state: string },
+          []
+        >(
+          "SELECT payload,orphaned,script_state FROM observations ORDER BY sequence",
+        )
+        .all()
+        .map((row) => ({
+          ...row,
+          frame: JSON.parse(row.payload) as DurableFrame,
+        })) ?? []
+    expect(results()).toHaveLength(0)
+    node.announce(right)
+    node.select(right)
+    await Bun.write(join(directory, "release"), "")
+    await until(() =>
+      results().some(
+        (row) =>
+          row.frame.kind === "result" &&
+          row.frame.block.hash === right.hash &&
+          row.script_state === "provisional",
+      ),
+    )
+    expect(results().slice(0, 3)).toMatchObject([
+      {
+        orphaned: 1,
+        script_state: "settled",
+        frame: {
+          kind: "result",
+          revision: "rev-2",
+          block: { hash: left.hash },
+          outcome: { status: "error", message: left.hash },
+        },
+      },
+      { frame: { kind: "correction", block: { hash: right.hash } } },
+      {
+        frame: {
+          kind: "result",
+          block: { hash: right.hash },
+          outcome: { status: "ok", message: right.hash },
+        },
+      },
+    ])
+    expect(node.connections.size).toBe(1)
+  } finally {
+    stop.abort()
+    await service
+    for (const close of cleanups.reverse()) await close()
+    db?.close()
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 10000)

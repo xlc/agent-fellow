@@ -10,7 +10,7 @@ Wire the service CLI to one supervised monitor per monitored genesis hash. Turn 
 
 ## Startup, supervision, and durable receipt
 
-1. Add scheduled checks and governance dispatch to the existing `startService()` lifecycle. Open governance-only connections against their configured genesis.
+1. Add governance dispatch to the existing `startService()` lifecycle. Open governance-only connections against their configured genesis.
 2. Connect monitor status to current-checkpoint decisions. Add governance planning to the receipt transaction alongside `handleResult()` and the notification dispatcher.
 3. Treat readiness as session-local. Use the ordered ready marker to reconsider the recorded outcome for its exact checkpoint. A few descendant heads may arrive while a run finishes or its result is delivered. Accept a matching ready checkpoint within the bounded catch-up window and original freshness limit. A superseding evaluation, fork, overflow or session loss requires revalidation. Keep prior results readable and notification dispatch independent of the readiness gate. On shutdown, stop scheduling and claiming work, invalidate readiness, cancel local work, and request monitor shutdown. Bound the wait before terminating and reaping children. Preserve unresolved attempts for recovery and close SQLite after core writers stop.
 
@@ -27,10 +27,7 @@ Use the incident ID on the recorded observation to match and deduplicate actions
 
 ## Scheduled executable checks
 
-1. Run each configured check on its interval with at most one run per check and skip missed ticks. Reuse a genesis-verified read-only chain session per executable-check chain for best head, finality, and pins. Wait for a usable best head. Select and hold one pin per run, then pass one JSON object on stdin containing the chain genesis and label, check ID, and pinned block hash and number. The script uses that hash for chain reads. Release the pin on completion, failure, or cancellation.
-2. Call `runCheck()` with the selected block and check identity. Propagate shutdown cancellation through the scheduler and release the pin in either case.
-3. Share `runJsonCommand()` with the notification executable through `notificationInvocation()` and [unit 09's delivery contract](09-notifications.md#implementation). Only a configured reactive accounting check can authorize Pause.
-4. Call `recordScriptResult()` after each completed run. Invalidate provisional membership before dispatch on startup, a fork or session loss, and call `classifyScriptResults()` against the new selection. Exercise the complete scheduler and notification path through the production core.
+Exercise source loss during historical classification and verify that other chains can still deliver. Extend the service restart scenario to cover an already delivered executable alert orphaned while the core is offline.
 
 ## Acceptance
 

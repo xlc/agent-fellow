@@ -1,11 +1,13 @@
 import { setImmediate as yieldTurn } from "node:timers/promises"
+import { and, eq } from "drizzle-orm"
 import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { observations } from "../db/core-schema.ts"
 import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
 import { PROTOCOL_VERSION } from "./protocol.ts"
-import { handleResult } from "./rules.ts"
+import { enqueueAlerts, handleResult } from "./rules.ts"
 
 function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
   const last =
@@ -98,7 +100,7 @@ export async function classifyScriptResults(
     SELECT id,check_id AS checkId,block_number AS number,block_hash AS hash FROM observations
     WHERE genesis=?1 AND script_state IN ('pending','provisional')
       AND (script_state='pending' OR block_number<=?2)
-    ORDER BY block_number,sequence LIMIT 64`)
+    ORDER BY sequence, id LIMIT 64`)
   let batch = pending.all(genesis, finalized.number)
   if (!batch.length) return
   // The head feed may deliver finality before its compatible best selection.
@@ -113,10 +115,19 @@ export async function classifyScriptResults(
         canonical && row.number > finalized.number ? "provisional" : "settled"
       core.native
         .transaction(() => {
-          core.native.run(
-            "UPDATE observations SET script_state=? WHERE genesis=? AND id=?",
-            [state, genesis, row.id],
-          )
+          const observation = core.db
+            .update(observations)
+            .set({ scriptState: state })
+            .where(
+              and(
+                eq(observations.genesis, genesis),
+                eq(observations.id, row.id),
+              ),
+            )
+            .returning()
+            .get()
+          if (!observation) throw new Error("Missing executable observation")
+          enqueueAlerts(core, config, observation, Date.now())
           if (canonical) return
           handleResult(
             core,

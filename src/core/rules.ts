@@ -23,7 +23,7 @@ function hasSurvivingAlert(
   )
 }
 
-function enqueueAlerts(
+export function enqueueAlerts(
   core: DatabaseConnection,
   config: Config,
   observation: Observation,
@@ -91,7 +91,8 @@ export function handleResult(
     frame,
     (observation) => {
       if (frame.kind === "correction") correctDeliveredAlerts(core, frame, now)
-      else enqueueAlerts(core, config, observation, now)
+      else if (scriptState !== "pending")
+        enqueueAlerts(core, config, observation, now)
     },
     now,
     scriptState,

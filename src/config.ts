@@ -85,6 +85,7 @@ const chainSchema = z.strictObject({
       z.strictObject({
         id: idSchema,
         intervalMs: milliseconds,
+        revision: idSchema.default("1"),
         command: commandSchema,
       }),
     )

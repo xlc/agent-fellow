@@ -8,38 +8,38 @@ import type { StartService } from "../main.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import type { DurableFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
+import { openScriptSession } from "./scheduled-checks.ts"
+import {
+  hasScriptWork,
+  invalidateScriptResults,
+} from "./script-observations.ts"
 import { runMonitorSession } from "./supervisor.ts"
 
 const entry = fileURLToPath(new URL("../monitor/main.ts", import.meta.url))
 async function supervise(
-  config: Config,
   chain: Config["chains"][number],
+  role: "monitor" | "executable",
   signal: AbortSignal,
-  record: (frame: DurableFrame) => undefined,
+  session: (ready: () => void) => Promise<void>,
 ) {
-  const projected = monitorConfig(config, chain)
-  const log = createLogger().child({ genesis: chain.genesis })
+  const log = createLogger().child({ genesis: chain.genesis, role })
   let failures = 0
   let delay = chain.retry.initialDelayMs
   while (!signal.aborted) {
     try {
-      await runMonitorSession(entry, chain.genesis, projected, signal, {
-        record,
-        status(frame) {
-          if (frame.kind === "health" && frame.state.kind === "ready") {
-            failures = 0
-            delay = chain.retry.initialDelayMs
-          }
-        },
+      await session(() => {
+        failures = 0
+        delay = chain.retry.initialDelayMs
       })
+      if (!signal.aborted) throw new Error("Session ended")
     } catch {
       if (signal.aborted) return
       if (failures >= chain.retry.attempts) {
-        log.error({ failures: failures + 1 }, "Monitor restart limit reached")
+        log.error({ failures: failures + 1 }, "Session restart limit reached")
         return
       }
       failures++
-      log.warn({ retry: failures, delay }, "Restarting monitor")
+      log.warn({ retry: failures, delay }, "Restarting session")
       await sleep(delay, undefined, { signal })
       delay = Math.min(delay * 2, chain.retry.maxDelayMs)
     }
@@ -60,9 +60,38 @@ export const startService: StartService = async ({
   const record = (frame: DurableFrame): undefined => {
     if (handleResult(core, config, frame)) notifications.notify()
   }
+  invalidateScriptResults(core)
   const tasks = [notifications.run(running)]
-  for (const chain of config.chains)
-    if (chain.monitor) tasks.push(supervise(config, chain, running, record))
+  for (const chain of config.chains) {
+    if (chain.monitor) {
+      const projected = monitorConfig(config, chain)
+      tasks.push(
+        supervise(chain, "monitor", running, (ready) =>
+          runMonitorSession(entry, chain.genesis, projected, running, {
+            record,
+            status(frame) {
+              if (frame.kind === "health" && frame.state.kind === "ready")
+                ready()
+            },
+          }),
+        ),
+      )
+    }
+    if (chain.checks.length || hasScriptWork(core, chain.genesis)) {
+      tasks.push(
+        supervise(chain, "executable", running, (ready) =>
+          openScriptSession(
+            core,
+            config,
+            chain,
+            running,
+            () => notifications.notify(),
+            ready,
+          ),
+        ),
+      )
+    }
+  }
   try {
     await Promise.all(tasks)
   } catch (error) {

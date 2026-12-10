@@ -109,6 +109,16 @@ test("a completed executable survives restart and dispatch waits for branch clas
     await select(right)
     core = openCoreDatabase(path)
     invalidateScriptResults(core)
+    const replacement = recordScriptResult(
+      core,
+      config,
+      genesis,
+      "external",
+      "1",
+      right,
+      { kind: "evaluated", status: "error", message: "Replacement violation" },
+      Date.now(),
+    )
     await classifyScriptResults(core, config, source, signal)
     expect(claimNotification(core, Date.now())?.notice).toMatchObject({
       kind: "correction",
@@ -120,6 +130,12 @@ test("a completed executable survives restart and dispatch waits for branch clas
         .query("SELECT orphaned,script_state FROM observations WHERE id=?")
         .get(original),
     ).toMatchObject({ orphaned: 1, script_state: "settled" })
+    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+      kind: "alert",
+      resultId: replacement,
+      block: { hash: right.hash },
+      branch: { kind: "provisional" },
+    })
     const healthy = recordScriptResult(
       core,
       config,

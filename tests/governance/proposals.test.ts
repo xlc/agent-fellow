@@ -1,0 +1,138 @@
+import { expect, test } from "bun:test"
+import {
+  type GovernanceView,
+  nextGovernanceStep,
+} from "../../src/governance/proposals.ts"
+import type { ApprovedProposal } from "../../src/governance/referenda.ts"
+
+const proposal = {
+  genesis: "0x01",
+  call: "0x4301",
+  track: 1,
+  origin: "0x03",
+  enactment: { kind: "after", blocks: 1 },
+} as const satisfies ApprovedProposal
+const permissions = {
+  allowProposal: true,
+  vote: "aye" as const,
+  inline: false,
+  canNotePreimage: false,
+  account: "public-fixture",
+}
+const ongoing = {
+  kind: "ongoing" as const,
+  votable: true,
+  needsDecisionDeposit: true,
+  vote: null,
+}
+function view(overrides: Partial<GovernanceView> = {}): GovernanceView {
+  return {
+    genesis: proposal.genesis,
+    blockHash: "0x10",
+    async *pages() {
+      yield { kind: "complete", blockHash: "0x10" }
+    },
+    async preimage() {
+      return null
+    },
+    async poll(index, _proposal, account) {
+      expect([index, account]).toEqual([7, permissions.account])
+      return ongoing
+    },
+    ...overrides,
+  }
+}
+test("proposal preparation waits for agreeing preimages and reports the operator prerequisite", async () => {
+  const signal = AbortSignal.timeout(2000)
+  const absent = view(),
+    present = view({ preimage: async () => proposal.call }),
+    wrong = view({ preimage: async () => "0x4302" })
+  const next = (a: GovernanceView, b: GovernanceView, p = permissions) =>
+    nextGovernanceStep(proposal, p, null, a, b, signal)
+  expect(await next(absent, absent)).toEqual({
+    kind: "blocked",
+    reason: "operator-preimage",
+  })
+  expect(await next(absent, absent, { ...permissions, inline: true })).toEqual({
+    kind: "submit",
+    representation: "inline",
+  })
+  expect(
+    await next(absent, absent, { ...permissions, canNotePreimage: true }),
+  ).toEqual({ kind: "note-preimage", call: proposal.call })
+  expect(
+    await next(absent, absent, {
+      ...permissions,
+      allowProposal: false,
+      canNotePreimage: true,
+    }),
+  ).toEqual({ kind: "wait", reason: "vote-only" })
+  expect(await next(present, absent)).toEqual({
+    kind: "wait",
+    reason: "differing-heads",
+  })
+  expect(await next(present, wrong)).toMatchObject({
+    kind: "blocked",
+    reason: "preimage-mismatch",
+  })
+  expect(await next(present, present)).toEqual({
+    kind: "submit",
+    representation: "lookup",
+  })
+  await expect(
+    next(
+      view({
+        preimage: async () => {
+          throw new Error("missing state")
+        },
+      }),
+      absent,
+    ),
+  ).rejects.toThrow("missing state")
+})
+test("a selected referendum stays fixed across a closed poll, fork, and opposite vote", async () => {
+  const signal = AbortSignal.timeout(2000)
+  const poll = (value: Awaited<ReturnType<GovernanceView["poll"]>>) =>
+    view({ poll: async () => value })
+  const open = view(),
+    voted = poll({ ...ongoing, vote: "aye" }),
+    opposite = poll({ ...ongoing, vote: "nay" }),
+    closed = poll({ kind: "closed" })
+  const next = (a: GovernanceView, b: GovernanceView) =>
+    nextGovernanceStep(proposal, permissions, 7, a, b, signal)
+  expect(await next(open, open)).toEqual({
+    kind: "vote",
+    index: 7,
+    vote: "aye",
+    needsDecisionDeposit: true,
+  })
+  expect(await next(voted, voted)).toMatchObject({
+    kind: "finished",
+    reason: "already-voted",
+  })
+  expect(await next(voted, open)).toMatchObject({ kind: "wait" })
+  expect(await next(opposite, opposite)).toEqual({
+    kind: "blocked",
+    reason: "opposite-vote",
+    needsDecisionDeposit: true,
+  })
+  expect(await next(closed, open)).toMatchObject({ kind: "wait" })
+  expect(await next(closed, closed)).toEqual({
+    kind: "finished",
+    index: 7,
+    reason: "closed",
+  })
+  const replaced = poll({ kind: "replaced" })
+  expect(await next(replaced, replaced)).toMatchObject({
+    kind: "finished",
+    reason: "replaced",
+  })
+  const waiting = poll({ ...ongoing, votable: false })
+  expect(await next(waiting, waiting)).toMatchObject({
+    kind: "blocked",
+    reason: "not-votable",
+  })
+  await expect(next({ ...open, genesis: "0x02" }, open)).rejects.toThrow(
+    "different chain",
+  )
+})

@@ -23,10 +23,11 @@ export class TargetAncestry {
     if (tip.number > 0) this.#hashes.set(tip.number - 1, tip.parentHash)
   }
 
-  async contains(block: {
-    readonly number: number
-    readonly hash: Hex
-  }): Promise<boolean> {
+  includesKnown(block: Pick<BlockRef, "number" | "hash">) {
+    return this.#hashes.get(block.number) === block.hash
+  }
+
+  async contains(block: Pick<BlockRef, "number" | "hash">): Promise<boolean> {
     checkSignal(this.signal)
     if (!Number.isSafeInteger(block.number) || block.number < 0)
       throw new RangeError("Invalid block number")
@@ -47,7 +48,7 @@ export class TargetAncestry {
       if (parent.number > 0)
         this.#hashes.set(parent.number - 1, parent.parentHash)
     }
-    return this.#hashes.get(block.number) === block.hash
+    return this.includesKnown(block)
   }
 }
 

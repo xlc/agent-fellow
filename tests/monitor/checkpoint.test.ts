@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { openStateSource } from "../../src/chain/client.ts"
-import type { StorageChange } from "../../src/chain/source.ts"
+import type { Hex, StateSource, StorageChange } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
@@ -42,6 +42,17 @@ const sum: LoadedInvariant = {
     }),
   },
 }
+async function waitForHead(
+  source: StateSource,
+  kind: "best" | "finalized",
+  hash: Hex,
+  signal: AbortSignal,
+) {
+  for await (const event of source.heads(signal))
+    if (event.kind === kind && event.block.hash === hash) return
+  throw new Error("Fixture head stream ended")
+}
+
 function configuration(node: RpcFixture) {
   const cfg = validateConfig(
     {
@@ -75,8 +86,7 @@ test("cold activation commits only the best result, with reverse state and migra
     f.announce(mid)
     f.announce(tip)
     f.select(tip)
-    for await (const event of source.heads(signal))
-      if (event.kind === "best" && event.block.hash === tip.hash) break
+    await waitForHead(source, "best", tip.hash, signal)
     const head = source.getBestObservation()
     const prepare = async (abandon: boolean) =>
       source.withBlock(head.block.hash, signal, async (pin) => {
@@ -152,8 +162,7 @@ test("cold activation commits only the best result, with reverse state and migra
       const before = repo.readCheckpoint()
       const outbox = repo.outbox.pending(10)
       f.finalize(mid)
-      for await (const event of source.heads(signal))
-        if (event.kind === "finalized" && event.block.hash === mid.hash) break
+      await waitForHead(source, "finalized", mid.hash, signal)
       const final = source.getFinalizedHead()
       expect(await worker.advanceFinality(final, signal)).toBe(true)
       expect(repo.readCheckpoint()).toMatchObject({
@@ -216,8 +225,7 @@ test("a verified generation rebuild retains an unresolved observation through un
     expect(sample).toEqual([{ id: "sum", observation: { state: "sample" } }])
     node.announce(tip)
     node.select(tip)
-    for await (const event of source.heads(signal))
-      if (event.kind === "best" && event.block.hash === tip.hash) break
+    await waitForHead(source, "best", tip.hash, signal)
     await activate({
       ...sum,
       definition: {
@@ -410,8 +418,8 @@ test("head events drive pre-finality publication, sibling corrections and finali
   }
 })
 
-test.each(["intermediate", "target"] as const)(
-  "a long cold import preserves its rollback boundary when finality reaches the %s block",
+test.each(["intermediate", "target", "conflicting sibling"] as const)(
+  "cold activation checks finality through commit for the %s block",
   async (boundary) => {
     const node = new RpcFixture()
     const middle = node.block(2, node.base)
@@ -427,8 +435,7 @@ test.each(["intermediate", "target"] as const)(
       node.announce(middle)
       node.announce(tip)
       node.select(tip)
-      for await (const event of source.heads(signal))
-        if (event.kind === "best" && event.block.hash === tip.hash) break
+      await waitForHead(source, "best", tip.hash, signal)
       await source.withBlock(tip.hash, signal, async (pin) => {
         const commit = await prepareGeneration(
           repo,
@@ -443,12 +450,12 @@ test.each(["intermediate", "target"] as const)(
                 for await (const part of pin.snapshot(watch)) {
                   if (part.kind === "complete") {
                     node.finalize(nextFinal)
-                    for await (const event of source.heads(signal))
-                      if (
-                        event.kind === "finalized" &&
-                        event.block.hash === nextFinal.hash
-                      )
-                        break
+                    await waitForHead(
+                      source,
+                      "finalized",
+                      nextFinal.hash,
+                      signal,
+                    )
                   }
                   yield part
                 }
@@ -458,6 +465,23 @@ test.each(["intermediate", "target"] as const)(
           new InvariantRegistry([sum]),
           1,
         )
+        if (boundary === "target") {
+          const descendant = node.block(4, tip)
+          node.announce(descendant)
+          node.select(descendant)
+          node.finalize(descendant)
+          await waitForHead(source, "finalized", descendant.hash, signal)
+        }
+        if (boundary === "conflicting sibling") {
+          const sibling = node.block(5, middle)
+          node.announce(sibling)
+          node.select(sibling)
+          node.finalize(sibling, [tip])
+          await waitForHead(source, "finalized", sibling.hash, signal)
+          expect(commit).toThrow("Finality changed")
+          expect(repo.readCheckpoint().active).toBeNull()
+          return
+        }
         const { checkpoint, runner } = commit()
         try {
           expect(checkpoint.active?.best.block.hash).toBe(tip.hash)
@@ -506,8 +530,7 @@ test("catch-up publishes each observed result and grants readiness only at the s
         node.announce(block)
         node.select(block)
       }
-      for await (const event of source.heads(signal))
-        if (event.kind === "best" && event.block.hash === latest.hash) break
+      await waitForHead(source, "best", latest.hash, signal)
     } else if (frame.kind === "result") {
       results.push(frame.block.hash)
     } else if (frame.kind === "health" && frame.state.kind === "ready") {

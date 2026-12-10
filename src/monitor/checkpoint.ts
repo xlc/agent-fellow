@@ -75,9 +75,13 @@ async function confirmFinality(
         "Finality conflicts with the evaluation target",
       )
   }
+  // Once the sampled target is finalized, every later finalized head descends from it.
+  // A long ancestry read can finish after one or more such notifications.
+  if (latest.number >= ancestry.tip.number) return () => run.check()
   return () => {
     run.check()
-    if (source.getFinalizedHead().hash !== latest.hash)
+    const current = source.getFinalizedHead()
+    if (current.hash !== latest.hash && !ancestry.includesKnown(current))
       throw new ChainError("incomplete", "Finality changed before commit")
   }
 }

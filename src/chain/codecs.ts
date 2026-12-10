@@ -6,8 +6,10 @@ import {
 } from "@polkadot-api/substrate-bindings"
 import { bytes, toHex } from "./rpc.ts"
 import { ChainError, type Hex, type RuntimeDescriptor } from "./source.ts"
+import { storageLayout } from "./storage-layout.ts"
 
 export type StorageCodec = {
+  readonly layout: Hex
   readonly identity: string
   key(...args: unknown[]): Hex
   prefix(...args: unknown[]): Hex
@@ -76,6 +78,7 @@ function buildMetadataCodecs(raw: Uint8Array) {
     }
     const result: StorageCodec = {
       identity: JSON.stringify([identity, pallet, entry]),
+      layout: storageLayout(metadata.lookup, storage, item),
       prefix,
       key(...args) {
         if (args.length !== codec.len)

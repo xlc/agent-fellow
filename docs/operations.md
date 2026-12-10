@@ -31,6 +31,12 @@ The probe explicitly enables trusted stock-node feed coverage. The adapter defau
 
 On 2026-12-10 the stock `stable2611` node (`1.26.0-ab6dc25243a`, runtime `2007000`) matched independent reads for 7,663 account entries and `Timestamp.Now` across three feed-applied heads, a skipped feed update, and a reconnect. Exact and paged reads also matched on a populated child trie. A separate raw `System.Account` scan streamed 1,957,464 rows in 31.5 seconds at block `0xf39cfc9e0588dce32573d8e251e6eaceb3f1e632d078aac86abba4d361636f89` using 512 keys per page.
 
+### Asset Hub accounting verification
+
+At finalized block 24,216,168 (`0xfe20cf39964872059c525c9de86eac46f7feebf4121b89e6ebf546d8ae74592c`), the installed code hash matched the published Asset Hub Polkadot 2.7.0 build. The release uses System as the balance account store. Its multi-block migration tuple is empty, the on-chain cursor was absent, and `System.LastRuntimeUpgrade` identified `statemint` spec version 2007000. [Release and code hash](https://github.com/polkadot-fellows/runtimes/releases/tag/v2.7.0) · [Runtime configuration](https://github.com/polkadot-fellows/runtimes/blob/cec3194db707123041a20ad9105987cf7eec1971/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs) · [Migration configuration](https://github.com/polkadot-fellows/runtimes/blob/cec3194db707123041a20ad9105987cf7eec1971/system-parachains/asset-hubs/asset-hub-polkadot/src/migrations.rs)
+
+A direct paged enumeration at that hash decoded 1,957,538 `System.Account` values. Total free was 7,560,570,740,884,641,445 plancks and total reserved was 9,599,677,921,542,342,030. `Balances.TotalIssuance` was 17,160,243,520,945,605,599 plancks, giving a signed difference of −5,141,481,377,876. Inactive issuance was 303,713,327,004,629,910 plancks. The cause of the difference remains open. The proposed equality still requires verification before it can authorize an accounting-triggered Pause.
+
 ## Startup, recovery, and latest-state behavior
 
 ### Cold start

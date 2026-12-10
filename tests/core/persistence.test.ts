@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
 import {
   actions,
   attempts,
@@ -120,6 +120,94 @@ test("recover a core database interrupted before its first migration transaction
       recovered.close()
     }
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a durable frame commits once with its effects and a failed correction replays after restart", () => {
+  const { result, correction, replacement } = monitorReplayFixture()
+  const dir = mkdtempSync(join(tmpdir(), "fellow-receipts-"))
+  const path = join(dir, "agent.sqlite")
+  let core = openCoreDatabase(path)
+  const effects: string[] = []
+  try {
+    expect(
+      recordFrame(core, result, (row) => {
+        effects.push(row.id)
+        expect(row.observedAt).toBe(result.observedAt)
+      }),
+    ).toBe(true)
+    expect(() =>
+      recordFrame(core, correction, () => {
+        throw new Error("Rule write failed")
+      }),
+    ).toThrow("Rule write failed")
+    expect(
+      core.db
+        .select()
+        .from(observations)
+        .all()
+        .map((row) => [row.id, row.orphaned]),
+    ).toEqual([[result.id, false]])
+    core.close()
+    core = openCoreDatabase(path)
+    expect(
+      recordFrame(core, result, () => {
+        throw new Error("Unexpected replay effect")
+      }),
+    ).toBe(false)
+    expect(() =>
+      recordFrame(core, { ...result, revision: "different" }, () => undefined),
+    ).toThrow("Conflicting monitor receipt ID")
+    expect(
+      recordFrame(
+        core,
+        correction,
+        (row, source) => {
+          expect(source?.payload).toEqual(result)
+          expect(row.checkId).toBe(result.checkId)
+          effects.push(row.id)
+        },
+        2000,
+      ),
+    ).toBe(true)
+    expect(
+      recordFrame(core, replacement, (row) => {
+        effects.push(row.id)
+      }),
+    ).toBe(true)
+    expect(
+      recordFrame(core, correction, () => {
+        throw new Error("Unexpected correction replay effect")
+      }),
+    ).toBe(false)
+    expect(
+      core.db
+        .select()
+        .from(observations)
+        .all()
+        .map((row) => [row.id, row.orphaned]),
+    ).toEqual([
+      [result.id, true],
+      [correction.id, false],
+      [replacement.id, false],
+    ])
+    expect(() =>
+      recordFrame(core, { ...result, id: "late" }, () => undefined),
+    ).toThrow("Out-of-order monitor receipt")
+    expect(() =>
+      recordFrame(core, { ...replacement, id: "second" }, () => undefined),
+    ).toThrow("Conflicting monitor checkpoint")
+    expect(
+      recordFrame(
+        core,
+        { ...replacement, checkId: "another", id: "another-check" },
+        () => undefined,
+      ),
+    ).toBe(true)
+    expect(effects).toEqual([result.id, correction.id, replacement.id])
+  } finally {
+    core.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -1,5 +1,9 @@
 import { fileURLToPath } from "node:url"
-import { openDatabase } from "./connection.ts"
+import { isDeepStrictEqual } from "node:util"
+import { and, desc, eq, sql } from "drizzle-orm"
+import type { DurableFrame } from "../core/protocol.ts"
+import { type DatabaseConnection, openDatabase } from "./connection.ts"
+import { observations } from "./core-schema.ts"
 
 const migrationsFolder = fileURLToPath(
   new URL("../../drizzle/core/", import.meta.url),
@@ -11,4 +15,99 @@ export function openCoreDatabase(path: string) {
     if (!coreTables.every((name) => tables.has(name)))
       throw new Error("Existing database is not a migrated core database")
   })
+}
+
+export type Observation = typeof observations.$inferSelect
+
+/** The caller's incident and rule effects share this synchronous receipt transaction. */
+export function recordFrame(
+  core: DatabaseConnection,
+  frame: DurableFrame,
+  apply: (observation: Observation, corrected: Observation | null) => undefined,
+  receivedAt = Date.now(),
+): boolean {
+  const identity = (id: string) =>
+    and(eq(observations.genesis, frame.genesis), eq(observations.id, id))
+  return core.native
+    .transaction(() => {
+      const known = core.db
+        .select({ payload: observations.payload })
+        .from(observations)
+        .where(identity(frame.id))
+        .get()
+      if (known) {
+        if (!isDeepStrictEqual(known.payload, frame))
+          throw new Error("Conflicting monitor receipt ID")
+        return false
+      }
+      let corrected: Observation | null = null
+      if (frame.kind === "correction") {
+        const source = core.db
+          .select()
+          .from(observations)
+          .where(identity(frame.orphanedResultId))
+          .get()
+        if (
+          source?.payload.kind !== "result" ||
+          source.orphaned ||
+          source.sequence >= frame.sequence
+        )
+          throw new Error("Invalid correction source")
+        corrected = source
+        core.db
+          .update(observations)
+          .set({ orphaned: true })
+          .where(identity(source.id))
+          .run()
+      }
+      const checkId =
+        frame.kind === "result" ? frame.checkId : corrected?.checkId
+      if (!checkId) throw new Error("Monitor receipt has no check")
+      const latest = core.db
+        .select({
+          sequence: observations.sequence,
+          hash: observations.blockHash,
+          number: observations.blockNumber,
+          kind: sql<string>`json_extract(${observations.payload}, '$.kind')`,
+        })
+        .from(observations)
+        .where(
+          and(
+            eq(observations.genesis, frame.genesis),
+            eq(observations.checkId, checkId),
+          ),
+        )
+        .orderBy(desc(observations.sequence), sql`rowid DESC`)
+        .limit(1)
+        .get()
+      if (latest && frame.sequence < latest.sequence)
+        throw new Error("Out-of-order monitor receipt")
+      if (
+        latest?.sequence === frame.sequence &&
+        (latest.kind === "result" ||
+          frame.block.hash !== latest.hash ||
+          frame.block.number !== latest.number)
+      )
+        throw new Error("Conflicting monitor checkpoint")
+      const observation = core.db
+        .insert(observations)
+        .values({
+          genesis: frame.genesis,
+          id: frame.id,
+          sequence: frame.sequence,
+          blockHash: frame.block.hash,
+          blockNumber: frame.block.number,
+          checkId,
+          revision:
+            frame.kind === "result" ? frame.revision : corrected?.revision,
+          observedAt: frame.kind === "result" ? frame.observedAt : receivedAt,
+          payload: frame,
+          incidentId: corrected?.incidentId,
+        })
+        .returning()
+        .get()
+      apply(observation, corrected)
+      return true
+    })
+    .immediate()
 }

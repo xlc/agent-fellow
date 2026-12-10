@@ -188,6 +188,16 @@ Configure:
 
 Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
 
+### Configure alert repetition
+
+Set `repeat` on a rule's `notify` action. The rule's `status` selects the severity. Omit `repeat` or set `{ kind: "once" }` to send one alert per incident, route, and severity. Set `{ kind: "interval", intervalMs: 3_600_000 }` to allow one-hour reminders at that level. The example keeps migration warnings once-only and repeats stuck-migration errors hourly. [Example configuration](../config.example.ts)
+
+The first alert at each severity can send immediately. After delivery succeeds or ends in a definitive failure, the core waits for the interval and a fresh matching result on the current branch before it queues a reminder. Pending, retrying, and uncertain deliveries block reminders at that severity. Delivery history survives restart, and fork corrections follow the original alert. Rules that target the same check, route, and severity on one chain must agree on the repeat policy.
+
+The notification script receives a required boolean `notice.isRepeated` in the alert JSON on stdin. It is `false` for an initial alert at that level and `true` for a reminder. Retries and reconciliation preserve the value for the same delivery. Corrections use `notice.kind: "correction"`.
+
+Use a fresh core database when upgrading from the PoC format that stored alerts without `isRepeated`.
+
 ### Send alerts to Slack and Telegram
 
 Configure a notification command with `runtime: "bun"` and `entry: "./scripts/notify.ts"`. Use `slack:<channel ID>` with `SLACK_BOT_TOKEN` in the route's `credentialEnv`, or `telegram:<numeric chat ID>` with `TELEGRAM_BOT_TOKEN`. Telegram forum topics append `:<topic ID>`. Grant the bot access to the designated channel or chat. Retain the same notification account for corrections to earlier alerts.
@@ -229,7 +239,7 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 - Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. The dry run ends at the eligibility decision. V1 acceptance assumes transaction submission works. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
-See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.
+Use the [benchmark commands](#measure-incremental-accounting-work) to establish budgets for your host and watch set.
 
 ### Run the service
 

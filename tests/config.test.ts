@@ -98,6 +98,49 @@ test("duplicate genesis hashes are rejected after normalization", () => {
   )
 })
 
+test("one notification route can use distinct policies for warnings and errors", () => {
+  const config = settings()
+  const [rule] = config.rules ?? []
+  if (!rule) throw new Error("Missing rule")
+  config.notifications = [
+    {
+      id: "ops",
+      destination: "local",
+      command: { runtime: "bun", entry: "notify.ts" },
+    },
+  ]
+  config.rules = [
+    {
+      ...rule,
+      actions: [{ kind: "notify", notificationId: "ops" }],
+    },
+    {
+      ...rule,
+      id: "remind",
+      actions: [
+        {
+          kind: "notify",
+          notificationId: "ops",
+          repeat: { kind: "interval", intervalMs: 1000 },
+        },
+      ],
+    },
+  ]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Conflicting notification repeat policy at rules.1.actions.0.repeat",
+  )
+  const intervalRule = config.rules[1]
+  if (!intervalRule) throw new Error("Missing interval rule")
+  intervalRule.status = "warning"
+  expect(validateConfig(config, "/fixture").rules).toMatchObject([
+    { status: "error", actions: [{ repeat: { kind: "once" } }] },
+    {
+      status: "warning",
+      actions: [{ repeat: { kind: "interval", intervalMs: 1000 } }],
+    },
+  ])
+})
+
 test("a non-JSON invariant setting reports the configuration field", () => {
   const [chain, ...otherChains] = settings().chains
   const invariant = chain?.monitor?.invariants[0]

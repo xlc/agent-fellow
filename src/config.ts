@@ -93,7 +93,19 @@ const chainSchema = z.strictObject({
 })
 
 const actionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("notify"), notificationId: idSchema }),
+  z.strictObject({
+    kind: z.literal("notify"),
+    notificationId: idSchema,
+    repeat: z
+      .discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("once") }),
+        z.strictObject({
+          kind: z.literal("interval"),
+          intervalMs: positiveInt,
+        }),
+      ])
+      .default({ kind: "once" }),
+  }),
   z
     .strictObject({
       kind: z.literal("pause"),
@@ -239,6 +251,7 @@ export function validateConfig(value: unknown, baseDirectory: string): Config {
     resolveCommand(item.command, baseDirectory)
   }
   const rules = new Set<string>()
+  const notificationIntervals = new Map<string, number | null>()
   for (const [index, rule] of config.rules.entries()) {
     const field = `rules.${index}`
     addId(rules, rule.id, `${field}.id`)
@@ -255,6 +268,20 @@ export function validateConfig(value: unknown, baseDirectory: string): Config {
             `Unknown notification at ${actionField}.notificationId`,
           )
         }
+        const scope = JSON.stringify([
+          rule.sourceGenesis,
+          rule.checkId,
+          rule.status,
+          action.notificationId,
+        ])
+        const interval =
+          action.repeat.kind === "interval" ? action.repeat.intervalMs : null
+        const previous = notificationIntervals.get(scope)
+        if (previous !== undefined && previous !== interval)
+          throw new ConfigurationError(
+            `Conflicting notification repeat policy at ${actionField}.repeat`,
+          )
+        notificationIntervals.set(scope, interval)
         continue
       }
       const target = chains.get(action.targetGenesis)?.governance

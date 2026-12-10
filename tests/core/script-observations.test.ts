@@ -201,6 +201,42 @@ test("a completed executable survives restart and dispatch waits for branch clas
     expect(observation(orphanedPass)).toMatchObject({ orphaned: 1 })
     expect(observation(continuedViolation)).toEqual(observation(violation))
     expect(claimNotification(core, Date.now())).toBeNull()
+
+    const [rule] = config.rules
+    if (!rule) throw new Error("Missing notification rule")
+    const reminders = validateConfig(
+      {
+        ...config,
+        rules: [
+          {
+            ...rule,
+            actions: [
+              {
+                kind: "notify",
+                notificationId: "ops",
+                repeat: { kind: "interval", intervalMs: 1 },
+              },
+            ],
+          },
+        ],
+      },
+      directory,
+    )
+    await Bun.sleep(2)
+    await select(abandoned)
+    const lateViolation = record(abandoned, "error")
+    await select(surviving)
+    await classifyScriptResults(core, reminders, source, signal)
+    expect(observation(lateViolation)).toMatchObject({ orphaned: 1 })
+    expect(claimNotification(core, Date.now())).toBeNull()
+
+    const currentViolation = record(surviving, "error")
+    await classifyScriptResults(core, reminders, source, signal)
+    expect(claimNotification(core, Date.now())?.notice).toMatchObject({
+      kind: "alert",
+      resultId: currentViolation,
+      isRepeated: true,
+    })
   } finally {
     source.close()
     core.close()

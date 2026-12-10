@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm"
+import type { Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
 import {
@@ -13,6 +14,47 @@ import type { DurableFrame } from "./protocol.ts"
 
 type Correction = Extract<DurableFrame, { kind: "correction" }>
 type Action = typeof actions.$inferSelect
+type Alert = Extract<NotificationDelivery["notice"], { kind: "alert" }>
+
+function alertScope(
+  incidentId: string,
+  notificationId: string,
+  destination: string,
+  status: Alert["status"],
+) {
+  return ["alert", incidentId, notificationId, destination, status]
+}
+
+export function alertHistory(
+  core: DatabaseConnection,
+  incidentId: string,
+  route: Notification,
+  status: Alert["status"],
+) {
+  const key = alertScope(incidentId, route.id, route.destination, status)
+  const prefix = JSON.stringify(key).slice(0, -1)
+  // Alert keys append a comma and the evidence ID. The closing bracket bounds
+  // this scope so the deduplication index can skip unrelated incident history.
+  return core.native
+    .query<
+      {
+        hasSurvivingAlert: 0 | 1 | null
+        busy: 0 | 1 | null
+        lastFinishedAt: number | null
+      },
+      [string, string]
+    >(
+      `SELECT max(o.orphaned=0) AS hasSurvivingAlert,
+        max(a.status IN ('pending', 'running', 'unknown')) AS busy,
+        max(t.finished_at) AS lastFinishedAt
+      FROM actions a
+      JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
+      LEFT JOIN attempts t ON t.action_id=a.id
+        AND t.status IN ('delivered', 'retryable', 'permanent')
+      WHERE a.dedup_key>=?1 AND a.dedup_key<?2`,
+    )
+    .get(`${prefix},`, `${prefix}]`)
+}
 
 export function queueDelivery(
   core: DatabaseConnection,
@@ -22,21 +64,23 @@ export function queueDelivery(
   now: number,
 ) {
   const { notice } = delivery
-  const key =
+  const dedupKey =
     notice.kind === "alert"
-      ? [
-          "alert",
-          delivery.incidentId,
-          delivery.notificationId,
-          delivery.destination,
+      ? JSON.stringify([
+          ...alertScope(
+            delivery.incidentId,
+            delivery.notificationId,
+            delivery.destination,
+            notice.status,
+          ),
           evidence,
-        ]
-      : ["correction", notice.originalDeliveryId]
+        ])
+      : JSON.stringify(["correction", notice.originalDeliveryId])
   core.db
     .insert(actions)
     .values({
       id: delivery.deliveryId,
-      dedupKey: JSON.stringify(key),
+      dedupKey,
       incidentId: delivery.incidentId,
       ruleId,
       genesis: delivery.genesis,

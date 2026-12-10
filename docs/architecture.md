@@ -1,6 +1,6 @@
 # Architecture
 
-This document specifies the V1 architecture for `agent-fellow`. See the [implementation plan](v1-implementation-plan.md) for the rollout and verification criteria.
+This document specifies the V1 architecture for `agent-fellow`. See the [implementation plan](v1-implementation-plan.md) for remaining work and its acceptance criteria.
 
 ## Goal and architectural decisions
 
@@ -202,7 +202,7 @@ This provides at-least-once delivery. A governance submission requires a support
 
 Persist check outcomes, incidents, action attempts, referendum IDs, votes, and notification status in the core database.
 
-Rules map an evaluated warning/error to configured actions. Deduplicate by ongoing incident, not just block. Keep notification retries independent from governance retries.
+Rules map an evaluated warning/error to configured actions. Track alert delivery by incident, notification route, and severity. The core applies the configured repeat policy before queuing a delivery. Keep notification retries independent from governance retries.
 
 Notify as soon as a best-head result commits. Include the block hash and the provisional status. If a fork orphans the block, retain the violation and its block hash as bug evidence. Include the updated branch status in queued alerts and send a follow-up for alerts already delivered. Record the replacement evaluation separately and revalidate pending actions before signing.
 

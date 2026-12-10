@@ -85,7 +85,13 @@ export default defineConfig({
       sourceGenesis: assetHubGenesis,
       checkId: "migration-health",
       status: "error",
-      actions: [{ kind: "notify", notificationId: "ops" }],
+      actions: [
+        {
+          kind: "notify",
+          notificationId: "ops",
+          repeat: { kind: "interval", intervalMs: 3_600_000 },
+        },
+      ],
     },
     {
       id: "migration-warning",

@@ -1,12 +1,11 @@
-# 05. Runtime selection, migrations, and issuance invariants
+# Known ongoing issues
 
-## Remaining accounting investigation
+Native DOT issuance remains diagnostic while its accounting discrepancy is unresolved. Use a fixture with an evaluated finding to exercise known-issue handling. [Asset Hub accounting evidence](../operations.md#asset-hub-accounting-verification)
 
-Keep native DOT issuance diagnostic. The pinned Asset Hub scan at block 24,216,168 found that reported issuance was 5,141,481,377,876 plancks below the sum of free and reserved balances across 1,957,538 accounts. The diagnostic reports the signed difference as unsupported. [Pinned data and runtime source](../operations.md#asset-hub-accounting-verification)
+TODO. Let the owner acknowledge a specific known condition before the first matching alert or while its incident is open. Scope the acknowledgment to the chain, check, and matching condition. Keep the finding visible and continue recording its observations and block hashes. Apply the acknowledgment to notification decisions and retain existing governance eligibility rules.
 
-1. Explain the four localized issuance changes under Statemint spec 9270. Their combined effect was −24,342,444,294 plancks. Fees account for the full change in account balances at all four blocks. The remaining decrease is in reported issuance. The historical event index contains no `Balances.TotalIssuanceForced` record through the pinned audit block. Attribute the further net decrease of 5,276,927,195,788 plancks from the upgrade to spec 9290 through migration start, and the net increase of 159,788,262,206 plancks between migration completion and block 24,216,168. [Historical account scans and runtime boundaries](../operations.md#asset-hub-accounting-verification)
-2. Before enabling evaluated issuance results, reconcile the formula with an independent full scan at the pinned hash. Cover account creation and reaping, holds and reserves, legitimate issuance changes, and a known violation. Repeat the [upgrade recovery fixture](../../tests/runtime/asset-hub.test.ts) with the verified formula. The diagnostic already matches a full account calculation after a missed upgrade completion, including account creation and removal during deferral. Keep the diagnostic until the evidence establishes the relation.
-3. For any future migration that changes the relation or its layout, verify the deployed migration tuple, cursor mapping, failure state and positive completion evidence. Defer accounting while an affected migration runs. Add a transitional branch only with reviewed rules, explicit codecs and a full-scan fixture for mixed layouts and copied entries.
-4. Before enabling an accounting-triggered Pause, exercise the verified issuance result in the core. Confirm a current evaluated violation authorizes the rule and an evaluated pass resolves the incident.
+## Acceptance
 
-The [runtime suite](../../tests/runtime) covers profile selection, incompatible bytes, progress tracking and the pinned Asset Hub layouts. The [CLI runtime fork](../../tests/integration/layout.test.ts) exercises layout selection and restores migration state on the replacement branch. [Invariant authoring guide](../writing-invariants.md#runtime-aware-invariants)
+- A pre-existing matching finding stays visible without sending a new alert at startup or on later matching heads. An acknowledgment survives service restart and monitor state rebuild.
+- Re-evaluate the match after a reorg. Continue sending corrections for prior alerts whose source block was orphaned. A different finding opens its own incident and follows the normal alert rules.
+- A surviving evaluated pass closes the incident and ends its acknowledgment. A subsequent recurrence can alert again. Deferred or unsupported results preserve the open incident.

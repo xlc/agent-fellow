@@ -2,33 +2,20 @@ import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { type Observation, recordFrame } from "../db/core-repository.ts"
 import type { NotificationDelivery } from "../notifications/protocol.ts"
-import { correctDeliveredAlerts, queueDelivery } from "./alerts.ts"
+import {
+  alertHistory,
+  correctDeliveredAlerts,
+  queueDelivery,
+} from "./alerts.ts"
 import { updatePausePlans } from "./pause-plans.ts"
 import type { DurableFrame } from "./protocol.ts"
-
-function hasSurvivingAlert(
-  core: DatabaseConnection,
-  incidentId: string,
-  route: Config["notifications"][number],
-) {
-  return (
-    core.native
-      .query<{ id: string }, [string, string, string]>(
-        `SELECT a.id FROM actions a
-     JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
-     WHERE a.kind='notify' AND a.incident_id=?1 AND a.destination=?2
-       AND json_extract(a.intent,'$.notificationId')=?3 AND o.orphaned=0
-     LIMIT 1`,
-      )
-      .get(incidentId, route.destination, route.id) !== null
-  )
-}
 
 export function enqueueAlerts(
   core: DatabaseConnection,
   config: Config,
   observation: Observation,
   now: number,
+  canonical: boolean,
 ) {
   const { payload: frame, incidentId } = observation
   if (
@@ -54,7 +41,17 @@ export function enqueueAlerts(
         (item) => item.id === action.notificationId,
       )
       if (!notification) throw new Error("Unknown notification route")
-      if (hasSurvivingAlert(core, incidentId, notification)) continue
+      const history = alertHistory(core, incidentId, notification, status)
+      const isRepeated = history?.hasSurvivingAlert === 1
+      if (isRepeated) {
+        if (!canonical || action.repeat.kind === "once" || history.busy)
+          continue
+        if (history.lastFinishedAt === null) continue
+        const age = now - frame.observedAt
+        const elapsed = frame.observedAt - history.lastFinishedAt
+        if (age < 0 || age > config.freshnessMs) continue
+        if (elapsed < action.repeat.intervalMs) continue
+      }
       const delivery: NotificationDelivery = {
         version: 1,
         deliveryId: crypto.randomUUID(),
@@ -70,6 +67,7 @@ export function enqueueAlerts(
           resultId: frame.id,
           block: frame.block,
           status,
+          isRepeated,
           message,
           branch: { kind: "provisional" },
         },
@@ -91,7 +89,7 @@ export function handleResult(
     apply(observation) {
       updatePausePlans(core, config, observation)
       if (frame.kind === "correction") correctDeliveredAlerts(core, frame, now)
-      else enqueueAlerts(core, config, observation, now)
+      else enqueueAlerts(core, config, observation, now, true)
     },
     receivedAt: now,
     scriptState,

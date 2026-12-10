@@ -15,6 +15,7 @@ const notice = z.discriminatedUnion("kind", [
     resultId: idSchema,
     block: blockIdentitySchema,
     status: z.enum(["warning", "error"]),
+    isRepeated: z.boolean(),
     message: z.string(),
     branch,
   }),

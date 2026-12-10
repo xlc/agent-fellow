@@ -132,7 +132,7 @@ export async function classifyScriptResults(
               observation.payload,
               null,
             )
-            enqueueAlerts(core, config, observation, Date.now())
+            enqueueAlerts(core, config, observation, Date.now(), canonical)
           } else {
             // A branch recheck needs only the new membership, not the stored script output.
             update.run()

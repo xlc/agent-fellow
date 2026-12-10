@@ -26,6 +26,7 @@ import {
 } from "../../src/db/core-schema.ts"
 import {
   type NotificationRequest,
+  type NotificationResult,
   notificationRequestSchema,
   reconcileRequest,
 } from "../../src/notifications/protocol.ts"
@@ -49,6 +50,7 @@ const send = {
     resultId: "result-1",
     block: { hash: genesis, number: 12 },
     status: "warning",
+    isRepeated: false,
     message: "Imbalance",
     branch: { kind: "provisional" },
   },
@@ -147,7 +149,7 @@ test("preserves an explicit retry delay and treats a timeout after spawn as unce
   })
 })
 
-function alertConfig() {
+function alertConfig(errorIntervalMs?: number) {
   const { result } = monitorReplayFixture()
   return validateConfig(
     {
@@ -177,28 +179,28 @@ function alertConfig() {
         checkId: result.checkId,
         status,
         sourceGenesis: result.genesis,
-        actions: [{ kind: "notify", notificationId: "ops" }],
+        actions: [
+          {
+            kind: "notify",
+            notificationId: "ops",
+            repeat:
+              status === "error" && errorIntervalMs !== undefined
+                ? { kind: "interval", intervalMs: errorIntervalMs }
+                : undefined,
+          },
+        ],
       })),
     },
     ".",
   )
 }
 
-test("receipt queues one alert per surviving incident and route, retaining orphan alerts across a fork", () => {
+test("receipt queues one alert per surviving incident, route, and severity by default", () => {
   const { result, correction } = monitorReplayFixture()
   const config = alertConfig()
   const core = openCoreDatabase(":memory:")
   try {
-    const first = {
-      ...result,
-      sequence: 1,
-      id: "open",
-      outcome: {
-        kind: "evaluated" as const,
-        status: "warning" as const,
-        message: "Off",
-      },
-    }
+    const first = { ...result, sequence: 1, id: "open" }
     core.native.run(
       "CREATE TEMP TRIGGER fail_alert BEFORE INSERT ON actions BEGIN SELECT RAISE(ABORT,'queue unavailable'); END",
     )
@@ -220,7 +222,12 @@ test("receipt queues one alert per surviving incident and route, retaining orpha
       nextAttemptAt: 123,
       intent: {
         destination: "test-room",
-        notice: { resultId: first.id, block: first.block, status: "warning" },
+        notice: {
+          resultId: first.id,
+          block: first.block,
+          status: "error",
+          isRepeated: false,
+        },
       },
     })
     handleResult(core, config, { ...correction, orphanedResultId: first.id })
@@ -235,6 +242,140 @@ test("receipt queues one alert per surviving incident and route, retaining orpha
       ["replacement", "pending"],
     ])
     expect(read()[1]?.incidentId).toBe(read()[0]?.incidentId)
+  } finally {
+    core.close()
+  }
+})
+
+test("reminders use severity-specific delivery history and identify themselves to the executable", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "fellow-reminder-"))
+  dirs.push(directory)
+  const path = join(directory, "agent.sqlite")
+  let core = openCoreDatabase(path)
+  const config = alertConfig(100)
+  const { result, correction } = monitorReplayFixture()
+  let sequence = 0
+  function receive(
+    status: "warning" | "error" | "ok",
+    observedAt: number,
+    receivedAt = observedAt,
+  ) {
+    sequence++
+    handleResult(
+      core,
+      config,
+      {
+        ...result,
+        id: `result-${sequence}`,
+        sequence,
+        block: {
+          number: result.block.number + sequence,
+          hash: `0x${sequence.toString(16).padStart(64, "0")}`,
+        },
+        observedAt,
+        outcome: { kind: "evaluated", status, message: status },
+      },
+      receivedAt,
+    )
+  }
+  function claim(
+    now: number,
+    status: "warning" | "error",
+    isRepeated: boolean,
+  ) {
+    const request = claimNotification(core, now)
+    if (!request) throw new Error("Missing alert")
+    expect(request.notice).toMatchObject({ kind: "alert", status, isRepeated })
+    return request
+  }
+  function finish(
+    request: NotificationRequest,
+    now: number,
+    outcome: NotificationResult = { status: "delivered" },
+  ) {
+    expect(
+      finishNotification(core, request.attemptId, outcome, retry, now),
+    ).toBe(true)
+  }
+  const executable = notifier(`const request = await Bun.stdin.json()
+    if (request.notice.isRepeated !== true) process.exit(1)
+    console.log(JSON.stringify(request.operation === "reconcile"
+      ? {status:"delivered",receipt:{messageId:"reminder"}}
+      : {status:"unknown"}))`)
+  const signal = AbortSignal.timeout(3000)
+  try {
+    receive("warning", 1000)
+    const warning = claim(1000, "warning", false)
+    finish(warning, 1010)
+
+    receive("error", 1200)
+    const error = claim(1200, "error", false)
+    finish(error, 1250, { status: "permanent" })
+    expect(error.incidentId).toBe(warning.incidentId)
+    receive("warning", 1251)
+    expect(claimNotification(core, 1251)).toBeNull()
+
+    core.close()
+    core = openCoreDatabase(path)
+    receive("error", 1349)
+    expect(claimNotification(core, 1349)).toBeNull()
+    receive("error", 1350, 1350 + config.freshnessMs + 1)
+    expect(claimNotification(core, 1350 + config.freshnessMs + 1)).toBeNull()
+
+    receive("error", 32_000)
+    const reminder = claim(32_000, "error", true)
+    finish(reminder, 32_001, { status: "retryable" })
+    receive("error", 32_100)
+    expect(claimNotification(core, 32_100)).toBeNull()
+    receive("error", 32_101)
+    const retried = claim(32_101, "error", true)
+    expect(retried.deliveryId).toBe(reminder.deliveryId)
+    const uncertain = await runNotification(executable, retried, signal)
+    expect(uncertain).toEqual({ status: "unknown" })
+    finish(retried, 32_102, uncertain)
+    receive("error", 32_103)
+    const reconciliation = claim(32_103, "error", true)
+    expect(reconciliation.operation).toBe("reconcile")
+    const receipt = await runNotification(executable, reconciliation, signal)
+    expect(receipt).toEqual({
+      status: "delivered",
+      receipt: { messageId: "reminder" },
+    })
+    finish(reconciliation, 32_104, receipt)
+    expect(claimNotification(core, 32_104)).toBeNull()
+
+    receive("error", 32_204)
+    finish(claim(32_204, "error", true), 32_205, { status: "permanent" })
+    receive("error", 32_206)
+    expect(claimNotification(core, 32_206)).toBeNull()
+    receive("error", 32_305)
+    const nextReminder = claim(32_305, "error", true)
+    finish(nextReminder, 32_306)
+
+    handleResult(
+      core,
+      config,
+      {
+        ...correction,
+        orphanedResultId: `result-${sequence}`,
+        sequence: ++sequence,
+      },
+      32_307,
+    )
+    receive("error", 32_308)
+    const followUp = claimNotification(core, 32_308)
+    if (!followUp) throw new Error("Missing reminder correction")
+    expect(followUp.notice).toMatchObject({
+      kind: "correction",
+      originalDeliveryId: nextReminder.deliveryId,
+    })
+    finish(followUp, 32_308)
+    expect(claimNotification(core, 32_308)).toBeNull()
+
+    receive("ok", 32_309)
+    receive("error", 32_310)
+    const recurrence = claim(32_310, "error", false)
+    expect(recurrence.incidentId).not.toBe(error.incidentId)
   } finally {
     core.close()
   }

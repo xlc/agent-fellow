@@ -456,15 +456,16 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
 
 test("a stalled monitor pipe preserves fork evidence, advances finality and replays unacknowledged corrections", async () => {
   const node = new RpcFixture()
-  const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
+  const middle = node.block(2, node.base, { "0xaa00": "0x05" })
+  const left = node.block(3, middle, { "0xaa01": "0xfa" })
+  const right = node.block(4, middle, { "0xaa02": "0x17" })
   node.select(left)
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "fellow-blocked-pipe-"))
   const module = join(directory, "large.ts")
   await writeFile(
     module,
-    `const watch={keys:[],mainTriePrefixes:[]}
+    `const watch={keys:[],mainTriePrefixes:["0xaa"]}
     export default {id:"large",revision:"1",declare:()=>({controls:watch,data:watch,
       select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>({
         kind:"evaluated",status:"warning",message:"x".repeat(900000)
@@ -528,9 +529,10 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
         !!state?.query("SELECT 1 FROM result_outbox WHERE sequence=1").get(),
     )
     // Leave stdout unread. This result exceeds the OS pipe and stream buffers.
+    node.announce(middle)
     node.announce(right)
     node.select(right)
-    node.finalize(right, [left])
+    node.finalize(middle, [left])
     await until("replacement selected while stdout is blocked", () =>
       node.requests.some(
         (req) =>
@@ -545,6 +547,7 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
     const result = seen.find((f) => f.kind === "result")
     expect(result?.block.hash).toBe(left.hash)
     const correction = seen.find((f) => f.kind === "correction")
+    if (!correction) throw new Error("Missing correction")
     expect(correction).toMatchObject({
       orphanedResultId: result?.id,
       block: { hash: right.hash },
@@ -558,14 +561,31 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
         }),
       }),
     ])
-    expect(inspectState(config.statePath, { limit: 5 })).toMatchObject({
+    const before = inspectState(config.statePath, { prefix: "0xaa", limit: 5 })
+    expect(before).toMatchObject({
       best: { hash: right.hash },
-      finalized: { hash: right.hash },
+      finalized: { hash: middle.hash },
+      cached: { rows: [{ key: "0xaa02", value: "0x17" }], truncated: false },
     })
     const committed = seen
       .filter((f) => f.kind === "result" || f.kind === "correction")
       .map((f) => f.id)
     expect(committed).toHaveLength(3)
+    // Remove one rollback edge from the stopped fixture while keeping its outbox intact.
+    const fault = new Database(config.statePath)
+    try {
+      fault.exec("PRAGMA foreign_keys=ON")
+      fault.transaction(() => {
+        fault.run("DELETE FROM storage_undo WHERE target_hash=?", [right.hash])
+        expect(
+          fault.run("DELETE FROM applied_transitions WHERE target_hash=?", [
+            right.hash,
+          ]).changes,
+        ).toBe(1)
+      })()
+    } finally {
+      fault.close()
+    }
     seen.length = 0
     proc = launch()
     await receiveUntilReady()
@@ -575,6 +595,27 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
         .slice(0, 3)
         .map((f) => f.id),
     ).toEqual(committed)
+    const restored = inspectState(config.statePath, {
+      prefix: "0xaa",
+      limit: 5,
+    })
+    if (!("generation" in restored) || !("generation" in before))
+      throw new Error("Missing monitor generation")
+    expect(restored.generation).not.toEqual(before.generation)
+    expect(restored).toMatchObject({
+      best: before.best,
+      finalized: before.finalized,
+      cached: before.cached,
+    })
+    const ready = seen.findIndex(
+      (f) => f.kind === "health" && f.state.kind === "ready",
+    )
+    expect(
+      seen
+        .slice(0, ready)
+        .filter((f) => f.kind === "correction")
+        .map((f) => f.id),
+    ).toEqual([correction.id])
   } finally {
     proc.child.kill("SIGKILL")
     await proc.exited

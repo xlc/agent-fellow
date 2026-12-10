@@ -59,6 +59,19 @@ export function eligibleOperation(
   }
 }
 
+export function hasActiveGovernanceAttempt(
+  core: DatabaseConnection,
+  actionId: string,
+) {
+  return (
+    core.native
+      .query(
+        "SELECT 1 FROM attempts WHERE action_id=? AND signer_lane IS NOT NULL AND status IN ('preparing','running','unknown') LIMIT 1",
+      )
+      .get(actionId) !== null
+  )
+}
+
 /** A preparation owns its delegate lane before performing nonce, fee or signing work. */
 export function reserveGovernanceAttempt(
   core: DatabaseConnection,
@@ -82,12 +95,7 @@ export function reserveGovernanceAttempt(
       if (!target) return null
       const delegate = hashSchema.parse(delegatePublicKey)
       // A delegate rotation must not allow a second submission for this action.
-      const active = core.native
-        .query(
-          "SELECT 1 FROM attempts WHERE action_id=? AND signer_lane IS NOT NULL AND status IN ('preparing','running','unknown') LIMIT 1",
-        )
-        .get(claim.actionId)
-      if (active) return null
+      if (hasActiveGovernanceAttempt(core, claim.actionId)) return null
       const id = crypto.randomUUID()
       return (
         core.db

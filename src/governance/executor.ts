@@ -52,9 +52,11 @@ export async function submitGovernanceStep(
   operation: Operation,
   client: SubmissionClient,
   shutdown: AbortSignal,
+  viewCurrent = () => true,
 ) {
   shutdown.throwIfAborted()
   const eligible = () =>
+    viewCurrent() &&
     eligibleOperation(core, config, session, claim, operation, Date.now())
   const target = eligible()
   if (!target || target.genesis !== client.genesis) return null

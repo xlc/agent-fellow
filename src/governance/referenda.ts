@@ -29,7 +29,7 @@ type Selection =
   | { kind: "wait"; reason: "differing-heads" | "vote-only" }
   | { kind: "blocked"; reason: "ambiguous" }
 
-function callIdentity(call: Hex): CallIdentity {
+export function callIdentity(call: Hex): CallIdentity {
   const encoded = fromHex(bytes(call))
   if (encoded.length < 2)
     throw new ChainError("incomplete", "Call is missing its pallet or variant")

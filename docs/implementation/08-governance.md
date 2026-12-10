@@ -20,9 +20,7 @@ The upstream Asset Hub kill-switch work describes the Collectives fast tracks an
 ## 2. Resolve the action
 
 1. Resolve `proposal.id` and its typed, validated settings to an implemented Pause builder for the verified flow. Fix the allowed destination, operation, arguments and enactment policy from the owner settings and runtime support. Ignore check messages, script output and arbitrary encoded calls when constructing transactions.
-2. Supply `selectReferendum()` with the approved call, track, encoded origin, enactment policy and complete paged ongoing referendum views pinned to best and finality. Verify the runtime adapter decodes inline and lookup calls into those views.
-3. Serialize lookup through resolution of any submission for this signer and repeat the lookup after any preimage step. Use the selection’s reuse, wait, blocked or prepare-proposal decision in the executor.
-4. Connect `nextGovernanceStep()` to verified pinned preimage and poll reads. Persist its selected index before subsequent steps. Record the decision-deposit prerequisite, operator-supplied preimage, conflicting vote or terminal poll state on the action. Verify the runtime adapter reads the exact approved call and proxied voter.
+2. Implement the target’s pinned preimage and poll reads, including both inline and lookup calls, complete paged best and finalized views, and the proxied voter. The [core dispatcher](../../src/core/governance-dispatcher.ts) selects a referendum, persists its index, records prerequisites, and passes the approved operation to the submission executor. Its [fixture](../../tests/core/pause-plans.test.ts) verifies referendum reuse and invalidation of a target view during signing.
 
 ## 3. Authorize and submit each step
 

@@ -13,6 +13,10 @@ import {
   settleGovernanceAttempt,
 } from "../../src/core/governance-attempts.ts"
 import {
+  advancePause,
+  type VerifiedTarget,
+} from "../../src/core/governance-dispatcher.ts"
+import {
   eligiblePause,
   readyPauseClaims,
   recordPauseDecision,
@@ -25,6 +29,7 @@ import {
   type SubmissionClient,
   submitGovernanceStep,
 } from "../../src/governance/executor.ts"
+import type { GovernanceView } from "../../src/governance/proposals.ts"
 import type { SubmissionEvidence } from "../../src/governance/reconcile.ts"
 import {
   monitorReplayFixture,
@@ -518,3 +523,116 @@ test.each([
     }
   },
 )
+
+test("the dispatcher pins the matching poll before voting and withholds stale preparations", async () => {
+  const { config } = liveSettings()
+  config.freshnessMs = 10_000
+  const core = openCoreDatabase(":memory:")
+  try {
+    const result = { ...fixture.result, observedAt: Date.now() }
+    const session = new MonitorReadiness(result.genesis, 10_000, 10_000)
+    handleResult(core, config, result)
+    session.observe(result)
+    session.observe(fixture.ready)
+    const [claim] = readyPauseClaims(core, config, session, result.sequence)
+    if (!claim) throw new Error("Missing live claim")
+    const proposal = {
+      genesis: otherGenesis,
+      track: 19,
+      origin: "0xaa",
+      call: "0x0102",
+      enactment: { kind: "after", blocks: 1 },
+    } as const
+    let fresh = true
+    const view: GovernanceView = {
+      genesis: otherGenesis,
+      blockHash: otherGenesis,
+      async *pages() {
+        yield {
+          kind: "ongoing",
+          rows: [
+            {
+              ...proposal,
+              index: 7,
+              call: { kind: "inline", bytes: proposal.call },
+            },
+          ],
+        }
+        yield { kind: "complete", blockHash: otherGenesis }
+      },
+      async poll(index, terms, account) {
+        expect([index, terms, account]).toEqual([7, proposal, "member"])
+        return {
+          kind: "ongoing",
+          votable: true,
+          needsDecisionDeposit: true,
+          vote: null,
+        }
+      },
+      async preimage() {
+        throw new Error("Unexpected preimage read")
+      },
+    }
+    const target: VerifiedTarget = {
+      genesis: otherGenesis,
+      delegate: result.block.hash,
+      async inspect(plan) {
+        expect(plan.action.proposal.id).toBe("owned")
+        return {
+          proposal,
+          best: view,
+          finalized: view,
+          inline: true,
+          canNotePreimage: false,
+          current: () => fresh,
+        }
+      },
+      async prepare(operation) {
+        expect(operation).toEqual({
+          kind: "vote",
+          account: "member",
+          index: 7,
+          vote: "aye",
+        })
+        return {
+          evidence: {
+            nonce: 0,
+            runtime: otherGenesis,
+            birth: 1,
+            death: 16,
+            finalizedBeforeBroadcast: { hash: otherGenesis, number: 2 },
+          },
+          current: () => true,
+          async sign() {
+            fresh = false
+            return "0x0102"
+          },
+        }
+      },
+      async broadcast() {
+        throw new Error("Stale view sent to RPC")
+      },
+    }
+    const next = () =>
+      advancePause(
+        core,
+        config,
+        session,
+        claim,
+        target,
+        AbortSignal.timeout(1000),
+      )
+    await next()
+    expect(core.db.select().from(actions).get()?.referendumIndex).toBe(7)
+    expect(
+      core.native.query("SELECT count(*) AS n FROM attempts").get(),
+    ).toEqual({ n: 0 })
+    await next()
+    expect(core.native.query("SELECT status FROM attempts").all()).toEqual([
+      { status: "cancelled" },
+    ])
+    expect(outstandingSubmissions(core)).toEqual([])
+  } finally {
+    core.close()
+  }
+})

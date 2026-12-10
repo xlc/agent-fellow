@@ -51,6 +51,52 @@ export class TargetAncestry {
   }
 }
 
+export class UnusableRollback extends Error {}
+
+export async function orphanedResults(
+  repo: Pick<StateRepository, "iterateRetractableResults">,
+  afterHeight: number,
+  ancestry: TargetAncestry,
+) {
+  const ids: string[] = []
+  for (const result of repo.iterateRetractableResults(afterHeight)) {
+    if (
+      !(await ancestry.contains({
+        number: result.blockNumber,
+        hash: result.blockHash,
+      }))
+    )
+      ids.push(result.id)
+  }
+  return ids
+}
+
+export function rollbackFrom(
+  repo: Pick<StateRepository, "findRollback">,
+  block: BlockRef,
+  boundary: BlockRef,
+): Rollback {
+  const edge = repo.findRollback(block.hash)
+  if (!edge || edge.to.hash !== block.hash || edge.to.number !== block.number)
+    throw new UnusableRollback("Missing durable rollback link")
+  const from = edge.from.block
+  if (
+    from.number >= block.number ||
+    from.number < boundary.number ||
+    (from.number === boundary.number && from.hash !== boundary.hash)
+  )
+    throw new UnusableRollback("Durable rollback link crosses finality")
+  if (
+    from.number === block.number - 1
+      ? from.hash !== block.parentHash
+      : edge.kind === "direct"
+  )
+    throw new UnusableRollback(
+      "Durable rollback link conflicts with its target",
+    )
+  return edge
+}
+
 /** Undo to the newest retained endpoint on the target branch. A net edge is indivisible. */
 export async function planRollback(
   repo: Pick<StateRepository, "findRollback" | "iterateRetractableResults">,
@@ -66,40 +112,13 @@ export async function planRollback(
         "Target does not descend from durable finality",
       )
     }
-    const edge = repo.findRollback(anchor.block.hash)
-    if (
-      !edge ||
-      edge.to.hash !== anchor.block.hash ||
-      edge.to.number !== anchor.block.number
-    )
-      throw new ChainError("unavailable", "Durable rollback path is incomplete")
-    const from = edge.from.block
-    if (
-      from.number >= edge.to.number ||
-      from.number < active.finalized.number ||
-      (from.number === active.finalized.number &&
-        from.hash !== active.finalized.hash)
-    ) {
-      throw new ChainError(
-        "incomplete",
-        "Rollback edge crosses the durable boundary",
-      )
-    }
+    const edge = rollbackFrom(repo, anchor.block, active.finalized)
     reverse.push(edge)
     anchor = edge.from
   }
 
-  const orphans: string[] = []
-  if (reverse.length) {
-    for (const result of repo.iterateRetractableResults(anchor.block.number)) {
-      if (
-        !(await ancestry.contains({
-          number: result.blockNumber,
-          hash: result.blockHash,
-        }))
-      )
-        orphans.push(result.id)
-    }
-  }
+  const orphans = reverse.length
+    ? await orphanedResults(repo, anchor.block.number, ancestry)
+    : []
   return { anchor, reverse, orphans }
 }

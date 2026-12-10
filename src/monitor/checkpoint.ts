@@ -8,6 +8,7 @@ import {
 import type { MonitorConfig } from "../config.ts"
 import type { StateRepository } from "../db/state-repository.ts"
 import {
+  type ActiveState,
   type HeadContext,
   type MonitorCheckpoint,
   type ObservationChange,
@@ -25,7 +26,13 @@ import type { HeadRun } from "./head-buffer.ts"
 import { addressId } from "./prefix-index.ts"
 import { downloadGeneration } from "./snapshot.ts"
 import { StateStore } from "./state-store.ts"
-import { planRollback, TargetAncestry } from "./synchronizer.ts"
+import {
+  orphanedResults,
+  planRollback,
+  rollbackFrom,
+  TargetAncestry,
+  UnusableRollback,
+} from "./synchronizer.ts"
 import { prepareStorage } from "./transition.ts"
 
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
@@ -74,7 +81,7 @@ async function confirmFinality(
 }
 
 /** Stage a complete pinned generation and reverse path. SQLite activation is the publication boundary. */
-export async function prepareColdStart(
+export async function prepareGeneration(
   repo: StateRepository,
   source: StateSource,
   run: HeadRun,
@@ -82,8 +89,6 @@ export async function prepareColdStart(
   batchSize: number,
 ) {
   const expected = repo.readCheckpoint()
-  if (expected.active)
-    throw new Error("Cold start requires an empty checkpoint")
   const { pin } = run
   const best = pin.block
   const finalized = source.getFinalizedHead()
@@ -93,7 +98,29 @@ export async function prepareColdStart(
       "incomplete",
       "Selected best does not descend from reported finality",
     )
-  const prepared = await registry.prepareAt(repo.genesis, pin, emptyWatch)
+  const prior = expected.active
+  if (
+    prior &&
+    (finalized.number < prior.finalized.number ||
+      !(await ancestry.contains(prior.finalized)))
+  )
+    throw new ChainError(
+      "incomplete",
+      "Snapshot conflicts with durable finality",
+    )
+  const orphans = prior
+    ? await orphanedResults(repo, prior.finalized.number, ancestry)
+    : []
+  const previous =
+    prior && (await ancestry.contains(prior.best.block))
+      ? new Map(
+          repo
+            .readObservations()
+            .map(({ id, observation }) => [id, observation.state]),
+        )
+      : new Map<string, JsonValue>()
+  const previousWatch = prior?.best.watch ?? emptyWatch
+  const prepared = await registry.prepareAt(repo.genesis, pin, previousWatch)
   const generation = await downloadGeneration(
     repo,
     pin,
@@ -121,7 +148,11 @@ export async function prepareColdStart(
         finalized.hash,
         pin.signal,
         async (base) => {
-          const prior = await registry.prepareAt(repo.genesis, base, emptyWatch)
+          const prior = await registry.prepareAt(
+            repo.genesis,
+            base,
+            previousWatch,
+          )
           const undo = await prepareStorage(
             source,
             base,
@@ -156,7 +187,7 @@ export async function prepareColdStart(
             observedAt: run.head.observedAt,
             blockNumber: best.number,
             continuous: false,
-            previous: new Map(),
+            previous,
           },
         )
         // No migration observation was sampled at a historical finalized baseline.
@@ -179,6 +210,10 @@ export async function prepareColdStart(
           finalized,
           changes: [],
           path: activationPath,
+          orphans,
+          syncEvent: prior
+            ? { reason: "rebuild", from: prior.best.block, to: best }
+            : undefined,
           metadata,
           results,
           observations,
@@ -261,12 +296,7 @@ export class MonitorTransitions {
     const newer: Rollback[] = []
     let endpoint = active.best
     while (endpoint.block.number > finalized.number) {
-      const edge = repo.findRollback(endpoint.block.hash)
-      if (!edge)
-        throw new ChainError(
-          "unavailable",
-          "Missing reverse path above finality",
-        )
+      const edge = rollbackFrom(repo, endpoint.block, old)
       if (edge.from.block.number < finalized.number) {
         const raw = new StateStore(repo.iterateState(active.generation))
         for (const prior of newer) raw.applyTransition(prior.undo)
@@ -314,21 +344,40 @@ export class MonitorTransitions {
   async prepare(run: HeadRun): Promise<() => MonitorCheckpoint> {
     const { repo, source, registry } = this
     const expected = repo.readCheckpoint()
-    const active = expected.active
-    if (!active) {
-      const activate = await prepareColdStart(
-        repo,
-        source,
-        run,
-        registry,
-        this.config.limits.snapshotBatchSize,
-      )
-      return () => {
-        const { runner, checkpoint } = activate()
-        this.#runner = runner
-        return checkpoint
+    if (expected.active) {
+      try {
+        if (run.recovery === "startup") {
+          let block = expected.active.best.block
+          const boundary = expected.active.finalized
+          while (block.number > boundary.number)
+            block = rollbackFrom(repo, block, boundary).from.block
+        }
+        return await this.prepareWarm(run, expected, expected.active)
+      } catch (error) {
+        if (!(error instanceof UnusableRollback)) throw error
       }
     }
+    this.dispose()
+    const activate = await prepareGeneration(
+      repo,
+      source,
+      run,
+      registry,
+      this.config.limits.snapshotBatchSize,
+    )
+    return () => {
+      const { runner, checkpoint } = activate()
+      this.#runner = runner
+      return checkpoint
+    }
+  }
+
+  private async prepareWarm(
+    run: HeadRun,
+    expected: MonitorCheckpoint,
+    active: ActiveState,
+  ) {
+    const { repo, source, registry } = this
     const { pin } = run
     const best = pin.block
     const ancestry = new TargetAncestry(best, source, pin.signal)
@@ -351,12 +400,7 @@ export class MonitorTransitions {
       anchor.block.hash === best.hash &&
       best.number > active.finalized.number
     ) {
-      const edge = repo.findRollback(best.hash)
-      if (!edge)
-        throw new ChainError(
-          "unavailable",
-          "Missing reverse path for refreshed block",
-        )
+      const edge = rollbackFrom(repo, best, active.finalized)
       reverse.push(edge)
       from = edge.from
       applyObservations(atAnchor, edge.observations)

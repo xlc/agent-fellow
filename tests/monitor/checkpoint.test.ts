@@ -7,7 +7,7 @@ import { openStateRepository } from "../../src/db/state-repository.ts"
 import type { LoadedInvariant } from "../../src/invariants/definition.ts"
 import {
   MonitorTransitions,
-  prepareColdStart,
+  prepareGeneration,
 } from "../../src/monitor/checkpoint.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
 import { followSelectedHeads } from "../../src/monitor/main.ts"
@@ -80,7 +80,7 @@ test("cold activation commits only the best result, with reverse state and migra
     const head = source.getBestObservation()
     const prepare = async (abandon: boolean) =>
       source.withBlock(head.block.hash, signal, async (pin) => {
-        const activate = await prepareColdStart(
+        const activate = await prepareGeneration(
           repo,
           source,
           {
@@ -183,101 +183,117 @@ test("cold activation commits only the best result, with reverse state and migra
   }
 })
 
-test("the single writer restores failed commits, keeps refresh undo and corrects only the orphaned fork", async () => {
-  const node = new RpcFixture()
-  const left = node.block(2, node.base, { "0xaa0001": "0x04" })
-  const right = node.block(3, node.base, {
-    "0xaa0001": "0x09",
-    "0xaa0002": "0x03",
-  })
-  const child = node.block(4, right, { "0xaa0002": "0x07" })
-  const signal = AbortSignal.timeout(5000)
-  const source = await openStateSource(
-    { provider: node.provider, expectedGenesisHash: node.base.hash },
-    signal,
-  )
-  const repo = openStateRepository(":memory:", node.base.hash)
-  const registry = new InvariantRegistry([sum])
-  const monitor = configuration(node)
-  let worker = new MonitorTransitions(repo, source, registry, monitor)
-  const go = async (block: FixtureBlock, recovery: HeadRun["recovery"]) => {
-    node.select(block)
-    for await (const event of source.heads(signal)) {
-      if (event.kind !== "best" || event.block.hash !== block.hash) continue
-      return source.withBlock(block.hash, signal, async (pin) => {
-        const commit = await worker.prepare({
-          head: event,
-          pin,
-          recovery,
-          check: () => pin.signal.throwIfAborted(),
-        })
-        return commit()
-      })
-    }
-    throw new Error("Source closed")
-  }
-  try {
-    node.announce(left)
-    node.announce(right)
-    node.announce(child)
-    await go(left, "startup")
-    worker.dispose()
-    worker = new MonitorTransitions(repo, source, registry, monitor)
-    await go(left, "startup")
-    const refreshed = repo.readCheckpoint()
-    expect(refreshed.sequence).toBe(2)
-    const original = repo.outbox.pending(10)
-    expect(original).toHaveLength(2)
-    const fail = spyOn(repo, "commitTransition").mockImplementationOnce(() => {
-      throw new Error("injected commit failure")
+test.each(["warm", "rebuild"] as const)(
+  "%s fork recovery preserves the published checkpoint on failure and corrects only the orphaned fork",
+  async (mode) => {
+    const node = new RpcFixture()
+    const left = node.block(2, node.base, { "0xaa0001": "0x04" })
+    const right = node.block(3, node.base, {
+      "0xaa0001": "0x09",
+      "0xaa0002": "0x03",
     })
+    const child = node.block(4, right, { "0xaa0002": "0x07" })
+    const signal = AbortSignal.timeout(5000)
+    const source = await openStateSource(
+      { provider: node.provider, expectedGenesisHash: node.base.hash },
+      signal,
+    )
+    const repo = openStateRepository(":memory:", node.base.hash)
+    const registry = new InvariantRegistry([sum])
+    const monitor = configuration(node)
+    let worker = new MonitorTransitions(repo, source, registry, monitor)
+    const go = async (block: FixtureBlock, recovery: HeadRun["recovery"]) => {
+      node.select(block)
+      for await (const event of source.heads(signal)) {
+        if (event.kind !== "best" || event.block.hash !== block.hash) continue
+        return source.withBlock(block.hash, signal, async (pin) => {
+          const commit = await worker.prepare({
+            head: event,
+            pin,
+            recovery,
+            check: () => pin.signal.throwIfAborted(),
+          })
+          return commit()
+        })
+      }
+      throw new Error("Source closed")
+    }
     try {
-      await expect(go(right, "branch-change")).rejects.toThrow(
-        "injected commit failure",
+      node.announce(left)
+      node.announce(right)
+      node.announce(child)
+      await go(left, "startup")
+      worker.dispose()
+      worker = new MonitorTransitions(repo, source, registry, monitor)
+      await go(left, "startup")
+      const refreshed = repo.readCheckpoint()
+      expect(refreshed.sequence).toBe(2)
+      const original = repo.outbox.pending(10)
+      expect(original).toHaveLength(2)
+      const missing =
+        mode === "rebuild"
+          ? spyOn(repo, "findRollback").mockReturnValue(undefined)
+          : undefined
+      const fail = spyOn(
+        repo,
+        mode === "rebuild" ? "activateGeneration" : "commitTransition",
+      ).mockImplementationOnce(() => {
+        throw new Error("injected commit failure")
+      })
+      try {
+        await expect(go(right, "branch-change")).rejects.toThrow(
+          "injected commit failure",
+        )
+      } finally {
+        fail.mockRestore()
+      }
+      expect(repo.readCheckpoint()).toEqual(refreshed)
+      expect(repo.outbox.pending(10)).toEqual(original)
+      const replacement = await go(right, "branch-change")
+      missing?.mockRestore()
+      expect(
+        replacement.active?.generation === refreshed.active?.generation,
+      ).toBe(mode === "warm")
+      await go(child, null)
+      const frames = repo.outbox
+        .pending(20)
+        .map((row) => JSON.parse(new TextDecoder().decode(row.frame)))
+      expect(frames.map((f) => f.kind)).toEqual([
+        "result",
+        "result",
+        "correction",
+        "correction",
+        "result",
+        "result",
+      ])
+      expect(
+        frames
+          .slice(2, 4)
+          .map((f) => f.orphanedResultId)
+          .sort(),
+      ).toEqual(original.map((r) => r.id).sort())
+      expect(frames.slice(4).map((f) => f.outcome.message)).toEqual(["12", "7"])
+      const active = repo.readCheckpoint().active
+      if (!active) throw new Error("Missing checkpoint")
+      const raw = new StateStore(repo.iterateState(active.generation))
+      expect([...raw.scanPrefix({ childTrie: null, prefix: "0xaa" })]).toEqual([
+        row(2, 7),
+      ])
+      for (const block of [child, right]) {
+        const link = repo.findRollback(block.hash)
+        if (!link) throw new Error("Missing reverse edge")
+        raw.applyTransition(link.undo)
+      }
+      expect([...raw.scanPrefix({ childTrie: null, prefix: "0xaa" })]).toEqual(
+        [],
       )
     } finally {
-      fail.mockRestore()
+      worker.dispose()
+      repo.close()
+      source.close()
     }
-    expect(repo.readCheckpoint()).toEqual(refreshed)
-    expect(repo.outbox.pending(10)).toEqual(original)
-    await go(right, "branch-change")
-    await go(child, null)
-    const frames = repo.outbox
-      .pending(20)
-      .map((row) => JSON.parse(new TextDecoder().decode(row.frame)))
-    expect(frames.map((f) => f.kind)).toEqual([
-      "result",
-      "result",
-      "correction",
-      "correction",
-      "result",
-      "result",
-    ])
-    expect(
-      frames
-        .slice(2, 4)
-        .map((f) => f.orphanedResultId)
-        .sort(),
-    ).toEqual(original.map((r) => r.id).sort())
-    expect(frames.slice(4).map((f) => f.outcome.message)).toEqual(["12", "7"])
-    const active = repo.readCheckpoint().active
-    if (!active) throw new Error("Missing checkpoint")
-    const raw = new StateStore(repo.iterateState(active.generation))
-    expect([...raw.scanPrefix({ childTrie: null, prefix: "0xaa" })]).toEqual([
-      row(2, 7),
-    ])
-    for (const block of [child, right]) {
-      const link = repo.findRollback(block.hash)
-      if (!link) throw new Error("Missing reverse edge")
-      raw.applyTransition(link.undo)
-    }
-    expect([...raw.scanPrefix({ childTrie: null, prefix: "0xaa" })]).toEqual([])
-  } finally {
-    worker.dispose()
-    repo.close()
-    source.close()
-  }
-})
+  },
+)
 
 test("head events drive pre-finality publication, sibling corrections and finality-only maintenance", async () => {
   const node = new RpcFixture()

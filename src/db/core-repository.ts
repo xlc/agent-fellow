@@ -90,23 +90,23 @@ export function recordFrame(
           frame.block.number !== latest.number)
       )
         throw new Error("Conflicting monitor checkpoint")
-      const observation = core.db
-        .insert(observations)
-        .values({
-          genesis: frame.genesis,
-          id: frame.id,
-          sequence: frame.sequence,
-          blockHash: frame.block.hash,
-          blockNumber: frame.block.number,
-          checkId,
-          revision:
-            frame.kind === "result" ? frame.revision : corrected?.revision,
-          observedAt: frame.kind === "result" ? frame.observedAt : receivedAt,
-          payload: frame,
-          incidentId: corrected?.incidentId,
-        })
-        .returning()
-        .get()
+      const observation: Observation = {
+        genesis: frame.genesis,
+        id: frame.id,
+        sequence: frame.sequence,
+        blockHash: frame.block.hash,
+        blockNumber: frame.block.number,
+        checkId,
+        revision:
+          frame.kind === "result"
+            ? frame.revision
+            : (corrected?.revision ?? null),
+        observedAt: frame.kind === "result" ? frame.observedAt : receivedAt,
+        payload: frame,
+        orphaned: false,
+        incidentId: corrected?.incidentId ?? null,
+      }
+      core.db.insert(observations).values(observation).run()
       observation.incidentId = applyIncident(core, frame, corrected)
       apply(observation, corrected)
       return true

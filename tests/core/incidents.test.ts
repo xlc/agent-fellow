@@ -144,3 +144,74 @@ test("a surviving later pass resolves the original incident until that pass is a
     core.close()
   }
 })
+
+test("fork corrections in either order agree with an independent replay after each receipt", () => {
+  const { result, correction } = monitorReplayFixture()
+  const statuses = [
+    "error",
+    "ok",
+    "warning",
+    "ok",
+    "ok",
+    "error",
+    "warning",
+  ] as const
+  for (const order of [
+    [1, 4, 6, 3, 2, 5, 0],
+    [6, 5, 4, 3, 2, 1, 0],
+  ]) {
+    const core = openCoreDatabase(":memory:")
+    try {
+      const rows = statuses.map((status, index) => {
+        const frame = {
+          ...result,
+          sequence: index + 1,
+          id: `r${index}`,
+          outcome: { kind: "evaluated" as const, status, message: "fixture" },
+        }
+        let incidentId: string | null = null
+        recordFrame(core, frame, (row) => {
+          incidentId = row.incidentId
+        })
+        return { frame, incidentId: incidentId as string | null, keep: true }
+      })
+      for (const [n, index] of order.entries()) {
+        const row = rows[index]
+        if (!row) throw new Error("Invalid fixture")
+        row.keep = false
+        recordFrame(
+          core,
+          {
+            ...correction,
+            id: `correction-${n}`,
+            sequence: 10 + n,
+            orphanedResultId: row.frame.id,
+          },
+          () => undefined,
+        )
+        const expected = new Map<string, string | null>()
+        let open: string | null = null
+        for (const r of rows.filter((r) => r.keep)) {
+          if (r.frame.outcome.status === "ok") {
+            if (open) expected.set(open, r.frame.id)
+            open = null
+          } else open ??= r.incidentId
+        }
+        if (open) expected.set(open, null)
+        for (const incident of core.db.select().from(incidents).all()) {
+          const ending = expected.get(incident.id)
+          expect([incident.status, incident.resolution]).toEqual([
+            ending === undefined
+              ? "orphaned"
+              : ending === null
+                ? "open"
+                : "resolved",
+            ending ?? null,
+          ])
+        }
+      }
+    } finally {
+      core.close()
+    }
+  }
+})

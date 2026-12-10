@@ -3,6 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Notification, validateConfig } from "../../src/config.ts"
+import {
+  encodeFrame,
+  MonitorReadiness,
+  receiveMonitor,
+} from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { runNotification } from "../../src/core/scripts.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
@@ -130,9 +135,9 @@ test("preserves an explicit retry delay and treats a timeout after spawn as unce
   })
 })
 
-test("receipt queues one alert per surviving incident and route, retaining orphan alerts across a fork", () => {
-  const { result, correction } = monitorReplayFixture()
-  const config = validateConfig(
+function alertConfig() {
+  const { result } = monitorReplayFixture()
+  return validateConfig(
     {
       chains: [
         {
@@ -165,6 +170,11 @@ test("receipt queues one alert per surviving incident and route, retaining orpha
     },
     ".",
   )
+}
+
+test("receipt queues one alert per surviving incident and route, retaining orphan alerts across a fork", () => {
+  const { result, correction } = monitorReplayFixture()
+  const config = alertConfig()
   const core = openCoreDatabase(":memory:")
   try {
     const first = {
@@ -213,6 +223,57 @@ test("receipt queues one alert per surviving incident and route, retaining orpha
       ["replacement", "pending"],
     ])
     expect(read()[1]?.incidentId).toBe(read()[0]?.incidentId)
+  } finally {
+    core.close()
+  }
+})
+
+test("reopening after an ACK pipe failure replays the original alert exactly once", async () => {
+  const { result, correction, replacement } = monitorReplayFixture()
+  const config = alertConfig()
+  const directory = mkdtempSync(join(tmpdir(), "fellow-ack-"))
+  dirs.push(directory)
+  const path = join(directory, "agent.sqlite")
+  let core = openCoreDatabase(path)
+  async function* pipe(replay: boolean) {
+    yield encodeFrame(result)
+    if (replay) {
+      yield encodeFrame(correction)
+      yield encodeFrame(replacement)
+    }
+  }
+  const connect = (
+    replay: boolean,
+    ack: (frame: { id: string }) => Promise<void>,
+  ) =>
+    receiveMonitor(pipe(replay), new MonitorReadiness(result.genesis, 1000), {
+      record(frame) {
+        handleResult(core, config, frame)
+      },
+      ack,
+      onStatus() {},
+    })
+  try {
+    await expect(
+      connect(false, async () => {
+        throw new Error("Lost ACK")
+      }),
+    ).rejects.toThrow("Lost ACK")
+    core.close()
+    core = openCoreDatabase(path)
+    const acks: string[] = []
+    await expect(
+      connect(true, async (frame) => {
+        acks.push(frame.id)
+      }),
+    ).rejects.toThrow("session-closed")
+    expect(acks).toEqual([result.id, correction.id, replacement.id])
+    expect(core.db.select().from(actions).all()).toMatchObject([
+      { evidence: result.id, status: "pending" },
+    ])
+    expect(core.db.select().from(incidents).all()).toMatchObject([
+      { opening: result.id, status: "orphaned" },
+    ])
   } finally {
     core.close()
   }

@@ -1,10 +1,27 @@
-import { and, eq, sql } from "drizzle-orm"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { type Observation, recordFrame } from "../db/core-repository.ts"
-import { actions, observations } from "../db/core-schema.ts"
+import { actions } from "../db/core-schema.ts"
 import type { NotificationDelivery } from "../notifications/protocol.ts"
 import type { DurableFrame } from "./protocol.ts"
+
+function hasSurvivingAlert(
+  core: DatabaseConnection,
+  incidentId: string,
+  route: Config["notifications"][number],
+) {
+  return (
+    core.native
+      .query<{ id: string }, [string, string, string]>(
+        `SELECT a.id FROM actions a
+     JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
+     WHERE a.kind='notify' AND a.incident_id=?1 AND a.destination=?2
+       AND json_extract(a.intent,'$.notificationId')=?3 AND o.orphaned=0
+     LIMIT 1`,
+      )
+      .get(incidentId, route.destination, route.id) !== null
+  )
+}
 
 function enqueueAlerts(
   core: DatabaseConnection,
@@ -36,28 +53,7 @@ function enqueueAlerts(
         (item) => item.id === action.notificationId,
       )
       if (!notification) throw new Error("Unknown notification route")
-      const existing = core.db
-        .select({ id: actions.id })
-        .from(actions)
-        .innerJoin(
-          observations,
-          and(
-            eq(observations.genesis, actions.genesis),
-            eq(observations.id, actions.evidence),
-          ),
-        )
-        .where(
-          and(
-            eq(actions.kind, "notify"),
-            eq(actions.incidentId, incidentId),
-            eq(actions.destination, notification.destination),
-            sql`json_extract(${actions.intent},'$.notificationId')=${notification.id}`,
-            eq(observations.orphaned, false),
-          ),
-        )
-        .limit(1)
-        .get()
-      if (existing) continue
+      if (hasSurvivingAlert(core, incidentId, notification)) continue
       const delivery: NotificationDelivery = {
         version: 1,
         deliveryId: crypto.randomUUID(),

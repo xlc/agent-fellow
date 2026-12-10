@@ -883,6 +883,18 @@ test("service restart settles the original proposal while a superseding fork cor
         .query("SELECT status,referendum_index FROM actions WHERE kind='pause'")
         .get(),
     ).toEqual({ status: "superseded", referendum_index: 17 })
+    expect(
+      inspectState(join(directory, "agent.sqlite"), { limit: 5 }),
+    ).toMatchObject({
+      governanceAttempts: [
+        {
+          status: "confirmed",
+          genesis: otherGenesis,
+          operation: "submit",
+          finalizedBlock: left.hash,
+        },
+      ],
+    })
     expect(operations).toEqual(["submit"])
     expect(broadcasts).toBe(1)
   } finally {

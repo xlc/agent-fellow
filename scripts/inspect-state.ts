@@ -129,7 +129,19 @@ export function inspectState(path: string, options: Selection) {
           decision:
             typeof row.decision === "string" ? JSON.parse(row.decision) : null,
         }))
-      return { database: "core", observations, governance }
+      const governanceAttempts = db
+        .query(
+          `SELECT id, action_id AS actionId, status,
+                coalesce(json_extract(request,'$.signed.genesis'),json_extract(request,'$.genesis')) AS genesis,
+                coalesce(json_extract(request,'$.reservation.evidence'),json_extract(request,'$.evidence')) AS evidence,
+                coalesce(json_extract(request,'$.signed.operation.kind'),json_extract(request,'$.operation.kind')) AS operation,
+                json_extract(request,'$.signed.extrinsicHash') AS extrinsicHash,
+                json_extract(receipt,'$.reason') AS unresolvedReason,
+                json_extract(receipt,'$.block.hash') AS finalizedBlock
+         FROM attempts WHERE signer_lane IS NOT NULL ORDER BY rowid DESC LIMIT ?`,
+        )
+        .all(limit)
+      return { database: "core", observations, governance, governanceAttempts }
     })()
   } finally {
     db.close()

@@ -42,6 +42,7 @@ export const fellowshipCall = z
 
 // Verified against finalized Collectives spec 2007000. Compare the reachable storage layouts on each view.
 const layouts = {
+  Proxies: "0xf9e422e8037db809608c8967389357939744f17fb4e84794845321a7f37eac22",
   Members: "0x0cb41d1572b1af66659e59d5db7f09c697c51056b3dfa5f7439aad57a7c46088",
   Voting: "0x3de08449a28679f11b2668221e59ff42bb5d5b41bd9cbaa92ad477e4682eb2ab",
   PreimageFor:
@@ -61,7 +62,25 @@ function minimumRank(track: number) {
   throw new ChainError("unsupported", "Unverified Fellowship voting track")
 }
 
+export function accountId(account: string) {
+  return account.startsWith("0x")
+    ? hash(account)
+    : toHex(AccountId().enc(account))
+}
+
+function address(account: string) {
+  return AccountId().dec(fromHex(accountId(account)))
+}
+
 export type FellowshipView = GovernanceView & {
+  delegation(
+    owner: string,
+    delegate: string,
+    signal: AbortSignal,
+  ): Promise<{
+    grants: { type: string; delay: number }[]
+    exclusiveImmediateType: string | null
+  }>
   referendum(
     index: number,
     signal: AbortSignal,
@@ -110,6 +129,23 @@ export async function fellowshipReferenda(
   const originCodec = builder.buildDefinition(origin.id)
   const count = builder.buildStorage(pallet, "ReferendumCount")
   const polls = builder.buildStorage(pallet, "ReferendumInfoFor")
+  async function read(
+    pallet: string,
+    name: keyof typeof layouts,
+    signal: AbortSignal,
+    ...args: unknown[]
+  ) {
+    checked(pallet, name)
+    const entry = builder.buildStorage(pallet, name)
+    const raw = await client.request(
+      "state_getStorage",
+      [entry.keys.enc(...args), blockHash],
+      signal,
+    )
+    return raw === null
+      ? null
+      : decodeStorageValue(entry.value, fromHex(bytes(raw)))
+  }
   function decodePoll(index: number, value: string) {
     const poll = decodeStorageValue(polls.value, fromHex(bytes(value)))
     if (poll.type !== "Ongoing") return null
@@ -147,6 +183,21 @@ export async function fellowshipReferenda(
   return {
     genesis,
     blockHash,
+    async delegation(owner, delegate, signal) {
+      const expected = accountId(delegate)
+      // The verified ProxyType layout has only fieldless variants.
+      const row = await read("Proxy", "Proxies", signal, address(owner))
+      const grants: { type: string; delay: number }[] = []
+      for (const entry of row?.[0] ?? []) {
+        if (accountId(entry.delegate) === expected)
+          grants.push({ type: entry.proxy_type.type, delay: entry.delay })
+      }
+      const only = grants.length === 1 ? grants[0] : undefined
+      return {
+        grants,
+        exclusiveImmediateType: only?.delay === 0 ? only.type : null,
+      }
+    },
     async referendum(index, signal) {
       return (await readPoll(index, signal))?.candidate ?? null
     },
@@ -176,24 +227,10 @@ export async function fellowshipReferenda(
           "Unverified Fellowship voting policy",
         )
       const required = minimumRank(ongoing.candidate.track)
-      const read = async (name: "Members" | "Voting", ...args: unknown[]) => {
-        checked("FellowshipCollective", name)
-        const codec = builder.buildStorage("FellowshipCollective", name)
-        const value = await client.request(
-          "state_getStorage",
-          [codec.keys.enc(...args), blockHash],
-          signal,
-        )
-        return value === null
-          ? null
-          : decodeStorageValue(codec.value, fromHex(bytes(value)))
-      }
-      const voter = account.startsWith("0x")
-        ? AccountId().dec(fromHex(hash(account)))
-        : account
+      const voter = address(account)
       const [rank, vote] = await Promise.all([
-        read("Members", voter),
-        read("Voting", index, voter),
+        read("FellowshipCollective", "Members", signal, voter),
+        read("FellowshipCollective", "Voting", signal, index, voter),
       ])
       return {
         kind: "ongoing",
@@ -203,16 +240,12 @@ export async function fellowshipReferenda(
       }
     },
     async preimage(identity, signal) {
-      checked("Preimage", "PreimageFor")
-      const entry = builder.buildStorage("Preimage", "PreimageFor")
-      const key = entry.keys.enc([identity.hash, identity.length])
-      const value = await client.request(
-        "state_getStorage",
-        [key, blockHash],
-        signal,
-      )
+      const value = await read("Preimage", "PreimageFor", signal, [
+        identity.hash,
+        identity.length,
+      ])
       if (value === null) return null
-      const call = toHex(decodeStorageValue(entry.value, fromHex(bytes(value))))
+      const call = toHex(value)
       const stored = callIdentity(call)
       if (stored.hash !== identity.hash || stored.length !== identity.length)
         throw new ChainError(

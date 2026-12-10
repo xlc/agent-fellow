@@ -1,8 +1,10 @@
-import { AccountId } from "@polkadot-api/substrate-bindings"
 import { z } from "zod"
-import { hash, toHex } from "../chain/rpc.ts"
 import { hashSchema } from "../types.ts"
-import { type FellowshipView, fellowshipCall } from "./fellowship-referenda.ts"
+import {
+  accountId,
+  type FellowshipView,
+  fellowshipCall,
+} from "./fellowship-referenda.ts"
 import type { RuntimeEvent } from "./history.ts"
 import type { EventReceipt, Operation } from "./reconcile.ts"
 import { referendumCallIdentity } from "./referenda.ts"
@@ -13,12 +15,6 @@ const voted = z.object({
   vote: z.object({ type: z.enum(["Aye", "Nay"]) }),
 })
 const proxyExecuted = z.object({ result: z.object({ success: z.boolean() }) })
-
-function accountId(account: string) {
-  return account.startsWith("0x")
-    ? hash(account)
-    : toHex(AccountId().enc(account))
-}
 
 const submitted = z.object({
   index: z.int().nonnegative(),

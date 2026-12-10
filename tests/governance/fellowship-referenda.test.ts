@@ -132,27 +132,17 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
   }
 })
 
-test("the selected poll checks its terms, deposit, member rank and recorded vote at one hash", async () => {
-  const voter = "1682A5hxfiS1Kn1jrUnMYv14T9EuEnsgnBbujGfYbeEbSK3w"
+async function pinnedState() {
   const metadata = await Bun.file(
     new URL("../fixtures/runtime/collectives-referenda.scale", import.meta.url),
   ).bytes()
   const builder = getDynamicBuilder(
     getLookupFn(unifyMetadata(decAnyMetadata(metadata))),
   )
-  const polls = builder.buildStorage("FellowshipReferenda", "ReferendumInfoFor")
-  const record = polls.keys.enc(703)
-  const member = builder
-    .buildStorage("FellowshipCollective", "Members")
-    .keys.enc(voter)
-  const voting = builder.buildStorage("FellowshipCollective", "Voting")
-  const vote = voting.keys.enc(703, voter)
-  const state = new Map([
-    [record, inline],
-    [member, "0x0300"],
-  ])
-  let code =
-    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332"
+  const state = new Map<string, string>()
+  const runtime = {
+    code: "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+  }
   const client = createClient((receive) => ({
     send({ id, method, params }) {
       if (id === undefined) return
@@ -167,7 +157,7 @@ test("the selected poll checks its terms, deposit, member rank and recorded vote
           break
         case "state_getStorageHash":
           expect(params).toEqual(["0x3a636f6465", block])
-          result = code
+          result = runtime.code
           break
         case "state_getStorage":
           expect(params?.[1]).toBe(block)
@@ -180,6 +170,21 @@ test("the selected poll checks its terms, deposit, member rank and recorded vote
     },
     disconnect() {},
   }))
+  return { client, builder, state, runtime }
+}
+
+test("the selected poll checks its terms, deposit, member rank and recorded vote at one hash", async () => {
+  const voter = "1682A5hxfiS1Kn1jrUnMYv14T9EuEnsgnBbujGfYbeEbSK3w"
+  const { client, builder, state, runtime } = await pinnedState()
+  const polls = builder.buildStorage("FellowshipReferenda", "ReferendumInfoFor")
+  const record = polls.keys.enc(703)
+  const member = builder
+    .buildStorage("FellowshipCollective", "Members")
+    .keys.enc(voter)
+  const voting = builder.buildStorage("FellowshipCollective", "Voting")
+  const vote = voting.keys.enc(703, voter)
+  state.set(record, inline)
+  state.set(member, "0x0300")
   try {
     const signal = AbortSignal.timeout(2000)
     const view = await fellowshipReferenda(client, block, signal)
@@ -216,12 +221,57 @@ test("the selected poll checks its terms, deposit, member rank and recorded vote
     expect(
       await view.poll(703, { ...proposal, call: "0x0102" }, voter, signal),
     ).toEqual({ kind: "replaced" })
-    code = collectivesGenesis
+    runtime.code = collectivesGenesis
     await expect(inspect()).rejects.toThrow("voting policy")
     state.set(record, "0x0192a216000000")
     expect(await inspect()).toEqual({ kind: "closed" })
     state.delete(record)
     await expect(inspect()).rejects.toThrow("absent")
+  } finally {
+    client.destroy()
+  }
+})
+
+test("a delegate has an exclusive immediate type only with one zero-delay grant from the selected owner", async () => {
+  const owner = "16a357f5Sxab3V2ne4emGQvqJaCLeYpTMx3TCjnQhmJQ71DX"
+  const delegate = "13TRAXTALwNp5vApqwiE74fg8G8ypMyaF9TxRfs4RwrCwxUE"
+  const { client, builder, state } = await pinnedState()
+  try {
+    const signal = AbortSignal.timeout(2000)
+    const view = await fellowshipReferenda(client, block, signal)
+    const inspect = () =>
+      view.delegation(toHex(AccountId().enc(owner)), delegate, signal)
+    const proxies = builder.buildStorage("Proxy", "Proxies")
+    const key = proxies.keys.enc(owner)
+    const grant = { delegate, proxy_type: { type: "Fellowship" }, delay: 0 }
+    const unrelated = { ...grant, delegate: owner, proxy_type: { type: "Any" } }
+    const set = (...entries: (typeof grant)[]) =>
+      state.set(key, toHex(proxies.value.enc([entries, 0n])))
+    expect(await inspect()).toEqual({
+      grants: [],
+      exclusiveImmediateType: null,
+    })
+    set(unrelated, grant)
+    expect(await inspect()).toEqual({
+      grants: [{ type: "Fellowship", delay: 0 }],
+      exclusiveImmediateType: "Fellowship",
+    })
+    set({ ...grant, delay: 1 })
+    expect(await inspect()).toEqual({
+      grants: [{ type: "Fellowship", delay: 1 }],
+      exclusiveImmediateType: null,
+    })
+    set(grant, { ...grant, proxy_type: { type: "Any" } })
+    expect(await inspect()).toEqual({
+      grants: [
+        { type: "Fellowship", delay: 0 },
+        { type: "Any", delay: 0 },
+      ],
+      exclusiveImmediateType: null,
+    })
+    expect((await view.delegation(delegate, owner, signal)).grants).toEqual([])
+    state.set(key, "0x01")
+    await expect(inspect()).rejects.toThrow()
   } finally {
     client.destroy()
   }

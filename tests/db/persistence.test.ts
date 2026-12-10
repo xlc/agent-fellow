@@ -22,6 +22,11 @@ import {
   type StagedRollback,
 } from "../../src/db/state-types.ts"
 import { planRollback, TargetAncestry } from "../../src/monitor/synchronizer.ts"
+import {
+  migrationHealth,
+  migrationStateSchema,
+  observeMigration,
+} from "../../src/runtime/migrations.ts"
 import type { Hex } from "../../src/types.ts"
 
 const hash = (value: number): Hex => `0x${value.toString(16).padStart(64, "0")}`
@@ -624,4 +629,76 @@ test("a replacement generation retracts acknowledged and pending results while k
   expect(newLeft.id).not.toBe(firstLeft.id)
   expect(newLeft.id).not.toBe(secondLeft.id)
   expect(restored.sequence).toBe(switched.sequence + 1)
+})
+
+test("reopens a migration progress window and restores its baseline on a fork", () => {
+  const fixture = openFixture()
+  const initial = coldStart(fixture.repo)
+  const common = next(base, 2)
+  const left = next(common, 3)
+  const right = next(common, 4)
+  const id = "balances"
+  const phase = {
+    kind: "running" as const,
+    id,
+    startedAt: null,
+    progress: "initial",
+  }
+  const baseline = observeMigration(phase, common, 100, null, false)
+  const record = { id, observation: { state: baseline } }
+  const first = fixture.repo.commitTransition({
+    expected: initial,
+    best: head(common),
+    anchor: base,
+    finalized: base,
+    path: [edge(head(base), common, [], [{ id, observation: null }])],
+    observations: [record],
+    changes: [],
+    results: [],
+  })
+  const repo = fixture.reopen()
+  const read = () =>
+    migrationStateSchema.parse(repo.readObservations()[0]?.observation.state)
+  const progress = observeMigration(
+    { ...phase, progress: "moved" },
+    left,
+    110,
+    read(),
+    true,
+  )
+  const second = repo.commitTransition({
+    expected: first,
+    best: head(left),
+    anchor: common,
+    finalized: base,
+    path: [edge(head(common), left, [], [record])],
+    observations: [{ id, observation: { state: progress } }],
+    changes: [],
+    results: [],
+  })
+  expect(read().progressSince).toBe(110)
+  const restored = repo.findRollback(left.hash)?.observations[0]
+  const replacement = observeMigration(
+    phase,
+    right,
+    112,
+    migrationStateSchema.parse(restored?.observation?.state),
+    true,
+  )
+  const outcome = migrationHealth(replacement, 10)
+  repo.commitTransition({
+    expected: second,
+    best: head(right),
+    anchor: common,
+    finalized: base,
+    path: [edge(head(common), right, [], [record])],
+    observations: [{ id, observation: { state: replacement } }],
+    changes: [],
+    results: [{ ...result, checkId: "migration-health", outcome }],
+  })
+  expect(read()).toEqual(observeMigration(phase, right, 112, baseline, true))
+  expect(outcome).toMatchObject({
+    status: "warning",
+    details: { elapsedMs: 12 },
+  })
 })

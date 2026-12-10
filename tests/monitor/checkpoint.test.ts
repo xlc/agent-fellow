@@ -183,6 +183,59 @@ test("cold activation commits only the best result, with reverse state and migra
   }
 })
 
+test("a verified generation rebuild retains an unresolved observation through unsupported decoding and rollback", async () => {
+  const node = new RpcFixture()
+  const tip = node.block(2, node.base)
+  const signal = AbortSignal.timeout(3000)
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const repo = openStateRepository(":memory:", node.base.hash)
+  async function activate(check: LoadedInvariant) {
+    const head = source.getBestObservation()
+    await source.withBlock(head.block.hash, signal, async (pin) => {
+      const commit = await prepareGeneration(
+        repo,
+        source,
+        {
+          head,
+          pin,
+          recovery: "startup",
+          check: () => pin.signal.throwIfAborted(),
+        },
+        new InvariantRegistry([check]),
+        2,
+      )
+      commit().runner.dispose()
+    })
+  }
+  try {
+    await activate(sum)
+    const sample = repo.readObservations()
+    expect(sample).toEqual([{ id: "sum", observation: { state: "sample" } }])
+    node.announce(tip)
+    node.select(tip)
+    for await (const event of source.heads(signal))
+      if (event.kind === "best" && event.block.hash === tip.hash) break
+    await activate({
+      ...sum,
+      definition: {
+        ...sum.definition,
+        declare: () => ({
+          kind: "unsupported",
+          reason: "Unavailable control layout",
+        }),
+      },
+    })
+    expect(repo.readObservations()).toEqual(sample)
+    expect(repo.findRollback(tip.hash)?.observations).toEqual([])
+  } finally {
+    source.close()
+    repo.close()
+  }
+})
+
 test.each(["warm", "rebuild"] as const)(
   "%s fork recovery preserves the published checkpoint on failure and corrects only the orphaned fork",
   async (mode) => {

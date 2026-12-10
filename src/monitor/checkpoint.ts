@@ -10,6 +10,7 @@ import type { StateRepository } from "../db/state-repository.ts"
 import {
   type ActiveState,
   type HeadContext,
+  type MigrationObservation,
   type MonitorCheckpoint,
   type ObservationChange,
   type Rollback,
@@ -190,17 +191,14 @@ export async function prepareGeneration(
             previous,
           },
         )
-        // No migration observation was sampled at a historical finalized baseline.
+        const next = settledObservations(registry, previous, observations)
+        // A sample on the surviving branch at or below finality also belongs to its baseline.
+        const baseline =
+          prior && prior.best.block.number <= finalized.number
+            ? previous
+            : new Map<string, JsonValue>()
         const activationPath = edge
-          ? [
-              {
-                ...edge,
-                observations: observations.map(({ id }) => ({
-                  id,
-                  observation: null,
-                })),
-              },
-            ]
+          ? [{ ...edge, observations: observationDiff(next, baseline) }]
           : []
         check()
         const checkpoint = repo.activateGeneration({
@@ -216,7 +214,10 @@ export async function prepareGeneration(
             : undefined,
           metadata,
           results,
-          observations,
+          observations: Array.from(next, ([id, state]) => ({
+            id,
+            observation: { state },
+          })),
         })
         activated = true
         pin.signal.removeEventListener("abort", discard)
@@ -241,6 +242,21 @@ function applyObservations(
     else state.set(id, observation.state)
   }
 }
+/** A check can defer or fail before recording a new sample. Preserve its last evidence. */
+function settledObservations(
+  registry: InvariantRegistry,
+  previous: Map<string, JsonValue>,
+  observations: readonly MigrationObservation[],
+) {
+  const next = new Map<string, JsonValue>()
+  for (const { definition } of registry.checks) {
+    const state = previous.get(definition.id)
+    if (state !== undefined) next.set(definition.id, state)
+  }
+  applyObservations(next, observations)
+  return next
+}
+
 function observationDiff(
   from: Map<string, JsonValue>,
   to: Map<string, JsonValue>,
@@ -458,11 +474,7 @@ export class MonitorTransitions {
               previous,
             },
           )
-          const next = new Map(previous)
-          applyObservations(next, observations)
-          for (const id of next.keys())
-            if (!registry.checks.some((c) => c.definition.id === id))
-              next.delete(id)
+          const next = settledObservations(registry, previous, observations)
           const direct = best.parentHash === from.block.hash
           const path: StagedRollback[] =
             from.block.hash === best.hash

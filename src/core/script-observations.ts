@@ -55,26 +55,24 @@ export function recordScriptResult(
   return id
 }
 
+// Keep the predicate identical to the partial index, including on bulk invalidation.
+// SQLite does not infer this IN predicate from script_state='provisional' alone.
+const activeScript = "script_state IN ('pending','recheck','provisional')"
+
 /** Invalidate branch membership synchronously before dispatch on startup, a fork or session loss. */
 export function invalidateScriptResults(
   core: DatabaseConnection,
   genesis?: Hex,
 ) {
-  if (genesis === undefined)
-    core.native.run(
-      "UPDATE observations SET script_state='recheck' WHERE script_state='provisional'",
-    )
-  else
-    core.native.run(
-      "UPDATE observations SET script_state='recheck' WHERE genesis=? AND script_state='provisional'",
-      [genesis],
-    )
+  const update = `UPDATE observations SET script_state='recheck' WHERE ${activeScript} AND script_state='provisional'`
+  if (genesis === undefined) core.native.run(update)
+  else core.native.run(`${update} AND genesis=?`, [genesis])
 }
 
 export function hasScriptWork(core: DatabaseConnection, genesis: Hex) {
   return !!core.native
     .query(
-      "SELECT 1 FROM observations WHERE genesis=? AND script_state IN ('pending','recheck','provisional') LIMIT 1",
+      `SELECT 1 FROM observations WHERE genesis=? AND ${activeScript} LIMIT 1`,
     )
     .get(genesis)
 }
@@ -98,7 +96,7 @@ export async function classifyScriptResults(
     [Hex, number]
   >(`
     SELECT id,check_id AS checkId,block_number AS number,block_hash AS hash,script_state AS state FROM observations
-    WHERE genesis=?1 AND script_state IN ('pending','recheck','provisional')
+    WHERE genesis=?1 AND ${activeScript}
       AND (script_state!='provisional' OR block_number<=?2)
     ORDER BY sequence, id LIMIT 64`)
   let batch = pending.all(genesis, finalized.number)

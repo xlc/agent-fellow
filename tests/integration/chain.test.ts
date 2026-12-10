@@ -6,8 +6,6 @@ import { createWriteStream } from "node:fs"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
-import type { JsonRpcRequest } from "@polkadot-api/substrate-client"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
@@ -17,101 +15,17 @@ import {
   type MonitorFrame,
   readMonitorFrames,
 } from "../../src/core/protocol.ts"
-import { startService } from "../../src/core/service.ts"
-import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 
-const root = fileURLToPath(new URL("../../", import.meta.url))
-
-function loopback(
-  node: RpcFixture,
-  disconnect?: (request: JsonRpcRequest<unknown[]>) => boolean,
-) {
-  type Socket = { rpc?: ReturnType<RpcFixture["provider"]> }
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request, server) {
-      if (!server.upgrade(request, { data: {} }))
-        return new Response(null, { status: 400 })
-    },
-    websocket: {
-      data: {} as Socket,
-      open(socket) {
-        socket.data.rpc = node.provider((message) => {
-          socket.send(JSON.stringify(message))
-        })
-      },
-      message(socket, bytes) {
-        const request = JSON.parse(String(bytes))
-        if (disconnect?.(request)) socket.close(1001, "fixture disconnect")
-        else socket.data.rpc?.send(request)
-      },
-      close(socket) {
-        socket.data.rpc?.disconnect()
-      },
-    },
-  })
-}
-
-function launchCli(configFile: string, log: Bun.BunFile) {
-  return Bun.spawn(
-    [
-      process.execPath,
-      "--no-env-file",
-      join(root, "src/main.ts"),
-      "--config",
-      configFile,
-    ],
-    {
-      stdout: "ignore",
-      stderr: log,
-      timeout: 12000,
-    },
-  )
-}
-
-async function readLog(file: Bun.BunFile) {
-  // Ignore an incomplete final line while the service is writing.
-  return (await file.text())
-    .split("\n")
-    .slice(0, -1)
-    .map((line) => JSON.parse(line))
-}
-
-function deliveredNotifications(db: Database | undefined) {
-  return (
-    db
-      ?.query<{ request: string }, []>(
-        "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
-      )
-      .all()
-      .map((row) => notificationRequestSchema.parse(JSON.parse(row.request))) ??
-    []
-  )
-}
-
-function waitForCli(
-  child: () => { exitCode: number | null },
-  log: Bun.BunFile,
-) {
-  return async (
-    description: string,
-    predicate: () => boolean | Promise<boolean>,
-  ) => {
-    const expires = performance.now() + 5000
-    while (!(await predicate())) {
-      if (child().exitCode !== null)
-        throw new Error(
-          `Service exited while waiting for ${description}: ${await log.text()}`,
-        )
-      if (performance.now() >= expires)
-        throw new Error(`Timed out waiting for ${description}`)
-      await Bun.sleep(10)
-    }
-  }
-}
+import {
+  deliveredNotifications,
+  launchCli,
+  loopback,
+  readLog,
+  root,
+  waitForCli,
+} from "../fixtures/service-rpc.ts"
 
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
   const { node, left, right, tip, reference, close } = chopsticksFork()
@@ -371,130 +285,6 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   }
 }, 20000)
 
-test("the core schedules one pinned executable per interval and corrects a fork during its run", async () => {
-  const node = new RpcFixture()
-  const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
-  node.select(left)
-  const server = loopback(node)
-  const directory = await mkdtemp(join(tmpdir(), "fellow-scheduled-"))
-  const entry = join(directory, "check.ts")
-  await writeFile(
-    entry,
-    `import {open,unlink} from "node:fs/promises"
-    const {block} = await Bun.stdin.json()
-    const lock = await open("lock","wx")
-    try {
-      await Bun.write("started",block.hash)
-      while (!(await Bun.file("release").exists())) await Bun.sleep(5)
-      console.log(JSON.stringify({status:block.hash === process.argv.at(-1) ? "error" : "ok",message:block.hash}))
-    } finally {
-      await lock.close()
-      await unlink("lock")
-    }`,
-  )
-  const config = validateConfig(
-    {
-      dataDirectory: directory,
-      chains: [
-        {
-          genesis: node.base.hash,
-          rpc: `ws://127.0.0.1:${server.port}`,
-          label: "Fixture",
-          checks: [
-            {
-              id: "external",
-              revision: "rev-2",
-              intervalMs: 15,
-              command: {
-                runtime: "bun",
-                entry,
-                args: [left.hash],
-                cwd: directory,
-              },
-            },
-          ],
-        },
-      ],
-    },
-    directory,
-  )
-  const stop = new AbortController()
-  const cleanups: (() => void | Promise<void>)[] = []
-  const service = startService({
-    config,
-    signal: stop.signal,
-    onClose: (close) => cleanups.push(close),
-  })
-  async function until(check: () => boolean | Promise<boolean>) {
-    const deadline = performance.now() + 4000
-    while (!(await check())) {
-      if (performance.now() >= deadline)
-        throw new Error("Timed out waiting for executable check")
-      await Bun.sleep(5)
-    }
-  }
-  let db: Database | undefined
-  try {
-    await until(() => Bun.file(join(directory, "started")).exists())
-    await Bun.sleep(65)
-    db = new Database(join(directory, "agent.sqlite"), { readonly: true })
-    const results = () =>
-      db
-        ?.query<
-          { payload: string; orphaned: number; script_state: string },
-          []
-        >(
-          "SELECT payload,orphaned,script_state FROM observations ORDER BY sequence",
-        )
-        .all()
-        .map((row) => ({
-          ...row,
-          frame: JSON.parse(row.payload) as DurableFrame,
-        })) ?? []
-    expect(results()).toHaveLength(0)
-    node.announce(right)
-    node.select(right)
-    await Bun.write(join(directory, "release"), "")
-    await until(() =>
-      results().some(
-        (row) =>
-          row.frame.kind === "result" &&
-          row.frame.block.hash === right.hash &&
-          row.script_state === "provisional",
-      ),
-    )
-    expect(results().slice(0, 3)).toMatchObject([
-      {
-        orphaned: 1,
-        script_state: "settled",
-        frame: {
-          kind: "result",
-          revision: "rev-2",
-          block: { hash: left.hash },
-          outcome: { status: "error", message: left.hash },
-        },
-      },
-      { frame: { kind: "correction", block: { hash: right.hash } } },
-      {
-        frame: {
-          kind: "result",
-          block: { hash: right.hash },
-          outcome: { status: "ok", message: right.hash },
-        },
-      },
-    ])
-    expect(node.connections.size).toBe(1)
-  } finally {
-    stop.abort()
-    await service
-    for (const close of cleanups.reverse()) await close()
-    db?.close()
-    await server.stop(true)
-    await rm(directory, { recursive: true, force: true })
-  }
-}, 10000)
-
 test("a chain that never verifies its identity exhausts its restart budget without stopping another monitor", async () => {
   const node = new RpcFixture()
   const server = loopback(node)
@@ -561,128 +351,6 @@ test("a chain that never verifies its identity exhausts its restart budget witho
     await rm(directory, { recursive: true, force: true })
   }
 }, 10000)
-
-test("after an offline fork the CLI corrects the delivered script alert only in its original destination", async () => {
-  const node = new RpcFixture()
-  const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
-  node.select(left)
-  const server = loopback(node)
-  const directory = await mkdtemp(join(tmpdir(), "fellow-offline-script-"))
-  const configPath = join(directory, "config.ts")
-  const entry = join(directory, "check.ts")
-  const notifier = join(directory, "notify.ts")
-  const log = Bun.file(join(directory, "core.log"))
-  const dbPath = join(directory, "agent.sqlite")
-  await writeFile(
-    entry,
-    `const {block} = await Bun.stdin.json()
-    console.log(JSON.stringify({status:block.hash === process.argv.at(-1) ? "error":"ok",message:block.hash}))`,
-  )
-  await writeFile(
-    notifier,
-    `const {deliveryId} = await Bun.stdin.json()
-    console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
-  )
-  const configure = (destination: string) =>
-    writeFile(
-      configPath,
-      `export default ${JSON.stringify({
-        dataDirectory: directory,
-        chains: [
-          {
-            genesis: node.base.hash,
-            label: "Fixture",
-            rpc: `ws://127.0.0.1:${server.port}`,
-            checks: [
-              {
-                id: "external",
-                intervalMs: 60000,
-                command: { runtime: "bun", entry, args: [left.hash] },
-              },
-            ],
-          },
-        ],
-        notifications: [
-          {
-            id: "ops",
-            destination,
-            command: { runtime: "bun", entry: notifier },
-          },
-        ],
-        rules: [
-          {
-            id: "alert",
-            sourceGenesis: node.base.hash,
-            checkId: "external",
-            status: "error",
-            actions: [{ kind: "notify", notificationId: "ops" }],
-          },
-        ],
-      })}`,
-    )
-  await configure("original")
-  let child = launchCli(configPath, log)
-  let db: Database | undefined
-  const until = waitForCli(() => child, log)
-  try {
-    await until("script RPC connection", () => node.connections.size === 1)
-    db = new Database(dbPath, { readonly: true })
-    db.exec("PRAGMA busy_timeout = 2000")
-    await until("script alert", () => deliveredNotifications(db).length === 1)
-    const [alert] = deliveredNotifications(db)
-    expect(alert).toMatchObject({
-      destination: "original",
-      notice: { kind: "alert", block: { hash: left.hash } },
-    })
-    child.kill("SIGTERM")
-    expect(await child.exited).toBe(0)
-    node.select(right)
-    await configure("new")
-    child = launchCli(configPath, log)
-    await until("script fork correction", () =>
-      deliveredNotifications(db).some((r) => r.notice.kind === "correction"),
-    )
-    await until(
-      "replacement script result",
-      () =>
-        !!db
-          ?.query(
-            "SELECT 1 FROM observations WHERE block_hash=? AND script_state='provisional'",
-          )
-          .get(right.hash),
-    )
-    expect(deliveredNotifications(db)[1]).toMatchObject({
-      destination: "original",
-      notice: {
-        kind: "correction",
-        block: { hash: left.hash },
-        replacement: { hash: right.hash },
-        originalDeliveryId: alert?.deliveryId,
-        originalReceipt: { messageId: alert?.deliveryId },
-      },
-    })
-    expect(
-      db
-        .query("SELECT kind, destination, status FROM actions ORDER BY rowid")
-        .all(),
-    ).toEqual([
-      { kind: "notify", destination: "original", status: "done" },
-      { kind: "correction", destination: "original", status: "done" },
-    ])
-    expect(
-      db
-        .query("SELECT orphaned,script_state FROM observations WHERE id=?")
-        .get(alert?.notice.resultId ?? ""),
-    ).toEqual({ orphaned: 1, script_state: "settled" })
-  } finally {
-    child.kill("SIGTERM")
-    await child.exited
-    db?.close()
-    await server.stop(true)
-    await rm(directory, { recursive: true, force: true })
-  }
-}, 12000)
 
 test("losing RPC between snapshot pages leaves the partial generation unpublished and recovers at the new head", async () => {
   const directory = await mkdtemp(join(tmpdir(), "fellow-import-"))

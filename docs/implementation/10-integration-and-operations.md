@@ -9,9 +9,8 @@ Run the monitoring dry run on controlled Chopsticks state. Verify RPC and storag
 
 ## Integration harness
 
-1. Reuse the Node-hosted Chopsticks overlays for pinned reads and wrap the existing RPC fixture in a loopback WebSocket endpoint for the subprocesses. Drive best-head selection, finality, and feed coverage in that fixture. Keep both branch hashes readable during a switch. Use the storage overlays for monitoring and evaluate owner rules from the resulting committed observations. [Chopsticks storage fixture](../../tests/chain/chopsticks-fixture.ts)
-2. Run the production core and monitor on Bun with their normal subprocess protocol and temporary file-backed databases. Use a deterministic notification transport that records delivery and observe the core’s dry-run eligibility decisions. Wait on explicit events and use bounded deadlines so failures identify the stalled step. Restart against the same data directory and reap both the Bun and Node processes at teardown.
-3. Independently enumerate watched state at each asserted block hash and calculate the expected result from scratch using the fixture's layout and accounting rules. Compare the raw cache, checkpoint, and committed outcome with this reference. For migration fixtures, assert the expected layout and outcome kind before comparing values for evaluated outcomes.
+1. Extend the existing [CLI fork test](../../tests/integration/chain.test.ts) with governance dry-run decisions and finality pruning on a longer replacement branch. It already runs the core and monitor against Node-hosted Chopsticks storage, waits for the provisional delivery and its correction, and exercises monitor and service restart.
+2. Independently enumerate watched state at each asserted block hash and calculate the expected result from scratch using the fixture's layout and accounting rules. Compare the raw cache, checkpoint, and committed outcome with this reference. For migration fixtures, assert the expected layout and outcome kind before comparing values for evaluated outcomes.
 
 ### Required scenarios
 

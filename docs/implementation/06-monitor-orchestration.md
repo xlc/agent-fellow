@@ -10,9 +10,8 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 
 ## Session and work loop
 
-1. Exercise `src/monitor/main.ts` through the core supervisor and configured endpoint. The child loads the owner-configured definitions, verifies the RPC genesis and starts `followSelectedHeads()` under the pipe session.
-2. Verify bounded restart backoff after source failure or an unavailable retained pin. Exercise a lost connection during a generation import and a warm restart with undelivered corrections.
-3. Drive the existing head subscription and transition writer with Node-hosted Chopsticks storage changes in unit 10. Cover a stalled external pipe while best and finalized heads advance.
+1. Verify restart exhaustion after repeated source failure or an unavailable retained pin. Exercise a lost connection during generation import and a warm restart with undelivered corrections.
+2. Exercise a stalled external pipe while best and finalized heads advance.
 
 ## Establish a checkpoint
 

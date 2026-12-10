@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test"
-import { createInterface } from "node:readline"
-import { Readable } from "node:stream"
-import { fileURLToPath } from "node:url"
 import { openStateSource } from "../../src/chain/client.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef, Hex } from "../../src/chain/source.ts"
@@ -10,51 +7,10 @@ import { BestHeadBuffer } from "../../src/monitor/head-buffer.ts"
 import { downloadGeneration } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { prepareStorage } from "../../src/monitor/transition.ts"
-import { RpcFixture } from "./rpc-fixture.ts"
+import { chopsticksFork } from "./chopsticks-fork.ts"
 
 test("reads Chopsticks sibling overlays under Node while Bun follows independent heads and finality", async () => {
-  const subprocess = Bun.spawn(
-    [
-      "node",
-      fileURLToPath(new URL("./chopsticks-fixture.ts", import.meta.url)),
-    ],
-    {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "inherit",
-    },
-  )
-  const lines = createInterface({
-    input: Readable.fromWeb(subprocess.stdout),
-    crlfDelay: Infinity,
-  })
-  const responses = lines[Symbol.asyncIterator]()
-  const branches = new Map<Hex, string>()
-  async function call<T>(
-    block: Hex,
-    trie: Hex | null,
-    request: object,
-  ): Promise<T> {
-    if (trie !== null || !branches.has(block))
-      throw new Error("Unexpected fixture scope")
-    subprocess.stdin.write(
-      `${JSON.stringify({ branch: branches.get(block), ...request })}\n`,
-    )
-    await subprocess.stdin.flush()
-    const { value, done } = await responses.next()
-    if (done) throw new Error("Chopsticks fixture closed while serving a block")
-    return JSON.parse(value)
-  }
-  const node = new RpcFixture({
-    values: (block, trie, keys) => call(block, trie, { kind: "values", keys }),
-    page: (block, trie, prefix, cursor, size) =>
-      call(block, trie, { kind: "page", prefix, cursor, size }),
-  })
-  const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
-  branches.set(node.base.hash, "common")
-  branches.set(left.hash, "left")
-  branches.set(right.hash, "right")
+  const { node, left, right, close } = chopsticksFork()
   const signal = AbortSignal.timeout(4500)
   try {
     const watch = { keys: [], mainTriePrefixes: ["0xaa" as const] }
@@ -170,8 +126,6 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
       source.close()
     }
   } finally {
-    await subprocess.stdin.end()
-    lines.close()
-    expect(await subprocess.exited).toBe(0)
+    await close()
   }
 })

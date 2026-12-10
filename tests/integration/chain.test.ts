@@ -5,7 +5,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DurableFrame } from "../../src/core/protocol.ts"
-import { RpcFixture } from "../chain/rpc-fixture.ts"
+import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
+import { chopsticksFork } from "../chain/chopsticks-fork.ts"
+import type { RpcFixture } from "../chain/rpc-fixture.ts"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
 
@@ -36,25 +38,39 @@ function loopback(node: RpcFixture) {
 }
 
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
-  const node = new RpcFixture()
-  node.base.tries.get(null)?.set("0xaa01", "0x01")
-  node.base.tries.get(null)?.set("0xaa02", "0xff")
-  const left = node.block(2, node.base, {
-    "0xaa01": "0x10",
-    "0xaa02": "0xff",
-    "0xaa03": "0x30",
-  })
-  const right = node.block(3, node.base, { "0xaa01": "0x20", "0xaa04": "0x40" })
+  const { node, left, right, close } = chopsticksFork()
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-service-"))
   const configFile = join(directory, "config.ts")
   const path = join(directory, "agent.sqlite")
+  const notifier = join(directory, "notify.ts")
+  await writeFile(
+    notifier,
+    `const {deliveryId} = await Bun.stdin.json()
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
+  )
   await writeFile(
     configFile,
     "export default " +
       JSON.stringify({
         dataDirectory: directory,
         heartbeatTimeoutMs: 2000,
+        notifications: [
+          {
+            id: "fixture",
+            destination: "loopback",
+            command: { runtime: "bun", entry: notifier },
+          },
+        ],
+        rules: [
+          {
+            id: "alert",
+            checkId: "fixture-accounting",
+            sourceGenesis: node.base.hash,
+            status: "error",
+            actions: [{ kind: "notify", notificationId: "fixture" }],
+          },
+        ],
         chains: [
           {
             genesis: node.base.hash,
@@ -105,6 +121,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   try {
     await until("core database", () => Bun.file(path).exists())
     db = new Database(path, { readonly: true })
+    db.exec("PRAGMA busy_timeout = 2000")
     await until(
       "receipt schema",
       () =>
@@ -138,6 +155,26 @@ test("the service CLI records a provisional violation, corrects the orphan and r
       outcome: { status: "error", message: "319" },
     })
     expect(node.finalized.hash).toBe(node.base.hash)
+    const deliveries = () =>
+      db
+        ?.query<{ request: string }, []>(
+          "SELECT request FROM attempts WHERE status='delivered' ORDER BY rowid",
+        )
+        .all()
+        .map((row) =>
+          notificationRequestSchema.parse(JSON.parse(row.request)),
+        ) ?? []
+    await until("provisional delivery", () => deliveries().length === 1)
+    const [alert] = deliveries()
+    expect(alert).toMatchObject({
+      destination: "loopback",
+      notice: {
+        kind: "alert",
+        block: { hash: left.hash },
+        branch: { kind: "provisional" },
+        resultId: results()[1]?.frame.id,
+      },
+    })
     node.select(right)
     await until("replacement", () => results().length === 4)
     expect(results()[1]?.orphaned).toBe(1)
@@ -146,6 +183,17 @@ test("the service CLI records a provisional violation, corrects the orphan and r
       block: { hash: right.hash },
       outcome: { status: "ok", message: "96" },
     })
+    await until("fork correction delivery", () => deliveries().length === 2)
+    expect(deliveries()[1]).toMatchObject({
+      notice: {
+        kind: "correction",
+        block: { hash: left.hash },
+        replacement: { hash: right.hash },
+        originalDeliveryId: alert?.deliveryId,
+        originalReceipt: { messageId: alert?.deliveryId },
+      },
+    })
+    node.finalize(right, [left])
     node.follow({ event: "stop" })
     await until("supervised monitor replacement", () => results().length === 5)
     expect(node.connections.size).toBe(1)
@@ -163,6 +211,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await child.exited
     db?.close()
     await server.stop(true)
+    await close()
     await rm(directory, { recursive: true, force: true })
   }
 }, 20000)

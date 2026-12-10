@@ -454,3 +454,82 @@ test("the core schedules one pinned executable per interval and corrects a fork 
     await rm(directory, { recursive: true, force: true })
   }
 }, 10000)
+
+test("a chain that never verifies its identity exhausts its restart budget without stopping another monitor", async () => {
+  const node = new RpcFixture()
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-retries-"))
+  const configPath = join(directory, "config.ts")
+  const log = Bun.file(join(directory, "service.log"))
+  const other = node.block(9, node.base).hash
+  const monitor = {
+    invariants: [
+      {
+        id: "fixture-accounting",
+        module: join(root, "tests/fixtures/accounting-invariant.ts"),
+      },
+    ],
+  }
+  const chain = {
+    rpc: `ws://127.0.0.1:${server.port}`,
+    label: "local",
+    monitor,
+    retry: { attempts: 1, initialDelayMs: 5, maxDelayMs: 5 },
+  }
+  await Bun.write(
+    configPath,
+    `export default ${JSON.stringify({
+      dataDirectory: directory,
+      chains: [
+        { ...chain, genesis: other },
+        { ...chain, genesis: node.base.hash },
+      ],
+    })}`,
+  )
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      join(root, "src/main.ts"),
+      "--config",
+      configPath,
+    ],
+    { stdout: "ignore", stderr: log, timeout: 8000 },
+  )
+  try {
+    const deadline = performance.now() + 5000
+    for (;;) {
+      const entries = (await log.text())
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line))
+      const failed = entries.filter((row) => row.genesis === other)
+      const exhausted = failed.find(
+        (row) => row.msg === "Session restart limit reached",
+      )
+      const ready = entries.find(
+        (row) =>
+          row.genesis === node.base.hash && row.msg === "Chain session ready",
+      )
+      if (exhausted && ready) {
+        expect(exhausted.failures).toBe(2)
+        expect(
+          failed.filter((row) => row.msg === "Starting chain session"),
+        ).toHaveLength(2)
+        expect(failed.some((row) => row.msg === "Chain session ready")).toBe(
+          false,
+        )
+        expect(ready.block.hash).toBe(node.base.hash)
+        break
+      }
+      if (performance.now() >= deadline || child.exitCode !== null)
+        throw new Error("Missing independent session outcomes")
+      await Bun.sleep(10)
+    }
+  } finally {
+    child.kill("SIGTERM")
+    await child.exited
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 10000)

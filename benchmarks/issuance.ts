@@ -112,12 +112,15 @@ function run(accounts: number) {
         ms,
         projections,
         decodes: after.decodes - before.decodes,
+        indexedMembershipEdits:
+          after.rawMembershipEdits - before.rawMembershipEdits,
         rssBytes: process.memoryUsage.rss(),
       }),
     )
   }
   try {
     measure("cold", initial, accounts, true)
+    initial.length = 0
     const updated: StorageChange[] = []
     const k = Math.min(16, accounts)
     for (let i = 0; i < k; i++) {

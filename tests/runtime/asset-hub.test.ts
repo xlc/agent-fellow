@@ -87,8 +87,13 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
   let previous = new Map<string, JsonValue>()
   let watch: WatchPlan = { keys: [], mainTriePrefixes: [] }
   let height = 0
-  function run(rows: StorageChange[], ctx = runtime) {
-    ++height
+  const snapshot = new Map<Hex, Uint8Array>()
+  function run(rows: StorageChange[], ctx = runtime, blocksSinceLast = 1) {
+    height += blocksSinceLast
+    for (const { key, value } of rows) {
+      if (value === null) snapshot.delete(key)
+      else snapshot.set(key, value)
+    }
     const target = {
       ...ctx,
       installed: {
@@ -106,7 +111,7 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
         blockNumber: height,
         observedAt: height * 6000,
         previous,
-        continuous: true,
+        continuous: blocksSinceLast === 1,
       },
     )
     previous = new Map(
@@ -137,30 +142,47 @@ test("the shipped checks apply Asset Hub storage layouts, report the candidate d
       },
       execution: installed,
     }
-    const installing = run([raw(k2, null), raw(k1, Uint8Array.of(0))], next)
+    const k3 = account.key(AccountId().dec(new Uint8Array(32).fill(3)))
+    const installing = run(
+      [raw(k2, null), raw(k1, Uint8Array.of(0)), raw(k3, balance(2n, amount))],
+      next,
+    )
     expect(installing[0]).toMatchObject({
       kind: "deferred",
       migrationId: "runtime-upgrade",
     })
     expect(installing[1]).toMatchObject({ kind: "evaluated", status: "ok" })
+    const applied = { ...next, execution: next.installed }
+    const reported = amount + 13n
     const upgraded = run(
       [
         marker(2007001),
         raw(k1, balance(10n, 1n)),
-        raw(issuance, encode("Balances", "TotalIssuance", 11n)),
+        raw(issuance, encode("Balances", "TotalIssuance", reported)),
       ],
-      next,
+      applied,
+      4, // Recovery sees the applied upgrade marker after missing the completion block.
     )
+    const accountRows = [...snapshot].filter(([key]) =>
+      key.startsWith(account.prefix()),
+    )
+    const accountCodec = builder.buildStorage("System", "Account").value
+    const fullTotal = accountRows.reduce((sum, [, value]) => {
+      const { data } = accountCodec.dec(value)
+      return sum + data.free + data.reserved
+    }, 0n)
     expect(upgraded[0]).toEqual({
       kind: "unsupported",
-      reason:
-        "Unverified issuance relation: reported=11, free+reserved=11, difference=0",
+      reason: `Unverified issuance relation: reported=${reported}, free+reserved=${fullTotal}, difference=${reported - fullTotal}`,
     })
     expect(upgraded[1]).toMatchObject({ kind: "evaluated", status: "ok" })
-    const stuck = run([raw(cursor, Uint8Array.of(1))], next)
+    const stuck = run([raw(cursor, Uint8Array.of(1))], applied)
     expect(stuck[0]).toMatchObject({ kind: "deferred" })
     expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
-    for (const result of [run([raw(cursor, null)], next), run([], next)]) {
+    for (const result of [
+      run([raw(cursor, null)], applied),
+      run([], applied),
+    ]) {
       expect(result.map((o) => o.kind)).toEqual(["unsupported", "unsupported"])
     }
   } finally {

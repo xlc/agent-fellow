@@ -115,10 +115,10 @@ async function openDestination(destination: string) {
       },
     }
   }
-  if (
-    /^telegram:-?[1-9]\d*(?::[1-9]\d*)?$/.test(destination) &&
-    process.env.TELEGRAM_BOT_TOKEN
-  ) {
+  const telegram = /^telegram:-?[1-9]\d*(?::([1-9]\d*))?$/.exec(destination)
+  if (telegram && process.env.TELEGRAM_BOT_TOKEN) {
+    // The adapter converts forum topic IDs to JS numbers.
+    if (telegram[1] && !Number.isSafeInteger(Number(telegram[1]))) return
     const { createTelegramAdapter } = await import("@chat-adapter/telegram")
     const adapter = createTelegramAdapter({
       botToken: process.env.TELEGRAM_BOT_TOKEN,

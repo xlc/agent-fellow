@@ -676,7 +676,7 @@ test.each(["slack", "telegram"] as const)(
         )
       },
     })
-    const destination = platform === "slack" ? "slack:C123" : "telegram:-123"
+    const destination = platform === "slack" ? "slack:C123" : "telegram:-123:41"
     const base = server.url.origin
     const env =
       platform === "slack"
@@ -705,7 +705,32 @@ test.each(["slack", "telegram"] as const)(
       if (platform === "slack") {
         expect(text).toContain("&lt;!channel&gt;")
         expect(String(posts[0]?.mrkdwn)).toBe("false")
-      } else expect(posts[0]?.parse_mode).toBeUndefined()
+      } else {
+        expect(posts[0]?.parse_mode).toBeUndefined()
+        expect(Number(posts[0]?.message_thread_id)).toBe(41)
+        expect(
+          await run({
+            ...alert,
+            destination: "telegram:-123:9007199254740993",
+          }),
+        ).toEqual({ status: "permanent" })
+      }
+      expect(
+        await run({
+          ...alert,
+          deliveryId: "correction",
+          attemptId: "correct-1",
+          notice: {
+            kind: "correction",
+            originalDeliveryId: alert.deliveryId,
+            resultId: alert.notice.resultId,
+            block: alert.notice.block,
+            replacement: { number: 13, hash: `0x${"cd".repeat(32)}` },
+          },
+        }),
+      ).toMatchObject({ status: "delivered" })
+      expect(posts[1]?.text).toContain("Original delivery delivery")
+      expect(posts[1]?.text).toContain("Replacement #13")
       expect(await run(reconcileRequest(alert, "lookup"))).toEqual({
         status: "unknown",
       })
@@ -718,7 +743,7 @@ test.each(["slack", "telegram"] as const)(
       expect(await run(alert)).toEqual({ status: "permanent" })
       response = "ambiguous"
       expect(await run(alert)).toEqual({ status: "unknown" })
-      expect(posts).toHaveLength(4)
+      expect(posts).toHaveLength(5)
     } finally {
       await server.stop(true)
     }

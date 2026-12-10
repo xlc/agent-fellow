@@ -21,6 +21,7 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
       .query<{ sequence: number }, [string, string, number]>(
         `SELECT sequence FROM observations
      WHERE genesis=?1 AND check_id=?2 AND sequence<?3 AND orphaned=0
+       AND script_state IS NOT 'pending'
        AND json_extract(payload,'$.outcome.status')='ok'
      ORDER BY sequence DESC LIMIT 1`,
       )
@@ -45,6 +46,7 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
     [string, string, number]
   >(`SELECT id,incident_id AS incidentId,json_extract(payload,'$.outcome.status') AS status
     FROM observations WHERE genesis=?1 AND check_id=?2 AND sequence>?3 AND orphaned=0
+      AND script_state IS NOT 'pending'
       AND json_extract(payload,'$.outcome.kind')='evaluated'
     ORDER BY sequence`)
   let open: string | null = null

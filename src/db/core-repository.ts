@@ -109,7 +109,8 @@ export function recordFrame(
         incidentId: corrected?.incidentId ?? null,
       }
       core.db.insert(observations).values(observation).run()
-      observation.incidentId = applyIncident(core, frame, corrected)
+      if (scriptState !== "pending")
+        observation.incidentId = applyIncident(core, frame, corrected)
       apply(observation, corrected)
       return true
     })

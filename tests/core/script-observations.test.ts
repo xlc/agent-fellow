@@ -165,6 +165,46 @@ test("a completed executable survives restart and dispatch waits for branch clas
         .query("SELECT script_state FROM observations WHERE id=?")
         .get(healthy),
     ).toMatchObject({ script_state: "settled" })
+
+    const record = (block: FixtureBlock, status: "error" | "ok") =>
+      recordScriptResult(
+        core,
+        config,
+        genesis,
+        "external",
+        "1",
+        block,
+        { kind: "evaluated", status, message: status },
+        Date.now(),
+      )
+    const violation = record(right, "error")
+    await classifyScriptResults(core, config, source, signal)
+    const delivered = claimNotification(core, Date.now())
+    if (delivered?.notice.kind !== "alert")
+      throw new Error("Expected alert for the surviving violation")
+    expect(delivered.notice.resultId).toBe(violation)
+    finishNotification(
+      core,
+      delivered.attemptId,
+      { status: "delivered", receipt: { messageId: "surviving" } },
+      undefined,
+      Date.now(),
+    )
+
+    const abandoned = node.block(4, right)
+    const surviving = node.block(5, right)
+    await select(abandoned)
+    const orphanedPass = record(abandoned, "ok")
+    await select(surviving)
+    const continuedViolation = record(surviving, "error")
+    await classifyScriptResults(core, config, source, signal)
+    const observation = (id: string) =>
+      core.native
+        .query("SELECT incident_id,orphaned FROM observations WHERE id=?")
+        .get(id)
+    expect(observation(orphanedPass)).toMatchObject({ orphaned: 1 })
+    expect(observation(continuedViolation)).toEqual(observation(violation))
+    expect(claimNotification(core, Date.now())).toBeNull()
   } finally {
     source.close()
     core.close()

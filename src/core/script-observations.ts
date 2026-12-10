@@ -6,6 +6,7 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import { observations } from "../db/core-schema.ts"
 import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
+import { applyIncident } from "./incidents.ts"
 import { PROTOCOL_VERSION } from "./protocol.ts"
 import { enqueueAlerts, handleResult } from "./rules.ts"
 
@@ -128,6 +129,11 @@ export async function classifyScriptResults(
           if (row.state === "pending") {
             const observation = update.returning().get()
             if (!observation) throw new Error("Missing executable observation")
+            observation.incidentId = applyIncident(
+              core,
+              observation.payload,
+              null,
+            )
             enqueueAlerts(core, config, observation, Date.now())
           } else {
             // A branch recheck needs only the new membership, not the stored script output.

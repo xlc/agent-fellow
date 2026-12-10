@@ -316,6 +316,8 @@ export class RpcFixture {
           ok({
             parentHash: block.parentHash,
             stateRoot: block.stateRoot,
+            extrinsicsRoot: zero,
+            digest: { logs: [] },
             number: `0x${block.number.toString(16)}`,
           })
           break

@@ -13,6 +13,7 @@ import {
   bytes,
   checkSignal,
   decodeBlockHeader,
+  decodeRpcHeader,
   fromHex,
   hash,
   rpcFailure,
@@ -39,12 +40,6 @@ const runtimeVersion = z.object({
   specName: z.string().min(1),
   specVersion: z.int().nonnegative(),
 })
-const jsonHeader = z.object({
-  parentHash: z.string(),
-  stateRoot: z.string(),
-  number: z.string().regex(/^0x[0-9a-f]+$/i),
-})
-
 type Pin = {
   kept: boolean
   readers: number
@@ -633,7 +628,7 @@ class ChainSource implements StateSource {
               "unavailable",
               "Node returned no pinned header",
             )
-          const block = decodeBlockHeader(target, raw)
+          const block = decodeBlockHeader(target, fromHex(bytes(raw)))
           if (pin.parent && pin.parent !== block.parentHash) {
             throw new ChainError(
               "incomplete",
@@ -663,16 +658,7 @@ class ChainSource implements StateSource {
       checkSignal(signal)
       if (result === null)
         throw new ChainError("unavailable", "Historical header is unavailable")
-      const header = jsonHeader.parse(result)
-      const number = Number(header.number)
-      if (!Number.isSafeInteger(number))
-        throw new ChainError("incomplete", "Invalid historical block number")
-      return {
-        hash: block,
-        parentHash: hash(header.parentHash),
-        number,
-        stateRoot: hash(header.stateRoot),
-      }
+      return decodeRpcHeader(block, result)
     } catch (error) {
       throw rpcFailure(error, signal)
     }

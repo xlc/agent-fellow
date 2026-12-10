@@ -286,7 +286,7 @@ At the Collectives sample, `FellowshipCollective.Members` returned rank 3 for `1
 
 ### Inspect a finalized governance extrinsic
 
-Run `bun scripts/inspect-finalized-extrinsic.ts <archive-ws> <expected-genesis> <height> <extrinsic-hash>`. The inspector checks finality and the canonical header, locates the exact extrinsic in the block body and decodes its events using the parent block’s runtime metadata. Output contains only events in that extrinsic’s execution phase. The command has a 30-second deadline. [Inspector](../scripts/inspect-finalized-extrinsic.ts)
+Run `bun scripts/inspect-finalized-extrinsic.ts <retained-history-ws> <expected-genesis> <height> <extrinsic-hash>`. The node must retain the selected block body, its events and the parent’s runtime metadata. The inspector uses `chain_getBlock` and `chain_getHeader`, checks finality and the canonical header hash, locates the exact extrinsic in the block body and decodes its events using the parent block’s runtime metadata. Output contains only events in that extrinsic’s execution phase. The command has a 30-second deadline. [Inspector](../scripts/inspect-finalized-extrinsic.ts)
 
 Two finalized Collectives transactions on the existing retention track illustrate the evidence for referendum 703.
 
@@ -296,6 +296,8 @@ Two finalized Collectives transactions on the existing retention track illustrat
 | [10,303,329-2](https://collectives-polkadot.subscan.io/extrinsic/10303329-2) | Extrinsic `0x2c284baa08a44cefe76be0ee51e28d45050d84f4d1080740d4a4d36449d81397` emitted the member’s aye vote, a successful `Proxy.ProxyExecuted`, and `System.ExtrinsicSuccess`. At its parent, the fee payer held a zero-delay Fellowship delegation for the voting account. The fee was 14,276,943 plancks. |
 
 At the earlier Collectives runtime transition, block 10,264,171 emitted `System.CodeUpdated` and installed spec 2007000. Its two extrinsics used spec 2006000 to execute. The next block’s two extrinsics used spec 2007000. A reconciliation test used a three-block mortality window spanning the upgrade. It read all three canonical bodies and classified an absent extrinsic as expired. A second test window containing the recorded proxy vote confirmed inclusion at index 2. Both windows were test inputs. Check these reads again for the eventual Pause runtime and the deployment node’s recovery window. [Upgrade block](https://collectives-polkadot.subscan.io/block/0xb43d4199e0d96595e243945357facd860f550c178a74dd35e57517d9fe902003) · [First block executed by the new runtime](https://collectives-polkadot.subscan.io/block/0x496ed628029d9f20b3455ec4385c3bb0e9d574b2792a1008a0f0ac985d07a871)
+
+The private pruned Asset Hub node running `stable2611` exposed these reads without the `archive_v1` methods. The reader decoded the first extrinsic’s success event in finalized block 24,225,618. In a three-block test window it visited heights 24,225,616–618 and proved an absent extrinsic had expired. At height 24,203,998 it recovered the header and parent link, while the body was pruned. A missing body leaves absence unproven. [Verified retained block](https://assethub-polkadot.subscan.io/block/0xa45f58fe1ff9fb2ef2f3ddbb3c0987e948950eeb4d86d86ba83f7c6a35f87c3c)
 
 ## Inspect persisted state
 

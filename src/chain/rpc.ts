@@ -1,4 +1,8 @@
-import { Blake2256, blockHeader } from "@polkadot-api/substrate-bindings"
+import {
+  Blake2256,
+  blockHeader,
+  compactNumber,
+} from "@polkadot-api/substrate-bindings"
 import {
   OperationInaccessibleError,
   RpcError,
@@ -37,8 +41,7 @@ export function hash(value: unknown): Hex {
   return result.data
 }
 
-export function decodeBlockHeader(target: Hex, raw: unknown) {
-  const encoded = fromHex(bytes(raw))
+export function decodeBlockHeader(target: Hex, encoded: Uint8Array) {
   if (toHex(Blake2256(encoded)) !== target)
     throw new ChainError(
       "incomplete",
@@ -51,6 +54,33 @@ export function decodeBlockHeader(target: Hex, raw: unknown) {
     parentHash: hash(header.parentHash),
     stateRoot: hash(header.stateRoot),
   }
+}
+
+const jsonHeader = z.object({
+  parentHash: hashSchema,
+  number: z.string().regex(/^0x[0-9a-f]+$/i),
+  stateRoot: hashSchema,
+  extrinsicsRoot: hashSchema,
+  digest: z.object({ logs: z.array(bytesSchema) }),
+})
+
+/** The RPC supplies each digest item already SCALE-encoded, including its variant. */
+export function decodeRpcHeader(target: Hex, raw: unknown) {
+  const header = jsonHeader.parse(raw)
+  const number = Number(header.number)
+  if (!Number.isSafeInteger(number))
+    throw new ChainError("incomplete", "Invalid historical block number")
+  return decodeBlockHeader(
+    target,
+    Buffer.concat([
+      fromHex(header.parentHash),
+      compactNumber.enc(number),
+      fromHex(header.stateRoot),
+      fromHex(header.extrinsicsRoot),
+      compactNumber.enc(header.digest.logs.length),
+      ...header.digest.logs.map(fromHex),
+    ]),
+  )
 }
 
 export function checkSignal(signal: AbortSignal): void {

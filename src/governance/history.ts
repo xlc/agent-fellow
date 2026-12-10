@@ -5,18 +5,15 @@ import {
   Storage,
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
-import {
-  BlockHashNotFoundError,
-  type SubstrateClient,
-} from "@polkadot-api/substrate-client"
-import { bytes, decodeBlockHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
+import type { SubstrateClient } from "@polkadot-api/substrate-client"
+import { z } from "zod"
+import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError } from "../chain/source.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
 
-function missingBlock(error: unknown): null {
-  if (error instanceof BlockHashNotFoundError) return null
-  throw error
-}
+const signedBlock = z.object({
+  block: z.object({ header: z.unknown(), extrinsics: z.array(z.string()) }),
+})
 
 /** Bound canonical height lookups to the finalized tip observed when recovery starts. */
 export async function finalizedBlocks(
@@ -29,9 +26,9 @@ export async function finalizedBlocks(
   const tipHash = hash(
     await client.request("chain_getFinalizedHead", [], signal),
   )
-  const tip = decodeBlockHeader(
+  const tip = decodeRpcHeader(
     tipHash,
-    await client.archive.header(tipHash, signal),
+    await client.request("chain_getHeader", [tipHash], signal),
   )
   return {
     genesis,
@@ -44,16 +41,18 @@ export async function finalizedBlocks(
       return raw === null ? null : hash(raw)
     },
     async block(target, signal) {
-      const raw = await client.archive
-        .header(target, signal)
-        .catch(missingBlock)
-      if (raw === null) return null
-      const header = decodeBlockHeader(target, raw)
-      const body = await client.archive.body(target, signal).catch(missingBlock)
+      const raw = await client.request("chain_getBlock", [target], signal)
+      const body = raw === null ? null : signedBlock.parse(raw).block
+      // A pruned body may still have a retained header linking to its parent.
+      const header = body
+        ? body.header
+        : await client.request("chain_getHeader", [target], signal)
+      if (header === null) return null
+      const block = decodeRpcHeader(target, header)
       return {
-        block: { hash: target, number: header.number },
-        parentHash: header.parentHash,
-        extrinsics: body?.map(bytes) ?? null,
+        block: { hash: target, number: block.number },
+        parentHash: block.parentHash,
+        extrinsics: body?.extrinsics.map(bytes) ?? null,
       }
     },
   } satisfies Omit<FinalizedHistory, "receipt">

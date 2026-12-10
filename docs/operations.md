@@ -84,7 +84,7 @@ Expose operational choices rather than switches for already-fixed architectural 
 
 Configure:
 
-- Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. The Compose parachain nodes share one Polkadot relay RPC.
+- Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. Each monitored chain restarts its child after a failed session using exponential backoff up to `retry.maxDelayMs`. A ready checkpoint resets the failure count. Exhausting the retry count stops that monitor until the service restarts. The Compose parachain nodes share one Polkadot relay RPC.
 - Invariant modules, supported runtime profiles, and semantic settings.
 - Database directory, snapshot batch limits, fetch concurrency, and retention.
 - Freshness requirements for automated actions.

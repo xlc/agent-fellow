@@ -2,6 +2,7 @@ import { argv, stderr } from "node:process"
 import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import { type Config, ConfigurationError, loadConfig } from "./config.ts"
+import { startService as startCore } from "./core/service.ts"
 import { createLogger } from "./logger.ts"
 
 type Cleanup = () => void | Promise<void>
@@ -11,16 +12,6 @@ export type StartService = (context: {
   signal: AbortSignal
   onClose: (cleanup: Cleanup) => void
 }) => Promise<void>
-
-class ServiceUnavailableError extends Error {}
-
-async function startCore(context: Parameters<StartService>[0]) {
-  const entry = new URL("./core/service.ts", import.meta.url)
-  if (!(await Bun.file(entry).exists())) throw new ServiceUnavailableError()
-  const service: { startService: StartService } = await import(entry.href)
-  context.signal.throwIfAborted()
-  await service.startService(context)
-}
 
 export async function runCli(
   args: string[],
@@ -85,8 +76,6 @@ export async function runCli(
       exitCode = 1
       if (error instanceof ConfigurationError) {
         logger.error(error.message)
-      } else if (error instanceof ServiceUnavailableError) {
-        logger.error("The core service entry point is unavailable")
       } else {
         logger.error("Service startup or execution failed")
       }

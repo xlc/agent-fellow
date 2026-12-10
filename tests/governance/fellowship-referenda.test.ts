@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test"
+import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
+import {
+  AccountId,
+  decAnyMetadata,
+  unifyMetadata,
+} from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
 import { toHex } from "../../src/chain/rpc.ts"
 import {
@@ -121,6 +127,101 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
     await expect(Array.fromAsync(view.pages(signal))).rejects.toThrow(
       "Invalid SCALE",
     )
+  } finally {
+    client.destroy()
+  }
+})
+
+test("the selected poll checks its terms, deposit, member rank and recorded vote at one hash", async () => {
+  const voter = "1682A5hxfiS1Kn1jrUnMYv14T9EuEnsgnBbujGfYbeEbSK3w"
+  const metadata = await Bun.file(
+    new URL("../fixtures/runtime/collectives-referenda.scale", import.meta.url),
+  ).bytes()
+  const builder = getDynamicBuilder(
+    getLookupFn(unifyMetadata(decAnyMetadata(metadata))),
+  )
+  const polls = builder.buildStorage("FellowshipReferenda", "ReferendumInfoFor")
+  const record = polls.keys.enc(703)
+  const member = builder
+    .buildStorage("FellowshipCollective", "Members")
+    .keys.enc(voter)
+  const voting = builder.buildStorage("FellowshipCollective", "Voting")
+  const vote = voting.keys.enc(703, voter)
+  const state = new Map([
+    [record, inline],
+    [member, "0x0300"],
+  ])
+  let code =
+    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332"
+  const client = createClient((receive) => ({
+    send({ id, method, params }) {
+      if (id === undefined) return
+      let result: unknown
+      switch (method) {
+        case "chainSpec_v1_genesisHash":
+          result = collectivesGenesis
+          break
+        case "state_getMetadata":
+          expect(params).toEqual([block])
+          result = toHex(metadata)
+          break
+        case "state_getStorageHash":
+          expect(params).toEqual(["0x3a636f6465", block])
+          result = code
+          break
+        case "state_getStorage":
+          expect(params?.[1]).toBe(block)
+          result = state.get(String(params?.[0])) ?? null
+          break
+        default:
+          throw new Error(method)
+      }
+      queueMicrotask(() => receive({ jsonrpc: "2.0", id, result }))
+    },
+    disconnect() {},
+  }))
+  try {
+    const signal = AbortSignal.timeout(2000)
+    const view = await fellowshipReferenda(client, block, signal)
+    const proposal = {
+      genesis: collectivesGenesis,
+      track: 11,
+      origin: "0x3e09",
+      call,
+      enactment: { kind: "after", blocks: 100 },
+    } as const
+    const inspect = () => view.poll(703, proposal, voter, signal)
+    const base = {
+      kind: "ongoing",
+      needsDecisionDeposit: false,
+      votable: true,
+      vote: null,
+    } as const
+    expect(await inspect()).toEqual(base)
+    state.set(vote, toHex(voting.value.enc({ type: "Nay", value: 1 })))
+    expect(
+      await view.poll(703, proposal, toHex(AccountId().enc(voter)), signal),
+    ).toEqual({ ...base, vote: "nay" })
+    state.set(member, "0x0200")
+    expect(await inspect()).toMatchObject({ votable: false })
+    state.delete(member)
+    expect(await inspect()).toMatchObject({ votable: false })
+    const ongoing = polls.value.dec(inline)
+    ongoing.value.decision_deposit.amount = 0n
+    state.set(record, toHex(polls.value.enc(ongoing)))
+    expect(await inspect()).toMatchObject({ needsDecisionDeposit: false })
+    ongoing.value.decision_deposit = undefined
+    state.set(record, toHex(polls.value.enc(ongoing)))
+    expect(await inspect()).toMatchObject({ needsDecisionDeposit: true })
+    expect(
+      await view.poll(703, { ...proposal, call: "0x0102" }, voter, signal),
+    ).toEqual({ kind: "replaced" })
+    code = collectivesGenesis
+    await expect(inspect()).rejects.toThrow("voting policy")
+    state.set(record, "0x0192a216000000")
+    expect(await inspect()).toEqual({ kind: "closed" })
+    state.delete(record)
+    await expect(inspect()).rejects.toThrow("absent")
   } finally {
     client.destroy()
   }

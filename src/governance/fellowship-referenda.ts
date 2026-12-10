@@ -1,5 +1,9 @@
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
-import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
+import {
+  AccountId,
+  decAnyMetadata,
+  unifyMetadata,
+} from "@polkadot-api/substrate-bindings"
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
 import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
@@ -9,7 +13,7 @@ import { mainStorageValues } from "../chain/storage-source.ts"
 import type { GovernanceView } from "./proposals.ts"
 import {
   callIdentity,
-  type ReferendaView,
+  matchProposal,
   type ReferendumCandidate,
 } from "./referenda.ts"
 
@@ -18,6 +22,8 @@ export const collectivesGenesis =
 
 // Verified against finalized Collectives spec 2007000. Compare the reachable storage layouts on each view.
 const layouts = {
+  Members: "0x0cb41d1572b1af66659e59d5db7f09c697c51056b3dfa5f7439aad57a7c46088",
+  Voting: "0x3de08449a28679f11b2668221e59ff42bb5d5b41bd9cbaa92ad477e4682eb2ab",
   PreimageFor:
     "0xf233d57924c50cc8b5751128ee2886876fcd0bc8ca319b97d2881455b3096e6a",
   ReferendumCount:
@@ -26,11 +32,20 @@ const layouts = {
     "0x9bd18ed42a2d9b6a7b7cd9cf8d34b414d468d8c00ac44270351f354b95b04402",
 }
 
+// MinRankOfClass in the verified Collectives 2.7.0 runtime.
+function minimumRank(track: number) {
+  if (track >= 1 && track <= 9) return track
+  if (track >= 11 && track <= 16) return track - 8
+  if (track >= 21 && track <= 26) return track - 18
+  if (track >= 31 && track <= 33) return track - 28
+  throw new ChainError("unsupported", "Unverified Fellowship voting track")
+}
+
 export async function fellowshipReferenda(
   client: SubstrateClient,
   blockHash: Hex,
   signal: AbortSignal,
-): Promise<ReferendaView & Pick<GovernanceView, "preimage">> {
+): Promise<GovernanceView> {
   const genesis = hash(
     await client.request("chainSpec_v1_genesisHash", [], signal),
   )
@@ -68,9 +83,99 @@ export async function fellowshipReferenda(
   const originCodec = builder.buildDefinition(origin.id)
   const count = builder.buildStorage(pallet, "ReferendumCount")
   const polls = builder.buildStorage(pallet, "ReferendumInfoFor")
+  function decodePoll(index: number, value: string) {
+    const poll = decodeStorageValue(polls.value, fromHex(bytes(value)))
+    if (poll.type !== "Ongoing") return null
+    const { track, origin, proposal, enactment } = poll.value
+    if (proposal.type === "Legacy")
+      throw new ChainError(
+        "unsupported",
+        "Ongoing legacy referendum lacks its call length",
+      )
+    const candidate: ReferendumCandidate = {
+      index,
+      track,
+      origin: toHex(originCodec.enc(origin)),
+      enactment: {
+        kind: enactment.type === "At" ? "at" : "after",
+        blocks: enactment.value,
+      },
+      call:
+        proposal.type === "Inline"
+          ? { kind: "inline", bytes: toHex(proposal.value) }
+          : {
+              kind: "lookup",
+              hash: hash(proposal.value.hash),
+              length: proposal.value.len,
+            },
+    }
+    return {
+      candidate,
+      needsDecisionDeposit: poll.value.decision_deposit === undefined,
+    }
+  }
   return {
     genesis,
     blockHash,
+    async poll(index, proposal, account, signal) {
+      if (proposal.genesis !== genesis)
+        throw new ChainError(
+          "genesis-mismatch",
+          "Proposal belongs to another chain",
+        )
+      const raw = await client.request(
+        "state_getStorage",
+        [polls.keys.enc(index), blockHash],
+        signal,
+      )
+      if (raw === null)
+        throw new ChainError("incomplete", "Selected referendum is absent")
+      const ongoing = decodePoll(index, bytes(raw))
+      if (!ongoing) return { kind: "closed" }
+      if (!matchProposal(proposal)(ongoing.candidate))
+        return { kind: "replaced" }
+
+      // Voting policy is runtime code. The poll and membership layouts alone cannot establish eligibility.
+      const code = await client.request(
+        "state_getStorageHash",
+        ["0x3a636f6465", blockHash],
+        signal,
+      )
+      if (
+        code !==
+        "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332"
+      )
+        throw new ChainError(
+          "unsupported",
+          "Unverified Fellowship voting policy",
+        )
+      const required = minimumRank(ongoing.candidate.track)
+      const read = async (name: "Members" | "Voting", ...args: unknown[]) => {
+        checked("FellowshipCollective", name)
+        const codec = builder.buildStorage("FellowshipCollective", name)
+        const value = await client.request(
+          "state_getStorage",
+          [codec.keys.enc(...args), blockHash],
+          signal,
+        )
+        return value === null
+          ? null
+          : decodeStorageValue(codec.value, fromHex(bytes(value)))
+      }
+      const voter = account.startsWith("0x")
+        ? AccountId().dec(fromHex(hash(account)))
+        : account
+      const [rank, vote] = await Promise.all([
+        read("Members", voter),
+        read("Voting", index, voter),
+      ])
+      return {
+        kind: "ongoing",
+        votable: rank !== null && rank >= required,
+        needsDecisionDeposit: ongoing.needsDecisionDeposit,
+        vote: vote === null ? null : vote.type === "Aye" ? "aye" : "nay",
+      }
+    },
     async preimage(identity, signal) {
       checked("Preimage", "PreimageFor")
       const entry = builder.buildStorage("Preimage", "PreimageFor")
@@ -110,31 +215,8 @@ export async function fellowshipReferenda(
         const rows: ReferendumCandidate[] = []
         for (const [offset, value] of values.entries()) {
           if (value === null) continue
-          const poll = decodeStorageValue(polls.value, fromHex(bytes(value)))
-          if (poll.type !== "Ongoing") continue
-          const { track, origin, proposal, enactment } = poll.value
-          if (proposal.type === "Legacy")
-            throw new ChainError(
-              "unsupported",
-              "Ongoing legacy referendum lacks its call length",
-            )
-          rows.push({
-            index: first + offset,
-            track,
-            origin: toHex(originCodec.enc(origin)),
-            enactment: {
-              kind: enactment.type === "At" ? "at" : "after",
-              blocks: enactment.value,
-            },
-            call:
-              proposal.type === "Inline"
-                ? { kind: "inline", bytes: toHex(proposal.value) }
-                : {
-                    kind: "lookup",
-                    hash: hash(proposal.value.hash),
-                    length: proposal.value.len,
-                  },
-          })
+          const ongoing = decodePoll(first + offset, value)
+          if (ongoing) rows.push(ongoing.candidate)
         }
         yield { kind: "ongoing", rows }
       }

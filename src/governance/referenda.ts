@@ -36,9 +36,26 @@ export function callIdentity(call: Hex): CallIdentity {
   return { hash: toHex(Blake2256(encoded)), length: encoded.length }
 }
 
+export function matchProposal(proposal: ApprovedProposal) {
+  const call = callIdentity(proposal.call)
+  const origin = bytes(proposal.origin)
+  return (row: ReferendumCandidate) => {
+    if (row.track !== proposal.track || bytes(row.origin) !== origin)
+      return false
+    if (
+      row.enactment.kind !== proposal.enactment.kind ||
+      row.enactment.blocks !== proposal.enactment.blocks
+    )
+      return false
+    const id =
+      row.call.kind === "inline" ? callIdentity(row.call.bytes) : row.call
+    return hash(id.hash) === call.hash && id.length === call.length
+  }
+}
+
 async function equivalent(
   proposal: ApprovedProposal,
-  call: CallIdentity,
+  matchesTerms: ReturnType<typeof matchProposal>,
   view: ReferendaView,
   signal: AbortSignal,
 ) {
@@ -50,7 +67,6 @@ async function equivalent(
     )
   const matches = new Set<number>()
   let complete = false
-  const origin = bytes(proposal.origin)
   for await (const page of view.pages(signal)) {
     signal.throwIfAborted()
     if (complete)
@@ -67,18 +83,7 @@ async function equivalent(
       complete = true
       continue
     }
-    for (const row of page.rows) {
-      if (row.track !== proposal.track || bytes(row.origin) !== origin) continue
-      if (
-        row.enactment.kind !== proposal.enactment.kind ||
-        row.enactment.blocks !== proposal.enactment.blocks
-      )
-        continue
-      const identity =
-        row.call.kind === "inline" ? callIdentity(row.call.bytes) : row.call
-      if (hash(identity.hash) === call.hash && identity.length === call.length)
-        matches.add(row.index)
-    }
+    for (const row of page.rows) if (matchesTerms(row)) matches.add(row.index)
   }
   signal.throwIfAborted()
   if (!complete)
@@ -97,9 +102,9 @@ export async function selectReferendum(
   allowProposal: boolean,
   signal: AbortSignal,
 ): Promise<Selection> {
-  const call = callIdentity(proposal.call)
+  const matchesTerms = matchProposal(proposal)
   const scan = (view: ReferendaView) =>
-    abortable(equivalent(proposal, call, view, signal), signal)
+    abortable(equivalent(proposal, matchesTerms, view, signal), signal)
   const current = await scan(best)
   const settled = await scan(finalized)
   if (current.size > 1 || settled.size > 1)

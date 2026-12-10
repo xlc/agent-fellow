@@ -73,7 +73,7 @@ Paths below are relative to the repository root.
 
 ### Correctness tests
 
-- `tests/monitor/replication.test.ts`: complete watched coverage, new prefix members, deletions, exact child keys, and complete pinned prefix reads after a gap.
+- `tests/monitor/replication.test.ts`: integrate pinned reconciliation with direct-child feed application, changed watch declarations, and fork recovery.
 - `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, rollback across a runtime change, restart, and finality-driven undo pruning.
 - Exercise a slow evaluation that spans a few heads and then catches up in order. Exercise deadline expiry and buffer overflow separately. Verify that partial work produces no result and that overflow resumes at the latest best head from the durable checkpoint.
 - `tests/runtime/migrations.test.ts`: installed-but-not-yet-migrated code, mixed encodings, startup mid-migration, missed completion events, force-cleared cursors, unknown phases, resumed full rebuild.

@@ -39,6 +39,10 @@ export class StateStore {
     return this.#read(canonicalAddress(address))?.slice() ?? null
   }
 
+  matches(change: StorageChange): boolean {
+    return equalBytes(this.#read(canonicalAddress(change)), change.value)
+  }
+
   has(address: StorageAddress): boolean {
     return this.#read(canonicalAddress(address)) !== undefined
   }

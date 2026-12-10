@@ -41,6 +41,31 @@ function loopback(node: RpcFixture) {
   })
 }
 
+function launchCli(configFile: string, log: Bun.BunFile) {
+  return Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      join(root, "src/main.ts"),
+      "--config",
+      configFile,
+    ],
+    {
+      stdout: "ignore",
+      stderr: log,
+      timeout: 12000,
+    },
+  )
+}
+
+async function readLog(file: Bun.BunFile) {
+  // Ignore an incomplete final line while the service is writing.
+  return (await file.text())
+    .split("\n")
+    .slice(0, -1)
+    .map((line) => JSON.parse(line))
+}
+
 test("the service CLI records a provisional violation, corrects the orphan and resumes from disk", async () => {
   const { node, left, right, tip, reference, close } = chopsticksFork()
   const server = loopback(node)
@@ -111,19 +136,8 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         }),
     )
   const serviceLog = Bun.file(join(directory, "service.log"))
-  const launch = () =>
-    Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        join(root, "src/main.ts"),
-        "--config",
-        configFile,
-      ],
-      { stdout: "ignore", stderr: serviceLog, timeout: 12000 },
-    )
   await configure(original)
-  let child = launch()
+  let child = launchCli(configFile, serviceLog)
   let db: Database | undefined
   async function until(
     description: string,
@@ -273,13 +287,9 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await until("supervised monitor replacement", () => results().length === 6)
     expect(node.connections.size).toBe(1)
     await until("ready checkpoint after monitor replacement", async () => {
-      const contents = await serviceLog.text()
-      // Only parse complete lines while the logger is still writing.
-      const ready = contents
-        .split("\n")
-        .slice(0, -1)
-        .map((line) => JSON.parse(line))
-        .filter((line) => line.msg === "Chain session ready")
+      const ready = (await readLog(serviceLog)).filter(
+        (line) => line.msg === "Chain session ready",
+      )
       if (ready.length < 2) return false
       expect(ready).toMatchObject([
         { role: "monitor", genesis: node.base.hash },
@@ -313,7 +323,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     )
     await configure(restored)
     db = new Database(restoredCore, { readonly: true })
-    child = launch()
+    child = launchCli(configFile, serviceLog)
     await until("fresh result after restore", () => results().length === 7)
     await checkState(tip, restoredState)
     expect(results().at(-1)?.frame.sequence).toBe(6)
@@ -486,23 +496,11 @@ test("a chain that never verifies its identity exhausts its restart budget witho
       ],
     })}`,
   )
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      "--no-env-file",
-      join(root, "src/main.ts"),
-      "--config",
-      configPath,
-    ],
-    { stdout: "ignore", stderr: log, timeout: 8000 },
-  )
+  const child = launchCli(configPath, log)
   try {
     const deadline = performance.now() + 5000
     for (;;) {
-      const entries = (await log.text())
-        .split("\n")
-        .slice(0, -1)
-        .map((line) => JSON.parse(line))
+      const entries = await readLog(log)
       const failed = entries.filter((row) => row.genesis === other)
       const exhausted = failed.find(
         (row) => row.msg === "Session restart limit reached",

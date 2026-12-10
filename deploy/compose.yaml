@@ -53,6 +53,28 @@ x-parachain: &parachain
     - /specs:ro
 
 services:
+  agent-fellow:
+    profiles: [monitor]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 1m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    networks: [rpc]
+    volumes:
+      - agent-data:/var/lib/agent-fellow
+      - type: bind
+        source: ${AGENT_FELLOW_CONFIG:-../config.ts}
+        target: /opt/agent-fellow/config.ts
+        read_only: true
+        bind:
+          create_host_path: false
+
   polkadot:
     <<: *node
     image: parity/polkadot:stable2611@sha256:0a5f48a20fbee5af634dbafe8dd19ae050cf529bd1afcd7a1eb9ba79e939c09b
@@ -201,6 +223,7 @@ networks:
     driver: bridge
 
 volumes:
+  agent-data:
   polkadot-data:
   asset-hub-data:
   coretime-data:

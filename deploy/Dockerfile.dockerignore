@@ -1,0 +1,11 @@
+*
+!package.json
+!bun.lock
+!src
+!src/**
+!checks
+!checks/**
+!scripts
+!scripts/**
+!drizzle
+!drizzle/**

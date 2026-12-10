@@ -1,0 +1,25 @@
+[Unit]
+Description=Agent Fellow best-head monitor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=agent-fellow
+StateDirectoryMode=0700
+WorkingDirectory=/opt/agent-fellow
+ExecStart=/usr/local/bin/bun --no-env-file /opt/agent-fellow/src/main.ts --config /opt/agent-fellow/config.ts
+EnvironmentFile=-/etc/agent-fellow/environment
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+KillMode=mixed
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

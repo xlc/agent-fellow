@@ -125,6 +125,29 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.
 
+### Run the service
+
+Use a deployment-specific TypeScript configuration with verified chain identities and `dataDirectory: "/var/lib/agent-fellow"`. Place it at `/opt/agent-fellow/config.ts` in either deployment. Relative invariant and executable paths resolve under that directory. Run one service per data directory.
+
+**Compose.** Start the configured full nodes and wait for readiness. Set `AGENT_FELLOW_CONFIG` to the absolute host path of the owner configuration. The monitor service shares the private RPC network and stores its databases in the `agent-data` volume.
+
+```sh
+docker compose -f deploy/compose.yaml up -d --build agent-fellow
+docker compose -f deploy/compose.yaml logs -f agent-fellow
+docker compose -f deploy/compose.yaml stop agent-fellow
+```
+
+**systemd.** Install the release, both migration sets, and its production dependencies under `/opt/agent-fellow` with root ownership. Install Bun 1.4.4 at `/usr/local/bin/bun`, point the configuration at RPC endpoints reachable from the host, and install `deploy/agent-fellow.service` in `/etc/systemd/system/`. Systemd creates the private persistent state directory for the service account. The optional root-readable `/etc/agent-fellow/environment` supplies named credentials to the core.
+
+```sh
+systemctl daemon-reload
+systemctl enable --now agent-fellow.service
+journalctl -u agent-fellow.service -f
+systemctl stop agent-fellow.service
+```
+
+Both entries ran the shipped migration-health check against the private Asset Hub node on 10 December 2026. Compose ran as UID 1000, stopped with exit code 0, and resumed its retained generation from block 24,220,279 through 24,220,289. On Debian 12, `systemd-analyze verify` accepted the unit, the service stopped with `ExecMainStatus=0`, and the same generation advanced from block 24,220,330 to 24,220,336 after restart. These runs exercised the migration control keys with dry-run enabled.
+
 ### Back up and restore a release
 
 Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, Bun version and matching owner configuration. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. On a Unix host, with `DATA_DIR` pointing to that directory and `BACKUP` set to a new archive path:

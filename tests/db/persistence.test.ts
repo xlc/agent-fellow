@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { inspectState } from "../../scripts/inspect-state.ts"
 import type {
   BlockRef,
   RuntimeDescriptor,
@@ -164,6 +165,39 @@ function ack(repo: StateRepository, id: string, chain = genesis) {
     id,
   })
 }
+
+test("read-only inspection bounds raw reads to the active generation, prefix and trie", () => {
+  const { repo, path } = openFixture()
+  coldStart(repo, [
+    row("0xffff", []),
+    row("0xffff01", [8]),
+    row("0xffff", [9], "0x01"),
+    row("0xaaaa", [1]),
+  ])
+  load(repo, base, [row("0xffff", [7])])
+  const checkpoint = repo.readCheckpoint()
+  expect(inspectState(path, { prefix: "0xffff", limit: 1 })).toMatchObject({
+    database: "monitor",
+    genesis,
+    best: base,
+    sequence: checkpoint.sequence,
+    cached: {
+      childTrie: null,
+      rows: [{ key: "0xffff", value: "0x" }],
+      truncated: true,
+    },
+  })
+  expect(
+    inspectState(path, { key: "0xFFFF", child: "0x01", limit: 1 }),
+  ).toMatchObject({
+    cached: { rows: [{ key: "0xffff", value: "0x09" }], truncated: false },
+  })
+  expect(inspectState(path, { prefix: "0xaaab", limit: 10 })).toMatchObject({
+    cached: { rows: [], truncated: false },
+  })
+  expect(() => inspectState(`${path}-missing`, { limit: 10 })).toThrow()
+  expect(repo.readCheckpoint()).toEqual(checkpoint)
+})
 
 test("restores BLOB identity and removes interrupted imports without changing the active snapshot", () => {
   const fixture = openFixture()

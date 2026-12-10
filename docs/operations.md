@@ -108,3 +108,14 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.
+
+## Inspect persisted state
+
+Run the inspection command against the core database or a single chain’s monitor database. Each invocation opens the existing file read-only and reads one SQLite snapshot while the service is running.
+
+```sh
+bun scripts/inspect-state.ts --database data/agent.sqlite --limit 20
+bun scripts/inspect-state.ts --database "$MONITOR_DB" --prefix 0x --limit 10
+```
+
+Core observations include their source block, sequence, outcome and orphan status. Monitor output identifies the active generation, applied best block, finalized boundary, sequence and pending outbox frames. Use `--key` for an exact raw value or `--prefix` for ordered cached rows. Add `--child` with a hex trie ID to inspect a child trie. The default row limit is 50 and the maximum is 1,000. An empty result means the selected key or prefix has no cached rows at the displayed checkpoint. Pending frames carry their own source block and sequence.

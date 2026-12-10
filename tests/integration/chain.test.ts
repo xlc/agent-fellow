@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { inspectState } from "../../scripts/inspect-state.ts"
 import type { DurableFrame } from "../../src/core/protocol.ts"
 import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
@@ -192,6 +193,14 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         originalDeliveryId: alert?.deliveryId,
         originalReceipt: { messageId: alert?.deliveryId },
       },
+    })
+    expect(inspectState(path, { limit: 3 })).toMatchObject({
+      database: "core",
+      observations: [
+        { kind: "result", blockHash: right.hash, status: "ok" },
+        { kind: "correction", blockHash: right.hash },
+        { kind: "result", blockHash: left.hash, orphaned: 1, status: "error" },
+      ],
     })
     node.finalize(right, [left])
     node.follow({ event: "stop" })

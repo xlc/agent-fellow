@@ -37,6 +37,19 @@ Run `bun run bench:restart [accounts]`. Four production monitor subprocesses use
 
 With 2,000 accounts on macOS arm64 and Bun 1.4.4, cold readiness took 131 ms, warm readiness 105 ms, catch-up across two missed heads 106 ms and generation rebuild 117 ms. Each warm process replayed its first pending monitor result within 71 ms. Rebuild replayed all three earlier results, acknowledged them and ended with an empty outbox. These are single samples from a local synthetic workload.
 
+Run `bun run bench:live-restart <trusted-ws-url>` to measure the full migration-health and native issuance watch set. Four monitor subprocesses share one disposable directory. Each restart verifies and acknowledges the previous process’s pending frames in order. The harness checks the first new block after an eight-second outage, removes a rollback edge with the writer stopped to force a rebuild and independently scans the balances at each ready hash. [Live restart benchmark](../benchmarks/live-restart.ts)
+
+On the private `stable2611` Asset Hub node with runtime 2007000, Linux arm64 and Bun 1.4.4, the four-CPU monitor container had a 7 GiB memory limit.
+
+| Start | First fresh block | Ready block | Launch to ready | Replayed frames | WAL bytes at readiness | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold | 24,223,423 | 24,223,445 | 44.37 s | 0 | 4,548,512 | 1.88 GiB |
+| warm | 24,223,445 | 24,223,461 | 36.52 s | 46 | 1,804,592 | 3.28 GiB |
+| catch-up | 24,223,465 | 24,223,496 | 68.76 s | 34 | 2,463,792 | 3.87 GiB |
+| rebuild | 24,223,496 | 24,223,518 | 44.37 s | 64 | 4,552,632 | 1.90 GiB |
+
+First replay took 64 ms on warm restart, 107 ms after the outage and 67 ms on rebuild. The warm and catch-up runs retained the original generation. The rebuild activated a new generation and the stopped database occupied 1,420,955,648 bytes, including space allocated to the earlier generation. Allow space for both generations during rebuild.
+
 ### Measure fixed-cardinality retention
 
 Run `bun run bench:retention 4096 16000` on a host with `ps`. One production monitor receives a trusted one-key update per synthetic block with finality advanced every eight blocks. The harness checks each result against a fresh sum of all 4,096 balances. It samples the separate monitor process after finalized rollback rows, retractable results and acknowledged outbox frames have been reclaimed. [Retention benchmark](../benchmarks/retention.ts)

@@ -8,7 +8,7 @@
 
 ## Benchmarks
 
-Measure cold start, warm restart, catch-up and missing-history rebuild at deployment scale. Record replay of unacknowledged results, database and WAL sizes and peak RSS. Compare with the [file-backed restart workload](../operations.md#measure-monitor-restarts) and [16,000-head retention run](../operations.md#measure-fixed-cardinality-retention).
+Set production process and disk budgets from the selected host’s measurements. The [full Asset Hub restart drill](../operations.md#measure-monitor-restarts) verifies cold, warm, offline catch-up and missing-history rebuild, including pending outbox replay, WAL size and peak RSS. The [16,000-head retention run](../operations.md#measure-fixed-cardinality-retention) measures storage and memory after finality cleanup.
 
 Measure end-to-end alert and correction latency on the intended providers. Report sample count, lag, failures, chain and runtime, service and node builds, host and watch-set size. Set operating budgets from those measurements. The private Asset Hub node has verified full-watch cold startup, ordered catch-up, missing-feed reconciliation and buffer overflow. [Live measurements](../operations.md#measure-the-live-asset-hub-monitor) · [Provisional delivery measurement](../operations.md#measure-provisional-alert-and-correction-delivery)
 

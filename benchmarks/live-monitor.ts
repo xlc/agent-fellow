@@ -8,11 +8,10 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import type { Hex } from "../src/chain/source.ts"
-import { monitorConfig, validateConfig } from "../src/config.ts"
 import { encodeFrame, readMonitorFrames } from "../src/core/protocol.ts"
 import { assetHubGenesis } from "../src/runtime/frame-migrations.ts"
+import { liveMonitorConfig, root } from "./live-config.ts"
 import { verifyIssuance } from "./verify-issuance.ts"
 
 const [rpc, scope = "full", count = "12", recovery] = process.argv.slice(2)
@@ -33,42 +32,12 @@ assert(
   Number.isSafeInteger(heads) && heads >= 2 && heads <= 100,
   "Use 2–100 consecutive heads",
 )
-const root = fileURLToPath(new URL("../", import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), "fellow-live-monitor-"))
-const invariants = [
-  { id: "migration-health", module: join(root, "checks/migration-health.ts") },
-]
-if (scope === "full")
-  invariants.push({
-    id: "total-issuance",
-    module: join(root, "checks/total-issuance/index.ts"),
-  })
-const config = validateConfig(
-  {
-    dataDirectory: dir,
-    chains: [
-      {
-        genesis: assetHubGenesis,
-        label: "Polkadot Asset Hub",
-        rpc,
-        monitor: {
-          trustStorageFeed: true,
-          limits: {
-            snapshotBatchSize: 1000,
-            fetchConcurrency: 4,
-            maxBufferedHeads: 128,
-            evaluationTimeoutMs: 240000,
-          },
-          invariants,
-        },
-      },
-    ],
-  },
+const monitor = liveMonitorConfig(
+  rpc,
   dir,
+  scope === "full" ? "full" : "controls",
 )
-const target = config.chains[0]
-assert(target)
-const monitor = monitorConfig(config, target)
 const envelope = { version: 1, genesis: assetHubGenesis } as const
 const start = performance.now()
 const child = Bun.spawn(
@@ -139,7 +108,10 @@ try {
       frame.outcome.kind === "unsupported"
     )
       diagnostic = { block: frame.block.hash, reason: frame.outcome.reason }
-    if (readyMs === undefined || frame.checkId !== invariants.at(-1)?.id)
+    if (
+      readyMs === undefined ||
+      frame.checkId !== monitor.invariants.at(-1)?.id
+    )
       continue
     if (previous && frame.block.number === previous.number + 1) {
       intervals.push(frame.observedAt - previous.observedAt)

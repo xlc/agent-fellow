@@ -17,6 +17,7 @@
     "bench:retention": "bun benchmarks/retention.ts",
     "bench:restart": "bun benchmarks/restart.ts",
     "bench:delivery": "bun benchmarks/delivery.ts",
+    "bench:live-restart": "bun benchmarks/live-restart.ts",
     "bench:live": "bun benchmarks/live-monitor.ts"
   },
   "dependencies": {

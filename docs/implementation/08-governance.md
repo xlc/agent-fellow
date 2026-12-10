@@ -2,11 +2,6 @@
 
 Use the core to find or submit an owner-configured Pause referendum and cast the configured Fellowship vote through a restricted proxy. The monitored chain supplies the accounting evidence. The governance chain receives the proposal and vote. A cross-chain Pause call also has an execution destination whose runtime and accepted origin must be verified.
 
-## Ownership and handoffs
-
-- Use the [V1 governance modules](../v1-implementation-plan.md#core-governance-and-notifications). `proposals.ts` validates settings and builds the approved call and preimage. `referenda.ts` matches referenda and reads poll and vote state. `executor.ts` sequences operations and reconciles submissions. `signer.ts` loads the delegate key and owns nonce and signing work.
-- Use the [owner configuration](../operations.md#configuration-surface), the [core action and attempt records](07-core-incidents-and-scripts.md#plans-attempts-and-delivery), and `PinnedBlock` and `StorageCodecs` for runtime and codec inputs. Core owns eligibility, attempt commits, retries, and reporting. Pass the executor an eligibility check, the action repository contract, and a governance client so the full flow can run with fixtures before monitor integration. Use the core database and short synchronous transactions.
-
 ## 1. Establish runtime support
 
 The [finalized Polkadot samples](../operations.md#fellowship-pause-support) establish the current prerequisite failure. Repeat the following checks against a deployment that includes the proposed track and destination pallet before enabling signing.
@@ -17,37 +12,15 @@ The [finalized Polkadot samples](../operations.md#fellowship-pause-support) esta
 
 The upstream Asset Hub kill-switch work describes the Collectives fast tracks and bot proxy as follow-up work. Enable the planned Pause flow only after read-only checks establish support on the intended deployed runtimes. Take track IDs, calls and proxy permissions from verified runtime behavior. [Asset Hub kill-switch proposal](https://github.com/polkadot-fellows/runtimes/pull/1344) · [Fellowship fast-track discussion](https://github.com/polkadot-fellows/runtimes/issues/1338)
 
-## 2. Resolve the action
+## 2. Implement the verified target adapter
 
-1. Resolve `proposal.id` and its typed, validated settings to an implemented Pause builder for the verified flow. Fix the allowed destination, operation, arguments and enactment policy from the owner settings and runtime support. Ignore check messages, script output and arbitrary encoded calls when constructing transactions.
-2. Implement the target’s pinned preimage and poll reads, including both inline and lookup calls, complete paged best and finalized views, and the proxied voter. The [core dispatcher](../../src/core/governance-dispatcher.ts) selects a referendum, persists its index, records prerequisites, and passes the approved operation to the submission executor. Its [fixture](../../tests/core/pause-plans.test.ts) verifies referendum reuse and invalidation of a target view during signing.
+1. Implement `GovernanceTarget.inspect` for the verified runtime. Resolve the owner’s proposal ID and validated settings to the exact call, track, encoded origin, execution destination and enactment policy. Supply complete paged referendum views, preimage state, voting eligibility, deposits and the proxied account’s vote at both best and finality. Report whether the view is still current while the delegate prepares and signs.
+2. Implement the target’s preparation and broadcast methods. Force the verified immediate proxy type, use the dedicated delegate key, check funds for each payer and prepare a mortal transaction with an explicit nonce. Verify inline and lookup representations against the deployed codecs.
+3. Implement the original target’s finalized-history reader. Verify canonical hashes, complete block bodies, phase-scoped outer and proxy events, and operation-specific evidence with the runtime that executed the block. Exercise a runtime upgrade within a transaction’s mortality window.
+4. Register the adapter with the core service once the runtime checks pass. Repeat read-only prerequisite checks on the deployment node and exercise the adapter with deterministic or recorded inputs. A monitoring dry run ends at eligibility.
 
-## 3. Authorize and submit each step
-
-1. Supply the verified target adapter to [the submission executor](../../src/governance/executor.ts). Its reservation precedes nonce or fee lookup. Load the dedicated delegate key only in the core and keep the primary Fellowship key offline from the service. Prepare a mortal transaction with an explicit nonce. Check the fee and deposit payers' available funds and report any funding shortfall.
-2. Before signing each preimage, proposal or vote, ask the core to revalidate the active monitor session and the committed best-head observation, check revision, and original observation age. A short same-branch delay within the monitor’s buffer and freshness limit is acceptable. Require a current, supported, evaluated accounting violation that still matches the owner rule and the specific target and operation permissions. Revalidate after nonce waits. Dry-run records the planned action or prerequisite using read-only calls without loading the signing key or consuming a live action.
-3. Supply the executor with the signed bytes and a synchronous freshness check for the prepared target state. The executor hashes those bytes, commits the evidence, checks authorization again and keeps the signer reserved after handoff to RPC. The [executor tests](../../tests/core/pause-plans.test.ts) exercise source supersession, stale target preparation and a lost RPC reply.
-4. Treat pool acceptance and best-block inclusion as provisional. Match the exact extrinsic in the finalized block and decode its events in the extrinsic's phase with the runtime that executed that block. Require outer dispatch success, the expected successful inner proxy dispatch, and operation-specific evidence for the exact preimage, submitted referendum ID or vote. Persist the finalized receipt. Proposal and vote receipts describe those operations. Referendum approval, enactment and the destination Pause are separate chain outcomes.
-
-## 4. Recover before retrying
-
-Supply `reconcileSubmission()` with canonical finalized headers, complete block bodies, and phase-scoped event decoding for the execution runtime. The core worker polls outstanding attempts on their original target and persists the result independently of the current source session. Verify the deployed adapter’s history and event decoding over the full mortality window.
-
-| Evidence | Decision |
-| --- | --- |
-| Finalized inclusion with matching inner success and operation evidence | Record completion and the finalized reference. A later step needs fresh authorization. |
-| Finalized inclusion with outer or inner failure | Record the dispatch failure. Retry only a classified retryable error after refreshing chain state and eligibility. |
-| Best-block inclusion or an unknown outcome while the transaction can still land | Keep the attempt pending and reconcile. |
-| Finalized height rules out inclusion of the mortal transaction in any future block, and complete canonical history from the saved checkpoint proves absence | Close the attempt as expired. Re-read the target state and retry only if the action remains eligible and the step is still needed. |
-| Missing history or conflicting evidence | Persist an unresolved outcome, keep the signing lane blocked and surface the reason for operator review. |
-
-Use finalized nonce and target state to help reconcile intent. A nonce change can result from another transaction. A missing preimage, referendum, or vote can follow an earlier successful operation. Require finalized transaction evidence or proven expiry to release uncertainty about the submitted transaction. If the desired effect is already visible in finalized state, avoid repeating it while settlement continues. A source reorg or superseding result cancels work that has yet to reach the RPC. Already submitted work is reconciled, with each later step subject to the current core gate.
+The [dispatcher](../../src/core/governance-dispatcher.ts) owns selection, signing eligibility and recovery. The [governance fixtures](../../tests/governance) cover lookup, poll decisions and receipt classification. The [core signing fixtures](../../tests/core/pause-plans.test.ts) cover stale evidence, lost replies and finalized dispatch failures.
 
 ## Acceptance
 
-- **Runtime gate.** Use read-only checks on the intended deployments and deterministic inputs for local decisions. Record the identities and capabilities above. Verify the exact track and origin, submit and vote authorization, fee and deposit payers, and positive and negative proxy filters. The [CLI fixture](../../tests/integration/chain.test.ts) verifies that a target without a verified adapter produces an inspectable decision with zero signing attempts.
-- **Governance flow.** Use deterministic client responses to exercise equivalent referendum reuse, vote-only with and without a match, preimage selection, duplicate actions, ambiguous matches, and closed polls or conflicting votes. Feed recorded or synthetic receipts to the reconciliation logic for outer and inner success or failure. V1 assumes transaction submission works.
-- **Eligibility.** Exercise dry-run, independent proposal and vote permissions, stale and orphaned observations, and a superseding result between stages. End the dry run at the eligibility decision. Verify that a late finalized receipt cannot start a follow-up step from superseded evidence.
-- **Recovery.** Reopen the file-backed core database after failures before the possibly-submitted commit, after that commit but before RPC, and after broadcast but before receipt persistence. Test pool timeout, orphaned inclusion, finalized success or failure, expiry with a complete scan, and expiry with missing history. Assert that ambiguity blocks new submissions for the signer and a retry rechecks intent, target state and current eligibility.
-
-Coordinate the eligibility fixtures and monitoring dry run with [unit 10](10-integration-and-operations.md#acceptance). See [core behavior](../architecture.md#core-behavior) and [deployment and upgrades](../operations.md#deployment-and-upgrades).
+Verify the deployed calls, origins, payers, proxy permissions, lookup completeness and event decoding for the configured target. Confirm that an incompatible runtime prevents signing. The [service restart test](../../tests/integration/chain.test.ts) covers late finalized settlement across an offline fork and continued notification delivery. [Deployment and upgrades](../operations.md#deployment-and-upgrades)

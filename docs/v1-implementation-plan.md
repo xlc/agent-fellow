@@ -8,8 +8,7 @@ This plan tracks the remaining V1 work. The [architecture](architecture.md), [in
 | --- | --- |
 | [05. Runtime and invariants](implementation/05-runtime-and-invariants.md) | Investigate the pinned issuance discrepancy. Keep native DOT accounting diagnostic until the formula is verified. |
 | [06. Monitor orchestration](implementation/06-monitor-orchestration.md) | Measure the production writer with the intended watch set. |
-| [07. Core, incidents, and scripts](implementation/07-core-incidents-and-scripts.md) | Connect governance dispatch and recovery to current monitor evidence. |
-| [08. Governance](implementation/08-governance.md) | Verify the intended runtime and build against the core action contract from 07. |
+| [08. Governance](implementation/08-governance.md) | Implement the verified deployment adapter once its Pause track, restricted proxy and destination are available. |
 | [09. Notifications](implementation/09-notifications.md) | Verify notification delivery against the deployment destinations. |
 | [10. Integration and operations](implementation/10-integration-and-operations.md) | Measure representative replication, restart and delivery workloads. Verify remaining deployment and provider scenarios. |
 
@@ -31,10 +30,10 @@ The monitor commits transitions and result frames through `src/db/state-reposito
 
 ### Core governance and notifications
 
-`src/core/service.ts` supervises monitor and executable sessions. `rules.ts` applies owner rules during receipt. `pause-plans.ts` checks current accounting evidence and `governance-attempts.ts` owns durable reservations and settlement. Notification delivery uses `notification-dispatcher.ts`, `actions.ts`, and the bounded runner in `scripts.ts`.
+`src/core/service.ts` supervises monitor and executable sessions. `rules.ts` applies owner rules during receipt. `pause-plans.ts` checks current accounting evidence and `governance-attempts.ts` owns durable reservations and settlement. The governance dispatcher runs one worker per verified target and settles original attempts after restart. Notification delivery uses `notification-dispatcher.ts`, `actions.ts`, and the bounded runner in `scripts.ts`.
 
-- Connect `src/governance/referenda.ts`, `proposals.ts` and `reconcile.ts` to verified runtime reads, the restricted signer and the executor. See [governance](implementation/08-governance.md).
-- Verify the bundled adapters against the deployment destinations and include the Matrix device store in the release restore drill. See [notification delivery](implementation/09-notifications.md).
+- Connect `src/governance/referenda.ts`, `proposals.ts` and `reconcile.ts` to the deployed runtime through the verified target adapter. See [governance](implementation/08-governance.md).
+- Verify the bundled adapters against the deployment destinations and repeat the encrypted restore drill with the deployment device. See [notification delivery](implementation/09-notifications.md).
 
 ### Documentation and deployment
 

@@ -5,7 +5,7 @@ Run the monitoring dry run on controlled Chopsticks state. Verify RPC and storag
 ## Ownership and handoffs
 
 - Own the shared integration harness, `tests/integration/chain.test.ts`, `benchmarks/`, `.github/workflows/ci.yml`, `deploy/Dockerfile`, `deploy/agent-fellow.service`, the service entry in `deploy/compose.yaml`, and `scripts/inspect-state.ts`. Document the first monitoring dry run in the README and the release, recovery, and measurement procedures in [Operations](../operations.md).
-- Reuse the source fixtures and persistence fault cases in `tests/chain/` and `tests/db/persistence.test.ts`. Use the transition and receipt fault points from [06](06-monitor-orchestration.md) and [07](07-core-incidents-and-scripts.md). [08](08-governance.md) supplies governance decision and reconciliation fixtures. [09](09-notifications.md) exercises delivery through the shared harness.
+- Reuse the source fixtures and persistence fault cases in `tests/chain/` and `tests/db/persistence.test.ts`. Use the transition and receipt fault points from [06](06-monitor-orchestration.md) and the [core service restart fixture](../../tests/integration/chain.test.ts). [08](08-governance.md) supplies governance decision and reconciliation fixtures. [09](09-notifications.md) exercises delivery through the shared harness.
 
 ## Integration harness
 

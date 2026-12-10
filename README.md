@@ -1,15 +1,15 @@
 # agent-fellow
 
-`agent-fellow` is a planned self-hosted service for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners can configure notifications and Fellowship Pause-track proposals and votes through a restricted proxy.
+`agent-fellow` is a self-hosted proof of concept for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners configure alert rules and executable notification destinations. Fellowship Pause-track proposals and votes through a restricted proxy are planned.
 
-V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The planned core service records incidents and revalidates result freshness before authorizing governance actions.
+V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. Native DOT issuance on Polkadot Asset Hub is currently diagnostic while its accounting discrepancy is investigated.
 
 ## Documentation
 
 | Document | Covers |
 | --- | --- |
 | [Architecture](docs/architecture.md) | Process boundaries, state replication, atomic commits, result delivery, and governance |
-| [Writing invariants](docs/writing-invariants.md) | The proposed reactive SDK, incremental operators, runtime profiles, and migration handling |
+| [Writing invariants](docs/writing-invariants.md) | The reactive SDK, incremental operators, runtime profiles, and migration handling |
 | [Operations](docs/operations.md) | Startup, recovery, configuration, and deployment requirements |
 | [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining work, implementation sequence, and acceptance criteria |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
@@ -23,6 +23,16 @@ bun run check
 bun run test
 bun run format
 ```
+
+### Monitoring dry run
+
+With Bun 1.4.4 and Node.js 26.12.1 installed, run the fork scenario locally.
+
+```sh
+bun test tests/integration/chain.test.ts
+```
+
+The production CLI starts a monitor on a local WebSocket endpoint backed by Node-hosted Chopsticks storage overlays. A fixture accounting check observes a violation on the selected best block and delivers a provisional alert to a local executable before finality. Switching to a healthy sibling produces a correction referencing the original delivery. The test then restarts the monitor and core using the same temporary databases. Run `bun test tests/integration` for the full integration suite.
 
 ## Full nodes
 

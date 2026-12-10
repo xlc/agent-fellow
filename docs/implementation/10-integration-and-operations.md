@@ -24,7 +24,6 @@ Run the monitoring dry run on controlled Chopsticks state. Verify RPC and storag
 
 ## CI and live verification
 
-- Pin the tested Bun and Node versions in CI. Install from the lockfile with `bun install --frozen-lockfile`, then run `bun run check` and `bun run test`. Include the deterministic integration suites in that test run and document how to run `bun test tests/integration` directly. CI uses local fixtures without live RPC or provider credentials.
 - Exercise the assembled service on the intended deployment node with its actual declared watch set. Record the expected genesis, node image and build, sampled block hashes, runtime identity, tested storage scopes, and behavior on feed gaps, reconnect, and unavailable state or history. Confirm the required RPCs and record pin limits, retention, and any optional capabilities the deployment uses. Rerun the [stock-node probe](../operations.md#verify-the-chain-adapter) when the deployment node or required RPC scopes change.
 - Run credentialed provider checks separately against a designated test destination. Record which adapters initialized, delivered, and shut down under Bun, and exercise restart where the adapter persists a session. Use read-only checks against the intended governance runtime to establish action support. Keep credentials and unsanitized payloads out of captured evidence.
 

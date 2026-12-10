@@ -93,6 +93,7 @@ export const actions = sqliteTable(
       ],
     }).notNull(),
     nextAttemptAt: integer("next_attempt_at"),
+    referendumIndex: integer("referendum_index"),
   },
   (t) => [
     foreignKey({
@@ -111,13 +112,32 @@ export const attempts = sqliteTable(
     actionId: text("action_id")
       .references(() => actions.id)
       .notNull(),
+    signerLane: text("signer_lane"),
     startedAt: integer("started_at").notNull(),
     finishedAt: integer("finished_at"),
     status: text({
-      enum: ["running", "delivered", "retryable", "permanent", "unknown"],
+      enum: [
+        "running",
+        "delivered",
+        "retryable",
+        "permanent",
+        "unknown",
+        "preparing",
+        "confirmed",
+        "expired",
+        "failed",
+        "cancelled",
+      ],
     }).notNull(),
     request: text({ mode: "json" }).$type<JsonValue>().notNull(),
     receipt: text({ mode: "json" }).$type<JsonValue>(),
   },
-  (t) => [index("attempts_action_status").on(t.actionId, t.status)],
+  (t) => [
+    index("attempts_action_status").on(t.actionId, t.status),
+    uniqueIndex("attempts_active_signer")
+      .on(t.signerLane)
+      .where(
+        sql`${t.signerLane} IS NOT NULL AND ${t.status} IN ('preparing','running','unknown')`,
+      ),
+  ],
 )

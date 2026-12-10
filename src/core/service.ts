@@ -5,6 +5,7 @@ import { type Config, monitorConfig } from "../config.ts"
 import { openCoreDatabase } from "../db/core-repository.ts"
 import { createLogger } from "../logger.ts"
 import type { StartService } from "../main.ts"
+import { discardUnsignedAttempts } from "./governance-attempts.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import { recordDryRunDecisions } from "./pause-plans.ts"
 import type { DurableFrame } from "./protocol.ts"
@@ -61,6 +62,7 @@ export const startService: StartService = async ({
   const record = (frame: DurableFrame): undefined => {
     if (handleResult(core, config, frame)) notifications.notify()
   }
+  discardUnsignedAttempts(core)
   invalidateScriptResults(core)
   const tasks = [notifications.run(running)]
   for (const chain of config.chains) {

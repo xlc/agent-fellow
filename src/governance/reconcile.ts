@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { Blake2256 } from "@polkadot-api/substrate-bindings"
+import { z } from "zod"
 import {
   abortable,
   bytes,
@@ -8,33 +9,48 @@ import {
   toHex,
 } from "../chain/rpc.ts"
 import type { BlockRef, Hex } from "../chain/source.ts"
+import { blockIdentitySchema, hashSchema } from "../types.ts"
 
 type Block = Pick<BlockRef, "hash" | "number">
-export type Operation =
-  | { kind: "note-preimage"; callHash: Hex; length: number }
-  | {
-      kind: "submit"
-      callHash: Hex
-      length: number
-      track: number
-      origin: Hex
-      enactment: { kind: "at" | "after"; blocks: number }
-    }
-  | { kind: "vote"; index: number; account: string; vote: "aye" | "nay" }
-
-export type SubmissionEvidence = {
-  genesis: Hex
-  delegate: string
-  proxyFor: string
-  nonce: number
-  extrinsicHash: Hex
-  runtime: Hex
-  birth: number
-  /** First height at which this signed mortal extrinsic is invalid. */
-  death: number
-  finalizedBeforeBroadcast: Block
-  operation: Operation
-}
+const integer = z.int().nonnegative()
+const callIdentity = { callHash: hashSchema, length: integer }
+export const operationSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("note-preimage"), ...callIdentity }),
+  z.strictObject({
+    kind: z.literal("submit"),
+    ...callIdentity,
+    track: integer,
+    origin: z.custom<Hex>(
+      (v) => typeof v === "string" && /^0x(?:[0-9a-f]{2})+$/i.test(v),
+    ),
+    enactment: z.strictObject({
+      kind: z.enum(["at", "after"]),
+      blocks: integer,
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal("vote"),
+    index: integer,
+    account: z.string().min(1),
+    vote: z.enum(["aye", "nay"]),
+  }),
+])
+export type Operation = z.output<typeof operationSchema>
+export const submissionSchema = z
+  .strictObject({
+    genesis: hashSchema,
+    delegate: z.string().min(1),
+    proxyFor: z.string().min(1),
+    nonce: integer,
+    extrinsicHash: hashSchema,
+    runtime: hashSchema,
+    birth: integer,
+    death: integer,
+    finalizedBeforeBroadcast: blockIdentitySchema,
+    operation: operationSchema,
+  })
+  .refine((value) => value.death > value.birth)
+export type SubmissionEvidence = z.output<typeof submissionSchema>
 type EventReceipt = {
   outer: "ok" | "failed" | null
   proxy: "ok" | "failed" | null
@@ -56,7 +72,7 @@ export type FinalizedHistory = {
     signal: AbortSignal,
   ): Promise<EventReceipt | null>
 }
-type Settlement =
+export type Settlement =
   | { status: "pending" | "expired" }
   | {
       status: "unresolved"

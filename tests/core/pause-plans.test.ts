@@ -1,5 +1,17 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { validateConfig } from "../../src/config.ts"
+import {
+  cancelBeforeBroadcast,
+  discardUnsignedAttempts,
+  outstandingSubmissions,
+  persistSignedAttempt,
+  reserveGovernanceAttempt,
+  selectPoll,
+  settleGovernanceAttempt,
+} from "../../src/core/governance-attempts.ts"
 import {
   eligiblePause,
   recordDryRunDecisions,
@@ -8,6 +20,7 @@ import { MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { actions } from "../../src/db/core-schema.ts"
+import type { SubmissionEvidence } from "../../src/governance/reconcile.ts"
 import {
   monitorReplayFixture,
   otherGenesis,
@@ -174,5 +187,122 @@ test("script, unsupported and migration-health observations cannot plan an accou
     } finally {
       core.close()
     }
+  }
+})
+
+test("reopening releases unsigned reservations and preserves a possibly broadcast attempt until finalized settlement", () => {
+  const directory = mkdtempSync(join(tmpdir(), "fellow-pause-"))
+  const path = join(directory, "agent.sqlite")
+  let core = openCoreDatabase(path)
+  const { result, ready, replacement } = fixture
+  const config = settings()
+  config.dryRun = false
+  const target = config.chains[1]?.governance
+  if (!target) throw new Error("Missing target")
+  target.signer = { proxyFor: "member", secretEnv: "UNUSED" }
+  const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
+  const now = result.observedAt
+  const delegate = result.block.hash
+  const signed: SubmissionEvidence = {
+    genesis: otherGenesis,
+    delegate,
+    proxyFor: "member",
+    nonce: 5,
+    extrinsicHash: otherGenesis,
+    runtime: otherGenesis,
+    birth: 1,
+    death: 15,
+    finalizedBeforeBroadcast: { number: 3, hash: otherGenesis },
+    operation: {
+      kind: "submit",
+      callHash: otherGenesis,
+      length: 3,
+      track: target.track,
+      origin: "0xaa",
+      enactment: { kind: "after", blocks: 2 },
+    },
+  }
+  try {
+    handleResult(core, config, result)
+    session.observe(result)
+    session.observe(ready)
+    const action = core.db.select().from(actions).get()
+    if (!action) throw new Error("Missing live plan")
+    const claim = {
+      actionId: action.id,
+      evidence: result.id,
+      revision: result.revision,
+    }
+    const reserve = (key = delegate) =>
+      reserveGovernanceAttempt(
+        core,
+        config,
+        session,
+        claim,
+        key,
+        signed.operation,
+        now,
+      )
+    expect(reserve()).toBeString()
+    expect(reserve()).toBeNull()
+    expect(reserve(otherGenesis)).toBeNull()
+    core.close()
+    core = openCoreDatabase(path)
+    expect(discardUnsignedAttempts(core)).toBe(1)
+    const unsigned = reserve()
+    if (!unsigned) throw new Error("Expected a reusable signer")
+    expect(
+      persistSignedAttempt(
+        core,
+        config,
+        session,
+        unsigned,
+        {
+          ...signed,
+          operation: {
+            kind: "note-preimage",
+            callHash: otherGenesis,
+            length: 3,
+          },
+        },
+        now,
+      ),
+    ).toBe(false)
+    expect(cancelBeforeBroadcast(core, unsigned)).toBe(true)
+    const id = reserve()
+    if (!id) throw new Error("Missing reserved signer")
+    expect(persistSignedAttempt(core, config, session, id, signed, now)).toBe(
+      true,
+    )
+    expect(persistSignedAttempt(core, config, session, id, signed, now)).toBe(
+      false,
+    )
+    core.close()
+    core = openCoreDatabase(path)
+    expect(discardUnsignedAttempts(core)).toBe(0)
+    expect(outstandingSubmissions(core)).toMatchObject([
+      { id, reservation: { evidence: result.id }, signed },
+    ])
+    settleGovernanceAttempt(core, id, {
+      status: "unresolved",
+      reason: "history",
+    })
+    expect(reserve(otherGenesis)).toBeNull()
+    handleResult(core, config, replacement)
+    settleGovernanceAttempt(core, id, {
+      status: "confirmed",
+      block: { number: 8, hash: otherGenesis },
+      index: 1,
+      referendum: 7,
+    })
+    expect(outstandingSubmissions(core)).toHaveLength(0)
+    expect(core.db.select().from(actions).get()).toMatchObject({
+      status: "superseded",
+      referendumIndex: 7,
+    })
+    expect(() => selectPoll(core, action.id, 8)).toThrow("conflicts")
+  } finally {
+    core.close()
+    rmSync(directory, { recursive: true, force: true })
   }
 })

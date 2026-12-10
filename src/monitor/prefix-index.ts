@@ -59,7 +59,7 @@ export class PrefixIndex<T> {
     if (lengths?.size === 0) this.#tries.delete(childTrie)
   }
 
-  *match({ childTrie, key }: StorageAddress): Iterable<T> {
+  *match({ childTrie, key }: StorageAddress): Generator<T, void> {
     const lengths = this.#tries.get(childTrie)
     if (!lengths) return
     for (const [length, prefixes] of lengths) {

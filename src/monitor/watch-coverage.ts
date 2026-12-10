@@ -26,15 +26,12 @@ export class WatchCoverage {
   coversKey(address: StorageAddress): boolean {
     return (
       this.#keys.has(addressId(address)) ||
-      this.#prefixes.match(address)[Symbol.iterator]().next().value === true
+      !this.#prefixes.match(address).next().done
     )
   }
 
   coversPrefix({ childTrie, prefix }: StoragePrefix): boolean {
-    return (
-      this.#prefixes.match({ childTrie, key: prefix })[Symbol.iterator]().next()
-        .value === true
-    )
+    return !this.#prefixes.match({ childTrie, key: prefix }).next().done
   }
 
   covers(other: WatchCoverage): boolean {

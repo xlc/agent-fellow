@@ -7,9 +7,10 @@ import { recordFrame } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
+import { enqueueAlerts } from "./alerts.ts"
 import { applyIncident } from "./incidents.ts"
 import { PROTOCOL_VERSION } from "./protocol.ts"
-import { enqueueAlerts, handleResult } from "./rules.ts"
+import { handleResult } from "./rules.ts"
 
 function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
   const last =

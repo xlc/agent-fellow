@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm"
-import type { Notification } from "../config.ts"
+import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import type { Observation } from "../db/core-repository.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
 import {
   type NotificationDelivery,
@@ -14,28 +15,16 @@ import type { DurableFrame } from "./protocol.ts"
 
 type Correction = Extract<DurableFrame, { kind: "correction" }>
 type Action = typeof actions.$inferSelect
-type Alert = Extract<NotificationDelivery["notice"], { kind: "alert" }>
 
-function alertScope(
-  incidentId: string,
-  notificationId: string,
-  destination: string,
-  status: Alert["status"],
-) {
-  return ["alert", incidentId, notificationId, destination, status]
-}
-
-export function alertHistory(
+function nextAlert(
   core: DatabaseConnection,
-  incidentId: string,
-  route: Notification,
-  status: Alert["status"],
-) {
-  const key = alertScope(incidentId, route.id, route.destination, status)
-  const prefix = JSON.stringify(key).slice(0, -1)
+  scope: readonly string[],
+  reminderCutoff: number | null,
+): "initial" | "reminder" | null {
+  const upperBound = JSON.stringify(scope)
   // Alert keys append a comma and the evidence ID. The closing bracket bounds
   // this scope so the deduplication index can skip unrelated incident history.
-  return core.native
+  const history = core.native
     .query<
       {
         hasSurvivingAlert: 0 | 1 | null
@@ -53,46 +42,112 @@ export function alertHistory(
         AND t.status IN ('delivered', 'retryable', 'permanent')
       WHERE a.dedup_key>=?1 AND a.dedup_key<?2`,
     )
-    .get(`${prefix},`, `${prefix}]`)
+    .get(`${upperBound.slice(0, -1)},`, upperBound)
+  if (!history?.hasSurvivingAlert) return "initial"
+  if (
+    reminderCutoff === null ||
+    history.busy ||
+    history.lastFinishedAt === null
+  )
+    return null
+  return history.lastFinishedAt <= reminderCutoff ? "reminder" : null
 }
 
-export function queueDelivery(
+function queueDelivery(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
-  ruleId: string,
-  evidence: string,
-  now: number,
+  action: Pick<Action, "dedupKey" | "ruleId" | "evidence" | "nextAttemptAt">,
 ) {
-  const { notice } = delivery
-  const dedupKey =
-    notice.kind === "alert"
-      ? JSON.stringify([
-          ...alertScope(
-            delivery.incidentId,
-            delivery.notificationId,
-            delivery.destination,
-            notice.status,
-          ),
-          evidence,
-        ])
-      : JSON.stringify(["correction", notice.originalDeliveryId])
   core.db
     .insert(actions)
     .values({
+      ...action,
       id: delivery.deliveryId,
-      dedupKey,
       incidentId: delivery.incidentId,
-      ruleId,
       genesis: delivery.genesis,
-      evidence,
-      kind: notice.kind === "alert" ? "notify" : "correction",
+      kind: delivery.notice.kind === "alert" ? "notify" : "correction",
       destination: delivery.destination,
       intent: delivery,
       status: "pending",
-      nextAttemptAt: now,
     })
     .onConflictDoNothing({ target: actions.dedupKey })
     .run()
+}
+
+export function enqueueAlerts(
+  core: DatabaseConnection,
+  config: Config,
+  observation: Observation,
+  now: number,
+  canonical = true,
+) {
+  const { payload: frame, incidentId } = observation
+  if (
+    !incidentId ||
+    frame.kind !== "result" ||
+    frame.outcome.kind !== "evaluated"
+  )
+    return
+  const { status, message } = frame.outcome
+  if (status === "ok") return
+  const source = config.chains.find((chain) => chain.genesis === frame.genesis)
+  if (!source) throw new Error("Unconfigured observation source")
+  const age = now - frame.observedAt
+  const canRemind = canonical && age >= 0 && age <= config.freshnessMs
+  for (const rule of config.rules) {
+    if (
+      rule.sourceGenesis !== frame.genesis ||
+      rule.checkId !== frame.checkId ||
+      rule.status !== status
+    )
+      continue
+    for (const action of rule.actions) {
+      if (action.kind !== "notify") continue
+      const notification = config.notifications.find(
+        (item) => item.id === action.notificationId,
+      )
+      if (!notification) throw new Error("Unknown notification route")
+      const scope = [
+        "alert",
+        incidentId,
+        notification.id,
+        notification.destination,
+        status,
+      ]
+      const reminderCutoff =
+        canRemind && action.repeat.kind === "interval"
+          ? frame.observedAt - action.repeat.intervalMs
+          : null
+      const alert = nextAlert(core, scope, reminderCutoff)
+      if (!alert) continue
+      const delivery: NotificationDelivery = {
+        version: 1,
+        deliveryId: crypto.randomUUID(),
+        notificationId: notification.id,
+        destination: notification.destination,
+        genesis: frame.genesis,
+        label: source.label,
+        checkId: frame.checkId,
+        revision: frame.revision,
+        incidentId,
+        notice: {
+          kind: "alert",
+          resultId: frame.id,
+          block: frame.block,
+          status,
+          isRepeated: alert === "reminder",
+          message,
+          branch: { kind: "provisional" },
+        },
+      }
+      queueDelivery(core, delivery, {
+        dedupKey: JSON.stringify([...scope, frame.id]),
+        ruleId: rule.id,
+        evidence: frame.id,
+        nextAttemptAt: now,
+      })
+    }
+  }
 }
 
 export function orphanCorrection(
@@ -160,9 +215,12 @@ export function queueAcceptedCorrection(
         originalReceipt: result.receipt,
       },
     },
-    action.ruleId,
-    frame.id,
-    now,
+    {
+      dedupKey: JSON.stringify(["correction", original.deliveryId]),
+      ruleId: action.ruleId,
+      evidence: frame.id,
+      nextAttemptAt: now,
+    },
   )
 }
 

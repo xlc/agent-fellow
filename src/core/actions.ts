@@ -47,7 +47,6 @@ export function claimNotification(
         .limit(1)
         .get()
       if (!action) return null
-      const delivery = notificationDeliverySchema.parse(action.intent)
       const attemptId = crypto.randomUUID()
       let request: NotificationRequest
       if (action.status === "unknown") {
@@ -68,6 +67,7 @@ export function claimNotification(
           throw new Error("Expected an uncertain send")
         request = reconcileRequest(original, attemptId)
       } else {
+        const delivery = notificationDeliverySchema.parse(action.intent)
         const correction = orphanCorrection(core, delivery)
         if (correction && delivery.notice.kind === "alert")
           delivery.notice.branch = {

@@ -3,7 +3,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm"
 import { z } from "zod"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { attempts } from "../db/core-schema.ts"
+import { actions, attempts } from "../db/core-schema.ts"
 import {
   type Operation,
   operationSchema,
@@ -265,6 +265,22 @@ export function settleGovernanceAttempt(
         })
         .where(eq(attempts.id, id))
         .run()
+      if (decision.status === "failed") {
+        // The same incident and owner intent keep their action ID across new evidence.
+        // A fresh block does not establish that repeating a failed dispatch is safe.
+        core.db
+          .update(actions)
+          .set({
+            status: "failed",
+            governanceDecision: {
+              reason: "dispatch-failed",
+              attemptId: id,
+              dispatch: decision.dispatch,
+            },
+          })
+          .where(eq(actions.id, row.actionId))
+          .run()
+      }
       if (decision.status === "confirmed" && decision.referendum !== null)
         selectPoll(core, row.actionId, decision.referendum)
     })

@@ -512,7 +512,31 @@ test.each([
       expect(called).toBe(scenario === "accepted" || scenario === "lost-reply")
       if (called) {
         expect(await send()).toBeNull()
-        expect(outstandingSubmissions(core)).toHaveLength(1)
+        const [outstanding] = outstandingSubmissions(core)
+        expect(outstanding).toBeDefined()
+        if (outstanding && scenario === "accepted") {
+          settleGovernanceAttempt(core, outstanding.id, {
+            status: "failed",
+            block: result.block,
+            index: 1,
+            dispatch: "proxy",
+          })
+          handleResult(core, config, {
+            ...result,
+            id: "next",
+            sequence: result.sequence + 1,
+          })
+          expect(core.db.select().from(actions).all()).toMatchObject([
+            {
+              status: "failed",
+              governanceDecision: {
+                reason: "dispatch-failed",
+                attemptId: outstanding.id,
+              },
+            },
+          ])
+          expect(await send()).toBeNull()
+        }
       } else {
         expect(core.native.query("SELECT status FROM attempts").get()).toEqual({
           status: "cancelled",

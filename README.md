@@ -1,8 +1,8 @@
 # agent-fellow
 
-`agent-fellow` is a planned self-hosted service for monitoring finalized blockchain state and responding to invariant violations. Owners can configure notifications and Fellowship Pause-track proposals and votes through a restricted proxy.
+`agent-fellow` is a planned self-hosted service for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and corrects them if a fork removes the result. Owners can configure notifications and Fellowship Pause-track proposals and votes through a restricted proxy.
 
-V1 uses Bun and TypeScript, PAPI for chain access and SCALE codecs, MobX for incremental computation, and SQLite through Drizzle for persistence. Each monitored chain has a dedicated subprocess that maintains a complete replica of main and child storage. Checks use runtime-specific layouts and can defer during migrations. The core service records incidents and revalidates result freshness before authorizing governance actions.
+V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The planned core service records incidents and revalidates result freshness before authorizing governance actions.
 
 ## Documentation
 
@@ -24,4 +24,10 @@ bun run test
 bun run format
 ```
 
-The CLI currently exposes help and version. The first service milestone is a prototype covering complete state snapshots and diffs, SQLite BLOB transactions under Bun, and an incremental account-balance sum. See the [implementation sequence](docs/v1-implementation-plan.md#implementation-sequence).
+## Full nodes
+
+```sh
+docker compose -f deploy/compose.yaml up -d asset-hub-polkadot
+```
+
+This starts Asset Hub and its shared Polkadot relay node. The monitor can connect over the private Docker network. See [running the full nodes](docs/operations.md#running-the-full-nodes) for access, readiness, and benchmark results.

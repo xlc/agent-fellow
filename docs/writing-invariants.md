@@ -1,10 +1,12 @@
 # Writing invariants
 
-The examples describe the proposed V1 invariant SDK. Checks share the raw replica and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
+The examples describe the proposed V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
 ## Reactive SDK and incremental computations
 
 ### Raw state and storage atoms
+
+Declare the exact keys and main-trie prefixes a supported runtime branch can read. Declare a map prefix for invariants that must include future entries, such as an account-balance sum. An exact-key declaration covers a missing value, and a child-trie key declaration includes its child identifier. Evaluate only when the required state is available at the selected best block hash. On a fork, the SDK restores state and reevaluates against the replacement branch.
 
 Keep raw bytes in ordinary maps, outside deep MobX observability. Use canonical content-based storage identities; distinct `Uint8Array` objects containing the same key must resolve to the same entry.
 
@@ -205,7 +207,7 @@ Every affected invariant chooses one of two approaches:
 
 Unaffected invariants continue normally. An unknown migration affecting a check produces `unsupported` or a known explicit deferral, never an assumed pass.
 
-`deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause and do not resolve an existing violation. Only a subsequent evaluated passing result resolves that incident.
+`deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork removes the violation's block, the core retracts that result and reconciles the incident on the replacement branch.
 
 ### Resume and monitor progress
 

@@ -4,21 +4,21 @@ This document specifies the V1 architecture for `agent-fellow`. See the [impleme
 
 ## Goal and architectural decisions
 
-Build an independently operated Bun/TypeScript service that monitors current finalized blockchain state, evaluates reactive invariants, and executes owner-configured notifications and Fellowship Pause-track proposal/voting actions through a restricted proxy.
+Build an independently operated Bun/TypeScript service that evaluates reactive invariants at the latest best block and sends alerts as soon as evaluation finishes. It can also execute owner-configured Fellowship Pause-track proposal and voting actions through a restricted proxy.
 
-The monitor maintains a complete local state replica. It consumes RPC state changes; it does not execute the runtime itself.
+The monitor uses a pruned full node for best-head events, live storage changes, and reads at retained blocks, including recovery after gaps. It keeps a local cache of the keys and prefixes that its invariants declare. Tests supply simulated storage through Chopsticks.
 
 Decisions:
 
 - Use MobX core for reactivity, with focused incremental collection helpers.
 - Use `bun:sqlite` through Drizzle ORM; use Drizzle Kit for local database migrations.
-- Download the entire current blockchain state, including child storage.
+- Discover each invariant's dependencies for the selected runtime branch, then share and deduplicate those keys and prefixes across the chain monitor.
 - Run one monitor subprocess per chain; share raw state, decoded views, and computations across its invariants.
 - Maintain the persisted snapshot continuously as accepted state transitions arrive.
 - Keep reactive graphs and intermediate computation caches in memory; rebuild them from local state after restart.
-- Treat the configured RPC as authoritative.
-- Prioritize the latest finalized state. Missing historical blocks are acceptable.
-- Recover using a checkpoint-to-latest diff when possible; otherwise download a new complete snapshot.
+- Follow the best chain selected by the configured provider. Send alerts for its best head before finality and correct results orphaned by a fork.
+- Use the finalized head as the rollback boundary. Keep enough history to reverse every applied transition above it.
+- Recover by reconciling watched values at the latest best block. Rebuild the watched snapshot if its cached state or declarations are unusable.
 - Make invariants explicitly aware of runtime versions, storage layouts, and migration phases.
 - Support temporary deferral of individual invariants during multi-block migrations.
 
@@ -30,20 +30,20 @@ The core service owns configuration, subprocess supervision, incidents, rules, s
 
 Each chain monitor owns:
 
-- One RPC connection/session abstraction.
-- One complete in-memory raw-state store.
-- One rolling SQLite snapshot.
+- The configured PAPI chain session and live storage-change source.
+- One in-memory raw-state cache covering the active declarations.
+- One rolling SQLite snapshot with a best-head checkpoint and undo history back to the finalized boundary.
 - Shared decoded storage views and reactive collections.
 - All configured reactive invariant instances for that chain.
 - A durable result outbox.
 
 Use `data/agent.sqlite` for core records and `data/chains/<genesis-hash>/state.sqlite` for each monitored chain. Identify chains by genesis hash, with names used only as labels.
 
-Governance-only connections do not require full-state replication. Ordinary owner-written executable checks remain subprocesses with their own configured schedules.
+Governance-only connections can query specific finalized storage without starting a monitor. Ordinary owner-written executable checks remain subprocesses with their own configured schedules.
 
 Use Pino for structured logs. Monitor stdout carries protocol messages; monitor logs go to stderr.
 
-## Chain access and complete state replication
+## Chain access and watched state
 
 ### Domain contracts
 
@@ -64,6 +64,10 @@ type StorageEntry = StorageAddress & {
 type StorageChange = StorageAddress & {
   value: Uint8Array | null; // null means deletion; empty bytes are a value.
 };
+type WatchPlan = {
+  keys: readonly StorageAddress[];
+  mainTriePrefixes: readonly Hex[];
+};
 
 type BlockRef = {
   number: number;
@@ -78,50 +82,50 @@ type StateTransition = {
   changes: readonly StorageChange[];
 };
 
+type BlockWrites = {
+  blockHash: Hex;
+  changes: readonly StorageChange[];
+  coverage: "complete" | "partial";
+};
+
 interface StateSource {
   getGenesisHash(): Promise<Hex>;
+  getBestHead(): Promise<BlockRef>;
+  bestHeads(signal: AbortSignal): AsyncIterable<BlockRef>;
   getFinalizedHead(): Promise<BlockRef>;
   finalizedHeads(signal: AbortSignal): AsyncIterable<BlockRef>;
-  snapshot(block: BlockRef, signal: AbortSignal): AsyncIterable<StorageEntry>;
-  diff(from: BlockRef, to: BlockRef, signal: AbortSignal): Promise<DiffResult>;
+  storageChanges(watch: WatchPlan, signal: AbortSignal): AsyncIterable<BlockWrites>;
+  snapshot(block: BlockRef, watch: WatchPlan, signal: AbortSignal): AsyncIterable<StorageEntry>;
   runtimeAt(block: BlockRef): Promise<RuntimeDescriptor>;
   close(): Promise<void>;
 }
-
-type DiffResult =
-  | { kind: "complete"; transition: StateTransition }
-  | { kind: "unavailable"; reason: string }
-  | { kind: "retryable-error"; reason: string };
 ```
 
 Adapt PAPI's observable subscriptions at this boundary. Use PAPI metadata/codec tooling instead of implementing SCALE decoding.
 
-### Snapshot and diff transport
+### Best-head reconciliation
 
-Use finalized-head notifications to drive synchronization. A provider may supply complete live diffs directly; otherwise request a diff for each selected target.
+Use `bestBlockChanged` from `chainHead_v1_follow` to select the target and retain its hash and ancestry. Join live writes to blocks by hash and apply only complete transitions. A standalone storage notification can arrive out of order or omit blocks with no relevant writes. A missing notification requires reconciliation unless the source establishes complete coverage for that block. [12]
 
-`archive_v1_storageDiff` supports an explicit ancestor `previousHash`, allowing a direct comparison between the stored checkpoint and a later finalized state. It streams one requested comparison, ending with `storageDiffDone`; it is not itself a subscription to all future state changes. [12]
+- Use the storage-change feed for high-cardinality watches such as `System.Account`. Deduplicate exact keys and use a pinned, batched read where that is cheaper. Treat absent keys as dependencies so later creations are visible.
+- Enumerate each declared main-trie prefix at baseline. Use disjoint subprefixes to bound the size of each read for large fixed-width maps. Include empty buckets so later creations are visible.
+- Use scoped reconciliation when the feed has a gap. Compare watched bucket commitments with the cache and read changed buckets. Verify the trie path for variable-width keys or enumerate the affected prefix. [13]
+- Verify coverage of all declarations before advancing the checkpoint. A missing result from a successful exact read is an absent value. A canceled or incomplete operation leaves the checkpoint intact.
 
-Support available snapshot enumeration through `archive_v1_storage` or compatible pinned-state storage APIs. Validate actual endpoint capabilities during integration. Complete historical retention is not required: the service needs a reliable current-state snapshot and a way to obtain changes while the relevant endpoint states remain accessible.
+Declare child-trie dependencies with their child identifiers. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
 
-### Child storage
+### Forks and rollback
 
-Main-trie enumeration contains child-trie root references, not all child contents. Discover child storage and fetch its entries at the same snapshot block. The specification documents roots under `:child_storage:`. [13]
+1. Find the common ancestor of the applied best head and the replacement best head, including switches at the same height or to a shorter branch.
+2. Undo orphaned transitions newest-first. Restore the previous raw values, storage declarations, runtime selection, and migration observations for the ancestor.
+3. Apply complete replacement-branch transitions in parent order. If writes for that branch are missing, reconcile against pinned state at its best block. Preserve a rollback path to the finalized boundary even when recovery skips intermediate evaluations.
+4. Settle and evaluate the replacement best head. Commit its state, undo records, and corrections for orphaned results together. Publish the corrections and replacement results promptly.
 
-For each transition:
-
-- Fetch the complete main-trie diff.
-- Compare child-root references against the current replica.
-- Fetch diffs for changed existing child tries.
-- Fetch complete contents for new child tries.
-- Remove all local entries belonging to deleted child tries.
-- Treat the combined result as one state transition.
-
-If a required component cannot be obtained completely, recover through a new snapshot rather than applying partial state.
+Advance the rollback boundary when the source reports a descendant of the previous finalized block as finalized. Prune obsolete undo data only after the applied state and persisted ancestry establish the new boundary. If ancestry or undo data is missing, reconstruct from a verified ancestor or rebuild at the latest best head with a recoverable finalized checkpoint. A source that attempts to replace previously finalized ancestry must be resynchronized before its updates can be applied.
 
 ### Validation
 
-Trust RPC-provided state and finality. Validate chain identity, the exact source/target hashes, operation completion, binary values, and supported storage coverage.
+Validate chain identity, runtime layout, target hash, ancestry, operation completion, and declared storage coverage. A hosted write feed is trusted for the values it supplies unless the resulting state is checked against proof-backed commitments. Record the configured trust model and use proof-backed reconciliation for missing or inconsistent writes. A fork fixture supplies best-head and finality events independently while Chopsticks serves simulated storage.
 
 No cryptographic trie reconstruction or multiple-provider verification is required for V1. An interrupted stream is not a complete snapshot or diff.
 
@@ -143,9 +147,9 @@ Use a non-null empty BLOB as the main-trie identifier. Preserve the difference b
 
 ### Atomic persistence
 
-For an ordinary transition, commit raw upserts/deletes, the checkpoint, migration observations, and result outbox entries in one synchronous transaction. Persist any metadata referenced by the checkpoint before, or within, this transaction; apply the same rule to snapshot activation.
+For an ordinary transition, commit raw upserts/deletes, previous values for undo, the best-head checkpoint, migration observations, and result outbox entries in one synchronous transaction. Store absence separately from an empty value. On a fork, the same durability boundary covers the replacement state and its correction messages. Persist any metadata referenced by a checkpoint or undo entry through its retention window.
 
-For a new full snapshot, import into an inactive generation. Switch the active generation and checkpoint only after the import and initial evaluation finish. Preserve the outbox across generation changes. Delete obsolete state generations in bounded batches afterward.
+For a new snapshot of the watched state, import into an inactive generation. Switch the active generation and checkpoint only after the import and initial evaluation finish. Preserve the outbox across generation changes. Delete obsolete state generations in bounded batches afterward.
 
 A crash during download leaves the previous generation intact. A crash during activation leaves either the old or new generation active, never a mixture.
 
@@ -161,7 +165,7 @@ Rebuild computation caches after restart. Do not serialize TypeScript closures o
 
 MobX actions delay reactions until the outer action completes, but a chain of custom incremental operators still needs an explicit settlement boundary. `observe()` ignores transactions, so it must not publish check results. [14], [17]
 
-For each complete transition:
+For each complete best-head transition:
 
 1. Retrieve all raw changes and required runtime metadata before mutation.
 2. Apply raw changes and control context inside a synchronous outer MobX action.
@@ -179,13 +183,15 @@ If one check fails, record its execution failure and keep unrelated checks runni
 
 The block identity belongs to the result envelope. Do not invalidate every computation merely because the block number changed; only checks that read block context should depend on it.
 
+On branch replacement, detach orphaned runtime and migration contexts before decoding the replacement state. Keep rollback and replay internal and publish invariant results only for the selected best head.
+
 ## Results, core rules, and governance
 
 ### Reliable monitor protocol
 
 Use versioned NDJSON over stdout/stdin. Monitor messages include health, results, metrics, and heartbeat; core messages include acknowledgements and shutdown.
 
-A result contains a stable ID, chain genesis hash, block hash/number, check ID/revision, branch/runtime identity, and outcome. Derive IDs from chain/check/revision/block identity and relevant semantic configuration.
+A result contains a stable ID, chain genesis hash, committed transition sequence, block hash/number, check ID/revision, branch/runtime identity, and outcome. A correction references the orphaned result and the replacement best block. The transition sequence distinguishes new evaluations when a previously orphaned block becomes best again.
 
 The monitor persists results before sending. The core records a result and its planned actions atomically before acknowledging it. Unacknowledged results are resent. When a duplicate ID is already durably recorded, acknowledge it again without recreating actions. Acknowledgement permits outbox cleanup.
 
@@ -196,6 +202,8 @@ This provides at-least-once delivery. Old queued results remain useful history, 
 Persist check outcomes, incidents, action attempts, referendum IDs, votes, and notification status in the core database.
 
 Rules map an evaluated warning/error to configured actions. Deduplicate by ongoing incident, not just block. Keep notification retries independent from governance retries.
+
+Notify as soon as a best-head result commits. Include the block hash and the provisional status. If a fork orphans an alert, supersede undelivered messages and send a correction for any alert already sent. Reconcile the incident from the replacement branch and invalidate any pending actions based on the orphaned result.
 
 The governance executor:
 
@@ -210,7 +218,7 @@ Validate track identifiers, proposal requirements, proxy filters, fees, and depo
 
 ### Executable checks and notifications
 
-Executable checks receive chain identity and a fixed finalized block hash/number as JSON on stdin. Preserve `ok`, `warning`, and `error` results, with separate execution failures for timeouts, crashes, or malformed output.
+Executable checks receive chain identity and the pinned best block hash/number as JSON on stdin. Preserve `ok`, `warning`, and `error` results, with separate execution failures for timeouts, crashes, or malformed output.
 
 Spawn argument arrays with explicit environments, timeouts, and bounded output. Exclude signing secrets; use `--no-env-file` for Bun subprocesses. These controls prevent accidental inheritance, not malicious owner-code access.
 
@@ -221,8 +229,8 @@ Keep replaceable notification scripts. Bundle Chat SDK with existing Telegram, S
 - [Writing invariants](writing-invariants.md) covers computations, runtime selection, and migration handling.
 - [Operations](operations.md) covers startup, recovery, and configuration.
 
-[12]: https://paritytech.github.io/json-rpc-interface-spec/api/archive_v1_storageDiff.html "State-diff RPC specification"
-[13]: https://paritytech.github.io/json-rpc-interface-spec/api/archive_v1_storage.html "Snapshot enumeration and child storage"
+[12]: https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_follow.html "Best heads, finality, and block pins"
+[13]: https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_storage.html "Exact reads and prefix enumeration"
 [14]: https://mobx.js.org/reactions.html "MobX reaction scheduling, errors, and disposal"
 [17]: https://mobx.js.org/intercept-and-observe.html "observe does not respect transactions"
 [18]: https://chat-sdk.dev/docs/create-chat-sdk "Chat SDK adapter catalog"

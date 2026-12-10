@@ -11,9 +11,9 @@
 
 - Use Bun and strict TypeScript for the service. Use PAPI for chain access and SCALE codecs, MobX for synchronous derived computations, and Drizzle with `bun:sqlite` for persistence. Keep core and monitor migrations separate.
 - Use Biome for two-space indentation, semicolon-free formatting, and import sorting. Run `bun run format` to apply fixes.
-- Keep one monitor subprocess and one state-transition writer per chain. Use the genesis hash as chain identity. Apply only complete finalized transitions covering main and child storage. Recover to the latest finalized state using a complete diff or a fresh snapshot.
+- Keep one monitor subprocess and one state-transition writer per chain. Use the genesis hash as chain identity. Evaluate the latest best block and deliver alerts promptly. Use finality as the rollback boundary. Reconcile declared keys and prefixes at a single block hash. Use the full node's storage-change feed and recovery reads, and Chopsticks for simulated state.
 - Resolve runtime and migration branches before affected decoding. Settle incremental operators before evaluating checks. Keep settlement and SQLite transactions synchronous.
-- Commit raw state, checkpoint, migration observations, and result outbox together before sending results. Rebuild in-memory state from the durable checkpoint if transition processing or its commit leaves state inconsistent.
+- Commit raw state, best-head checkpoint, undo history, migration observations, and result outbox together before sending results. Retract alerts for orphaned results and evaluate the replacement best head. Rebuild in-memory state from the durable checkpoint if transition processing or its commit leaves state inconsistent.
 - Keep runtime compatibility explicit. Preserve evaluated, deferred, unsupported, and execution-error outcomes. Only a current, supported, evaluated violation can authorize an accounting-triggered Pause action.
 - Keep signing and rule evaluation in the core. Construct transactions from owner configuration, revalidate eligibility before signing, and reconcile uncertain submissions before retrying. Keep the primary Fellowship key outside the service and exclude signing secrets from script environments.
 
@@ -21,4 +21,4 @@
 
 - Follow the [V1 acceptance criteria](docs/v1-implementation-plan.md#verification-and-performance-acceptance) for the behavior being changed. Compare incremental output with an independent full calculation and exercise recovery around durable commits.
 - Verify RPC capabilities and runtime compatibility against the intended chain before documenting support. Measure capacity on representative workloads before publishing performance budgets.
-- Run `bun run check` for Biome and TypeScript checks and `bun run test` for tests. Run Chopsticks integration fixtures under Node.js while keeping the monitored service on Bun.
+- Run `bun run check` for Biome and TypeScript checks and `bun run test` for tests. Run Chopsticks integration fixtures under Node.js while keeping the monitor on Bun.

@@ -1,0 +1,208 @@
+# Start from the repository root with docker compose -f deploy/compose.yaml up -d
+# Attach the bot to agent-fellow-rpc and use ws://<service-name>:9944.
+# The bridge allows outbound P2P traffic. RPC and P2P have no published host ports.
+# RPC rate limiting is off by default. Keep this network for trusted services.
+# All nodes enable wildcard storage subscriptions and rely on network access controls.
+# rpc-cors=all lets the RPC server accept Docker service names in the Host header.
+# Pruned nodes expose chainHead_v1 and paged state/childstate reads, with no archive_v1 diffs.
+# Warp sync starts at current state. The nodes accumulate states and bodies from that point.
+# Pruning counts blocks, so the time window is approximate. Older headers can still be retained.
+name: agent-fellow-nodes
+
+x-rpc-methods: &rpc-methods --rpc-methods=unsafe
+
+x-node: &node
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 1m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  # Use the RPC readiness endpoint to check peer connectivity and sync status.
+  healthcheck:
+    test:
+      - CMD
+      - /bin/bash
+      - -ec
+      - |
+        exec 3<>/dev/tcp/127.0.0.1/9944
+        printf 'GET /health/readiness HTTP/1.1\r\nHost: 127.0.0.1:9944\r\nConnection: close\r\n\r\n' >&3
+        read -r protocol status reason <&3
+        test "$$status" = 200
+    interval: 15s
+    timeout: 5s
+    start_period: 30m
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "3"
+  networks:
+    - rpc
+
+x-parachain: &parachain
+  <<: *node
+  image: parity/polkadot-parachain:stable2611@sha256:0d193257186fdb55dbb5fd31ee2ca13e7b9cc8b36b2173c87f606a946d79966c
+  # Cumulus follows relay sync itself before selecting a parachain warp target.
+  depends_on:
+    - polkadot
+  # The binary embeds the chain specs. Keep unused image-declared volumes ephemeral.
+  tmpfs:
+    - /polkadot:ro
+    - /specs:ro
+
+services:
+  polkadot:
+    <<: *node
+    image: parity/polkadot:stable2611@sha256:0a5f48a20fbee5af634dbafe8dd19ae050cf529bd1afcd7a1eb9ba79e939c09b
+    tmpfs:
+      - /polkadot:ro
+    volumes:
+      - polkadot-data:/data
+    command:
+      - --chain=polkadot
+      - --base-path=/data
+      - --database=paritydb
+      - --sync=warp
+      # About 12 hours at one block every 6 seconds.
+      - --state-pruning=7200
+      - --blocks-pruning=7200
+      - --trie-cache-size=268435456
+      - --rpc-external
+      - --rpc-port=9944
+      - *rpc-methods
+      - --rpc-cors=all
+      - --no-mdns
+      - --no-telemetry
+      - --no-prometheus
+      - --no-hardware-benchmarks
+      - --offchain-worker=never
+
+  asset-hub-polkadot:
+    <<: *parachain
+    volumes:
+      - asset-hub-data:/data
+    command:
+      - --chain=asset-hub-polkadot
+      - --base-path=/data
+      - --database=paritydb
+      - --sync=warp
+      # About 12 hours at one block every 2 seconds.
+      - --state-pruning=21600
+      - --blocks-pruning=21600
+      - --trie-cache-size=268435456
+      - --rpc-external
+      - --rpc-port=9944
+      - *rpc-methods
+      - --rpc-cors=all
+      - --no-mdns
+      - --no-telemetry
+      - --no-prometheus
+      - --no-hardware-benchmarks
+      - --offchain-worker=never
+      - --relay-chain-rpc-urls=ws://polkadot:9944
+      - --
+      - --chain=polkadot
+      - --no-telemetry
+      - --no-prometheus
+      - --no-mdns
+
+  coretime-polkadot:
+    <<: *parachain
+    volumes:
+      - coretime-data:/data
+    command:
+      - --chain=coretime-polkadot
+      - --base-path=/data
+      - --database=paritydb
+      - --sync=warp
+      # About 12 hours at one block every 12 seconds.
+      - --state-pruning=3600
+      - --blocks-pruning=3600
+      - --trie-cache-size=134217728
+      - --rpc-external
+      - --rpc-port=9944
+      - *rpc-methods
+      - --rpc-cors=all
+      - --no-mdns
+      - --no-telemetry
+      - --no-prometheus
+      - --no-hardware-benchmarks
+      - --offchain-worker=never
+      - --relay-chain-rpc-urls=ws://polkadot:9944
+      - --
+      - --chain=polkadot
+      - --no-telemetry
+      - --no-prometheus
+      - --no-mdns
+
+  people-polkadot:
+    <<: *parachain
+    volumes:
+      - people-data:/data
+    command:
+      - --chain=people-polkadot
+      - --base-path=/data
+      - --database=paritydb
+      - --sync=warp
+      # About 12 hours at one block every 2 seconds.
+      - --state-pruning=21600
+      - --blocks-pruning=21600
+      - --trie-cache-size=134217728
+      - --rpc-external
+      - --rpc-port=9944
+      - *rpc-methods
+      - --rpc-cors=all
+      - --no-mdns
+      - --no-telemetry
+      - --no-prometheus
+      - --no-hardware-benchmarks
+      - --offchain-worker=never
+      - --relay-chain-rpc-urls=ws://polkadot:9944
+      - --
+      - --chain=polkadot
+      - --no-telemetry
+      - --no-prometheus
+      - --no-mdns
+
+  collectives-polkadot:
+    <<: *parachain
+    volumes:
+      - collectives-data:/data
+    command:
+      - --chain=collectives-polkadot
+      - --base-path=/data
+      - --database=paritydb
+      - --sync=warp
+      # About 12 hours at one block every 12 seconds.
+      - --state-pruning=3600
+      - --blocks-pruning=3600
+      - --trie-cache-size=134217728
+      - --rpc-external
+      - --rpc-port=9944
+      - *rpc-methods
+      - --rpc-cors=all
+      - --no-mdns
+      - --no-telemetry
+      - --no-prometheus
+      - --no-hardware-benchmarks
+      - --offchain-worker=never
+      - --relay-chain-rpc-urls=ws://polkadot:9944
+      - --
+      - --chain=polkadot
+      - --no-telemetry
+      - --no-prometheus
+      - --no-mdns
+
+networks:
+  rpc:
+    name: agent-fellow-rpc
+    driver: bridge
+
+volumes:
+  polkadot-data:
+  asset-hub-data:
+  coretime-data:
+  people-data:
+  collectives-data:

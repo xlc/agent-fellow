@@ -1,36 +1,53 @@
 # Operations
 
-This document describes the planned V1 operating model for `agent-fellow`. Endpoint capabilities, capacity budgets, and first-run commands depend on the integration prototype.
+This document describes the stock full-node setup and the planned V1 operating model for `agent-fellow`.
+
+## Running the full nodes
+
+Run from the repository root.
+
+```sh
+docker compose -f deploy/compose.yaml up -d asset-hub-polkadot
+docker compose -f deploy/compose.yaml ps
+```
+
+Compose starts the shared Polkadot relay node with Asset Hub. To run every configured chain, omit the service name from the startup command. Wait for the relevant services to report `healthy`.
+
+The stock nodes supply best-head events, main-trie writes, and reads for recovery. Attach the monitor to `agent-fellow-rpc` and connect to `ws://<service-name>:9944`. All five services enable `--rpc-methods=unsafe` for wildcard `state_subscribeStorage`. RPC access is controlled by membership in the trusted Docker network, and no RPC ports are published to the host.
+
+All nodes use warp sync and ParityDB. State and block pruning use the same block count for each chain, targeting about 12 hours at its usual cadence. The relay and Asset Hub use 256 MiB trie caches. Coretime, People, and Collectives use 128 MiB.
+
+In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover the storage feed and account updates, with full invariant evaluation, durable commits, and notification delivery still to be measured. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
 
 ## Startup, recovery, and latest-state behavior
 
 ### Cold start
 
-1. Connect, verify genesis hash and required capabilities, and subscribe to finalized heads.
-2. Select a fixed finalized block B and retain access for the complete download.
-3. Stream all main and child storage into an inactive database generation in bounded batches.
+1. Connect, verify genesis hash and required capabilities, and follow best heads and finality. Start the storage-change feed before selecting the snapshot block.
+2. Select a best block B, record its finalized ancestor, and pin B for the complete download.
+3. Resolve the runtime and the storage declarations needed for runtime selection, migration detection, and active invariants. Fetch exact keys and enumerate the declared main-trie prefixes into an inactive database generation in bounded batches.
 4. Load the completed generation into memory.
 5. Resolve its runtime and migration context, build supported invariants, and calculate initial outcomes.
-6. Atomically activate the generation with its checkpoint and initial outbox records.
-7. Synchronize from B to the latest finalized target and enter live monitoring.
+6. Reconcile with the latest best head and establish a rollback path to its finalized ancestor.
+7. Atomically activate the generation and publish the initial results for the selected best head.
 
-While downloading, remember the latest finalized head rather than accumulating an unlimited block queue. If B becomes unavailable before completion, discard the incomplete generation and retry at a newer finalized block.
+Track the latest best head and bound the buffer of writes while downloading. If B is orphaned, reconcile pinned state onto the replacement branch or restart at a newer best block when the snapshot is incomplete.
 
 ### Warm start
 
-Open the database, validate its chain identity and local schema, and stream the active generation into memory. Rebuild invariant graphs from that local state, then synchronize to the latest finalized head before authorizing current-state actions.
+Open the database, validate its chain identity and local schema, and restore the applied best head, finalized boundary, and undo history. Rebuild invariant graphs and reconcile with the latest best head. Retract previously delivered alerts invalidated by a fork during downtime.
 
 Warm startup avoids the network snapshot download. Large aggregates still require an initial O(M) calculation over their M relevant entries.
 
 ### Recovery after gaps or lag
 
-Request a complete diff from the durable checkpoint to the latest finalized head. Intermediate blocks need not be downloaded or evaluated.
+Use complete buffered writes when available. For a fork, find the common ancestor, reverse orphaned writes, then apply the replacement branch. If any writes are missing, reconcile the cache against the pinned latest best state. Use verified bucket commitments to limit reads to changed buckets and include newly discovered or deleted keys.
 
-If the endpoint cannot supply that comparison, or recovery is no longer economical, download a fresh latest-state snapshot. This is expected recovery behavior, not a permanent monitoring failure.
+Rebuild the declared coverage from the latest best state when the checkpoint is unavailable or rebuilding is cheaper. Preserve the previous durable generation until activation. Keep a recoverable finalized baseline when a gap is represented by a single net transition. When finality passes into that interval, rebase on pinned finalized state before pruning undo data needed to recover the best branch.
 
 Record the source and target of skipped intervals for diagnostics. The service promises assessment of the states it actually observes, not detection of every transient historical violation.
 
-Use bounded prefetch and one state-transition writer. Coalesce pending finalized heads when behind. Never merge independently received diffs unless they form a validated sequence with complete coverage.
+Use bounded prefetch and one state-transition writer. Coalesce pending best heads when behind and discard superseded evaluations. Pin one target hash until its reads complete. Publish complete evaluations for the selected best head and send corrections for previously delivered alerts invalidated by a fork.
 
 Migration detection and invariant selection must work from current state even when all migration events were missed.
 
@@ -40,7 +57,7 @@ Expose operational choices rather than switches for already-fixed architectural 
 
 Configure:
 
-- Chain labels, expected genesis hashes, RPC endpoints, and connection/retry limits.
+- Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. The Compose parachain nodes share one Polkadot relay RPC.
 - Invariant modules, supported runtime profiles, and semantic settings.
 - Database directory, snapshot batch limits, fetch concurrency, and retention.
 - Freshness requirements for automated actions.
@@ -50,13 +67,17 @@ Configure:
 - Executable check commands/intervals and explicit environments.
 - Dry-run mode.
 
-Full state coverage, persistent snapshots, trusted RPC, one monitor per chain, and latest-state recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
+Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
+
+## Fork simulation
+
+Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1_follow`. For pre-finality fork tests, use Chopsticks to build blocks and serve pinned storage, and control best-head and finality events independently at the test source boundary. Keep one common finalized block, select a branch that raises an alert, then select a sibling branch and assert the correction and replacement result before advancing finality.
 
 ## Deployment and upgrades
 
 - Keep the data directory on persistent storage. Budget space for the active state, an incoming snapshot generation, and the SQLite WAL. Reclaim obsolete generations in bounded batches after activation.
-- Apply the core and monitor migrations before starting writers. Restore each monitor from its active generation and synchronize it to the latest finalized state before allowing automated actions.
-- Exercise startup, recovery, and action eligibility in dry-run mode before enabling proposal and voting permissions. Verify the chain identity, main and child storage coverage, and freshness of supported results on the intended endpoints.
+- Apply the core and monitor migrations before starting writers. Restore each monitor from its active generation and synchronize it to the latest best state before allowing automated actions.
+- Exercise startup, recovery, and action eligibility in dry-run mode before enabling proposal and voting permissions. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
 
 See [verification and performance acceptance](v1-implementation-plan.md#verification-and-performance-acceptance) for the integration checks and measurements that establish deployment budgets.

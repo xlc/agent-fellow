@@ -65,10 +65,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 
 ### Project and configuration
 
-- `package.json`, `bun.lock`: dependency ranges and locked versions, with scripts for start, check, test, and benchmarks.
-- `tsconfig.json`, `biome.json`: strict TypeScript and formatting/lint configuration.
-- `.gitignore`: local databases, secrets, and generated temporary data.
-- `src/main.ts`: `main()`, graceful shutdown.
+- `src/main.ts`: start the core service from the CLI and handle graceful shutdown.
 - `src/config.ts`: `defineConfig()`, `loadConfig()`, `validateConfig()`.
 - `src/types.ts`: shared discriminated unions, identifiers, `JsonValue`, and expected-error results.
 - `src/logger.ts`: structured logging and secret redaction.
@@ -78,9 +75,9 @@ Paths below are relative to the repository root. Keep each module focused; merge
 ### Chain integration
 
 - `src/chain/source.ts`: `StateSource`, transitions, capability/result contracts.
-- `src/chain/client.ts`: `createClient()`, finalized-head subscription, connection cleanup.
-- `src/chain/rpc-source.ts`: `snapshot()`, `diff()`, complete operation collection/cancellation, capability checks.
-- `src/chain/child-storage.ts`: `discoverChildren()`, `completeChildChanges()`.
+- `src/chain/client.ts`: connect PAPI to the live provider or Chopsticks fixture, follow best heads and finality separately, and clean up connections.
+- `src/chain/storage-source.ts`: read exact keys and prefix commitments, enumerate selected main-trie buckets, and collect operations to completion or cancel on failure. Check provider capabilities.
+- `src/chain/child-storage.ts`: read declared child-trie keys and enumerate declared child prefixes at a known block hash.
 - `src/chain/codecs.ts`: metadata-backed key encoding, value decoding, reversible-key handling.
 
 ### State monitor
@@ -88,7 +85,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 - `src/monitor/index.ts`: public monitor and invariant SDK exports.
 - `src/monitor/main.ts`: monitor subprocess entry point.
 - `src/monitor/monitor.ts`: `start()`, `stop()`, `status()`, result delivery.
-- `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, bounded head coalescing.
+- `src/monitor/synchronizer.ts`: `restore()`, `syncToLatest()`, `recover()`, bounded best-head coalescing, common-ancestor discovery, rollback, and replay.
 - `src/monitor/snapshot.ts`: `downloadGeneration()`, `restoreGeneration()`, `activateGeneration()`.
 - `src/monitor/state-store.ts`: `get()`, `scanPrefix()`, `applyTransition()`, raw ownership/indexes.
 - `src/monitor/prefix-index.ts`: `register()`, `match()`, `unregister()` for observed prefixes.
@@ -151,12 +148,7 @@ Paths below are relative to the repository root. Keep each module focused; merge
 
 ### Documentation and deployment
 
-- `README.md`: project entry point with setup and first dry run instructions once available.
-- `AGENTS.md`: contributor instructions and implementation constraints.
-- `docs/v1-implementation-plan.md`: technology choices, module layout, delivery sequence, and acceptance criteria.
-- `docs/architecture.md`: state, computation, and persistence guarantees.
-- `docs/writing-invariants.md`: runtime profiles, incremental operators, migration handling.
-- `docs/operations.md`: recovery, pruning, memory/disk requirements, upgrades.
+- `README.md`: document the first monitoring dry run.
 - `deploy/Dockerfile`, `deploy/compose.yaml`, `deploy/agent-fellow.service`: deployment with persistent data directories.
 - `.github/workflows/ci.yml`: Biome and TypeScript checks via `bun run check`, correctness tests, and integration gates.
 
@@ -169,20 +161,20 @@ Paths below are relative to the repository root. Keep each module focused; merge
 - `tests/reactive/provenance.test.ts`: raw-key and membership tracing through aggregates.
 - `tests/reactive/lifecycle.test.ts`: disposal, shared ownership, errors, repeated runtime branch replacement.
 - `tests/reactive/randomized.test.ts`: compare incremental results with an independent full-scan implementation after randomized complete transitions.
-- `tests/monitor/replication.test.ts`: full main/child snapshots and child creation/deletion/change.
-- `tests/monitor/recovery.test.ts`: duplicate heads, combined diffs, unavailable history, interrupted snapshots, restart, bounded lag handling.
+- `tests/monitor/replication.test.ts`: complete watched coverage, new prefix members, deletions, exact child keys, and unchanged-bucket reuse.
+- `tests/monitor/recovery.test.ts`: duplicate heads, same-height and shorter forks, missing branch writes, reconnect to best head, rollback across a runtime change, restart, and finality-driven undo pruning.
 - `tests/runtime/migrations.test.ts`: installed-but-not-yet-migrated code, mixed encodings, startup mid-migration, missed completion events, force-cleared cursors, unknown phases, resumed full rebuild.
 - `tests/db/persistence.test.ts`: BLOB identity/empty values, rollback, generation activation, outbox survival, fault injection around commit boundaries.
 - `tests/core/actions.test.ts`: evaluated violations versus execution failures/deferral, stale-result rejection, deduplication, uncertain submissions, proxy failures.
-- `tests/integration/chain.test.ts`: actual supported RPC and runtime behavior.
+- `tests/integration/chain.test.ts`: live best-head/write-feed correlation and full-node recovery. Use Chopsticks storage with independently controlled head and finality events for fork scenarios.
 - `tests/integration/governance.test.ts`: forked-chain proposal/voting flow.
-- `tests/integration/notifications.test.ts`: delivery and restart behavior of configured adapters.
+- `tests/integration/notifications.test.ts`: alert delivery before finality, corrective delivery after reorgs, cancelled pending alerts, and delivery retries across restart.
 
 Run Chopsticks under Node.js for integration fixtures; its documentation warns that Bun's WASM behavior can cause hangs. The monitored application remains on Bun. [19]
 
 ### Benchmarks
 
-Create `benchmarks/issuance.ts`, `replication.ts`, and `restart.ts`.
+Create `benchmarks/issuance.ts`, `replication.ts`, and `restart.ts`, and add package scripts to run them.
 
 Measure actual chain workloads plus synthetic large maps:
 
@@ -190,7 +182,7 @@ Measure actual chain workloads plus synthetic large maps:
 - Per-transition fetch, decode, projection, settlement, and commit time separately.
 - Number of changed entries versus recalculated contributions.
 - Unrelated key updates, shared-input fan-out, migration rebuilds, and deletion churn.
-- Sustained ability to remain near the finalized head without unbounded queues.
+- Time from receipt of a best-head event to the initial alert and from a best-head switch to the correction. Measure sustained lag against the best head under load.
 
 Acceptance properties:
 
@@ -198,27 +190,28 @@ Acceptance properties:
 - For a simple independent account sum, K changed accounts cause O(K) contribution work after initialization, not an O(N) rescan.
 - Storage and graph memory remain bounded by live state and active computations.
 - No result is delivered before its checkpoint commit.
-- Restart and missing history recover current monitoring.
+- Restart and missing history recover monitoring of the current best branch.
+- A reorg restores the same invariant result as a clean calculation on the replacement best head. Alerts for orphaned results are corrected, and finality only advances the undo-retention boundary.
 - Migration deferral never appears as a healthy accounting result.
 - Runtime incompatibility cannot become a false issuance violation.
 
-Set numerical latency and memory budgets from the chosen chain and deployment target during the prototype. Do not claim measured scalability before these benchmarks exist.
+Set numerical latency and memory budgets from the chosen chain and deployment target during operational validation. Do not claim measured scalability before these benchmarks exist.
 
 ## Implementation sequence
 
-1. **Integration prototype:** verify a complete snapshot/diff including child storage, Drizzle/Bun BLOB transactions, and a small MobX incremental account sum.
-2. **Persistent replica:** implement generation import, rolling commits, checkpoint restoration, and latest-state recovery.
+1. **Chain integration:** connect to the stock Asset Hub full node and correlate storage changes with best-head events. Exercise rollback and alert correction with simulated Chopsticks state and independently controlled finality.
+2. **Persistent watch cache:** implement generation import, rolling commits, checkpoint restoration, fork undo and replay, and latest-state recovery. Verify declared child keys and Drizzle/Bun BLOB transactions.
 3. **Reactive SDK:** implement storage atoms, entry projections, aggregates, settlement, provenance, and randomized correctness tests.
 4. **Runtime-aware checks:** implement version profiles, migration guards, the issuance check, and migration-health behavior.
 5. **Core service:** implement supervision, reliable protocol, incidents, rule evaluation, and executable checks.
 6. **Governance and notifications:** integrate configured proxy actions and npm messaging adapters; verify chain-specific behavior.
 7. **Operational validation:** benchmark real state, exercise crash/recovery paths, run dry monitoring, and complete deployment documentation.
 
-The implementation is complete when the service maintains current full state, updates supported invariants incrementally, survives restart/gaps, handles runtime migrations explicitly, and executes only configured actions from valid current results.
+The implementation is complete when the service maintains current state for every declared dependency, updates supported invariants incrementally, survives restart/gaps, handles runtime migrations explicitly, and executes only configured actions from valid current results.
 
 ## Research references
 
-Reviewed 2026-12-10. Library API facts are sourced below; the SDK interfaces and architecture above are proposed design. No live endpoint or performance benchmark was run for this plan.
+Reviewed 2026-12-10. The SDK interfaces and architecture above describe proposed behavior. See the [operations guide](operations.md#running-the-full-nodes) for the full-node setup and measurements.
 
 - [1. MobX computed caching and suspension](https://mobx.js.org/computeds.html)
 - [2. MobX custom atoms](https://mobx.js.org/custom-observables.html)
@@ -231,8 +224,8 @@ Reviewed 2026-12-10. Library API facts are sourced below; the SDK interfaces and
 - [9. Kysely adapter for bun:sqlite](https://github.com/dylanblokhuis/kysely-bun-sqlite)
 - [10. Drizzle SQLite column types](https://orm.drizzle.team/docs/sqlite/column-types)
 - [11. Drizzle migration workflows](https://orm.drizzle.team/docs/sqlite/migrations)
-- [12. State-diff RPC specification](https://paritytech.github.io/json-rpc-interface-spec/api/archive_v1_storageDiff.html)
-- [13. Snapshot enumeration and child storage](https://paritytech.github.io/json-rpc-interface-spec/api/archive_v1_storage.html)
+- [12. Best heads and finality](https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_follow.html)
+- [13. Exact storage and prefix queries](https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_storage.html)
 - [14. MobX reaction scheduling, errors, and disposal](https://mobx.js.org/reactions.html)
 - [15. FRAME runtime upgrade execution](https://paritytech.github.io/polkadot-sdk/master/src/frame_executive/lib.rs.html)
 - [16. FRAME multi-block migration state and failure handling](https://paritytech.github.io/polkadot-sdk/master/src/pallet_migrations/lib.rs.html)

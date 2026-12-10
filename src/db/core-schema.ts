@@ -162,6 +162,9 @@ export const attempts = sqliteTable(
   },
   (t) => [
     index("attempts_action_status").on(t.actionId, t.status),
+    index("attempts_delivered_message")
+      .on(sql`json_extract(${t.receipt},'$.receipt.messageId')`)
+      .where(sql`${t.status}='delivered'`),
     uniqueIndex("attempts_active_signer")
       .on(t.signerLane)
       .where(

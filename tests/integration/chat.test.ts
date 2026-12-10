@@ -371,7 +371,7 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
   }
 })
 
-test("Matrix reactions to ordinary messages leave no command, reply, or acknowledgment", () => {
+test("Matrix reactions acknowledge only alerts delivered to that room by that provider", () => {
   const core = openCoreDatabase(":memory:")
   const destination = "matrix:!alerts:fixture.invalid"
   const owner = {
@@ -413,10 +413,22 @@ test("Matrix reactions to ordinary messages leave no command, reply, or acknowle
         },
       ),
     ).toBeUndefined()
+    const reaction = { kind: "ack-message", messageId: "$alert" } as const
+    for (const identity of [
+      {
+        ...owner,
+        destination: "matrix:!other:fixture.invalid",
+        eventId: "$other-room",
+      },
+      { ...owner, providerId: "other", eventId: "$other-provider" },
+    ]) {
+      expect(
+        executeChatCommand(core, config, identity, reaction),
+      ).toBeUndefined()
+    }
     expect(core.db.select().from(chatCommands).all()).toHaveLength(0)
     expect(isAcknowledged(core, issue)).toBe(false)
     const identity = { ...owner, eventId: "$reaction-2" }
-    const reaction = { kind: "ack-message", messageId: "$alert" } as const
     expect(executeChatCommand(core, config, identity, reaction)).toContain(
       "Acknowledgment recorded",
     )

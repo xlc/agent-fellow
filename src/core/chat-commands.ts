@@ -7,7 +7,6 @@ import {
   chatCommands,
   observations,
 } from "../db/core-schema.ts"
-import { notificationDeliverySchema } from "../notifications/protocol.ts"
 import { findingScope, type Hex, idSchema } from "../types.ts"
 import type { ResultFrame } from "./protocol.ts"
 
@@ -119,7 +118,7 @@ export function parseChatCommand(text: string): ChatCommand | undefined {
   if (target === undefined || !idSchema.safeParse(target).success) return
   if (verb === "status" || verb === "ack")
     return { kind: verb, issueId: target }
-  if (verb === "ack-alert") return parseAlertAction(target)
+  if (verb === "ack-alert") return { kind: verb, deliveryId: target }
 }
 
 export function parseAlertAction(value: string): ChatCommand | undefined {
@@ -139,26 +138,31 @@ function alertEvidence(
   identity: CommandIdentity,
   command: Extract<ChatCommand, { kind: "ack-alert" | "ack-message" }>,
 ) {
-  const lookup =
-    command.kind === "ack-alert"
-      ? eq(actions.id, command.deliveryId)
-      : sql`EXISTS (
-      SELECT 1 FROM ${attempts} WHERE action_id=${actions.id}
-        AND status='delivered' AND json_extract(receipt,'$.receipt.messageId')=${command.messageId}
-    )`
-  const intent = core.db
-    .select({ intent: actions.intent })
-    .from(actions)
+  const scope = and(
+    eq(actions.kind, "notify"),
+    eq(actions.notificationProviderId, identity.providerId),
+    eq(actions.destination, identity.destination),
+  )
+  const evidence = core.db.select({
+    genesis: actions.genesis,
+    resultId: actions.evidence,
+  })
+  if (command.kind === "ack-alert")
+    return evidence
+      .from(actions)
+      .where(and(scope, eq(actions.id, command.deliveryId)))
+      .get()
+  return evidence
+    .from(attempts)
+    .innerJoin(actions, eq(actions.id, attempts.actionId))
     .where(
       and(
-        eq(actions.kind, "notify"),
-        eq(actions.notificationProviderId, identity.providerId),
-        eq(actions.destination, identity.destination),
-        lookup,
+        scope,
+        sql`${attempts.status}='delivered'`,
+        sql`json_extract(${attempts.receipt},'$.receipt.messageId')=${command.messageId}`,
       ),
     )
-    .get()?.intent
-  if (intent) return notificationDeliverySchema.parse(intent)
+    .get()
 }
 
 function resolveAcknowledgment(
@@ -170,7 +174,7 @@ function resolveAcknowledgment(
   if (command.kind !== "ack") {
     const alert = alertEvidence(core, identity, command)
     if (alert)
-      return issueForResult(core, config, alert.genesis, alert.notice.resultId)
+      return issueForResult(core, config, alert.genesis, alert.resultId)
     return
   }
   const issue = config.knownIssues.find(({ id }) => id === command.issueId)

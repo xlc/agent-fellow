@@ -18,13 +18,14 @@ export const blockIdentitySchema = z.strictObject({
   number: z.int().nonnegative(),
 })
 
+export const checkResultSchema = z.strictObject({
+  status: z.enum(["ok", "warning", "error"]),
+  message: z.string(),
+  details: jsonValueSchema.optional(),
+})
+
 export const checkOutcomeSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("evaluated"),
-    status: z.enum(["ok", "warning", "error"]),
-    message: z.string(),
-    details: jsonValueSchema.optional(),
-  }),
+  checkResultSchema.extend({ kind: z.literal("evaluated") }),
   z.strictObject({
     kind: z.literal("deferred"),
     migrationId: idSchema,

@@ -81,3 +81,31 @@ test("invalid snapshot completion leaves the cached state untouched", async () =
     )
   }
 })
+
+test("keeps staged page bytes and compares storage addresses by content", async () => {
+  const raw = new StateStore([change("0xaaff", 1)])
+  const temp = Uint8Array.of(2)
+  const target = pinned([])
+  const changes = await reconcileSnapshot(
+    {
+      ...target,
+      async *snapshot() {
+        yield {
+          kind: "rows",
+          rows: [{ childTrie: null, key: "0xaaFF", value: temp }],
+        }
+        temp[0] = 3
+        yield {
+          kind: "rows",
+          rows: [{ childTrie: null, key: "0xaa04", value: temp }],
+        }
+        yield complete
+      },
+    },
+    watch,
+    raw,
+  )
+  raw.applyTransition(changes)
+  expect(raw.get({ childTrie: null, key: "0xaaff" })).toEqual(Uint8Array.of(2))
+  expect(raw.get({ childTrie: null, key: "0xaa04" })).toEqual(Uint8Array.of(3))
+})

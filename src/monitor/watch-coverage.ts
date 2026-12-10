@@ -1,0 +1,46 @@
+import type { StorageAddress, WatchPlan } from "../chain/source.ts"
+import {
+  addressId,
+  canonicalAddress,
+  normalizePrefix,
+  PrefixIndex,
+  type StoragePrefix,
+} from "./prefix-index.ts"
+
+export class WatchCoverage {
+  readonly #keys = new Set<string>()
+  readonly #prefixes = new PrefixIndex<true>()
+  readonly keys: readonly StorageAddress[]
+  readonly prefixes: readonly StoragePrefix[]
+
+  constructor(watch: WatchPlan) {
+    this.keys = watch.keys.map(canonicalAddress)
+    this.prefixes = [
+      ...watch.mainTriePrefixes.map((prefix) => ({ childTrie: null, prefix })),
+      ...(watch.childTriePrefixes ?? []),
+    ].map(normalizePrefix)
+    for (const key of this.keys) this.#keys.add(addressId(key))
+    for (const prefix of this.prefixes) this.#prefixes.register(prefix, true)
+  }
+
+  coversKey(address: StorageAddress): boolean {
+    return (
+      this.#keys.has(addressId(address)) ||
+      this.#prefixes.match(address)[Symbol.iterator]().next().value === true
+    )
+  }
+
+  coversPrefix({ childTrie, prefix }: StoragePrefix): boolean {
+    return (
+      this.#prefixes.match({ childTrie, key: prefix })[Symbol.iterator]().next()
+        .value === true
+    )
+  }
+
+  covers(other: WatchCoverage): boolean {
+    return (
+      other.keys.every((key) => this.coversKey(key)) &&
+      other.prefixes.every((prefix) => this.coversPrefix(prefix))
+    )
+  }
+}

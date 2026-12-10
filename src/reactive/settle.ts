@@ -1,6 +1,7 @@
 import { computed, createAtom, runInAction } from "mobx"
 import type { Hex, WatchPlan } from "../chain/source.ts"
 import type { StateStore } from "../monitor/state-store.ts"
+import { WatchCoverage } from "../monitor/watch-coverage.ts"
 import { type CheckOutcome, checkOutcomeSchema } from "../types.ts"
 import { namedComputed, type TracedValue, type Value } from "./computed.ts"
 import type { Input } from "./provenance.ts"
@@ -9,7 +10,6 @@ import {
   type BranchStorage,
   type ControlStorage,
   StorageViews,
-  WatchCoverage,
 } from "./storage.ts"
 
 export type VerifiedCoverage = {

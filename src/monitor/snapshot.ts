@@ -6,9 +6,9 @@ import {
   type StorageChange,
   type WatchPlan,
 } from "../chain/source.ts"
-import { WatchCoverage } from "../reactive/storage.ts"
-import { addressId } from "./prefix-index.ts"
+import { addressId, canonicalAddress } from "./prefix-index.ts"
 import type { StateStore } from "./state-store.ts"
+import { WatchCoverage } from "./watch-coverage.ts"
 
 /** Consumers stage these batches. Full coverage is established only after normal exhaustion. */
 export async function* readSnapshot(
@@ -33,14 +33,15 @@ export async function* readSnapshot(
       }
       complete = true
     } else {
-      for (const row of event.rows) {
-        if (!required.coversKey(row))
+      yield event.rows.map((row) => {
+        const address = canonicalAddress(row)
+        if (!required.coversKey(address))
           throw new ChainError(
             "incomplete",
             "Snapshot row is outside the declared watch",
           )
-      }
-      yield event.rows
+        return { ...address, value: row.value }
+      })
     }
   }
   checkSignal(block.signal)
@@ -63,7 +64,11 @@ export async function reconcileSnapshot(
       if (seen.has(id))
         throw new ChainError("incomplete", "Duplicate snapshot address")
       seen.add(id)
-      if (!raw.matches(row)) changes.push(row)
+      if (!raw.matches(row))
+        changes.push({
+          ...row,
+          value: row.value === null ? null : Uint8Array.from(row.value),
+        })
     }
   }
   function missing(address: StorageAddress) {

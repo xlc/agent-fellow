@@ -1,13 +1,13 @@
 import { bytes } from "../chain/rpc.ts"
-import type { Hex, StorageAddress, WatchPlan } from "../chain/source.ts"
+import type { Hex, StorageAddress } from "../chain/source.ts"
 import {
   addressId,
   canonicalAddress,
   normalizePrefix,
-  PrefixIndex,
   type StoragePrefix,
 } from "../monitor/prefix-index.ts"
 import type { StateStore } from "../monitor/state-store.ts"
+import type { WatchCoverage } from "../monitor/watch-coverage.ts"
 import { AtomTable } from "./atoms.ts"
 import { Collection, type ReactiveMap } from "./collection.ts"
 import {
@@ -29,44 +29,6 @@ export type MapDescriptor<K, V> = StoragePrefix & {
   readonly codec: Decoder<V>
   encode(key: K): Hex
   decodeKey(key: Hex): K
-}
-
-export class WatchCoverage {
-  readonly #keys = new Set<string>()
-  readonly #prefixes = new PrefixIndex<true>()
-  readonly keys: readonly StorageAddress[]
-  readonly prefixes: readonly StoragePrefix[]
-
-  constructor(watch: WatchPlan) {
-    this.keys = watch.keys.map(canonicalAddress)
-    this.prefixes = [
-      ...watch.mainTriePrefixes.map((prefix) => ({ childTrie: null, prefix })),
-      ...(watch.childTriePrefixes ?? []),
-    ].map(normalizePrefix)
-    for (const key of this.keys) this.#keys.add(addressId(key))
-    for (const prefix of this.prefixes) this.#prefixes.register(prefix, true)
-  }
-
-  coversKey(address: StorageAddress): boolean {
-    return (
-      this.#keys.has(addressId(address)) ||
-      this.#prefixes.match(address)[Symbol.iterator]().next().value === true
-    )
-  }
-
-  coversPrefix({ childTrie, prefix }: StoragePrefix): boolean {
-    return (
-      this.#prefixes.match({ childTrie, key: prefix })[Symbol.iterator]().next()
-        .value === true
-    )
-  }
-
-  covers(other: WatchCoverage): boolean {
-    return (
-      other.keys.every((key) => this.coversKey(key)) &&
-      other.prefixes.every((prefix) => this.coversPrefix(prefix))
-    )
-  }
 }
 
 export interface ControlStorage {

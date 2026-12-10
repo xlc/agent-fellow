@@ -521,24 +521,27 @@ test("the logger preserves structured diagnostics", () => {
   })
 })
 
-test("one evaluation can span heartbeat intervals and heartbeats cannot extend its deadline", () => {
+test("a descendant run retains fresh evidence until liveness lapses, without extending its run deadline", () => {
   let now = 0
   const session = new MonitorReadiness(genesis, 10, 50, () => now)
   const evaluation = { version, genesis, kind: "evaluation" } as const
+  const eligible = () =>
+    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt)
   session.observe(ready)
   session.observe({ ...evaluation, phase: "started" })
-  expect(
-    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt),
-  ).toBe(false)
-  now = 30
+  expect(eligible()).toBe(true)
+  now = 8
   session.observe(heartbeat)
+  expect(eligible()).toBe(true)
+  now = 30
+  expect(eligible()).toBe(false)
+  session.observe(heartbeat)
+  expect(eligible()).toBe(false)
   expect(session.remainingMs()).toBe(20)
   session.observe({ ...evaluation, phase: "finished" })
   expect(session.remainingMs()).toBe(10)
   session.observe(ready)
-  expect(
-    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt),
-  ).toBe(true)
+  expect(eligible()).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
   expect(() => session.observe({ ...evaluation, phase: "started" })).toThrow(
     "unexpected-frame",

@@ -212,9 +212,9 @@ function sameBlock(first: Checkpoint["block"], second: Checkpoint["block"]) {
 
 export class MonitorReadiness {
   private checkpoint: Checkpoint | undefined
-  private evaluating = false
   private ready = false
-  private expiresAt: number | undefined
+  private heartbeatDeadline: number
+  private runDeadline?: number
 
   constructor(
     readonly genesis: Hex,
@@ -222,11 +222,11 @@ export class MonitorReadiness {
     private readonly evaluationTimeoutMs: number,
     private readonly monotonicNow = () => performance.now(),
   ) {
-    this.expiresAt = monotonicNow() + heartbeatTimeoutMs
+    this.heartbeatDeadline = monotonicNow() + heartbeatTimeoutMs
   }
 
-  remainingMs() {
-    return Math.max(0, (this.expiresAt ?? 0) - this.monotonicNow())
+  remainingMs(now = this.monotonicNow()) {
+    return Math.max(0, (this.runDeadline ?? this.heartbeatDeadline) - now)
   }
 
   observe(frame: MonitorFrame) {
@@ -235,29 +235,24 @@ export class MonitorReadiness {
       throw new ProtocolError("wrong-genesis")
     }
     const now = this.monotonicNow()
-    if (!this.isOpen(now)) return
+    if (!this.remainingMs(now)) return
+    if (now >= this.heartbeatDeadline) this.ready = false
     switch (frame.kind) {
       case "heartbeat":
-        if (!this.evaluating) this.expiresAt = now + this.heartbeatTimeoutMs
+        this.heartbeatDeadline = now + this.heartbeatTimeoutMs
         return
       case "evaluation": {
         const entering = frame.phase === "started"
-        if (entering === this.evaluating) {
+        if (entering === (this.runDeadline !== undefined)) {
           this.close()
           throw new ProtocolError("unexpected-frame")
         }
-        this.evaluating = entering
-        this.ready = false
-        this.expiresAt =
-          now + (entering ? this.evaluationTimeoutMs : this.heartbeatTimeoutMs)
+        this.runDeadline = entering ? now + this.evaluationTimeoutMs : undefined
+        this.heartbeatDeadline = now + this.heartbeatTimeoutMs
         return
       }
       case "health":
         if (frame.state.kind === "ready") {
-          if (this.evaluating) {
-            this.close()
-            throw new ProtocolError("unexpected-frame")
-          }
           this.updateCheckpoint(frame.state, true)
         } else {
           this.ready = false
@@ -273,7 +268,8 @@ export class MonitorReadiness {
   }
 
   close() {
-    this.expiresAt = undefined
+    this.runDeadline = undefined
+    this.heartbeatDeadline = 0
     this.ready = false
   }
 
@@ -284,7 +280,13 @@ export class MonitorReadiness {
     freshnessMs: number,
     now = Date.now(),
   ): boolean {
-    if (!this.isOpen(this.monotonicNow()) || !this.ready) return false
+    const clock = this.monotonicNow()
+    if (
+      !this.ready ||
+      clock >= this.heartbeatDeadline ||
+      !this.remainingMs(clock)
+    )
+      return false
     if (!this.checkpoint || result.genesis !== this.genesis) return false
     if (
       result.sequence !== this.checkpoint.sequence ||
@@ -298,13 +300,6 @@ export class MonitorReadiness {
       return false
     const age = now - result.observedAt
     return age >= 0 && age <= freshnessMs
-  }
-
-  private isOpen(now: number) {
-    if (this.expiresAt === undefined) return false
-    if (now < this.expiresAt) return true
-    this.close()
-    return false
   }
 
   private updateCheckpoint(next: Checkpoint, ready: boolean) {

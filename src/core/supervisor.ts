@@ -11,11 +11,11 @@ import {
 } from "./protocol.ts"
 
 type SessionHandlers = {
-  record(frame: DurableFrame): void
+  record(frame: DurableFrame): undefined
   status(
     frame: Exclude<MonitorFrame, DurableFrame>,
     readiness: MonitorReadiness,
-  ): void
+  ): undefined
 }
 
 /** Own a child until it exits. The caller may then start a fresh session for this genesis. */
@@ -47,16 +47,16 @@ export async function runMonitorSession(
     child.stdin.write(encodeFrame(frame))
     await child.stdin.flush()
   }
-  function expire() {
-    expired = true
-    readiness.close()
-    child.kill("SIGKILL")
-  }
   function arm() {
     clearTimeout(timer)
     const remaining = readiness.remainingMs()
-    if (remaining <= 0) expire()
-    else timer = setTimeout(arm, Math.ceil(remaining))
+    if (remaining > 0) {
+      timer = setTimeout(arm, Math.ceil(remaining))
+      return
+    }
+    expired = true
+    readiness.close()
+    child.kill("SIGKILL")
   }
   function stop() {
     readiness.close()

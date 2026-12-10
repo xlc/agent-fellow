@@ -189,7 +189,7 @@ On branch replacement, detach orphaned runtime and migration contexts before dec
 
 ### Reliable monitor protocol
 
-Use versioned NDJSON over stdout/stdin. The core initializes each monitor, acknowledges committed receipts and requests shutdown. The monitor reports health, results, corrections, metrics, heartbeats and evaluation boundaries. Flush the start frame before beginning a run. It revokes the preceding ready checkpoint and starts the supervisor’s evaluation deadline. A synchronous run can span several heartbeat intervals. Heartbeats during the run leave its deadline fixed. Flush the finish frame after the run ends and advertise readiness only for a committed checkpoint.
+Use versioned NDJSON over stdout/stdin. The core initializes each monitor, acknowledges committed receipts and requests shutdown. The monitor reports health, results, corrections, metrics, heartbeats and evaluation boundaries. Flush the start frame before beginning a run. It starts the supervisor’s evaluation deadline. A preceding ready checkpoint on the same branch stays eligible within the buffer and freshness limits until the next committed evaluation, loss of liveness or a revocation. A synchronous run can span several heartbeat intervals. Heartbeats during the run leave its deadline fixed. Flush the finish frame after the run ends and advertise readiness only for a committed checkpoint.
 
 A result contains a stable ID, chain genesis hash, committed transition sequence, block hash/number, check ID/revision, branch/runtime identity, and outcome. A correction references the orphaned result and the replacement best block. The transition sequence distinguishes new evaluations when a previously orphaned block becomes best again.
 

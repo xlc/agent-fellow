@@ -120,3 +120,26 @@ test("reaps timed-out checks and propagates shutdown cancellation", async () => 
   expect(pid).toBeGreaterThan(0)
   expect(() => process.kill(pid, 0)).toThrow()
 })
+
+test.skipIf(process.platform === "win32")(
+  "bounds a command whose child keeps the output pipe open after exit",
+  async () => {
+    const command = fixture("", {
+      runtime: "exec",
+      entry: "/bin/sh",
+      args: [
+        "-c",
+        "(sleep 0.5 && echo late > completed) & echo started; exit 0",
+      ],
+      timeoutMs: 100,
+    })
+    expect(
+      await runCheck(command, input, AbortSignal.timeout(3000)),
+    ).toMatchObject({
+      kind: "execution-error",
+      message: "Executable failed (timeout)",
+    })
+    await Bun.sleep(550)
+    expect(existsSync(join(command.cwd, "completed"))).toBe(false)
+  },
+)

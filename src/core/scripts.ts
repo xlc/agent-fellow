@@ -26,9 +26,28 @@ type Failure =
   | "invalid-output"
   | "io"
 
-export class ScriptFailure extends Error {
+class ScriptFailure extends Error {
   constructor(readonly kind: Failure) {
     super(`Executable failed (${kind})`)
+  }
+}
+
+function spawnCommand(
+  invocation: ReturnType<typeof commandInvocation>,
+  input: JsonValue,
+) {
+  const stdin = new TextEncoder().encode(`${JSON.stringify(input)}\n`)
+  try {
+    return Bun.spawn(invocation.argv, {
+      cwd: invocation.cwd,
+      env: invocation.env,
+      stdin,
+      stdout: "pipe",
+      stderr: "pipe",
+      detached: process.platform !== "win32",
+    })
+  } catch {
+    throw new ScriptFailure("spawn")
   }
 }
 
@@ -42,21 +61,7 @@ export async function runJsonCommand(
   signal.throwIfAborted()
   const deadline = AbortSignal.timeout(limits.timeoutMs)
   const stop = AbortSignal.any([signal, deadline])
-  const stdin = new TextEncoder().encode(`${JSON.stringify(input)}\n`)
-  const start = () =>
-    Bun.spawn(invocation.argv, {
-      cwd: invocation.cwd,
-      env: invocation.env,
-      stdin,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-  let child: ReturnType<typeof start>
-  try {
-    child = start()
-  } catch {
-    throw new ScriptFailure("spawn")
-  }
+  const child = spawnCommand(invocation, input)
   const stdout = child.stdout.getReader()
   const stderr = child.stderr.getReader()
   const chunks: Uint8Array[] = []
@@ -79,25 +84,32 @@ export async function runJsonCommand(
   stop.addEventListener("abort", onStop, { once: true })
   try {
     if (stop.aborted) onStop()
-    const [exit] = await Promise.race([
+    await Promise.race([
       Promise.all([child.exited, drain(stdout, true), drain(stderr, false)]),
       stopped.promise,
     ])
-    if (exit !== 0) throw new ScriptFailure("exit")
-    try {
-      return JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
-      )
-    } catch {
-      throw new ScriptFailure("invalid-output")
-    }
   } catch (error) {
-    child.kill("SIGKILL")
+    // A wrapper can exit while its workers still perform I/O on inherited pipes.
+    if (process.platform !== "win32") {
+      try {
+        process.kill(-child.pid, "SIGKILL")
+      } catch {
+        child.kill("SIGKILL")
+      }
+    } else child.kill("SIGKILL")
     await Promise.allSettled([stdout.cancel(), stderr.cancel(), child.exited])
     signal.throwIfAborted()
     throw error instanceof ScriptFailure ? error : new ScriptFailure("io")
   } finally {
     stop.removeEventListener("abort", onStop)
+  }
+  if (child.exitCode !== 0) throw new ScriptFailure("exit")
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    )
+  } catch {
+    throw new ScriptFailure("invalid-output")
   }
 }
 

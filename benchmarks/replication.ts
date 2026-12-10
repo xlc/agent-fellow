@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert"
 import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { openStateSource } from "../src/chain/client.ts"
 import { toHex } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
@@ -12,67 +13,23 @@ import type { LoadedInvariant } from "../src/invariants/definition.ts"
 import { MonitorTransitions } from "../src/monitor/checkpoint.ts"
 import type { HeadRun } from "../src/monitor/head-buffer.ts"
 import { InvariantRegistry } from "../src/runtime/registry.ts"
-import { type FixtureBlock, RpcFixture } from "../tests/chain/rpc-fixture.ts"
-import { accounts, idKey } from "../tests/reactive/fixture.ts"
+import type { FixtureBlock } from "../tests/chain/rpc-fixture.ts"
+import { idKey } from "../tests/reactive/fixture.ts"
+import definition, { timing } from "./account-sum.ts"
+import { byte, node, seed, size } from "./workload.ts"
 
-const size = Number(process.argv[2] ?? 2000)
 const samples = Number(process.argv[3] ?? 20)
-assert(
-  Number.isSafeInteger(size) && size > 0 && size <= 65536,
-  "Use 1–65,536 accounts",
-)
 assert(
   Number.isSafeInteger(samples) && samples >= 4 && samples <= 200,
   "Use 4–200 sample heads",
 )
-const seed = 1701
-const node = new RpcFixture()
-const initial = node.base.tries.get(null)
-assert(initial)
-const byte = (n: number): Hex => `0x${(n % 256).toString(16).padStart(2, "0")}`
-for (let i = 0; i < size; i++) initial.set(idKey(i), byte(seed + i * 17))
-
-let decodeMs = 0
-let projectionMs = 0
 let commitMs = 0
 const invariant: LoadedInvariant = {
-  reference: { id: "sum", module: import.meta.path, category: "general" },
-  definition: {
-    id: "sum",
-    revision: "1",
-    declare: () => ({
-      controls: { keys: [], mainTriePrefixes: [] },
-      data: { keys: [], mainTriePrefixes: ["0xaa"] },
-      select: () => ({
-        kind: "run",
-        key: "byte-accounts",
-        build({ storage, computed }) {
-          const values = storage.map({
-            ...accounts,
-            codec: {
-              ...accounts.codec,
-              decode(raw) {
-                const start = performance.now()
-                const value = accounts.codec.decode(raw)
-                decodeMs += performance.now() - start
-                return value
-              },
-            },
-          })
-          const sum = values.sum("account total", (value) => {
-            const start = performance.now()
-            const contribution = BigInt(value)
-            projectionMs += performance.now() - start
-            return contribution
-          })
-          return computed("result", () => ({
-            kind: "evaluated",
-            status: "ok",
-            message: String(sum.get()),
-          }))
-        },
-      }),
-    }),
+  definition,
+  reference: {
+    id: definition.id,
+    module: fileURLToPath(new URL("./account-sum.ts", import.meta.url)),
+    category: "general",
   },
 }
 const cfg = validateConfig(
@@ -129,8 +86,8 @@ async function measure(
   const head = source.getBestObservation()
   assert.equal(head.block.hash, block.hash)
   commitMs = 0
-  decodeMs = 0
-  projectionMs = 0
+  timing.decodeMs = 0
+  timing.projectionMs = 0
   const rpcFrom = node.requests.length
   const start = performance.now()
   let prepareMs = 0
@@ -148,6 +105,7 @@ async function measure(
       return commit()
     },
   )
+  const { decodeMs, projectionMs } = timing
   const totalMs = performance.now() - start
   const pages = node.requests
     .slice(rpcFrom)

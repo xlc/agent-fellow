@@ -31,6 +31,12 @@ Run `bun run bench:replication [accounts] [heads]`. The default workload uses 2,
 
 On macOS arm64 with Bun 1.4.4, cold activation took 25.57 ms. Nine changed feed heads averaged 0.76 ms and nine unchanged heads averaged 0.55 ms. The missing-feed sample took 255.45 ms including the configured feed wait. The sibling replacement took 15.66 ms. The 20 warm transitions averaged 14.14 ms. This synthetic workload has no independent block clock. Compare observed head intervals and delivery latency separately on the deployment host.
 
+### Measure monitor restarts
+
+Run `bun run bench:restart [accounts]`. Four production monitor subprocesses use the same temporary SQLite database and loopback RPC source. The benchmark checks every cached balance, the evaluated total, the active generation and the IDs of unacknowledged results replayed before readiness. It reports elapsed time from process launch, the first replay time, peak process RSS, WAL bytes at readiness and database bytes after clean shutdown. [Restart benchmark](../benchmarks/restart.ts)
+
+With 2,000 accounts on macOS arm64 and Bun 1.4.4, cold readiness took 131 ms, warm readiness 105 ms, catch-up across two missed heads 106 ms and generation rebuild 117 ms. Each warm process replayed its first pending monitor result within 71 ms. Rebuild replayed all three earlier results, acknowledged them and ended with an empty outbox. These are single samples from a local synthetic workload.
+
 ### Verify the chain adapter
 
 From the trusted RPC network, compare pinned snapshots, feed updates, and reconnect recovery with independent RPC reads.

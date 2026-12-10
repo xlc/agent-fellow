@@ -58,7 +58,7 @@ Use the Node-hosted Chopsticks fixture for pinned state and control best-head se
 
 ### Benchmarks
 
-Add the [benchmark scripts and package commands](implementation/10-integration-and-operations.md#benchmarks).
+Run the [benchmark scripts and package commands](implementation/10-integration-and-operations.md#benchmarks) on representative workloads.
 
 Measure actual chain workloads plus synthetic large maps:
 

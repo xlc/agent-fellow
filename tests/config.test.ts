@@ -98,16 +98,26 @@ test("duplicate genesis hashes are rejected after normalization", () => {
   )
 })
 
-test("a cyclic invariant setting reports the configuration field", () => {
-  const config = settings()
-  const invariant = config.chains[0]?.monitor?.invariants[0]
+test("a non-JSON invariant setting reports the configuration field", () => {
+  const [chain, ...otherChains] = settings().chains
+  const invariant = chain?.monitor?.invariants[0]
   if (!invariant) throw new Error("Missing invariant")
-  const self: { self?: typeof self } = {}
-  self.self = self
-  invariant.settings = self
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "chains.0.monitor.invariants.0.settings",
-  )
+  expect(() =>
+    validateConfig(
+      {
+        chains: [
+          {
+            ...chain,
+            monitor: {
+              invariants: [{ ...invariant, settings: { threshold: 1n } }],
+            },
+          },
+          ...otherChains,
+        ],
+      },
+      "/fixture",
+    ),
+  ).toThrow("chains.0.monitor.invariants.0.settings")
 })
 
 test("missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely", () => {

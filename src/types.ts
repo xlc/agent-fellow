@@ -10,48 +10,8 @@ export const hashSchema = z
 
 export const idSchema = z.string().regex(/^[\w:.-]{1,128}$/)
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue }
-
-// Validate in place so JSON object keys survive parsing without a lossy copy.
-export const jsonValueSchema = z.custom<JsonValue>((value) =>
-  isJsonValue(value, new Set()),
-)
-
-function isJsonValue(value: unknown, ancestors: Set<object>): boolean {
-  if (value === null) return true
-  if (typeof value === "number") {
-    return (
-      Number.isFinite(value) &&
-      (!Number.isInteger(value) || Number.isSafeInteger(value))
-    )
-  }
-  if (typeof value !== "object") {
-    return typeof value === "string" || typeof value === "boolean"
-  }
-  if (ancestors.has(value)) return false
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (
-    prototype !== Object.prototype &&
-    prototype !== null &&
-    !Array.isArray(value)
-  )
-    return false
-  ancestors.add(value)
-  const children: unknown[] = Array.isArray(value)
-    ? value
-    : Object.values(value)
-  for (const child of children) {
-    if (!isJsonValue(child, ancestors)) return false
-  }
-  ancestors.delete(value)
-  return true
-}
+export const jsonValueSchema = z.json()
+export type JsonValue = z.output<typeof jsonValueSchema>
 
 export const blockIdentitySchema = z.strictObject({
   hash: hashSchema,

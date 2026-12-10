@@ -10,10 +10,9 @@ Run one monitor subprocess and one state-transition writer per genesis hash. The
 
 ## Session and work loop
 
-1. Pass the transition loop to `serveMonitor()` and open the chain source against the session repository’s genesis. Verify loaded invariant definitions against the configured references. Use the source's best and finalized heads and its buffered feed to select a baseline.
-2. Track the latest observed best and finalized references separately from the durable checkpoint. Feed best-head and gap events into `BestHeadBuffer` as they arrive. A head subscriber that overruns its queue receives the latest best observation and finalized boundary together. Use that boundary when reconciling. Drive `runNext()` from the single writer and use its target pin through synchronous commit. The source timestamps the best-head selection before asynchronous header resolution. Wake the loop for finality even when best is unchanged. Use the source's current references when scheduling so startup and reconnect include heads observed during setup. Ignore duplicate head events within a usable session. Recover missing coverage on a storage gap. Open a fresh source on follow-session loss.
-3. Prepare against the expected checkpoint and a scoped target pin. While descendants fit in the buffer, finish the current target and process the retained heads in order. At overflow, discard unfinished work and queued heads, record the skipped interval, and reconcile from the durable checkpoint to the latest best hash. A fork uses branch reconciliation, even at the same height. Recheck the session, target ancestry, checkpoint, and finality before commit. Release pins after completion or cancellation.
-4. Report status from observed heads and the durable checkpoint. On shutdown, pipe failure, or cancellation, stop scheduling work, abort reads and retries, and close subscriptions, pins, transport, and the database. Allow an entered synchronous transaction to finish. Committed frames awaiting ACK remain replayable. Use the configured retry policy for recoverable source failures and let the supervisor handle a failed child session.
+1. Exercise `src/monitor/main.ts` through the core supervisor and configured endpoint. The child loads the owner-configured definitions, verifies the RPC genesis and starts `followSelectedHeads()` under the pipe session.
+2. Verify bounded restart backoff after source failure or an unavailable retained pin. Exercise a lost connection during a generation import and a warm restart with undelivered corrections.
+3. Drive the existing head subscription and transition writer with Node-hosted Chopsticks storage changes in unit 10. Cover a stalled external pipe while best and finalized heads advance.
 
 ## Establish a checkpoint
 

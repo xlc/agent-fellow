@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { openStateSource } from "../../src/chain/client.ts"
 import type { StorageChange } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
+import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import type { LoadedInvariant } from "../../src/invariants/definition.ts"
 import {
@@ -9,6 +10,8 @@ import {
   prepareColdStart,
 } from "../../src/monitor/checkpoint.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
+import { followSelectedHeads } from "../../src/monitor/main.ts"
+import { MonitorOutput } from "../../src/monitor/output.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
@@ -273,5 +276,67 @@ test("the single writer restores failed commits, keeps refresh undo and corrects
     worker.dispose()
     repo.close()
     source.close()
+  }
+})
+
+test("head events drive pre-finality publication, sibling corrections and finality-only maintenance", async () => {
+  const node = new RpcFixture()
+  const left = node.block(2, node.base, { "0xaa0001": "0x01" })
+  const right = node.block(3, node.base, { "0xaa0002": "0x09" })
+  const stop = new AbortController()
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])
+  const repo = openStateRepository(":memory:", node.base.hash)
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const frames: MonitorFrame[] = []
+  let finalized = false
+  const output = new MonitorOutput(repo.outbox, async (bytes) => {
+    const frame: MonitorFrame = JSON.parse(new TextDecoder().decode(bytes))
+    frames.push(frame)
+    if (frame.kind !== "health" || frame.state.kind !== "ready") return
+    const hash = frame.state.block.hash
+    if (hash === node.base.hash) {
+      node.announce(left)
+      node.announce(right)
+      node.select(left)
+    } else if (hash === left.hash) node.select(right)
+    else if (!finalized) {
+      finalized = true
+      node.finalize(right, [left])
+    } else if (repo.readCheckpoint().active?.finalized.hash === right.hash)
+      stop.abort()
+  })
+  try {
+    try {
+      await followSelectedHeads(source, new InvariantRegistry([sum]), {
+        config: configuration(node),
+        output,
+        repo,
+        signal,
+      })
+    } catch (error) {
+      if (!stop.signal.aborted) throw error
+    }
+    expect(stop.signal.aborted).toBe(true)
+    const durable = frames.filter(
+      (frame) => frame.kind === "result" || frame.kind === "correction",
+    )
+    expect(durable.map((f) => [f.kind, f.block.hash])).toEqual([
+      ["result", node.base.hash],
+      ["result", left.hash],
+      ["correction", right.hash],
+      ["result", right.hash],
+    ])
+    expect(repo.readCheckpoint()).toMatchObject({
+      sequence: 3,
+      active: { finalized: { hash: right.hash } },
+    })
+    expect(repo.outbox.pending(10)).toHaveLength(4)
+  } finally {
+    stop.abort()
+    source.close()
+    repo.close()
   }
 })

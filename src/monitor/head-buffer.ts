@@ -38,6 +38,10 @@ export class BestHeadBuffer {
     private readonly monotonicNow = () => performance.now(),
   ) {}
 
+  get pending() {
+    return this.#queued.length > 0
+  }
+
   observe(head: Exclude<HeadEvent, { kind: "finalized" }>): Recovery | null {
     if (head.kind === "storage-gap") return this.#recover("storage-gap")
     if (head.kind === "head-gap") {

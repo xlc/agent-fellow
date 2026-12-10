@@ -5,11 +5,13 @@ import {
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
+import { z } from "zod"
 import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 import { storageLayout } from "../chain/storage-layout.ts"
 import { mainStorageValues } from "../chain/storage-source.ts"
+import { hashSchema } from "../types.ts"
 import type { GovernanceView } from "./proposals.ts"
 import {
   callIdentity,
@@ -19,6 +21,24 @@ import {
 
 export const collectivesGenesis =
   "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
+
+export const fellowshipCall = z
+  .discriminatedUnion("type", [
+    z.object({ type: z.literal("Inline"), value: z.instanceof(Uint8Array) }),
+    z.object({
+      type: z.literal("Lookup"),
+      value: z.object({ hash: hashSchema, len: z.int().nonnegative() }),
+    }),
+  ])
+  .transform((proposal): ReferendumCandidate["call"] =>
+    proposal.type === "Inline"
+      ? { kind: "inline", bytes: toHex(proposal.value) }
+      : {
+          kind: "lookup",
+          hash: proposal.value.hash,
+          length: proposal.value.len,
+        },
+  )
 
 // Verified against finalized Collectives spec 2007000. Compare the reachable storage layouts on each view.
 const layouts = {
@@ -41,11 +61,18 @@ function minimumRank(track: number) {
   throw new ChainError("unsupported", "Unverified Fellowship voting track")
 }
 
+export type FellowshipView = GovernanceView & {
+  referendum(
+    index: number,
+    signal: AbortSignal,
+  ): Promise<ReferendumCandidate | null>
+}
+
 export async function fellowshipReferenda(
   client: SubstrateClient,
   blockHash: Hex,
   signal: AbortSignal,
-): Promise<GovernanceView> {
+): Promise<FellowshipView> {
   const genesis = hash(
     await client.request("chainSpec_v1_genesisHash", [], signal),
   )
@@ -100,37 +127,36 @@ export async function fellowshipReferenda(
         kind: enactment.type === "At" ? "at" : "after",
         blocks: enactment.value,
       },
-      call:
-        proposal.type === "Inline"
-          ? { kind: "inline", bytes: toHex(proposal.value) }
-          : {
-              kind: "lookup",
-              hash: hash(proposal.value.hash),
-              length: proposal.value.len,
-            },
+      call: fellowshipCall.parse(proposal),
     }
     return {
       candidate,
       needsDecisionDeposit: poll.value.decision_deposit === undefined,
     }
   }
+  async function readPoll(index: number, signal: AbortSignal) {
+    const raw = await client.request(
+      "state_getStorage",
+      [polls.keys.enc(index), blockHash],
+      signal,
+    )
+    if (raw === null)
+      throw new ChainError("incomplete", "Selected referendum is absent")
+    return decodePoll(index, bytes(raw))
+  }
   return {
     genesis,
     blockHash,
+    async referendum(index, signal) {
+      return (await readPoll(index, signal))?.candidate ?? null
+    },
     async poll(index, proposal, account, signal) {
       if (proposal.genesis !== genesis)
         throw new ChainError(
           "genesis-mismatch",
           "Proposal belongs to another chain",
         )
-      const raw = await client.request(
-        "state_getStorage",
-        [polls.keys.enc(index), blockHash],
-        signal,
-      )
-      if (raw === null)
-        throw new ChainError("incomplete", "Selected referendum is absent")
-      const ongoing = decodePoll(index, bytes(raw))
+      const ongoing = await readPoll(index, signal)
       if (!ongoing) return { kind: "closed" }
       if (!matchProposal(proposal)(ongoing.candidate))
         return { kind: "replaced" }

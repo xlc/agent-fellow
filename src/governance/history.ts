@@ -10,8 +10,11 @@ import { z } from "zod"
 import { decodeStorageValue } from "../chain/codecs.ts"
 import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError } from "../chain/source.ts"
-import { collectivesGenesis } from "./fellowship-referenda.ts"
-import { fellowshipVoteReceipt } from "./fellowship-vote-receipt.ts"
+import { fellowshipReceipt } from "./fellowship-receipt.ts"
+import {
+  collectivesGenesis,
+  fellowshipReferenda,
+} from "./fellowship-referenda.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
 
 const signedBlock = z.object({
@@ -59,21 +62,27 @@ export async function finalizedBlocks(
       }
     },
     async receipt(body, index, operation, signal) {
-      if (genesis !== collectivesGenesis || operation.kind !== "vote")
-        return null
+      if (genesis !== collectivesGenesis) return null
       const { executionMetadataHash, events } = await extrinsicEvents(
         client,
         body,
         index,
         signal,
       )
-      // This event contract was verified on the deployed Collectives 2.7.0 runtime.
+      // Execution metadata from the finalized Collectives submission and vote samples.
       if (
         executionMetadataHash !==
-        "0x4bc863accafb1cd5307c534b22ce9b04521e23d70eb69a9c47baea89ea302d00"
+          "0x3d357fa6dc70ac9456ef761602aec0a1d9197d8b3a6453299c704866c80f5a1e" &&
+        executionMetadataHash !==
+          "0x4bc863accafb1cd5307c534b22ce9b04521e23d70eb69a9c47baea89ea302d00"
       )
         return null
-      return fellowshipVoteReceipt(events, operation.account)
+      return fellowshipReceipt(
+        events,
+        operation,
+        () => fellowshipReferenda(client, body.block.hash, signal),
+        signal,
+      )
     },
   } satisfies FinalizedHistory
 }

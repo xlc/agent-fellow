@@ -36,6 +36,14 @@ export function callIdentity(call: Hex): CallIdentity {
   return { hash: toHex(Blake2256(encoded)), length: encoded.length }
 }
 
+export function referendumCallIdentity(
+  call: ReferendumCandidate["call"],
+): CallIdentity {
+  return call.kind === "inline"
+    ? callIdentity(call.bytes)
+    : { hash: call.hash, length: call.length }
+}
+
 export function matchProposal(proposal: ApprovedProposal) {
   const call = callIdentity(proposal.call)
   const origin = bytes(proposal.origin)
@@ -47,8 +55,7 @@ export function matchProposal(proposal: ApprovedProposal) {
       row.enactment.blocks !== proposal.enactment.blocks
     )
       return false
-    const id =
-      row.call.kind === "inline" ? callIdentity(row.call.bytes) : row.call
+    const id = referendumCallIdentity(row.call)
     return hash(id.hash) === call.hash && id.length === call.length
   }
 }

@@ -315,18 +315,6 @@ Asset Hub. MultiAssetBounties.
 | Join | Asset Hub | `MultiAssetBounties.Bounties`, `MultiAssetBounties.BountyCount` | Each Bounties key is below BountyCount. |
 | Join | Asset Hub | `MultiAssetBounties.ChildBounties`, `MultiAssetBounties.Bounties` | Each MultiAssetBounties.ChildBounties key (parent, child) has a MultiAssetBounties.Bounties[parent] record after block execution. |
 
-#### pallet-identity
-
-People. Identity.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | People | `Identity.SuperOf`, `Identity.SubsOf` | Identity.SuperOf and SubsOf agree on every recorded parent and sub-account association. Index sub-account IDs from SubsOf and validate both sides of the mapping. |
-| Join | People | `Identity.UsernameInfoOf`, `Identity.PendingUsernames` | No username exists in both UsernameInfoOf and PendingUsernames. |
-| Count | People | `Identity.IdentityOf` | Within an IdentityOf registration, judgements are strictly ordered by registrar index. |
-| Join | People | `Identity.UnbindingUsernames`, `Identity.UsernameInfoOf` | Every UnbindingUsernames key has a corresponding UsernameInfoOf record. |
-| Join | People | `Identity.UsernameOf`, `Identity.UsernameInfoOf` | When UsernameOf identifies an account's primary username, UsernameInfoOf records the same account as its owner. |
-
 #### people-polkadot-runtime
 
 People. Coinage, People and ChunksManager.

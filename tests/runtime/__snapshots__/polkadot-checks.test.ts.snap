@@ -682,6 +682,72 @@ exports[`salary checks claimant cycles and the payout budget in SecretarySalary:
 ]
 `;
 
+exports[`identity checks reconcile sub-accounts and username owners through changes: missing reverse sub-account and username assignments 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 1, wrongParents: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 0 }, received { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 1, wrongPrimaryOwners: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`identity checks reconcile sub-accounts and username owners through changes: wrong sub-account parent and pending username with wrong primary owner 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 0, wrongParents: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 0 }, received { duplicatePendingUsernames: 1, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`identity checks reconcile sub-accounts and username owners through changes: missing sub-account parent 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 0, wrongParents: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`identity judgements require strictly increasing registrar indices: unsorted judgements 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+]
+`;
+
+exports[`identity judgements require strictly increasing registrar indices: duplicate registrar 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

@@ -3,7 +3,7 @@ import type { ChainDefinition, StorageDescriptor } from "polkadot-api"
 import { type StorageCodec, StorageCodecs } from "../chain/codecs.ts"
 import { toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
-import type { MapDescriptor } from "../reactive/storage.ts"
+import type { MapDescriptor, ValueDescriptor } from "../reactive/storage.ts"
 import type { InvariantLevel, RuntimeContext } from "./definition.ts"
 import {
   type CheckProfile,
@@ -17,6 +17,13 @@ type EntryCodec<Args extends readonly unknown[], T> = Omit<
 > & {
   decode(raw: Uint8Array): T
   key(...args: Args): Hex
+}
+
+export function storageValue<Args extends readonly unknown[], T>(
+  codec: EntryCodec<Args, T>,
+  ...args: Args
+): ValueDescriptor<T> {
+  return { address: { childTrie: null, key: codec.key(...args) }, codec }
 }
 
 export function keyedStorage<Args extends readonly unknown[], T>(

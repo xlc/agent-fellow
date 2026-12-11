@@ -362,6 +362,26 @@ exports[`asset precompile indexes retain bidirectional matches below the allocat
 ]
 `;
 
+exports[`Alliance checks reconcile roles, retirement notices, active proposals and votes: invalid membership, proposals and votes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { uniqueMembership: true, orderedRoles: true, orphanDeposits: 0, retiringMatch: true }, received { uniqueMembership: false, orderedRoles: false, orphanDeposits: 1, retiringMatch: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { ordered: true, primeInRoster: true }, received { ordered: false, primeInRoster: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { completeProposalSet: true, voteConflicts: 0 }, received { completeProposalSet: false, voteConflicts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

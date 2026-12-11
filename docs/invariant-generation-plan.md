@@ -280,28 +280,6 @@ Relay. Registration, authority commitments and historical state.
 
 ### Governance, identity and collectives
 
-#### pallet-alliance
-
-Collectives. Alliance.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Collectives | `Alliance.Members` | An account appears in at most one Alliance.Members role list. Index accounts across all role keys. |
-| Count | Collectives | `Alliance.Members` | Each Alliance.Members role list is strictly ordered by raw AccountId32 bytes. |
-| Group | Collectives | `Alliance.DepositOf`, `Alliance.Members` | Every Alliance.DepositOf account is present in Alliance.Members under Fellow, Ally or Retiring. Maintain a membership index by raw account bytes. |
-| Join | Collectives | `Alliance.RetiringMembers`, `Alliance.Members[Retiring]` | RetiringMembers and the retiring role list in Members contain the same accounts. |
-
-#### pallet-collective
-
-Collectives. AllianceMotion.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Collectives | `AllianceMotion.Proposals`, `AllianceMotion.ProposalOf`, `AllianceMotion.Voting` | Proposals contains each active proposal hash once, and its set of hashes equals the key sets of ProposalOf and Voting after block execution. |
-| Count | Collectives | `AllianceMotion.Voting` | For each Voting entry, the ayes and nays lists are individually unique and disjoint. |
-| Read | Collectives | `AllianceMotion.Members` | Members is in nondecreasing order of raw AccountId32 bytes. |
-| Read | Collectives | `AllianceMotion.Prime`, `AllianceMotion.Members` | If AllianceMotion.Prime is set, the same AccountId32 is present in AllianceMotion.Members. |
-
 #### pallet-ranked-collective
 
 Collectives. FellowshipCollective, AmbassadorCollective and SecretaryCollective.

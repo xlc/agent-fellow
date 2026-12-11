@@ -83,6 +83,9 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
     "available": [
       "account-consumer-references",
       "account-existence-references",
+      "alliance-membership",
+      "alliance-motion-membership",
+      "alliance-motion-proposals",
       "aura-authorities-present",
       "balance-hold-reasons",
       "balance-holds-covered",

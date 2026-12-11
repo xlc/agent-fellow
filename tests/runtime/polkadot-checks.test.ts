@@ -16,6 +16,7 @@ import {
   uniquesOwnership,
 } from "../../checks/asset-hub/nft-ownership.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
+import * as alliance from "../../checks/collectives/alliance.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
@@ -1586,6 +1587,115 @@ test("vesting joins schedules to locks at the pinned relay clock", async () => {
       statuses([schedules(Array.from({ length: 29 }, () => schedule))]),
     ).toEqual(["ok", "error"])
     expect(statuses([f.row(key, null)])).toEqual(["ok", "ok"])
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("Alliance checks reconcile roles, retirement notices, active proposals and votes", async () => {
+  const f = await fixture(collectivesGenesis, alliance)
+  const { query } = await getTypedCodecs(collectives)
+  const first = f.address(1)
+  const second = f.address(2)
+  const third = f.address(3)
+  const hash = `0x${"ab".repeat(32)}` as const
+  const row = (
+    pallet: string,
+    entry: string,
+    value: Uint8Array | null,
+    ...args: unknown[]
+  ) => f.row(f.key(pallet, entry, ...args), value)
+  const role = (type: "Fellow" | "Ally" | "Retiring", members: string[]) =>
+    row("Alliance", "Members", query.Alliance.Members.value.enc(members), {
+      type,
+      value: undefined,
+    })
+  const deposit = row(
+    "Alliance",
+    "DepositOf",
+    query.Alliance.DepositOf.value.enc(12n),
+    third,
+  )
+  const retiring = row(
+    "Alliance",
+    "RetiringMembers",
+    query.Alliance.RetiringMembers.value.enc(10),
+    third,
+  )
+  const motionMembers = (members: string[]) =>
+    row(
+      "AllianceMotion",
+      "Members",
+      query.AllianceMotion.Members.value.enc(members),
+    )
+  const prime = (account: string) =>
+    row(
+      "AllianceMotion",
+      "Prime",
+      query.AllianceMotion.Prime.value.enc(account),
+    )
+  const proposals = (hashes: (typeof hash)[]) =>
+    row(
+      "AllianceMotion",
+      "Proposals",
+      query.AllianceMotion.Proposals.value.enc(hashes),
+    )
+  const proposal = row(
+    "AllianceMotion",
+    "ProposalOf",
+    query.AllianceMotion.ProposalOf.value.enc({
+      type: "System",
+      value: { type: "remark", value: { remark: new Uint8Array() } },
+    }),
+    hash,
+  )
+  const votes = (ayes: string[], nays: string[]) =>
+    row(
+      "AllianceMotion",
+      "Voting",
+      query.AllianceMotion.Voting.value.enc({
+        ayes,
+        nays,
+        index: 0,
+        threshold: 1,
+        end: 10,
+      }),
+      hash,
+    )
+  const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([
+        role("Fellow", [second, first]),
+        role("Ally", [first]),
+        deposit,
+        retiring,
+        motionMembers([second, first]),
+        prime(third),
+        proposals([hash, hash]),
+        proposal,
+        votes([first, first], [first]),
+      ]),
+    ).toMatchSnapshot("invalid membership, proposals and votes")
+    expect(
+      f.run([
+        role("Fellow", [second]),
+        role("Ally", [first]),
+        role("Retiring", [third]),
+        motionMembers([first, first, second]),
+        prime(first),
+        proposals([hash]),
+        votes([first], [second]),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([{ ...proposal, value: null }])[2]).toMatchObject({
+      kind: "evaluated",
+      status: "error",
+    })
+    expect(f.run([proposals([]), { ...votes([], []), value: null }])).toEqual(
+      ok,
+    )
   } finally {
     f.runner.dispose()
   }

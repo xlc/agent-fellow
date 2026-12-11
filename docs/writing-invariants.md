@@ -74,6 +74,8 @@ The asset ledger checks verify references from accounts, approvals, metadata and
 
 Coretime’s Broker checks compare reservations and auto-renewals with the limits in installed runtime metadata, verify auto-renewals are ordered by core index, and check that sold capacity stays within the offer. The region check requires a positive timeslice span and a nonzero core mask. [Broker checks](../checks/coretime/broker.ts) · [Broker storage definitions](https://docs.rs/crate/pallet-broker/0.30.0/source/src/lib.rs)
 
+The Alliance checks verify role membership and order, retirement notices, deposit owners, the motion roster and prime member, and agreement between active proposals and their vote records. The voting check treats duplicate votes and accounts recorded on both sides as findings. [Collectives Alliance checks](../checks/collectives/alliance.ts)
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "descriptorPath": ".papi/descriptors",
+  "entries": {
+    "assetHub": {
+      "metadata": ".papi/metadata/asset-hub.scale"
+    },
+    "relay": {
+      "metadata": ".papi/metadata/relay.scale"
+    }
+  },
+  "options": {
+    "noDescriptorsPackage": true
+  }
+}

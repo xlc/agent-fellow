@@ -1,5 +1,13 @@
 import { expect, spyOn, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
+import { getTypedCodecs } from "polkadot-api"
+import { assetHub } from "../../.papi/descriptors/dist/index.js"
 import { openStateSource } from "../../src/chain/client.ts"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StateSource, StorageChange } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
@@ -10,9 +18,11 @@ import {
   prepareGeneration,
 } from "../../src/monitor/checkpoint.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
+import { defineStorageInvariant, storageSum } from "../../src/monitor/index.ts"
 import { followSelectedHeads } from "../../src/monitor/main.ts"
 import { MonitorOutput } from "../../src/monitor/output.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
+import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 import { accounts, row } from "../reactive/fixture.ts"
@@ -71,6 +81,126 @@ function configuration(node: RpcFixture) {
   if (!chain) throw new Error("Missing test configuration")
   return monitorConfig(cfg, chain)
 }
+
+test("a generated account sum follows a replacement best head after reopening SQLite", async () => {
+  const node = new RpcFixture()
+  const rawMetadata = await assetHub.getMetadata()
+  const keys = new StorageCodecs().get(
+    { metadata: rawMetadata, metadataHash: toHex(Blake2256(rawMetadata)) },
+    "System",
+    "Account",
+  )
+  const codec = (await getTypedCodecs(assetHub)).query.System.Account.value
+  const key = (i: number) =>
+    keys.key(AccountId().dec(new Uint8Array(32).fill(i)))
+  const balance = (free: bigint) =>
+    toHex(
+      codec.enc({
+        nonce: 0,
+        consumers: 1,
+        providers: 1,
+        sufficients: 0,
+        data: { free, reserved: 1n, frozen: 0n, flags: 0n },
+      }),
+    )
+  node.base.tries.get(null)?.set(key(1), balance(2n))
+  const left = node.block(2, node.base, {
+    [key(1)]: balance(8n),
+    [key(2)]: balance(5n),
+  })
+  const right = node.block(3, node.base, { [key(2)]: balance(3n) })
+  for (const block of [node.base, left, right])
+    block.metadata = toHex(rawMetadata)
+  const definition = defineStorageInvariant(
+    {
+      id: "account-sum",
+      storage: {
+        total: storageSum(
+          assetHubStorage("System", "Account"),
+          ({ data }) => data.free + data.reserved,
+        ),
+      },
+    },
+    ({ total }) => ({ status: "ok", message: String(total) }),
+  )
+  const registry = new InvariantRegistry([
+    {
+      definition,
+      reference: { id: definition.id, module: "/fixture", category: "general" },
+    },
+  ])
+  const signal = AbortSignal.timeout(5000)
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const directory = await mkdtemp(join(tmpdir(), "fellow-papi-fork-"))
+  const path = join(directory, "monitor.sqlite")
+  let repo = openStateRepository(path, node.base.hash)
+  let writer = new MonitorTransitions(
+    repo,
+    source,
+    registry,
+    configuration(node),
+  )
+
+  async function apply(block: FixtureBlock, recovery: HeadRun["recovery"]) {
+    const head = source.getBestObservation()
+    expect(head.block.hash).toBe(block.hash)
+    await source.withBlock(block.hash, signal, async (pin) => {
+      const commit = await writer.prepare({
+        head,
+        recovery,
+        pin,
+        check: () => pin.signal.throwIfAborted(),
+      })
+      expect(commit().active?.best.block.hash).toBe(block.hash)
+    })
+    const rows = block.tries.get(null)
+    if (!rows) throw new Error("Missing fixture state")
+    const fullTotal = [...rows.values()].reduce((total, value) => {
+      const { data } = codec.dec(fromHex(value))
+      return total + data.free + data.reserved
+    }, 0n)
+    const result = repo.outbox
+      .pending(20)
+      .map(({ frame }) => JSON.parse(new TextDecoder().decode(frame)))
+      .find(
+        (frame) => frame.kind === "result" && frame.block.hash === block.hash,
+      )
+    expect(result?.outcome).toMatchObject({
+      kind: "evaluated",
+      message: String(fullTotal),
+    })
+  }
+
+  try {
+    await apply(node.base, "startup")
+    node.announce(left)
+    node.select(left)
+    await waitForHead(source, "best", left.hash, signal)
+    await apply(left, null)
+    writer.dispose()
+    repo.close()
+    repo = openStateRepository(path, node.base.hash)
+    writer = new MonitorTransitions(repo, source, registry, configuration(node))
+    node.announce(right)
+    node.select(right)
+    await waitForHead(source, "best", right.hash, signal)
+    await apply(right, "startup")
+    const active = repo.readCheckpoint().active
+    if (!active) throw new Error("Missing replacement checkpoint")
+    expect(
+      [...repo.iterateState(active.generation)].map(({ key }) => key),
+    ).toEqual([key(2)])
+  } finally {
+    writer.dispose()
+    repo.close()
+    source.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test("cold activation commits only the best result, with reverse state and migration evidence to finality", async () => {
   const f = new RpcFixture()
   f.base.tries.get(null)?.set("0xaa0001", "0x05")

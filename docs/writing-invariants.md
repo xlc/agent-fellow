@@ -4,24 +4,17 @@ The examples use the V1 invariant SDK. Checks share the raw watch cache and comp
 
 ## Define and register a check
 
-Use `defineStorageInvariant` for checks built from exact main-trie keys and sums over storage maps. Name the inputs and supply a synchronous evaluation function. The SDK derives the watches, binds the inputs after runtime selection, and settles aggregates before evaluating the result.
+Use `defineStorageInvariant` for checks built from exact main-trie keys and sums over storage maps. Name the inputs and supply a synchronous evaluation function. PAPI supplies the storage types and codecs. The SDK derives the watches and settles aggregates before evaluating the result.
 
 ```ts
 import { defineStorageInvariant, storageValue } from "../src/monitor/index.ts"
+import { assetHubStorage } from "../src/runtime/asset-hub-storage.ts"
 
 export default defineStorageInvariant(
   {
     id: "issuance-present",
     storage: {
-      issuance: storageValue({
-        pallet: "Balances",
-        entry: "TotalIssuance",
-        layouts: ["0x20436400d24b6bb41eccae3f031804ff086d2fa322c86ed2ac6ea9f39440ed56"],
-        parse(value) {
-          if (typeof value !== "bigint") throw new Error("Invalid issuance")
-          return value
-        },
-      }),
+      issuance: storageValue(assetHubStorage("Balances", "TotalIssuance")),
     },
   },
   ({ issuance }) =>
@@ -31,9 +24,9 @@ export default defineStorageInvariant(
 )
 ```
 
-- TypeScript infers `issuance` as `bigint | undefined` from the parser. An explicit `{ fallback: 0n }` handles absence and narrows the input to `bigint`. Use `{ args: [...] }` for an exact map entry. The selected metadata codec checks the key arguments at runtime.
-- `storageSum(entry, project)` types the projection parameter from the parser and exposes a `bigint` total. It processes changed rows incrementally after the initial scan. Keep the parser and projection deterministic and use string values when putting amounts in JSON result details.
-- Record layout hashes from `StorageCodecs.get(verifiedRuntime, pallet, entry).layout` after reviewing metadata and storage semantics for each target runtime. An unrecognized layout produces `unsupported`. A malformed value or parser failure produces `execution-error`.
+- TypeScript infers `issuance` as `bigint | undefined` from the PAPI descriptor. An explicit `{ fallback: 0n }` handles confirmed absence and narrows the input to `bigint`. Use `{ args: [...] }` for an exact map entry. TypeScript checks the key tuple.
+- `storageSum(entry, project)` supplies the generated row type to the projection and exposes a `bigint` total. It processes changed rows incrementally after the initial scan. Keep the projection deterministic and use strings for amounts in JSON result details.
+- The monitor checks the storage layout against the reference descriptor before using its codec on cached state. An unrecognized layout produces `unsupported`. Malformed covered bytes produce `execution-error`.
 - Revision defaults to `"1"`. Bump it when changing a predicate should require a new finding acknowledgment. A `guard` can read declared migration controls and return `ready`, `deferred`, or `unsupported` before the SDK decodes affected data. Use `defineInvariant` for custom branch selection or other operators such as reactive maps and child-trie storage. [Asset Hub issuance check](../checks/total-issuance/index.ts)
 
 ### Assign checks to chains
@@ -50,7 +43,16 @@ sharedInvariants: [
 ],
 ```
 
-Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs the module against its own pinned state and records its own outcomes. Rules and known issues still refer to the chain genesis and check ID. Each check ID must be unique within its chain. Set `chains: [verifiedGenesis]` in a chain-specific module to enforce its scope during runtime preparation.
+Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Set `chains: [verifiedGenesis]` in a chain-specific module to enforce its scope during runtime preparation.
+
+### Generate descriptors
+
+Run `bun run generate:storage` after installing dependencies or updating a reference runtime. PAPI reads the SCALE metadata files listed in [its config](../.papi/polkadot-api.json). To add a runtime, capture its metadata at a reviewed block, save the SCALE file under `.papi/metadata`, and register it with `bun ./node_modules/polkadot-api/bin/cli.js add <name> -f <file>`. Use `await storageFor(descriptor)` to create the module's typed storage binding. Keep genesis, block, code hash, and metadata digest with the reference evidence. [PAPI codegen](https://papi.how/codegen/)
+
+| Descriptor | Genesis | Reference block | Runtime code hash | Metadata BLAKE2-256 |
+| --- | --- | --- | --- | --- |
+| `assetHub` | `0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f` | [24,216,168](https://assethub-polkadot.subscan.io/block/0xfe20cf39964872059c525c9de86eac46f7feebf4121b89e6ebf546d8ae74592c) | `0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136` | `0xf7360939d38463a376ddd7e36e15b0caf6d4879c823c37b7309309928e496dfd` |
+| `relay` | `0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3` | [34,254,268](https://polkadot.subscan.io/block/0xeb3b144fd82f235f3a1e7b73802d739476832e4806e5d8b3cce40c2a18a35f13) | `0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b` | `0x04e5715789f29ba5d39bdf1eabe27572836acc603cfa22eddfe0e6390d9412c5` |
 
 ## Reactive SDK and incremental computations
 

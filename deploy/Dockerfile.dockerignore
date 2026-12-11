@@ -1,6 +1,11 @@
 *
 !package.json
 !bun.lock
+!.papi
+!.papi/polkadot-api.json
+!.papi/metadata
+!.papi/metadata/**
+.papi/descriptors
 !src
 !src/**
 !checks

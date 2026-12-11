@@ -5,7 +5,12 @@ import type { MonitorConfig } from "../config.ts"
 import type { Value } from "../reactive/computed.ts"
 import type { ReactiveSdk } from "../reactive/settle.ts"
 import type { ControlStorage } from "../reactive/storage.ts"
-import { type CheckOutcome, idSchema, type JsonValue } from "../types.ts"
+import {
+  type CheckOutcome,
+  hashSchema,
+  idSchema,
+  type JsonValue,
+} from "../types.ts"
 
 type Reference = MonitorConfig["invariants"][number]
 
@@ -19,7 +24,10 @@ export type CheckContext = Pick<
   ReturnType<ReactiveSdk["branch"]>,
   "storage" | "computed"
 >
-type Unavailable = Extract<CheckOutcome, { kind: "deferred" | "unsupported" }>
+export type Unavailable = Extract<
+  CheckOutcome,
+  { kind: "deferred" | "unsupported" }
+>
 
 export type Selection = (
   | Unavailable
@@ -50,6 +58,8 @@ export type Declaration = {
 export type InvariantDefinition = {
   id: string
   revision: string
+  /** Restrict execution to these chains even when a module is configured elsewhere. */
+  chains?: readonly [Hex, ...Hex[]]
   needsExecutionRuntime?: boolean
   declare(
     runtime: RuntimeContext,
@@ -57,12 +67,25 @@ export type InvariantDefinition = {
   ): Declaration | Extract<Unavailable, { kind: "unsupported" }>
 }
 
-export function defineInvariant(definition: InvariantDefinition) {
+export function defineInvariant(
+  definition: InvariantDefinition,
+): InvariantDefinition {
   idSchema.parse(definition.id)
   idSchema.parse(definition.revision)
   if (typeof definition.declare !== "function")
     throw new Error("Missing invariant declaration")
-  return definition
+  if (definition.chains === undefined) return definition
+  const [first, ...rest] = definition.chains
+  return {
+    id: definition.id,
+    revision: definition.revision,
+    needsExecutionRuntime: definition.needsExecutionRuntime,
+    chains: [
+      hashSchema.parse(first),
+      ...rest.map((hash) => hashSchema.parse(hash)),
+    ],
+    declare: definition.declare.bind(definition),
+  }
 }
 
 export type LoadedInvariant = {

@@ -4,6 +4,7 @@ import type {
   RuntimeContext,
   SelectionContext,
 } from "../invariants/definition.ts"
+import type { assetHubMigrationStorage } from "./asset-hub-storage.ts"
 import {
   type MigrationPhase,
   type MigrationState,
@@ -23,21 +24,12 @@ const unresolved = {
 export function frameMigrationControls(
   runtime: RuntimeContext,
   codecs: StorageCodecs,
+  storage: typeof assetHubMigrationStorage,
 ) {
   if (runtime.genesis !== assetHubGenesis)
     throw new ChainError("unsupported", "Unknown Asset Hub chain")
-  const last = codecs.get(runtime.installed, "System", "LastRuntimeUpgrade")
-  const cursor = codecs.get(runtime.installed, "MultiBlockMigrations", "Cursor")
-  if (
-    last.layout !==
-      "0x2eb31c42881b283e63a1e97ac4ac7600a23732ff8501950caac1cd8348a8b291" ||
-    cursor.layout !==
-      "0xf00ae4812c75ec11453326ebd398771cb7e7e8d1b71f0e11509612203f8f7f20"
-  )
-    throw new ChainError(
-      "unsupported",
-      "Unknown FRAME migration control layout",
-    )
+  const last = storage.upgrade.resolve(runtime, codecs)
+  const cursor = storage.cursor.resolve(runtime, codecs)
   const upgrade = { address: { childTrie: null, key: last.key() }, codec: last }
   const position = {
     address: { childTrie: null, key: cursor.key() },
@@ -52,12 +44,8 @@ export function frameMigrationControls(
     previous: MigrationState | null,
   ): MigrationPhase {
     const { installed, execution } = ctx.runtime.get()
-    const applied = ctx.storage.value(upgrade).get() as
-      | { spec_name: string; spec_version: number }
-      | undefined
-    const current = ctx.storage.value(position).get() as
-      | { type: string }
-      | undefined
+    const applied = ctx.storage.value(upgrade).get()
+    const current = ctx.storage.value(position).get()
     if (current?.type === "Stuck")
       return { kind: "stuck", id: "frame-migrations" }
     const prior = previous?.phase

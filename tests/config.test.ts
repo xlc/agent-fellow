@@ -86,6 +86,53 @@ test("the dry-run example validates and keeps signer settings out of monitor con
   expect(config.chains[1]?.monitor).toBeUndefined()
 })
 
+test("shared invariants resolve into each selected monitor and its rules", () => {
+  const config = settings()
+  const [first, second] = config.chains
+  if (!first || !second) throw new Error("Missing fixture chains")
+  second.monitor = {}
+  const entry = {
+    id: "shared-health",
+    module: "checks/health.ts",
+    chains: [source, `0x${"B".repeat(64)}`] as const,
+  }
+  config.sharedInvariants = [{ ...entry, chains: [...entry.chains] }]
+  const [rule] = config.rules ?? []
+  if (!rule) throw new Error("Missing fixture rule")
+  config.rules?.push({
+    ...rule,
+    id: "shared",
+    sourceGenesis: target,
+    checkId: entry.id,
+  })
+
+  const validated = validateConfig(config, "/fixture")
+  expect(
+    validated.chains.map((chain) =>
+      monitorConfig(validated, chain).invariants.map((item) => item.id),
+    ),
+  ).toEqual([["issuance", "shared-health"], ["shared-health"]])
+  expect(validated.chains[1]?.monitor?.invariants[0]).toEqual({
+    id: "shared-health",
+    module: "/fixture/checks/health.ts",
+    category: "general",
+  })
+
+  config.sharedInvariants = [{ ...entry, id: "issuance", chains: [source] }]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Duplicate ID at sharedInvariants.0.chains.0",
+  )
+  config.sharedInvariants = [{ ...entry, chains: [source, source] }]
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Duplicate ID at sharedInvariants.0.chains.1",
+  )
+  config.sharedInvariants = [{ ...entry, chains: [target] }]
+  second.monitor = undefined
+  expect(() => validateConfig(config, "/fixture")).toThrow(
+    "Unknown monitored chain at sharedInvariants.0.chains.0",
+  )
+})
+
 test("duplicate genesis hashes are rejected after normalization", () => {
   const config = settings()
   config.chains.push({
@@ -146,7 +193,7 @@ test("one notification route can use distinct policies for warnings and errors",
 
 test("a non-JSON invariant setting reports the configuration field", () => {
   const [chain, ...otherChains] = settings().chains
-  const invariant = chain?.monitor?.invariants[0]
+  const invariant = chain?.monitor?.invariants?.[0]
   if (!invariant) throw new Error("Missing invariant")
   expect(() =>
     validateConfig(
@@ -279,7 +326,7 @@ test("proposal and vote permissions are independently enforced for live cross-ch
     { vote: "aye", propose: false },
   )
 
-  const invariant = monitored.monitor?.invariants[0]
+  const invariant = monitored.monitor?.invariants?.[0]
   if (!invariant) throw new Error("Missing invariant")
   expect(invariant.category).toBe("accounting")
 })

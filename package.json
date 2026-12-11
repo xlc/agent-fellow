@@ -10,6 +10,7 @@
     "start": "AGENT_FELLOW_CONFIG_CWD=\"$npm_config_local_prefix\" bun src/main.ts",
     "operator": "bun --no-env-file scripts/agent-fellow.ts",
     "build:operator": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig scripts/agent-fellow.ts --outfile dist/agent-fellow",
+    "generate:storage": "bun ./node_modules/polkadot-api/bin/cli.js generate",
     "typecheck": "tsc --noEmit",
     "check": "biome check . && bun run typecheck",
     "format": "biome check --write .",
@@ -30,6 +31,7 @@
     "matrix-js-sdk": "41.9.0",
     "mobx": "6.11.0",
     "pino": "10.4.0",
+    "polkadot-api": "3.3.1",
     "yargs": "^18.2.1",
     "zod": "4.6.7"
   },
@@ -39,6 +41,6 @@
     "@types/bun": "^1.4.5",
     "@types/yargs": "^17.0.35",
     "drizzle-kit": "0.31.11",
-    "typescript": "^7.0.2"
+    "typescript": "6.0.3"
   }
 }

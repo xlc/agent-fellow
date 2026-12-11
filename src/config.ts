@@ -129,7 +129,7 @@ const monitorLimitsSchema = z.strictObject({
 })
 
 const monitorSchema = z.strictObject({
-  invariants: z.array(invariantSchema).min(1),
+  invariants: z.array(invariantSchema).default([]),
   limits: monitorLimitsSchema.prefault({}),
   trustStorageFeed: z.boolean().default(false),
 })
@@ -198,6 +198,9 @@ const actionSchema = z.discriminatedUnion("kind", [
 
 const configSchema = z.strictObject({
   chains: z.array(chainSchema).min(1),
+  sharedInvariants: z
+    .array(invariantSchema.extend({ chains: z.array(hashSchema).min(1) }))
+    .default([]),
   dataDirectory: pathText.default("data"),
   dryRun: z.boolean().default(true),
   freshnessMs: milliseconds.default(30_000),
@@ -249,7 +252,7 @@ const configSchema = z.strictObject({
 })
 
 export type ConfigInput = z.input<typeof configSchema>
-export type Config = z.output<typeof configSchema>
+export type Config = Omit<z.output<typeof configSchema>, "sharedInvariants">
 export type Command = z.output<typeof commandSchema>
 export type Notification = Config["notifications"][number]
 export type ChatProvider = Config["chatProviders"][number]
@@ -300,13 +303,14 @@ export function validateConfig(
     ).join(".")
     throw new ConfigurationError(`Invalid configuration at ${field || "root"}`)
   }
-  const config = parsed.data
+  const { sharedInvariants, ...config } = parsed.data
   if (forceDryRun) config.dryRun = true
   config.dataDirectory = resolve(baseDirectory, config.dataDirectory)
   const chains = new Map<
     Hex,
     {
       checks: Set<string>
+      monitor: Config["chains"][number]["monitor"]
       governance: Config["chains"][number]["governance"]
     }
   >()
@@ -358,6 +362,7 @@ export function validateConfig(
     const chainChecks = new Set<string>()
     chains.set(chain.genesis, {
       checks: chainChecks,
+      monitor: chain.monitor,
       governance: chain.governance,
     })
     for (const [i, invariant] of (chain.monitor?.invariants ?? []).entries()) {
@@ -373,6 +378,26 @@ export function validateConfig(
       )
       resolveCommand(check.command, baseDirectory)
     }
+  }
+  for (const [
+    index,
+    { chains: targets, ...invariant },
+  ] of sharedInvariants.entries()) {
+    invariant.module = resolve(baseDirectory, invariant.module)
+    for (const [targetIndex, genesis] of targets.entries()) {
+      const field = `sharedInvariants.${index}.chains.${targetIndex}`
+      const chain = chains.get(genesis)
+      if (!chain?.monitor)
+        throw new ConfigurationError(`Unknown monitored chain at ${field}`)
+      addId(chain.checks, invariant.id, field)
+      chain.monitor.invariants.push(invariant)
+    }
+  }
+  for (const [index, { monitor }] of config.chains.entries()) {
+    if (monitor?.invariants.length === 0)
+      throw new ConfigurationError(
+        `Missing invariants at chains.${index}.monitor`,
+      )
   }
   const issueIds = new Set<string>()
   const issueScopes = new Set<string>()

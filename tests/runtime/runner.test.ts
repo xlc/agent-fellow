@@ -35,6 +35,47 @@ function loaded(definition: InvariantDefinition): LoadedInvariant {
   }
 }
 
+test("scoped declarations retain their receiver and skip execution metadata on other chains", async () => {
+  class ScopedInvariant {
+    get id() {
+      return "scoped-fixture"
+    }
+
+    readonly revision = "1"
+    readonly chains = [`0x${genesis.slice(2).toUpperCase()}`] as const
+    readonly needsExecutionRuntime = true
+
+    declare() {
+      return { kind: "unsupported", reason: this.id } as const
+    }
+  }
+
+  const registry = new InvariantRegistry([loaded(new ScopedInvariant())])
+  expect(registry.prepare(context, empty).checks[0]?.plan).toEqual({
+    kind: "unsupported",
+    reason: "scoped-fixture",
+  })
+  const pin: PinnedBlock = {
+    block: {
+      hash: genesis,
+      parentHash: otherGenesis,
+      stateRoot: genesis,
+      number: 1,
+    },
+    signal: new AbortController().signal,
+    runtime: async () => context.installed,
+    executionRuntime: async () => {
+      throw new Error("Unneeded execution runtime fetch")
+    },
+    async *snapshot() {},
+  }
+  const prepared = await registry.prepareAt(otherGenesis, pin, empty)
+  expect(prepared.checks[0]?.plan).toEqual({
+    kind: "unsupported",
+    reason: "Invariant does not support this chain",
+  })
+})
+
 test("selectors switch before decoding, retain stable branches, and isolate failures", () => {
   let builds = 0
   let contributions = 0

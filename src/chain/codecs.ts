@@ -20,7 +20,7 @@ export function decodeStorageValue<T>(codec: Codec<T>, raw: Uint8Array): T {
 export type StorageCodec = {
   readonly layout: Hex
   readonly identity: string
-  key(...args: unknown[]): Hex
+  key(...args: readonly unknown[]): Hex
   prefix(...args: unknown[]): Hex
   decodeKey(key: Hex): readonly unknown[] | null
   decode(value: Uint8Array): unknown
@@ -35,7 +35,11 @@ const reversibleHashers = new Set([
 export class StorageCodecs {
   readonly #metadata = new Map<Hex, ReturnType<typeof buildMetadataCodecs>>()
 
-  get(runtime: RuntimeDescriptor, pallet: string, entry: string): StorageCodec {
+  get(
+    runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
+    pallet: string,
+    entry: string,
+  ): StorageCodec {
     try {
       let cached = this.#metadata.get(runtime.metadataHash)
       if (!cached) {

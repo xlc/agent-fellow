@@ -40,6 +40,7 @@ export const checkResultSchema = z.strictObject({
   condition: idSchema.optional(),
   details: jsonValueSchema.optional(),
 })
+export type CheckResult = z.output<typeof checkResultSchema>
 
 export const checkOutcomeSchema = z.discriminatedUnion("kind", [
   checkResultSchema.extend({ kind: z.literal("evaluated") }),

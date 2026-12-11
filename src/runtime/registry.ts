@@ -19,11 +19,20 @@ export const executionFailure = {
   kind: "execution-error",
   message: "Invariant execution failed",
 } as const
+function supportsChain({ definition }: LoadedInvariant, genesis: Hex) {
+  return definition.chains?.includes(genesis) ?? true
+}
+
 function declare(
   check: LoadedInvariant,
   runtime: RuntimeContext,
   codecs: StorageCodecs,
 ): InvariantPlan {
+  if (!supportsChain(check, runtime.genesis))
+    return {
+      kind: "unsupported",
+      reason: "Invariant does not support this chain",
+    }
   try {
     const plan = check.definition.declare(runtime, codecs)
     if ("select" in plan) {
@@ -49,7 +58,13 @@ export class InvariantRegistry {
   async prepareAt(genesis: Hex, pin: PinnedBlock, previous: WatchPlan) {
     const installed = await pin.runtime()
     let execution: RuntimeContext["execution"] = null
-    if (this.checks.some((check) => check.definition.needsExecutionRuntime)) {
+    if (
+      this.checks.some(
+        (check) =>
+          check.definition.needsExecutionRuntime &&
+          supportsChain(check, genesis),
+      )
+    ) {
       try {
         execution = await pin.executionRuntime()
       } catch (error) {

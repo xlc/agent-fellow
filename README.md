@@ -29,6 +29,7 @@ Compose starts the Polkadot relay and Asset Hub nodes and waits for them to sync
 
 ```sh
 bun install --frozen-lockfile
+bun run generate:storage
 bun run start --help
 bun run check
 bun run test

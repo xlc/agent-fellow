@@ -3,8 +3,8 @@ import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
-import { assetAllocations } from "../shared/asset-allocations.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { numberFrequencies } from "../shared/number-frequencies.ts"
 
 export const assetPrecompileIndexes = defineProfiledCheck(
   "error",
@@ -46,7 +46,7 @@ export const assetPrecompileIndexes = defineProfiledCheck(
             )
           },
         )
-        const allocations = assetAllocations(
+        const allocations = numberFrequencies(
           indexes,
           "foreign asset indexes",
           (_, [index]) => index,

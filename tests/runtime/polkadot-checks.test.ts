@@ -18,6 +18,7 @@ import {
 } from "../../checks/asset-hub/nft-ownership.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
+import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
 import {
   ambassadorRanks,
   fellowshipRanks,
@@ -2096,6 +2097,144 @@ test("conviction voting checks reject misordered votes, self-delegation and repe
     f.runner.dispose()
   }
 })
+
+test.each([
+  ["FellowshipCore", membersAndSalary.fellowshipCoreMembers],
+  ["AmbassadorCore", membersAndSalary.ambassadorCoreMembers],
+] as const)(
+  "core members reconcile evidence and block clocks in %s",
+  async (pallet, check) => {
+    const f = await fixture(collectivesGenesis, { check })
+    const { query } = await getTypedCodecs(collectives)
+    const id = f.address(1)
+    const runtime: RuntimeContext = {
+      ...f.runtime,
+      installed: {
+        ...f.runtime.installed,
+        codeHash:
+          "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+      },
+    }
+    const run = (rows: StorageChange[]) => f.run(rows, runtime)
+    const localHeight = f.row(
+      f.key("System", "Number"),
+      query.System.Number.value.enc(500),
+    )
+    const height = (number: number) =>
+      f.row(
+        f.key("ParachainSystem", "LastRelayChainBlockNumber"),
+        query.ParachainSystem.LastRelayChainBlockNumber.value.enc(number),
+      )
+    const validation = f.row(
+      f.key("ParachainSystem", "ValidationData"),
+      query.ParachainSystem.ValidationData.value.enc({
+        parent_head: new Uint8Array(),
+        relay_parent_number: 11,
+        relay_parent_storage_root: relayGenesis,
+        max_pov_size: 0,
+      }),
+    )
+    const member = (last_proof: number, last_promotion: number) =>
+      f.row(
+        f.key(pallet, "Member", id),
+        query[pallet].Member.value.enc({
+          last_proof,
+          last_promotion,
+          is_active: true,
+        }),
+      )
+    const evidence = f.row(
+      f.key(pallet, "MemberEvidence", id),
+      query[pallet].MemberEvidence.value.enc([
+        { type: "Retention", value: undefined },
+        new Uint8Array(),
+      ]),
+    )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])[0]).toMatchObject({ kind: "unsupported" })
+      expect(run([height(10), localHeight, evidence])).toMatchSnapshot(
+        "evidence without a member",
+      )
+      expect(run([member(9, 11)])).toMatchSnapshot(
+        "promotion after the current block",
+      )
+      const { projections } = f.runner.sdk.counters
+      expect(run([validation])).toEqual(ok)
+      expect(f.runner.sdk.counters.projections).toBe(projections)
+      expect(run([member(12, 10)])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(
+        run([
+          { ...member(0, 0), value: null },
+          { ...evidence, value: null },
+        ]),
+      ).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  ["FellowshipSalary", membersAndSalary.fellowshipSalaryCycle],
+  ["AmbassadorSalary", membersAndSalary.ambassadorSalaryCycle],
+  ["SecretarySalary", membersAndSalary.secretarySalaryCycle],
+] as const)(
+  "salary checks claimant cycles and the payout budget in %s",
+  async (pallet, check) => {
+    const f = await fixture(collectivesGenesis, { check })
+    const { query } = await getTypedCodecs(collectives)
+    const registration = new StorageCodecs().u32Constant(
+      f.runtime.installed,
+      pallet,
+      "RegistrationPeriod",
+    )
+    const height = (number: number) =>
+      f.row(f.key("System", "Number"), query.System.Number.value.enc(number))
+    const claimant = (last_active: number) =>
+      f.row(
+        f.key(pallet, "Claimant", f.address(1)),
+        query[pallet].Claimant.value.enc({
+          last_active,
+          status: { type: "Nothing", value: undefined },
+        }),
+      )
+    const cycle = (cycle_index: number, total_unregistered_paid: bigint) =>
+      f.row(
+        f.key(pallet, "Status"),
+        query[pallet].Status.value.enc({
+          cycle_index,
+          cycle_start: 100,
+          budget: 9n,
+          total_registrations: 0n,
+          total_unregistered_paid,
+        }),
+      )
+    const payout = 100 + registration
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(f.run([claimant(1)])).toMatchSnapshot(
+        "registered claimant without cycle",
+      )
+      expect(f.run([height(payout - 1), cycle(1, 10n)])).toEqual(ok)
+      const { projections } = f.runner.sdk.counters
+      expect(f.run([height(payout)])).toMatchSnapshot("payout above budget")
+      expect(f.runner.sdk.counters.projections).toBe(projections)
+      expect(f.run([cycle(1, 9n)])).toEqual(ok)
+      expect(f.run([claimant(2)])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(f.run([{ ...claimant(2), value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

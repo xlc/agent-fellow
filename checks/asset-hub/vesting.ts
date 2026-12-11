@@ -1,13 +1,17 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
-import { keyedStorage } from "../../src/invariants/papi-storage.ts"
+import {
+  keyedStorage,
+  storageValue,
+} from "../../src/invariants/papi-storage.ts"
 import {
   defineProfiledCheck,
   defineStorageCheck,
 } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { relayClock } from "../shared/relay-clock.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const { Vesting, Balances, ParachainSystem } = assetHubStorage.entries
@@ -46,31 +50,19 @@ export const vestingLockCoverage = defineProfiledCheck(
       )
     const schedules = keyedStorage(Vesting.Vesting.resolve(runtime, codecs))
     const locks = keyedStorage(Balances.Locks.resolve(runtime, codecs))
-    const validation = ParachainSystem.ValidationData.resolve(runtime, codecs)
-    const fallback = ParachainSystem.LastRelayChainBlockNumber.resolve(
-      runtime,
-      codecs,
+    const clock = relayClock(
+      storageValue(ParachainSystem.ValidationData.resolve(runtime, codecs)),
+      storageValue(
+        ParachainSystem.LastRelayChainBlockNumber.resolve(runtime, codecs),
+      ),
     )
-    const validationAddress = { childTrie: null, key: validation.key() }
-    const fallbackAddress = { childTrie: null, key: fallback.key() }
     return {
       data: {
-        keys: [validationAddress, fallbackAddress],
+        keys: clock.keys,
         mainTriePrefixes: [schedules.prefix, locks.prefix],
       },
       build({ storage, computed }) {
-        const data = storage.value({
-          address: validationAddress,
-          codec: validation,
-        })
-        const last = storage.value({
-          address: fallbackAddress,
-          codec: fallback,
-        })
-        const height = computed(
-          "vesting relay height",
-          () => data.get()?.relay_parent_number ?? last.get() ?? 0,
-        )
+        const height = computed("vesting relay height", clock.bind(storage))
         const lockRows = storage.map(locks)
         const inadequate = storage
           .map(schedules)

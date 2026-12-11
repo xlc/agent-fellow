@@ -582,6 +582,106 @@ exports[`conviction voting checks reject misordered votes, self-delegation and r
 ]
 `;
 
+exports[`core members reconcile evidence and block clocks in FellowshipCore: evidence without a member 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`core members reconcile evidence and block clocks in FellowshipCore: promotion after the current block 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`core members reconcile evidence and block clocks in AmbassadorCore: evidence without a member 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`core members reconcile evidence and block clocks in AmbassadorCore: promotion after the current block 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: registered claimant without cycle 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: payout above budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: registered claimant without cycle 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: payout above budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in SecretarySalary: registered claimant without cycle 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in SecretarySalary: payout above budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

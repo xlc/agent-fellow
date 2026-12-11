@@ -263,24 +263,6 @@ Relay. Registration, authority commitments and historical state.
 
 ### Governance, identity and collectives
 
-#### pallet-core-fellowship
-
-Collectives. FellowshipCore and AmbassadorCore.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Collectives | `MemberEvidence`, `Member` | In each of FellowshipCore and AmbassadorCore, every MemberEvidence key has a corresponding Member entry in the same instance. |
-| Keyed | Collectives | `Member`, `System.Number` | Every recorded Member last_proof and last_promotion block is at or before the current block. Update each member's candidate maximum on row changes, then compare the aggregate maximum to the block clock. |
-
-#### pallet-salary
-
-Collectives. FellowshipSalary, AmbassadorSalary and SecretarySalary.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Collectives | `Claimant`, `Status` | If a salary instance has Claimant rows, its Status exists and each Claimant.last_active is at most Status.cycle_index. Maintain the highest recorded claimant cycle and evaluate missing-status behaviour separately. |
-| Read | Collectives | `Status` | In a salary payout cycle, Status.total_unregistered_paid does not exceed Status.budget. |
-
 #### pallet-referenda
 
 Asset Hub and Collectives. Referenda on Asset Hub, FellowshipReferenda and AmbassadorReferenda on Collectives.

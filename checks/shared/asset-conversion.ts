@@ -7,8 +7,8 @@ import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
-import { assetAllocations } from "./asset-allocations.ts"
 import { frameProfile } from "./frame-check.ts"
+import { numberFrequencies } from "./number-frequencies.ts"
 
 export const assetConversionPools = defineProfiledCheck(
   "error",
@@ -43,7 +43,7 @@ export const assetConversionPools = defineProfiledCheck(
         const missingPools = storage
           .map(fees)
           .count("pool fees without pools", (_, key) => !poolRows.has(key))
-        const allocations = assetAllocations(
+        const allocations = numberFrequencies(
           poolRows,
           "LP asset allocations",
           (id) => id,

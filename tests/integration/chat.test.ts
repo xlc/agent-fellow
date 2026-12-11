@@ -467,16 +467,26 @@ test("Matrix reactions acknowledge only alerts delivered to that room by that pr
   }
 })
 
-test("a claimed Matrix alert waits for startup and a rejected device stops retrying", async () => {
+test("Matrix reconnects after a stalled identity request and stops on rejected credentials", async () => {
   const secretEnv = "TEST_MATRIX_REJECTED_TOKEN"
   const original = process.env[secretEnv]
   process.env[secretEnv] = "fixture-token"
   const core = openCoreDatabase(":memory:")
+  let requests = 0
   const api = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch() {
-      await Bun.sleep(50)
+      if (++requests === 1) {
+        return new Response(
+          new ReadableStream({
+            start(body) {
+              body.enqueue(Buffer.from('{"user_id":'))
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        )
+      }
       return Response.json(
         { errcode: "M_UNKNOWN_TOKEN", error: "fixture" },
         { status: 401 },
@@ -509,8 +519,9 @@ test("a claimed Matrix alert waits for startup and a rejected device stops retry
     const request = claimNotification(core, 1)?.request
     if (!request) throw new Error("Missing alert")
     expect(
-      await commands.deliver(request, true, AbortSignal.timeout(3000)),
+      await commands.deliver(request, true, AbortSignal.timeout(10_000)),
     ).toEqual({ status: "permanent" })
+    expect(requests).toBe(2)
     expect(await commands.deliver(request, true, stop.signal)).toEqual({
       status: "permanent",
     })
@@ -523,7 +534,7 @@ test("a claimed Matrix alert waits for startup and a rejected device stops retry
     if (original === undefined) delete process.env[secretEnv]
     else process.env[secretEnv] = original
   }
-})
+}, 12_000)
 
 test("Slack SDK accepts signed slash, mention and button events for owners in the configured conversation", async () => {
   const core = openCoreDatabase(":memory:")

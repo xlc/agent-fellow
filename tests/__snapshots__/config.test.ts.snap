@@ -69,6 +69,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "vesting-lock-coverage",
       "vesting-schedule-amounts",
       "vesting-schedule-bound",
+      "voter-list-integrity",
       "whitelist-preimage-requests",
       "xcm-asset-traps",
       "xcm-authorized-aliases",

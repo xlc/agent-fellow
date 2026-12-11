@@ -1639,3 +1639,23 @@ exports[`Revive checks bytecode, both reference types and both account mappings:
   },
 ]
 `;
+
+exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong score, nonreciprocal cycle, shared head and three unreachable nodes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 1, brokenBags: 2, unreachableNodes: 3n, counterMatches: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong tail and stored empty bag 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 0, brokenBags: 2, unreachableNodes: 1n, counterMatches: true }",
+    "status": "error",
+  },
+]
+`;

@@ -20,6 +20,7 @@ import { psmIntegrity } from "./psm.ts"
 import * as reviveChecks from "./revive.ts"
 import * as staking from "./staking.ts"
 import * as vesting from "./vesting.ts"
+import { voterListIntegrity } from "./voter-list.ts"
 
 export default checksFor(
   assetHubGenesis,
@@ -36,6 +37,7 @@ export default checksFor(
   convictionVoting,
   staking,
   reviveChecks,
+  { voterListIntegrity },
   { delegatedStakingIntegrity, nominationPoolsIntegrity, psmIntegrity },
   { schedulerIntegrity, treasuryIntegrity, referendaIntegrity },
 )

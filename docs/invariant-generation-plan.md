@@ -78,16 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Consensus, staking and relay state
 
-#### pallet-bags-list
-
-Asset Hub. VoterList.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Keyed | Asset Hub | `VoterList.ListNodes`, bag thresholds | A ListNodes entry has the bag upper bound determined by its stored score and the configured thresholds. Use the node's recorded score and the configured lower-bound lookup. |
-| Graph | Asset Hub | `VoterList.ListBags`, `VoterList.ListNodes` | Each ListBags head and tail and each ListNodes prev and next link agrees with the other end of the link. Compare each edge with its inverse and check endpoint links. |
-| Graph | Asset Hub | `VoterList.CounterForListNodes`, `VoterList.ListNodes`, `VoterList.ListBags` | CounterForListNodes equals the map's record count, and each stored node is reachable exactly once from a bag head. Walk once per bag with a shared visited set to detect cycles, duplicates and unreachable rows. |
-
 #### pallet-election-provider-multi-block
 
 Asset Hub. MultiBlockElection and MultiBlockElectionSigned.

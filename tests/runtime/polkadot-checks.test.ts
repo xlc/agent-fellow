@@ -24,6 +24,7 @@ import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
 import * as reviveChecks from "../../checks/asset-hub/revive.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
+import { voterListIntegrity } from "../../checks/asset-hub/voter-list.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
 import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
 import {
@@ -4496,6 +4497,95 @@ test("Revive checks bytecode, both reference types and both account mappings", a
       ]),
     ).toEqual(ok)
     expect(f.runner.sdk.counters.projections - projections).toBe(1)
+    expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("voter bags check threshold boundaries, reciprocal links and unique reachability", async () => {
+  const f = await fixture(assetHubGenesis, { voterListIntegrity })
+  const {
+    query: { VoterList },
+  } = await getTypedCodecs(assetHub)
+  const [first, second] = new StorageCodecs().constant(
+    f.runtime.installed,
+    "VoterList",
+    "BagThresholds",
+    (value) => value as bigint[],
+  )
+  if (first === undefined || second === undefined)
+    throw new Error("Missing fixture thresholds")
+  const addr = (id?: number) => (id === undefined ? undefined : f.address(id))
+  const node = (
+    id: number,
+    upper: bigint,
+    score: bigint,
+    prev?: number,
+    next?: number,
+  ) =>
+    f.row(
+      f.key("VoterList", "ListNodes", f.address(id)),
+      VoterList.ListNodes.value.enc({
+        id: f.address(id),
+        prev: addr(prev),
+        next: addr(next),
+        bag_upper: upper,
+        score,
+      }),
+    )
+  const bag = (upper: bigint, head?: number, tail?: number) =>
+    f.row(
+      f.key("VoterList", "ListBags", upper),
+      VoterList.ListBags.value.enc({ head: addr(head), tail: addr(tail) }),
+    )
+  const count = (total: number) =>
+    f.row(
+      f.key("VoterList", "CounterForListNodes"),
+      VoterList.CounterForListNodes.value.enc(total),
+    )
+  const maximum = (1n << 64n) - 1n
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+
+  try {
+    expect(
+      f.run([
+        f.ready,
+        count(4),
+        bag(first, 1, 2),
+        bag(second, 3, 3),
+        bag(maximum, 4, 4),
+        node(1, first, first, undefined, 2),
+        node(2, first, 0n, 1),
+        node(3, second, first + 1n),
+        node(4, maximum, maximum),
+      ]),
+    ).toEqual(ok)
+    const scans = f.runner.sdk.counters.prefixScans
+    expect(
+      f.run([
+        node(2, first, first + 1n, undefined, 1),
+        bag(second, 1, 2),
+        node(5, maximum, maximum, 6, 6),
+        node(6, maximum, maximum, 5, 5),
+        count(5),
+      ]),
+    ).toMatchSnapshot(
+      "wrong score, nonreciprocal cycle, shared head and three unreachable nodes",
+    )
+    expect(
+      f.run([
+        node(2, first, 0n, 1),
+        bag(second, 3, 3),
+        count(4),
+        f.row(f.key("VoterList", "ListNodes", f.address(5)), null),
+        f.row(f.key("VoterList", "ListNodes", f.address(6)), null),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([bag(first, 1, 3), bag(second)])).toMatchSnapshot(
+      "wrong tail and stored empty bag",
+    )
+    expect(f.run([bag(first, 1, 2), bag(second, 3, 3)])).toEqual(ok)
     expect(f.runner.sdk.counters.prefixScans).toBe(scans)
   } finally {
     f.runner.dispose()

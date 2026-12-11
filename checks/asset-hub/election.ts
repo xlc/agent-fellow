@@ -48,8 +48,7 @@ export const electionSnapshotHashes = defineProfiledCheck(
   profile,
   (runtime, codecs) => {
     requirePolkadotV270(
-      assetHubGenesis,
-      runtime.installed.codeHash,
+      runtime,
       "Election snapshot hashing is unreviewed for this runtime",
     )
     const phase = storageValue(Election.CurrentPhase.resolve(runtime, codecs))

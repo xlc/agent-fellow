@@ -41,8 +41,7 @@ function referenda(
     { ...frameProfile, chains: [genesis] },
     (runtime, codecs) => {
       requirePolkadotV270(
-        genesis,
-        runtime.installed.codeHash,
+        runtime,
         "Referendum track configuration is unreviewed for this runtime",
       )
       const tracks = codecs.constant(

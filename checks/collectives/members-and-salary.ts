@@ -18,8 +18,7 @@ const { entries } = await storageFor(collectives)
 function coreMembers(pallet: "FellowshipCore" | "AmbassadorCore") {
   return defineProfiledCheck("error", profile, (runtime, codecs) => {
     requirePolkadotV270(
-      collectivesGenesis,
-      runtime.installed.codeHash,
+      runtime,
       "Core fellowship clock is unreviewed for this runtime",
     )
     const { Member, MemberEvidence } = entries[pallet]

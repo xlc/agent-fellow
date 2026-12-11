@@ -16,8 +16,7 @@ const accountId = AccountId(0)
 
 function requireReviveRuntime(runtime: RuntimeContext) {
   requirePolkadotV270(
-    assetHubGenesis,
-    runtime.installed.codeHash,
+    runtime,
     "Revive semantics are unreviewed for this runtime",
   )
 }

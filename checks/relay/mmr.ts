@@ -150,8 +150,7 @@ export const beefyMmrAuthorityRoots = defineProfiledCheck(
   profile,
   (runtime, codecs) => {
     requirePolkadotV270(
-      relayGenesis,
-      runtime.installed.codeHash,
+      runtime,
       "BEEFY key commitments are unreviewed for this runtime",
     )
 

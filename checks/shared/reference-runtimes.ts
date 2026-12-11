@@ -6,6 +6,7 @@ import {
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { ChainError, type Hex } from "../../src/chain/source.ts"
+import type { RuntimeContext } from "../../src/invariants/definition.ts"
 
 const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
   [
@@ -31,10 +32,9 @@ const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
 ])
 
 export function requirePolkadotV270(
-  genesis: Hex,
-  codeHash: Hex,
+  { genesis, installed }: RuntimeContext,
   unsupportedReason: string,
 ) {
-  if (codeHash !== polkadotV270CodeHashes.get(genesis))
+  if (installed.codeHash !== polkadotV270CodeHashes.get(genesis))
     throw new ChainError("unsupported", unsupportedReason)
 }

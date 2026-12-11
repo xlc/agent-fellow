@@ -60,8 +60,7 @@ export const psmIntegrity = defineProfiledCheck(
   { ...frameProfile, chains: [assetHubGenesis] },
   (runtime, codecs) => {
     requirePolkadotV270(
-      assetHubGenesis,
-      runtime.installed.codeHash,
+      runtime,
       "PSM reserve and asset routing are unreviewed for this runtime",
     )
     const palletId = codecs.constant(

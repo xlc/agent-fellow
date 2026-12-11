@@ -41,11 +41,7 @@ export const vestingLockCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requirePolkadotV270(
-      assetHubGenesis,
-      runtime.installed.codeHash,
-      "Vesting clock is unreviewed for this runtime",
-    )
+    requirePolkadotV270(runtime, "Vesting clock is unreviewed for this runtime")
     const schedules = keyedStorage(Vesting.Vesting.resolve(runtime, codecs))
     const locks = keyedStorage(Balances.Locks.resolve(runtime, codecs))
     const clock = relayClock(

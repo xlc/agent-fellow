@@ -128,8 +128,7 @@ export const dapBudgetRecipients = frameCheck(
     ...profile,
     guard(runtime, codecs) {
       requirePolkadotV270(
-        assetHubGenesis,
-        runtime.installed.codeHash,
+        runtime,
         "DAP budget recipients are unreviewed for this runtime",
       )
       return frameProfile.guard(runtime, codecs)

@@ -23,8 +23,7 @@ const reviewedProfile: typeof frameProfile = {
   ...frameProfile,
   guard(runtime, codecs) {
     requirePolkadotV270(
-      runtime.genesis,
-      runtime.installed.codeHash,
+      runtime,
       "XCM configuration is unreviewed for this runtime",
     )
     return frameProfile.guard(runtime, codecs)

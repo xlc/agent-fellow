@@ -158,8 +158,7 @@ export const registrarDepositsCovered = defineProfiledCheck(
   profile,
   (runtime, codecs) => {
     requirePolkadotV270(
-      relayGenesis,
-      runtime.installed.codeHash,
+      runtime,
       "Relay registrar deposit accounting is unreviewed for this runtime",
     )
     const registrar = keyedStorage(

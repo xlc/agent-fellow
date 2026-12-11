@@ -99,9 +99,17 @@ export async function prepareGeneration(
   const prepare = (base: PinnedBlock) =>
     preparePinnedGeneration(repo, source, run, registry, batchSize, base)
   // Acquire the rollback baseline before awaiting the snapshot. Finality may advance during import.
-  return finalized.hash === run.pin.block.hash
-    ? prepare(run.pin)
-    : source.withBlock(finalized.hash, run.pin.signal, prepare)
+  if (finalized.number >= run.pin.block.number) {
+    // A queued head may already be finalized by the time its evaluation starts.
+    const chain = new TargetAncestry(finalized, source, run.pin.signal)
+    if (!(await chain.contains(run.pin.block)))
+      throw new ChainError(
+        "incomplete",
+        "Finality conflicts with the evaluation target",
+      )
+    return prepare(run.pin)
+  }
+  return source.withBlock(finalized.hash, run.pin.signal, prepare)
 }
 
 async function preparePinnedGeneration(

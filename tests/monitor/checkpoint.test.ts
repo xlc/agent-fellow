@@ -1012,6 +1012,8 @@ test("catch-up publishes each observed result and grants readiness only at the s
         node.select(block)
       }
       await waitForHead(source, "best", latest.hash, signal)
+      node.finalize(latest)
+      await waitForHead(source, "finalized", latest.hash, signal)
     } else if (frame.kind === "result") {
       results.push(frame.block.hash)
     } else if (frame.kind === "health" && frame.state.kind === "ready") {

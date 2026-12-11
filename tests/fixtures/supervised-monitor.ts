@@ -16,6 +16,10 @@ for await (const frame of readCoreFrames(Bun.stdin.stream())) {
     continue
   }
   const mode = frame.config.invariants[0]?.settings
+  if (mode === "healthy") {
+    writeSync(2, '{"level":40,"time":0,')
+    writeSync(2, '"msg":"Fixture monitor diagnostic"}\n')
+  }
   const phase = {
     version: frame.version,
     genesis: frame.genesis,

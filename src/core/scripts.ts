@@ -181,12 +181,44 @@ export function runBundledNotification(
   )
 }
 
+export function runPlainNotification(
+  invocation: ReturnType<typeof commandInvocation>,
+  limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
+  destination: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  return runNotificationCommand(invocation, limits, "send", signal, {
+    destination,
+    text,
+  })
+}
+
+export function runScriptText(
+  provider: ScriptProvider,
+  destination: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  const invocation = notificationInvocation(provider, process.env)
+  invocation.argv.push("send", destination, crypto.randomUUID(), text)
+  return runNotificationCommand(
+    invocation,
+    {
+      ...provider.command,
+      timeoutMs: Math.min(5000, provider.command.timeoutMs),
+    },
+    "send",
+    signal,
+  )
+}
+
 async function runNotificationCommand(
   invocation: ReturnType<typeof commandInvocation>,
   limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
   operation: NotificationRequest["operation"],
   signal: AbortSignal,
-  input?: NotificationRequest,
+  input?: JsonValue,
 ): Promise<NotificationResult> {
   signal.throwIfAborted()
   try {

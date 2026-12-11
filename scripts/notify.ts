@@ -1,6 +1,10 @@
 import { Console } from "node:console"
 import { Writable } from "node:stream"
-import { deliverNotification } from "../src/notifications/chat.ts"
+import { z } from "zod"
+import {
+  deliverChatMessage,
+  deliverNotification,
+} from "../src/notifications/chat.ts"
 import {
   type NotificationResult,
   notificationRequestSchema,
@@ -16,8 +20,18 @@ const discard = new Writable({
 Object.defineProperty(globalThis, "console", { value: new Console(discard) })
 let result: NotificationResult
 try {
-  const request = notificationRequestSchema.parse(await Bun.stdin.json())
-  result = await deliverNotification(request, Bun.argv[2] === "--ack-button")
+  const input = await Bun.stdin.json()
+  if (Bun.argv[2] === "--plain") {
+    const { destination, text } = z
+      .strictObject({ destination: z.string(), text: z.string() })
+      .parse(input)
+    result = await deliverChatMessage(destination, text)
+  } else {
+    result = await deliverNotification(
+      notificationRequestSchema.parse(input),
+      Bun.argv[2] === "--ack-button",
+    )
+  }
 } catch {
   result = { status: "unknown" }
 }

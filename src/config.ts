@@ -238,6 +238,19 @@ const configSchema = z.strictObject({
       }),
     )
     .default([]),
+  logForwarding: z
+    .array(
+      z.strictObject({
+        notificationId: idSchema,
+        minLevel: z.enum(["debug", "info", "warn", "error", "fatal"]),
+        sources: z.array(z.enum(["core", "monitor"])).min(1),
+        chainGenesis: hashSchema.optional(),
+        batchIntervalMs: milliseconds,
+        maxMessagesPerMinute: z.int().min(1).max(60),
+        maxBufferedRecords: z.int().min(1).max(1000),
+      }),
+    )
+    .default([]),
   rules: z
     .array(
       z.strictObject({
@@ -434,6 +447,15 @@ export function validateConfig(
       throw new ConfigurationError(
         `Invalid destination at notifications.${index}.destination`,
       )
+  }
+  for (const [index, forwarding] of config.logForwarding.entries()) {
+    const field = `logForwarding.${index}`
+    if (!notifications.has(forwarding.notificationId))
+      throw new ConfigurationError(
+        `Unknown notification at ${field}.notificationId`,
+      )
+    if (forwarding.chainGenesis && !chains.has(forwarding.chainGenesis))
+      throw new ConfigurationError(`Unknown chain at ${field}.chainGenesis`)
   }
   const rules = new Set<string>()
   const notificationIntervals = new Map<string, number | null>()

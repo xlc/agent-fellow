@@ -141,7 +141,26 @@ export class MatrixCommands {
     signal: AbortSignal,
   ): Promise<NotificationResult> {
     if (request.operation === "reconcile") return { status: "unknown" }
-    const room = matrixRoom(request.destination)
+    const text =
+      renderNotification(request) +
+      (includeAck
+        ? `\nReact with ✅ or send !fellow ack-alert ${request.deliveryId}`
+        : "")
+    return this.deliverText(
+      request.destination,
+      request.attemptId,
+      text,
+      signal,
+    )
+  }
+
+  async deliverText(
+    destination: string,
+    attemptId: string,
+    text: string,
+    signal: AbortSignal,
+  ): Promise<NotificationResult> {
+    const room = matrixRoom(destination)
     if (!room) return { status: "permanent" }
     signal.throwIfAborted()
     const deadline = AbortSignal.timeout(30_000)
@@ -157,12 +176,6 @@ export class MatrixCommands {
     const session = this.#session
     if (!session || stopped.aborted) return { status: "retryable" }
 
-    const text =
-      renderNotification(request) +
-      (includeAck
-        ? `\nReact with ✅ or send !fellow ack-alert ${request.deliveryId}`
-        : "")
-    const { attemptId } = request
     const { child } = session
     try {
       child.send({

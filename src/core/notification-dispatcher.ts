@@ -17,7 +17,12 @@ import {
   recoverNotifications,
 } from "./actions.ts"
 import { issueForResult } from "./chat-commands.ts"
-import { runBundledNotification, runScriptNotification } from "./scripts.ts"
+import {
+  runBundledNotification,
+  runPlainNotification,
+  runScriptNotification,
+  runScriptText,
+} from "./scripts.ts"
 
 const entry = fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url))
 const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
@@ -46,6 +51,7 @@ function builtInEnvironment(
 /** One notification worker. The receipt path wakes it only after a successful commit. */
 export class NotificationDispatcher {
   #wake: (() => void) | undefined
+  #delivering = false
 
   constructor(
     private readonly core: DatabaseConnection,
@@ -55,6 +61,51 @@ export class NotificationDispatcher {
 
   notify() {
     this.#wake?.()
+  }
+
+  async sendLog(
+    notificationId: string,
+    text: string,
+    signal: AbortSignal,
+  ): Promise<boolean | undefined> {
+    const due = nextNotificationDue(this.core)
+    if (this.#delivering || (due != null && due <= Date.now())) return
+    const route = this.config.notifications.find(
+      ({ id }) => id === notificationId,
+    )
+    const provider = this.config.chatProviders.find(
+      ({ id }) => id === route?.providerId,
+    )
+    if (!route || !provider) return false
+    const { destination } = route
+    if (provider.kind === "script")
+      return (
+        (await runScriptText(provider, destination, text, signal)).status ===
+        "delivered"
+      )
+    const matrix = this.matrix.get(provider.id)
+    if (matrix)
+      return (
+        (
+          await matrix.deliverText(
+            destination,
+            crypto.randomUUID(),
+            text,
+            signal,
+          )
+        ).status === "delivered"
+      )
+    const env = builtInEnvironment(provider, this.config)
+    if (!env) return false
+    const argv = [process.execPath, "--no-env-file", entry, "--plain"]
+    const result = await runPlainNotification(
+      { argv, cwd: this.config.dataDirectory, env },
+      { ...limits, timeoutMs: 5000 },
+      destination,
+      text,
+      signal,
+    )
+    return result.status === "delivered"
   }
 
   async run(signal: AbortSignal) {
@@ -73,14 +124,19 @@ export class NotificationDispatcher {
       const provider = this.config.chatProviders.find(
         ({ id }) => id === providerId,
       )
-      const result = await this.#deliver(provider, request, signal)
-      finishNotification(
-        this.core,
-        request.attemptId,
-        result,
-        route?.retry,
-        Date.now(),
-      )
+      this.#delivering = true
+      try {
+        const result = await this.#deliver(provider, request, signal)
+        finishNotification(
+          this.core,
+          request.attemptId,
+          result,
+          route?.retry,
+          Date.now(),
+        )
+      } finally {
+        this.#delivering = false
+      }
     }
   }
 

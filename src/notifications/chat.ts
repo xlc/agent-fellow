@@ -100,13 +100,11 @@ export async function deliverBotMessage(
   }
 }
 
-export async function deliverNotification(
-  request: NotificationRequest,
-  ackButton = false,
+export async function deliverChatMessage(
+  destination: string,
+  text: string,
+  deliveryId?: string,
 ): Promise<NotificationResult> {
-  if (request.operation === "reconcile") return { status: "unknown" }
-  const text = renderNotification(request)
-  const { destination, notice } = request
   if (destination.startsWith("matrix:")) {
     const { deliverMatrix, matrixFailure, matrixSettings } = await import(
       "./matrix.ts"
@@ -122,11 +120,24 @@ export async function deliverNotification(
   const token = destination.startsWith("slack:")
     ? process.env.SLACK_BOT_TOKEN
     : process.env.TELEGRAM_BOT_TOKEN
+  return deliverBotMessage(destination, text, token, deliveryId)
+}
+
+export async function deliverNotification(
+  request: NotificationRequest,
+  ackButton = false,
+): Promise<NotificationResult> {
+  if (request.operation === "reconcile") return { status: "unknown" }
+  const { notice } = request
   const deliveryId =
     ackButton && notice.kind === "alert" && notice.branch.kind === "provisional"
       ? request.deliveryId
       : undefined
-  return deliverBotMessage(destination, text, token, deliveryId)
+  return deliverChatMessage(
+    request.destination,
+    renderNotification(request),
+    deliveryId,
+  )
 }
 
 export function telegramAlert(

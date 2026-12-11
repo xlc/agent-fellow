@@ -1,3 +1,4 @@
+import { stderr } from "node:process"
 import { type MonitorConfig, monitorInvocation } from "../config.ts"
 import { monitorLimits } from "../monitor/limits.ts"
 import type { Hex } from "../types.ts"
@@ -17,6 +18,29 @@ type SessionHandlers = {
     frame: Exclude<MonitorFrame, DurableFrame>,
     readiness: MonitorReadiness,
   ): undefined
+  log?(line: string): void
+}
+
+async function relayMonitorLogs(
+  stream: ReadableStream<Uint8Array>,
+  receive: (line: string) => void,
+) {
+  const decoder = new TextDecoder()
+  let pending: string | undefined = ""
+  for await (const chunk of stream) {
+    stderr.write(chunk)
+    const parts = decoder.decode(chunk, { stream: true }).split("\n")
+    for (const [index, part] of parts.entries()) {
+      if (index > 0) {
+        if (pending) receive(pending)
+        pending = ""
+      }
+      if (pending !== undefined)
+        pending =
+          pending.length + part.length <= 16_384 ? pending + part : undefined
+    }
+  }
+  if (pending) receive(pending + decoder.decode())
 }
 
 /** Own a child until it exits. The caller may then start a fresh session for this genesis. */
@@ -35,8 +59,12 @@ export async function runMonitorSession(
     env: invocation.env,
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "inherit",
+    stderr: handlers.log ? "pipe" : "inherit",
   })
+  const logs =
+    handlers.log && child.stderr instanceof ReadableStream
+      ? relayMonitorLogs(child.stderr, handlers.log).catch(() => {})
+      : undefined
   const readiness = new MonitorReadiness(
     genesis,
     config.heartbeatTimeoutMs,
@@ -97,6 +125,7 @@ export async function runMonitorSession(
     if (!signal.aborted) child.kill("SIGKILL")
     try {
       await child.exited
+      await logs
     } finally {
       clearTimeout(timer)
       signal.removeEventListener("abort", stop)

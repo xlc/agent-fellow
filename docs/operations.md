@@ -182,6 +182,25 @@ Keep a provider ID bound to the same account or executable. A route change affec
 
 Alerts include the original block, result, incident, and delivery IDs. Corrections also include the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors an explicit rate-limit delay. An uncertain built-in send stays available for operator review with its original request. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
 
+### Forward service logs to chat
+
+To opt in, add `logForwarding` entries that reference existing notification routes. A dedicated destination can receive the logs using the same provider account.
+
+```ts
+logForwarding: [
+  {
+    notificationId: "ops-logs",
+    minLevel: "warn",
+    sources: ["core", "monitor"],
+    batchIntervalMs: 30_000,
+    maxMessagesPerMinute: 2,
+    maxBufferedRecords: 100,
+  },
+]
+```
+
+Set `chainGenesis` to restrict an entry to a configured chain. Forwarded records include the timestamp, severity, source, chain when known, and sanitized message. Local logs retain their structured fields. Each entry accepts up to 60 messages per minute and buffers up to 1,000 records. A full buffer drops new records, and an unsuccessful batch expires after its send attempt. The service logs dropped records and failed sends locally. Invariant alerts and fork corrections run independently of log sends and get priority when queued.
+
 ### Custom notification scripts
 
 The core appends these arguments after any configured `command.args`. The message is one argument, including its line breaks.

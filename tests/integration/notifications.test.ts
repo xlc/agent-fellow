@@ -248,6 +248,65 @@ function alertConfig(errorIntervalMs?: number) {
   )
 }
 
+test("alerts and corrections proceed during a slow log delivery", async () => {
+  const core = openCoreDatabase(":memory:")
+  const config = alertConfig()
+  const provider =
+    notifier(`const [, destination, , text] = process.argv.slice(2)
+if (destination === "logs") {
+  await Bun.write("log-started", "started")
+  while (!(await Bun.file("release-log").exists())) await Bun.sleep(5)
+} else {
+  const name = text.startsWith("Fork correction") ? "correction" : "alert"
+  await Bun.write(name, text)
+}
+console.log(JSON.stringify({ status: "delivered" }))`)
+  config.chatProviders.splice(0, 1, { ...provider, id: "ops" })
+  const route = config.notifications[0]
+  if (!route) throw new Error("Missing test route")
+  config.notifications.push({ ...route, id: "logs", destination: "logs" })
+  const dispatcher = new NotificationDispatcher(core, config)
+  const stop = new AbortController()
+  const timeout = AbortSignal.timeout(3000)
+  const read = async (name: string) => {
+    const file = Bun.file(join(provider.command.cwd, name))
+    while (!(await file.exists())) {
+      timeout.throwIfAborted()
+      await Bun.sleep(5)
+    }
+    return file.text()
+  }
+  let worker: Promise<void> | undefined
+  const slow = dispatcher.sendLog("logs", "Log batch", stop.signal)
+  try {
+    await read("log-started")
+    const { result, correction } = monitorReplayFixture()
+    handleResult(core, config, { ...result, observedAt: Date.now() })
+    expect(
+      await dispatcher.sendLog("logs", "Defer this batch", stop.signal),
+    ).toBeUndefined()
+    worker = dispatcher.run(stop.signal)
+    await read("alert")
+    handleResult(core, config, correction)
+    dispatcher.notify()
+    await read("correction")
+    await Bun.write(join(provider.command.cwd, "release-log"), "done")
+    expect(await slow).toBe(true)
+    expect(
+      core.db
+        .select()
+        .from(actions)
+        .all()
+        .map(({ kind }) => kind)
+        .sort(),
+    ).toEqual(["correction", "notify"])
+  } finally {
+    stop.abort()
+    await Promise.allSettled([slow, worker])
+    core.close()
+  }
+})
+
 test("receipt queues one alert per surviving incident, route, and severity by default", () => {
   const { result, correction } = monitorReplayFixture()
   const config = alertConfig()

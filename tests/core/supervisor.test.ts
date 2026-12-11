@@ -49,10 +49,14 @@ test("child receives init, committed receipts get ACKs, and shutdown revokes rea
   const controller = new AbortController()
   const { result } = monitorReplayFixture()
   let ready: MonitorReadiness | undefined
+  const logs: string[] = []
   const eligible = () =>
     ready?.allowsAccountingViolation(result, "issuance", "2", 50, observedAt)
   try {
     await runMonitorSession(entry, genesis, monitor, controller.signal, {
+      log(line) {
+        logs.push(line)
+      },
       record(frame) {
         handleResult(core, config, frame)
       },
@@ -67,6 +71,9 @@ test("child receives init, committed receipts get ACKs, and shutdown revokes rea
       },
     })
     expect(eligible()).toBe(false)
+    expect(logs.map((line) => JSON.parse(line))).toEqual([
+      { level: 40, time: 0, msg: "Fixture monitor diagnostic" },
+    ])
   } finally {
     core.close()
   }

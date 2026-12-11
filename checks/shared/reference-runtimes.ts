@@ -1,0 +1,40 @@
+import {
+  assetHubGenesis,
+  collectivesGenesis,
+  coretimeGenesis,
+  peopleGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
+import { ChainError, type Hex } from "../../src/chain/source.ts"
+
+const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
+  [
+    assetHubGenesis,
+    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+  ],
+  [
+    collectivesGenesis,
+    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+  ],
+  [
+    coretimeGenesis,
+    "0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1",
+  ],
+  [
+    peopleGenesis,
+    "0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3",
+  ],
+  [
+    relayGenesis,
+    "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+  ],
+])
+
+export function requirePolkadotV270(
+  genesis: Hex,
+  codeHash: Hex,
+  unsupportedReason: string,
+) {
+  if (codeHash !== polkadotV270CodeHashes.get(genesis))
+    throw new ChainError("unsupported", unsupportedReason)
+}

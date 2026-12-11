@@ -1,5 +1,4 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -11,12 +10,11 @@ import {
 } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 import { relayClock } from "../shared/relay-clock.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const { Vesting, Balances, ParachainSystem } = assetHubStorage.entries
-const reviewedClockRuntime =
-  "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
 const vestingLockId = "0x76657374696e6720"
 const maxBalance = (1n << 128n) - 1n
 
@@ -43,11 +41,11 @@ export const vestingLockCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    if (runtime.installed.codeHash !== reviewedClockRuntime)
-      throw new ChainError(
-        "unsupported",
-        "Vesting clock is unreviewed for this runtime",
-      )
+    requirePolkadotV270(
+      assetHubGenesis,
+      runtime.installed.codeHash,
+      "Vesting clock is unreviewed for this runtime",
+    )
     const schedules = keyedStorage(Vesting.Vesting.resolve(runtime, codecs))
     const locks = keyedStorage(Balances.Locks.resolve(runtime, codecs))
     const clock = relayClock(

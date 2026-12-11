@@ -3,7 +3,6 @@ import { Keccak256 } from "@polkadot-api/substrate-bindings"
 import { relay } from "../../.papi/descriptors/dist/index.js"
 import { relayGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -12,6 +11,7 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
 const { entries, checks } = await storageFor(relay)
@@ -149,14 +149,11 @@ export const beefyMmrAuthorityRoots = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    if (
-      runtime.installed.codeHash !==
-      "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b"
+    requirePolkadotV270(
+      relayGenesis,
+      runtime.installed.codeHash,
+      "BEEFY key commitments are unreviewed for this runtime",
     )
-      throw new ChainError(
-        "unsupported",
-        "BEEFY key commitments are unreviewed for this runtime",
-      )
 
     const { Beefy, BeefyMmrLeaf, System } = entries
     const start = storageValue(Beefy.GenesisBlock.resolve(runtime, codecs))

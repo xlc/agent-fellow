@@ -4,7 +4,6 @@ import {
   assetHubGenesis,
   collectivesGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -15,17 +14,13 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
+import { requirePolkadotV270 } from "./reference-runtimes.ts"
 
 const collectiveEntries = (await storageFor(collectives)).entries
 const assetHubReferenda = assetHubStorage.entries.Referenda
 const trackTable = z.array(
   z.tuple([z.number().int().nonnegative(), z.unknown()]),
 )
-const assetHubTracksRuntime =
-  "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
-const collectivesTracksRuntime =
-  "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332"
-
 type ReferendumInfo = ReturnType<
   ReturnType<
     | typeof assetHubReferenda.ReferendumInfoFor.resolve
@@ -38,7 +33,6 @@ function referenda(
 ) {
   const hub = pallet === "Referenda"
   const genesis = hub ? assetHubGenesis : collectivesGenesis
-  const code = hub ? assetHubTracksRuntime : collectivesTracksRuntime
   const { ReferendumCount, ReferendumInfoFor, MetadataOf, TrackQueue } = hub
     ? assetHubReferenda
     : collectiveEntries[pallet]
@@ -46,11 +40,11 @@ function referenda(
     "error",
     { ...frameProfile, chains: [genesis] },
     (runtime, codecs) => {
-      if (runtime.installed.codeHash !== code)
-        throw new ChainError(
-          "unsupported",
-          "Referendum track configuration is unreviewed for this runtime",
-        )
+      requirePolkadotV270(
+        genesis,
+        runtime.installed.codeHash,
+        "Referendum track configuration is unreviewed for this runtime",
+      )
       const tracks = codecs.constant(
         runtime.installed,
         pallet,

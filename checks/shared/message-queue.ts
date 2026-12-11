@@ -65,50 +65,50 @@ function messageQueue<Origin>(
           const serviceHead = storage.value(head)
           const bookRows = storage.map(books)
           const bookKey = (origin: Origin) => books.encode([origin])
-          const invalidBounds = bookRows.count(
-            "invalid message queue book bounds",
-            ({ begin, end, count }) => begin > end || end - begin > count,
-          )
           const pageTotals = storage.groupSums(
             "remaining messages in retained pages",
             pages,
             ({ remaining }, [origin]) => [bookKey(origin), [BigInt(remaining)]],
           )
-          const bookTotals = storage.groupSums(
-            "recorded message counts per queue",
-            books,
-            ({ message_count }, [origin]) => [bookKey(origin), [message_count]],
-          )
-          const readyRing = computed("message queue ready ring", () => {
+          const bookState = computed("message queue books", () => {
             const links = new Map<Hex, { prev: Hex; next: Hex }>()
-            for (const [[origin], { ready_neighbours }] of bookRows.entries()) {
-              if (!ready_neighbours) continue
-              links.set(bookKey(origin), {
-                prev: bookKey(ready_neighbours.prev),
-                next: bookKey(ready_neighbours.next),
-              })
+            const totals = new Map<Hex, bigint>()
+            let invalidBounds = 0
+            for (const [[origin], book] of bookRows.entries()) {
+              const key = bookKey(origin)
+              const { begin, end, count, message_count, ready_neighbours } =
+                book
+              if (begin > end || end - begin > count) invalidBounds++
+              if (message_count !== 0n) totals.set(key, message_count)
+              if (ready_neighbours)
+                links.set(key, {
+                  prev: bookKey(ready_neighbours.prev),
+                  next: bookKey(ready_neighbours.next),
+                })
             }
+            return { links, totals, invalidBounds }
+          })
+          const readyRing = computed("message queue ready ring", () => {
             const first = serviceHead.get()
             return coversRing(
-              links,
+              bookState.get().links,
               first === undefined ? undefined : bookKey(first),
             )
           })
           return computed("message queue integrity", () => {
-            const origins = new Set([
-              ...pageTotals.keys(),
-              ...bookTotals.keys(),
-            ])
+            const { totals, invalidBounds } = bookState.get()
+            const unmatchedOrigins = new Set(pageTotals.keys())
             let mismatchedMessageTotals = 0
-            for (const origin of origins) {
-              const [remaining = 0n] = pageTotals.get(origin)
-              const [recorded = 0n] = bookTotals.get(origin)
-              if (remaining !== recorded) mismatchedMessageTotals++
+            for (const [origin, recorded] of totals) {
+              unmatchedOrigins.delete(origin)
+              if (recorded !== (pageTotals.get(origin)[0] ?? 0n))
+                mismatchedMessageTotals++
             }
             return expect({
               validReadyRing: readyRing.get(),
-              invalidBookBounds: invalidBounds.get(),
-              mismatchedMessageTotals,
+              invalidBookBounds: invalidBounds,
+              mismatchedMessageTotals:
+                mismatchedMessageTotals + unmatchedOrigins.size,
             }).toEqual({
               validReadyRing: true,
               invalidBookBounds: 0,

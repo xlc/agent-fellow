@@ -1,13 +1,9 @@
 import { relay } from "../../.papi/descriptors/dist/index.js"
 import {
   assetHubGenesis,
-  collectivesGenesis,
-  coretimeGenesis,
-  peopleGenesis,
   polkadotParachains,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError, type Hex } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -18,40 +14,19 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
+import { requirePolkadotV270 } from "./reference-runtimes.ts"
 
-const reviewedXcmRuntimes = new Map<Hex, Hex>([
-  [
-    assetHubGenesis,
-    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
-  ],
-  [
-    collectivesGenesis,
-    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
-  ],
-  [
-    coretimeGenesis,
-    "0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1",
-  ],
-  [
-    peopleGenesis,
-    "0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3",
-  ],
-  [
-    relayGenesis,
-    "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
-  ],
-])
 const maximumQueryId = 0xffff_ffff_ffff_ffffn
 const relayStorage = await storageFor(relay)
 
 const reviewedProfile: typeof frameProfile = {
   ...frameProfile,
   guard(runtime, codecs) {
-    if (reviewedXcmRuntimes.get(runtime.genesis) !== runtime.installed.codeHash)
-      throw new ChainError(
-        "unsupported",
-        "XCM configuration is unreviewed for this runtime",
-      )
+    requirePolkadotV270(
+      runtime.genesis,
+      runtime.installed.codeHash,
+      "XCM configuration is unreviewed for this runtime",
+    )
     return frameProfile.guard(runtime, codecs)
   },
 }

@@ -104,23 +104,27 @@ export const childBountyRegistry = defineProfiledCheck(
         const fees = storage
           .map(children)
           .count("child bounty fees without a positive payout", invalidFee)
-        const actual = storage.groupSums(
+        const childrenByParent = storage.groupSums(
           "outstanding child bounties by parent",
           children,
           (_, key) => [counts.encode([parentBounty(key)]), [1n]],
         )
-        const stored = storage.groupSums(
-          "recorded child bounty counts",
-          counts,
-          (count, key) => [counts.encode(key), [BigInt(count)]],
-        )
+        const storedCounts = storage.map(counts)
         return computed("child bounty registry integrity", () => {
           let wrongCounts = 0
           let tooManyChildren = 0
-          for (const key of new Set([...stored.keys(), ...actual.keys()])) {
-            const [count = 0n] = actual.get(key)
-            if (count !== (stored.get(key)[0] ?? 0n)) wrongCounts++
+          for (const key of childrenByParent.keys()) {
+            const [count = 0n] = childrenByParent.get(key)
+            if (count !== BigInt(storedCounts.get(counts.decodeKey(key)) ?? 0))
+              wrongCounts++
             if (count > maximum) tooManyChildren++
+          }
+          for (const [key, recorded] of storedCounts.entries()) {
+            if (
+              recorded !== 0 &&
+              childrenByParent.get(counts.encode(key)).length === 0
+            )
+              wrongCounts++
           }
           return expect({
             invalidFees: fees.get(),

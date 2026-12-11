@@ -1,13 +1,13 @@
 import { AccountId, Keccak256 } from "@polkadot-api/substrate-bindings"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, toHex } from "../../src/chain/rpc.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { Revive } = assetHubStorage.entries
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
@@ -15,14 +15,11 @@ const zeroHash = toHex(new Uint8Array(32))
 const accountId = AccountId(0)
 
 function requireReviveRuntime(runtime: RuntimeContext) {
-  if (
-    runtime.installed.codeHash !==
-    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+  requirePolkadotV270(
+    assetHubGenesis,
+    runtime.installed.codeHash,
+    "Revive semantics are unreviewed for this runtime",
   )
-    throw new ChainError(
-      "unsupported",
-      "Revive semantics are unreviewed for this runtime",
-    )
 }
 
 export const reviveCodeIntegrity = defineProfiledCheck(

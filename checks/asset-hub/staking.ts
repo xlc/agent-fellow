@@ -1,10 +1,10 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const { entries } = assetHubStorage
@@ -127,14 +127,11 @@ export const dapBudgetRecipients = frameCheck(
   {
     ...profile,
     guard(runtime, codecs) {
-      if (
-        runtime.installed.codeHash !==
-        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+      requirePolkadotV270(
+        assetHubGenesis,
+        runtime.installed.codeHash,
+        "DAP budget recipients are unreviewed for this runtime",
       )
-        throw new ChainError(
-          "unsupported",
-          "DAP budget recipients are unreviewed for this runtime",
-        )
       return frameProfile.guard(runtime, codecs)
     },
   },

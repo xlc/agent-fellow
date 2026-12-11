@@ -3,7 +3,6 @@ import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import type { StorageCodec } from "../../src/chain/codecs.ts"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -13,6 +12,7 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import type { ReactiveMap } from "../../src/reactive/collection.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { MultiBlockElection: Election, MultiBlockElectionSigned: Signed } =
   assetHubStorage.entries
@@ -47,14 +47,11 @@ export const electionSnapshotHashes = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    if (
-      runtime.installed.codeHash !==
-      "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+    requirePolkadotV270(
+      assetHubGenesis,
+      runtime.installed.codeHash,
+      "Election snapshot hashing is unreviewed for this runtime",
     )
-      throw new ChainError(
-        "unsupported",
-        "Election snapshot hashing is unreviewed for this runtime",
-      )
     const phase = storageValue(Election.CurrentPhase.resolve(runtime, codecs))
     const round = storageValue(Election.Round.resolve(runtime, codecs))
     const voterPages = snapshotDigests(

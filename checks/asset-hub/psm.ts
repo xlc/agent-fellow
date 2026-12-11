@@ -1,19 +1,18 @@
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex } from "../../src/chain/rpc.ts"
-import { ChainError, type Hex } from "../../src/chain/source.ts"
+import type { Hex } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { entries } = assetHubStorage
 type AssetLocation = Parameters<
   ReturnType<typeof entries.Psm.Psm.resolve>["key"]
 >[0]
-const pinnedPsmRuntime =
-  "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
 const trustBackedAssetsPallet = 50
 const maximumBalance = (1n << 128n) - 1n
 const accountId = AccountId(0)
@@ -60,11 +59,11 @@ export const psmIntegrity = defineProfiledCheck(
   "error",
   { ...frameProfile, chains: [assetHubGenesis] },
   (runtime, codecs) => {
-    if (runtime.installed.codeHash !== pinnedPsmRuntime)
-      throw new ChainError(
-        "unsupported",
-        "PSM reserve and asset routing are unreviewed for this runtime",
-      )
+    requirePolkadotV270(
+      assetHubGenesis,
+      runtime.installed.codeHash,
+      "PSM reserve and asset routing are unreviewed for this runtime",
+    )
     const palletId = codecs.constant(
       runtime.installed,
       "Psm",

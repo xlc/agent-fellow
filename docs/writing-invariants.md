@@ -62,6 +62,8 @@ On all five reference layouts, `balance-holds-covered` checks each account’s r
 
 On the Asset Hub and People reference layouts, the asset holder checks reconcile each asset and account’s stored held balance with its individual holds and verify the trust-backed account exists for a nonzero held balance. On Asset Hub, the freezer check reconciles the stored frozen balance with the largest individual freeze. Both checks examine rows on either side of their respective join. [Holder checks](../checks/shared/asset-holder.ts) · [Asset Hub accounting](../checks/asset-hub/accounting.ts)
 
+`asset-conversion-pools` checks that each pool pairs distinct assets, uses a unique registered LP asset ID below the next allocation, and that every fee row refers to a pool. It tracks the largest allocated ID independently of changes to the next ID. [Asset conversion check](../checks/shared/asset-conversion.ts)
+
 Coretime’s Broker checks compare reservations and auto-renewals with the limits in installed runtime metadata, verify auto-renewals are ordered by core index, and check that sold capacity stays within the offer. The region check requires a positive timeslice span and a nonzero core mask. [Broker checks](../checks/coretime/broker.ts) · [Broker storage definitions](https://docs.rs/crate/pallet-broker/0.30.0/source/src/lib.rs)
 
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.

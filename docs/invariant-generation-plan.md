@@ -2,9 +2,9 @@
 
 Implement state invariants for the Polkadot relay, Asset Hub, Coretime, People and Collectives. The inventory covered 233 pallet instances. Of those, 147 advance to invariant design, 55 are inputs to other checks, and 31 are excluded from recurring checks.
 
-## Pallets to review
+## Pallet inventory
 
-Apply each row to every runtime it names. Keep separate profiles for repeated instances with different configuration.
+The inventory gives the original scope. The catalog below lists the work that remains. Keep separate profiles for repeated instances with different configuration.
 
 | Runtime scope | Pallets |
 | --- | --- |
@@ -99,17 +99,6 @@ Asset Hub. AssetsPrecompiles.
 | Join | Asset Hub | `AssetsPrecompiles.AssetIndexToForeignAssetId`, `AssetsPrecompiles.ForeignAssetIdToAssetIndex` | AssetIndexToForeignAssetId and ForeignAssetIdToAssetIndex are inverse mappings. |
 | Join | Asset Hub | `AssetsPrecompiles.AssetIndexToForeignAssetId`, `AssetsPrecompiles.NextAssetIndex` | Every key in AssetIndexToForeignAssetId is strictly below NextAssetIndex. If NextAssetIndex is absent, use its zero default. Maintain the highest stored index. Apply the metadata default if the next-index key is absent. |
 
-#### pallet-asset-conversion
-
-Asset Hub and People. AssetConversion.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Keyed | Asset Hub, People | `AssetConversion.Pools` | Every stored Pools key identifies two distinct assets. |
-| Group | Asset Hub, People | `AssetConversion.Pools` | No two Pools entries reference the same LP asset ID. Group by decoded LP asset ID and flag a count above one. |
-| Join | Asset Hub, People | `AssetConversion.Pools`, `AssetConversion.NextPoolAssetId` | When Pools is nonempty, NextPoolAssetId is set and each Pools.lp_token is strictly below it. A missing next ID is valid when there are no pools. Avoid invalidating every pool for a counter update by maintaining the maximum allocated ID. |
-| Join | Asset Hub, People | `AssetConversion.PoolFees`, `AssetConversion.Pools` | Every PoolFees entry refers to an existing Pools entry. |
-
 #### pallet-psm
 
 Asset Hub. Psm.
@@ -181,14 +170,6 @@ Asset Hub. Revive.
 | Group | Asset Hub | `Revive.CodeInfoOf`, `Revive.AccountInfoOf` | For each nonzero code hash, CodeInfoOf.refcount equals the count of AccountInfoOf.Contract code references plus AccountInfoOf.DelegatedEOA snapshot code references under the v2.7.0 Revive profile. Reject a nonzero reference with no CodeInfoOf entry. Project contract and delegated EOA snapshot references by hash. Ignore the zero hash and check both the counted references and the stored metadata. |
 | Hash | Asset Hub | `Revive.PristineCode` | For each PristineCode entry, Keccak-256 of the stored bytecode equals the key. Hash the decoded byte vector without its SCALE length prefix. Cache Keccak-256 per changed bytecode row. Measure bootstrap cost separately from per-block updates. |
 | Hash | Asset Hub | `Revive.OriginalAccount` | Each Revive.OriginalAccount key equals the final 20 bytes of Keccak-256 of its stored AccountId32, or the first 20 bytes for an Ethereum-derived AccountId32 with twelve trailing 0xee bytes. |
-
-#### Cross-pallet asset accounting
-
-Asset Hub and People wire AssetConversion to PoolAssets and the trust-backed Assets instance to AssetsHolder.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub, People | `AssetConversion.Pools`, `PoolAssets.Asset` | Each AssetConversion.Pools record resolves to an existing PoolAssets.Asset entry for its configured LP asset ID. |
 
 ### Consensus, staking and relay state
 

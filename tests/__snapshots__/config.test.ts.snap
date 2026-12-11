@@ -6,6 +6,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
     "available": [
       "account-consumer-references",
       "account-existence-references",
+      "asset-conversion-pools",
       "asset-freezer-reasons",
       "asset-freezer-totals",
       "asset-holder-accounts",
@@ -156,6 +157,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
     "available": [
       "account-consumer-references",
       "account-existence-references",
+      "asset-conversion-pools",
       "asset-holder-accounts",
       "asset-holder-amounts",
       "asset-holder-reasons",

@@ -12,6 +12,7 @@ import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
+import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import { balanceReasonChecks } from "../../checks/shared/balance-reasons.ts"
 import {
@@ -174,10 +175,11 @@ async function fixture(
       accounts: number,
       sufficients: number,
       destroying = false,
+      pallet = "Assets",
     ) {
       const owner = address(id)
       return row(
-        key("Assets", "Asset", id),
+        key(pallet, "Asset", id),
         query.Assets.Asset.value.enc({
           owner,
           issuer: owner,
@@ -1132,6 +1134,71 @@ test("Asset Hub freezer totals equal the maximum and clear with their records", 
     f.runner.dispose()
   }
 })
+
+test.each([assetHubGenesis, peopleGenesis] as const)(
+  "asset conversion checks maintain LP membership and bounds on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, { assetConversionPools })
+    const { query } = await getTypedCodecs(assetHub)
+    const location = (parents: number) => ({
+      parents,
+      interior: { type: "Here", value: undefined },
+    })
+    const key = (store: "Pools" | "PoolFees", left: number, right: number) =>
+      f.key("AssetConversion", store, [location(left), location(right)])
+    const pool = (left: number, right: number, id: number | null) =>
+      f.row(
+        key("Pools", left, right),
+        id === null ? null : query.AssetConversion.Pools.value.enc(id),
+      )
+    const fee = (left: number, right: number, value: number | null) =>
+      f.row(
+        key("PoolFees", left, right),
+        value === null ? null : query.AssetConversion.PoolFees.value.enc(value),
+      )
+    const next = (id: number | null) =>
+      f.row(
+        f.key("AssetConversion", "NextPoolAssetId"),
+        id === null
+          ? null
+          : query.AssetConversion.NextPoolAssetId.value.enc(id),
+      )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([
+          pool(0, 0, 8),
+          pool(0, 1, 8),
+          pool(0, 2, 3),
+          fee(0, 3, 1),
+          next(8),
+        ]),
+      ).toMatchSnapshot(
+        "duplicate asset, same-asset pair, missing assets, stale fee, and next id",
+      )
+      expect(
+        f.run([
+          pool(0, 0, null),
+          fee(0, 3, null),
+          f.asset(8, 1, 1, false, "PoolAssets"),
+          f.asset(3, 1, 1, false, "PoolAssets"),
+          next(9),
+        ]),
+      ).toEqual(ok)
+      const { projections } = f.runner.sdk.counters
+      expect(f.run([next(8)])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(f.runner.sdk.counters.projections).toBe(projections)
+      expect(f.run([pool(0, 1, null), next(4)])).toEqual(ok)
+      expect(f.run([pool(0, 2, null), next(null)])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

@@ -242,6 +242,26 @@ exports[`Coretime Broker checks track bounds, ordering, and keyed region validit
 ]
 `;
 
+exports[`asset conversion checks maintain LP membership and bounds on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: duplicate asset, same-asset pair, missing assets, stale fee, and next id 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { duplicateLpAssets: 0, invalidPairs: 0, missingLpAssets: 0, feesWithoutPools: 0, nextIdCoversAllocations: true }, received { duplicateLpAssets: 1, invalidPairs: 1, missingLpAssets: 3, feesWithoutPools: 1, nextIdCoversAllocations: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset conversion checks maintain LP membership and bounds on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: duplicate asset, same-asset pair, missing assets, stale fee, and next id 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { duplicateLpAssets: 0, invalidPairs: 0, missingLpAssets: 0, feesWithoutPools: 0, nextIdCoversAllocations: true }, received { duplicateLpAssets: 1, invalidPairs: 1, missingLpAssets: 3, feesWithoutPools: 1, nextIdCoversAllocations: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

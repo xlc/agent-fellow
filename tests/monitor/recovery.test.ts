@@ -184,13 +184,7 @@ test("deadline expiry during synchronous work leaves the commit unentered", asyn
     }),
   ).rejects.toThrowErrorMatchingSnapshot()
   expect(commits).toBe(0)
-  await buffer.runNext(signal, async (run) => {
-    expect([run.recovery, run.head.observedAt]).toEqual(["retry", 10])
-    return () => {
-      commits++
-    }
-  })
-  expect(commits).toBe(1)
+  expect(buffer.pending).toBe(false)
 })
 
 test("a skipped best-head interval selects the latest head for reconciliation", async () => {

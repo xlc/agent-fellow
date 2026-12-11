@@ -175,8 +175,8 @@ Alerts include the original block, result, incident, and delivery IDs. Correctio
 The core appends these arguments after any configured `command.args`. The message is one argument, including its line breaks.
 
 ```text
-notify send <destination> <delivery-id> <message>
-notify reconcile <destination> <delivery-id>
+send <destination> <delivery-id> <message>
+reconcile <destination> <delivery-id>
 ```
 
 Use the delivery ID to look up an uncertain send. Return one JSON result on stdout. A successful delivery can return `{"status":"delivered"}` and optionally include `"receipt":{"messageId":"provider-id"}`. Return `{"status":"retryable"}` when the provider definitively did not accept the message and another send is safe. An optional `retryAfterMs` sets a minimum wait. Use `{"status":"permanent"}` for a definitive rejection and `{"status":"unknown"}` when acceptance remains uncertain.

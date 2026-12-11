@@ -14,7 +14,6 @@ type Recovery =
   | "branch-change"
   | "overflow"
   | "storage-gap"
-  | "retry"
 type Target = { head: BestHeadEvent; recovery: Recovery | null }
 
 export type HeadRun = Target & {
@@ -131,10 +130,8 @@ export class BestHeadBuffer {
       )
     } catch (error) {
       checkSignal(signal)
-      if (!controller.signal.aborted) {
-        this.#recover("retry")
-        throw error
-      }
+      // Superseded runs already have a replacement queued. Other failures end the session.
+      if (!controller.signal.aborted) throw error
     } finally {
       target.release()
       this.#active = undefined

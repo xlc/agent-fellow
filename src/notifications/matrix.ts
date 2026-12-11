@@ -78,16 +78,18 @@ export async function openMatrix(
 ) {
   const deadline = AbortSignal.timeout(5000)
   // Keep the deadline active while the SDK reads the response body.
-  const fetchIdentity = Object.assign(
-    (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-      fetch(input, {
-        ...init,
-        signal: init?.signal
-          ? AbortSignal.any([init.signal, deadline])
-          : deadline,
-      }),
-    { preconnect: fetch.preconnect },
-  )
+  function fetchIdentity(
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) {
+    return fetch(input, {
+      ...init,
+      signal: init?.signal
+        ? AbortSignal.any([init.signal, deadline])
+        : deadline,
+    })
+  }
+  fetchIdentity.preconnect = fetch.preconnect
   const auth = new MatrixClient({
     baseUrl,
     accessToken,

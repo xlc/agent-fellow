@@ -41,7 +41,11 @@ import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 import { accounts, row } from "../reactive/fixture.ts"
 
 const empty = { keys: [], mainTriePrefixes: [] }
-function sumCheck(prefix: Hex = "0xaa", limit = 1_000n): LoadedInvariant {
+function sumCheck(
+  prefix: Hex = "0xaa",
+  limit = 1_000n,
+  observation: string = prefix,
+): LoadedInvariant {
   return {
     reference: { id: "sum", module: "/fixture", category: "general" },
     definition: {
@@ -53,7 +57,7 @@ function sumCheck(prefix: Hex = "0xaa", limit = 1_000n): LoadedInvariant {
         select: () => ({
           kind: "run",
           key: "stable",
-          observation: prefix,
+          observation,
           build({ storage, computed }) {
             const total = storage
               .map({ ...accounts, prefix })
@@ -115,6 +119,7 @@ test.each(["direct", "net"] as const)(
     const mid = node.block(2, node.base)
     const tip = node.block(3, kind === "direct" ? node.base : mid, {
       "0xaa0001": "0x09",
+      "0xaa0003": "0x05",
       "0xbb0002": "0x07",
     })
     const signal = AbortSignal.timeout(5000)
@@ -189,12 +194,28 @@ test.each(["direct", "net"] as const)(
         ["0xaa"],
       ])
       reopen(sum)
+      const commit = spyOn(repo, "commitTransition")
       await start()
+      expect(commit.mock.calls[0]?.[0]).toMatchObject({
+        anchor: { hash: tip.hash },
+        path: [],
+        changes: [],
+      })
+      commit.mockRestore()
       expect(requests).toEqual([])
       expect(lastOutcome()).toMatchObject({
         status: "ok",
-        details: { total: "9" },
+        details: { total: "14" },
       })
+      reopen(sumCheck("0xaa", 1_000n, "resampled"))
+      await start()
+      expect(requests).toEqual([])
+      expect(repo.readObservations()).toEqual([
+        { id: "sum", observation: { state: "resampled" } },
+      ])
+      expect(repo.findRollback(tip.hash)?.observations).toEqual([
+        { id: "sum", observation: { state: "0xaa" } },
+      ])
       reopen(sumCheck("0xbb"))
       const checkpoint = repo.readCheckpoint()
       const pending = repo.outbox.pending(10)
@@ -226,8 +247,11 @@ test.each(["direct", "net"] as const)(
       if (!edge) throw new Error("Missing refreshed edge")
       expect(edge.kind).toBe(kind)
       expect(edge.from.block.hash).toBe(node.base.hash)
+      const undo = [...edge.undo]
+      // The tip-only aa0003 disappeared with its watch. It already matches the edge source.
+      expect(undo).toEqual([row(1, 2), { ...row(2, null), key: "0xbb0002" }])
       const rollback = new StateStore(repo.iterateState(active.generation))
-      rollback.applyTransition(edge.undo)
+      rollback.applyTransition(undo)
       expect([
         ...rollback.scanPrefix({ childTrie: null, prefix: "0x" }),
       ]).toEqual([row(1, 2)])

@@ -289,6 +289,23 @@ function observationDiff(
   return changes
 }
 
+/** Compose tip → previous tip → edge source, dropping changes that cancel out. */
+function refreshUndo(
+  edge: Rollback,
+  tipUndo: readonly StorageChange[],
+  raw: StateStore,
+) {
+  const additions = new Map(tipUndo.map((row) => [addressId(row), row]))
+  const undo: StorageChange[] = []
+  for (const row of edge.undo) {
+    // An overlapping address must recover its value at the original edge source.
+    if (additions.delete(addressId(row))) raw.stageChange(undo, row)
+    else undo.push(row)
+  }
+  for (const row of additions.values()) undo.push(row)
+  return undo
+}
+
 /** The chain's single writer owns this cache. A failed or superseded transition reloads from SQLite. */
 export class MonitorTransitions {
   #runner?: InvariantRunner
@@ -437,37 +454,18 @@ export class MonitorTransitions {
     )
     const previous = reverse.length ? new Map(durable) : durable
     for (const edge of reverse) applyObservations(previous, edge.observations)
-    let rollbackObservations = previous
-    let from = anchor
-    // Rebuild the last edge on a refresh so undo includes new watches and still reaches its original source.
-    if (
-      anchor.block.hash === best.hash &&
-      best.number > active.finalized.number
-    ) {
-      const edge = rollbackFrom(repo, best, active.finalized)
-      reverse.push(edge)
-      from = edge.from
-      rollbackObservations = new Map(previous)
-      applyObservations(rollbackObservations, edge.observations)
-    }
+    const incoming =
+      anchor.block.hash === best.hash && best.number > active.finalized.number
+        ? rollbackFrom(repo, best, active.finalized)
+        : undefined
     const raw =
       this.#runner?.sdk.raw ??
       new StateStore(repo.iterateState(active.generation))
-    run.check()
-    const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
-    let refresh =
-      run.recovery === "startup" && active.best.block.hash === best.hash
-        ? await prepareWatchRefresh(pin, active.best.watch, prepared.watch, raw)
-        : undefined
-    run.check()
     const rewrites = reverse.length ? new Map<string, StorageChange>() : null
     if (rewrites) {
       this.dispose()
       for (const edge of reverse) {
         const delta = raw.applyTransition(edge.undo)
-        // A same-tip restart rewinds just its incoming edge. Replay the old tip
-        // before its staged watch edits so settlement rebuilds undo from the edge source.
-        if (refresh) refresh = delta.undo.concat(refresh)
         for (const change of delta.changes)
           rewrites.set(addressId(change), change)
       }
@@ -480,21 +478,23 @@ export class MonitorTransitions {
     pin.signal.addEventListener("abort", discard, { once: true })
     try {
       run.check()
+      const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       const feedWaitMs =
         run.recovery === null
           ? Math.min(250, this.config.connectionTimeoutMs)
           : null
       const changes =
-        refresh ??
-        (await prepareStorage(
-          source,
-          pin,
-          from,
-          prepared.watch,
-          raw,
-          feedWaitMs,
-        ))
+        run.recovery === "startup" && active.best.block.hash === best.hash
+          ? await prepareWatchRefresh(pin, anchor.watch, prepared.watch, raw)
+          : await prepareStorage(
+              source,
+              pin,
+              anchor,
+              prepared.watch,
+              raw,
+              feedWaitMs,
+            )
       const check = await confirmFinality(
         source,
         run,
@@ -516,19 +516,32 @@ export class MonitorTransitions {
             },
           )
           const next = settledObservations(registry, previous, observations)
-          const direct = best.parentHash === from.block.hash
-          const path: StagedRollback[] =
-            from.block.hash === best.hash
-              ? []
-              : [
-                  {
-                    kind: direct ? "direct" : "net",
-                    from,
-                    to: best,
-                    undo: delta.undo,
-                    observations: observationDiff(next, rollbackObservations),
-                  },
-                ]
+          const observationUndo = observationDiff(next, previous)
+          const path: StagedRollback[] = []
+          const direct = best.parentHash === anchor.block.hash
+          if (anchor.block.hash !== best.hash) {
+            path.push({
+              kind: direct ? "direct" : "net",
+              from: anchor,
+              to: best,
+              undo: delta.undo,
+              observations: observationUndo,
+            })
+          } else if (incoming) {
+            const changed =
+              delta.undo.length ||
+              observationUndo.length ||
+              !isDeepStrictEqual(anchor, head)
+            if (changed) {
+              const baseline = new Map(previous)
+              applyObservations(baseline, incoming.observations)
+              path.push({
+                ...incoming,
+                undo: refreshUndo(incoming, delta.undo, raw),
+                observations: observationDiff(next, baseline),
+              })
+            }
+          }
           if (rewrites) {
             for (const row of delta.changes) rewrites.set(addressId(row), row)
           }
@@ -536,7 +549,7 @@ export class MonitorTransitions {
             best.hash !== active.best.block.hash &&
             (!direct || reverse.length > 0)
           const metadata = descriptors(prepared).filter(
-            (runtime) => !from.runtimes.includes(runtimeIdentity(runtime)),
+            (runtime) => !anchor.runtimes.includes(runtimeIdentity(runtime)),
           )
           const changedObservations = observationDiff(durable, next)
           check()
@@ -544,7 +557,7 @@ export class MonitorTransitions {
             expected,
             best: head,
             finalized: active.finalized,
-            anchor: from.block,
+            anchor: path[0]?.from.block ?? anchor.block,
             path,
             changes: rewrites ? [...rewrites.values()] : delta.changes,
             metadata,

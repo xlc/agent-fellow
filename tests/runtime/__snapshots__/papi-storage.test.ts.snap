@@ -32,3 +32,5 @@ exports[`a shared group evaluates independent assertions on Asset Hub and relay 
 `;
 
 exports[`typed entries keep the reference representation and reject incompatible storage layouts 1`] = `"Unknown storage layout for Balances.TotalIssuance"`;
+
+exports[`runtime constants follow the installed metadata and reject incompatible types 1`] = `"Unsupported u32 constant Broker.MaxAutoRenewals"`;

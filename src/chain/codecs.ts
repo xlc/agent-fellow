@@ -5,7 +5,7 @@ import {
   Storage,
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
-import { bytes } from "./rpc.ts"
+import { bytes, fromHex } from "./rpc.ts"
 import { ChainError, type Hex, type RuntimeDescriptor } from "./source.ts"
 import { storageLayout } from "./storage-layout.ts"
 
@@ -57,16 +57,7 @@ export class StorageCodecs {
     entry: string,
   ): StorageCodec | undefined {
     try {
-      let cached = this.#metadata.get(runtime.metadataHash)
-      if (!cached) {
-        cached = buildMetadataCodecs(runtime.metadata)
-        if (this.#metadata.size >= 8) {
-          const oldest = this.#metadata.keys().next()
-          if (!oldest.done) this.#metadata.delete(oldest.value)
-        }
-        this.#metadata.set(runtime.metadataHash, cached)
-      }
-      return cached(pallet, entry, runtime.metadataHash)
+      return this.#forRuntime(runtime).storage(pallet, entry)
     } catch (cause) {
       throw new ChainError(
         "unsupported",
@@ -75,17 +66,44 @@ export class StorageCodecs {
       )
     }
   }
+
+  u32Constant(
+    runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
+    pallet: string,
+    name: string,
+  ): number {
+    try {
+      return this.#forRuntime(runtime).u32Constant(pallet, name)
+    } catch (cause) {
+      throw new ChainError(
+        "unsupported",
+        `Unsupported u32 constant ${pallet}.${name}`,
+        { cause },
+      )
+    }
+  }
+
+  #forRuntime(runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">) {
+    const cached = this.#metadata.get(runtime.metadataHash)
+    if (cached) return cached
+    const codecs = buildMetadataCodecs(runtime.metadata, runtime.metadataHash)
+    if (this.#metadata.size >= 8) {
+      const oldest = this.#metadata.keys().next()
+      if (!oldest.done) this.#metadata.delete(oldest.value)
+    }
+    this.#metadata.set(runtime.metadataHash, codecs)
+    return codecs
+  }
 }
 
-function buildMetadataCodecs(raw: Uint8Array) {
+function buildMetadataCodecs(raw: Uint8Array, identity: Hex) {
   const metadata = unifyMetadata(decAnyMetadata(raw))
   const builder = getDynamicBuilder(getLookupFn(metadata))
   const entries = new Map<string, StorageCodec>()
-  return (
+  function storageCodec(
     pallet: string,
     entry: string,
-    identity: Hex,
-  ): StorageCodec | undefined => {
+  ): StorageCodec | undefined {
     const id = JSON.stringify([pallet, entry])
     const existing = entries.get(id)
     if (existing) return existing
@@ -137,5 +155,19 @@ function buildMetadataCodecs(raw: Uint8Array) {
     }
     entries.set(id, result)
     return result
+  }
+  return {
+    storage: storageCodec,
+    u32Constant(pallet: string, name: string): number {
+      const constant = metadata.pallets
+        .find((item) => item.name === pallet)
+        ?.constants.find((item) => item.name === name)
+      if (!constant) throw new Error("Missing runtime constant")
+      const type = metadata.lookup[constant.type]?.def
+      if (type?.tag !== "primitive" || type.value.tag !== "u32")
+        throw new Error("Unexpected runtime constant type")
+      const codec = builder.buildConstant(pallet, name)
+      return decodeStorageValue(codec, fromHex(bytes(constant.value)))
+    },
   }
 }

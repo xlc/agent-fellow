@@ -4,13 +4,19 @@ import {
   Blake2256,
   decAnyMetadata,
   metadata,
+  u32,
   u128,
 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
-import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
+import {
+  assetHub,
+  coretime,
+  relay,
+} from "../../.papi/descriptors/dist/index.js"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
+  coretimeGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
@@ -163,6 +169,35 @@ test("typed entries keep the reference representation and reject incompatible st
   expect(() =>
     assetHubStorage.entries.Balances.TotalIssuance.resolve(changed, codecs),
   ).toThrowErrorMatchingSnapshot()
+})
+
+test("runtime constants follow the installed metadata and reject incompatible types", async () => {
+  const reference = await coretime.getMetadata()
+  const candidate = decAnyMetadata(reference)
+  if (candidate.metadata.tag !== "v14") throw new Error("Expected v14 metadata")
+  const broker = candidate.metadata.value.pallets.find(
+    ({ name }) => name === "Broker",
+  )
+  const maximum = broker?.constants.find(
+    ({ name }) => name === "MaxAutoRenewals",
+  )
+  const invalidType = candidate.metadata.value.lookup.find(
+    ({ def }) => def.tag === "primitive" && def.value.tag === "u128",
+  )
+  if (!maximum || !invalidType) throw new Error("Missing constant metadata")
+  const codecs = new StorageCodecs()
+  const read = (raw: Uint8Array) =>
+    codecs.u32Constant(
+      runtime(coretimeGenesis, raw).installed,
+      "Broker",
+      "MaxAutoRenewals",
+    )
+  expect(read(reference)).toBe(100)
+  maximum.value = toHex(u32.enc(17))
+  expect(read(metadata.enc(candidate))).toBe(17)
+  maximum.type = invalidType.id
+  maximum.value = toHex(u128.enc(17n))
+  expect(() => read(metadata.enc(candidate))).toThrowErrorMatchingSnapshot()
 })
 
 test("typed reads use FRAME defaults and require inputs to be registered before evaluation", async () => {

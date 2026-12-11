@@ -192,6 +192,56 @@ exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77
 ]
 `;
 
+exports[`Coretime Broker checks track bounds, ordering, and keyed region validity: out-of-bounds reservations, renewals, sale and regions 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected at most 100, received 101",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected at most 50, received 51",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected at most 10, received 11",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Coretime Broker checks track bounds, ordering, and keyed region validity: misordered renewals 1`] = `
+[
+  {
+    "details": {
+      "field": "core",
+    },
+    "kind": "evaluated",
+    "message": "Expected at most 1, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

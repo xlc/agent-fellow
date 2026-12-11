@@ -136,18 +136,6 @@ Asset Hub. Psm.
 | Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
 | Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
 
-#### pallet-broker
-
-Coretime. Broker.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Coretime | `Broker.Reservations`, `MaxReservedCores` | Reservations does not exceed MaxReservedCores. |
-| Read | Coretime | `Broker.AutoRenewals`, `MaxAutoRenewals` | AutoRenewals is sorted by the deployed renewal key and its length does not exceed MaxAutoRenewals. Use the stored core comparator from the deployed Broker implementation. |
-| Read | Coretime | `Broker.SaleInfo` | The number of cores sold in SaleInfo does not exceed the number offered. |
-| Keyed | Coretime | `Broker.Regions` | Every Regions entry has an end timeslice greater than the begin timeslice in its key. |
-| Keyed | Coretime | `Broker.Regions` | Each Regions key has a nonempty core mask. Reject an all-zero decoded mask. |
-
 #### pallet-nfts
 
 Asset Hub. Nfts.

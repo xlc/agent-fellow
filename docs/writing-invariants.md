@@ -60,6 +60,8 @@ The optional accounting checks cover Asset Hub staking, delegated staking, vesti
 
 On all five reference layouts, `balance-holds-covered` checks each account’s reserved balance against the sum of its holds. `balance-restrictions-covered` checks its frozen balance against every lock and freeze. A missing account contributes zero. Both checks track account changes only for owners with a relevant hold, lock, or freeze row. [Balance checks](../checks/shared/balance-reasons.ts)
 
+Coretime’s Broker checks compare reservations and auto-renewals with the limits in installed runtime metadata, verify auto-renewals are ordered by core index, and check that sold capacity stays within the offer. The region check requires a positive timeslice span and a nonzero core mask. [Broker checks](../checks/coretime/broker.ts) · [Broker storage definitions](https://docs.rs/crate/pallet-broker/0.30.0/source/src/lib.rs)
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

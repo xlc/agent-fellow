@@ -15,6 +15,14 @@ The nodes use named volumes and wait for their readiness checks before the monit
 
 For an existing Asset Hub full node, pass its WebSocket URL to `assetHubStarter({ rpc: "wss://..." })` in `config.ts`, then run `docker compose -f compose.yaml up -d` to start the service alone. For an authenticated endpoint, use `assetHubStarter({ rpcEnv: "ASSET_HUB_RPC" })` and put the URL in the deployment environment. Supply a private endpoint reachable from the service container that provides the required RPC methods, including wildcard `state_subscribeStorage`. [Verify the chain adapter](#verify-the-chain-adapter)
 
+### Deployment verification
+
+On December 11, 2026, an isolated Compose project started the bundled nodes with empty volumes. The relay became healthy first. Asset Hub downloaded 1,610.52 MiB of warp state and reached the import phase, where Docker reported an out-of-memory event and exit code 137. Compose kept the monitor stopped.
+
+A second isolated Compose project used a fresh monitor volume and the existing healthy nodes over their private RPC network. The first monitor transaction committed sequence 1 at Asset Hub block 24,251,431, hash `0xd7cd420d9fe664825f165426e97e0cdfb75d21c53d34d2b32fbc3cf90af39852`. The recorded runtime was `statemint` spec version 2007000. The core recorded `ok` for `total-issuance`, `migration-health`, and `migration-progress` at that checkpoint. [Asset Hub runtime identity](writing-invariants.md#generate-descriptors)
+
+The monitor stopped at sequence 34, block 24,251,464. After restart with the same volume, it retained its state generation, reported readiness at sequence 74, block 24,251,508, and advanced to sequence 99, block 24,251,533. The test projects were stopped with their volumes retained.
+
 ### Guided setup and day-to-day commands
 
 From the checkout, run `bun run operator setup`. For a standalone host helper, `bun run build:operator` builds `dist/agent-fellow`. Run `./dist/agent-fellow setup` from the checkout or use `agent-fellow setup` when the executable is installed on your path. Setup asks about the node and optional chat routes, writes the starter configuration, and checks the config and credentials in a one-off Compose container before starting the stack. Enter a credential variable name for an authenticated RPC endpoint and set it in the same environment file used for chat credentials. Rerun setup to reuse the existing configuration and volumes. Pass `--external` when using a hand-written config for an existing node. The helper remembers the mode for configurations it generates.

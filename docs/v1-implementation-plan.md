@@ -6,15 +6,15 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 ## Remaining work
 
-### Bundled deployment verification
-
-Run the bundled quickstart against the live Polkadot network in an isolated Compose project with fresh relay and Asset Hub volumes. Confirm both nodes reach readiness before the monitor starts. Record the first committed checkpoint and check outcomes on the deployed runtime. Restart the stack with the same volumes and confirm that the checkpoint advances. [Operator quickstart](operations.md#operator-quickstart)
-
 ### Invariant generation
 
 Add the remaining checks and runtime coverage across the five runtimes, starting with exact reads and incremental counts. Then add keyed joins and measure the graph and hash checks. [Invariant check implementation plan](invariant-generation-plan.md)
 
 ## Blocked
+
+### Bundled deployment with fresh node volumes
+
+The isolated relay reached readiness. Docker killed Asset Hub during warp-state import, and Compose exited with a failed dependency while the monitor was still in the `created` state. The remaining verification needs an environment that can complete the fresh-node import. Repeat the quickstart there, confirm both nodes become healthy before the monitor starts, and verify checkpoint advancement after restarting the bundled stack with the same volumes. [Deployment verification record](operations.md#deployment-verification)
 
 ### Live Fellowship Pause adapter
 

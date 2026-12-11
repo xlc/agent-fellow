@@ -23,7 +23,6 @@ Compose starts the Polkadot relay and Asset Hub nodes and waits for them to sync
 | [Writing invariants](docs/writing-invariants.md) | The reactive SDK, incremental operators, runtime profiles, and migration handling |
 | [Operations](docs/operations.md) | Startup, recovery, configuration, and deployment requirements |
 | [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining work, blockers, and acceptance criteria |
-| [Invariant check implementation plan](docs/invariant-generation-plan.md) | Remaining Polkadot check coverage by pallet and runtime |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
 
 ## Development

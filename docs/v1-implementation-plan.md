@@ -1,14 +1,8 @@
 # agent-fellow V1 implementation plan
 
-This plan tracks the remaining V1 work. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
+This plan tracks V1 blockers and acceptance criteria. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
 
 Provisioning chat accounts, administering live deployments, and setting host-specific budgets are outside this plan’s scope.
-
-## Remaining work
-
-### Invariant generation
-
-Add the remaining checks and runtime coverage across the five runtimes, starting with exact reads and incremental counts. Then add keyed joins and measure the graph and hash checks. [Invariant check implementation plan](invariant-generation-plan.md)
 
 ## Blocked
 
@@ -22,4 +16,7 @@ Requires deployed and verified Collectives Pause tracks and a restricted proxy, 
 
 ## Verification and performance acceptance
 
-- **Invariant generation.** Compare incremental results with a full calculation and verify recovery and runtime coverage. [Catalog acceptance](invariant-generation-plan.md#storage-and-acceptance)
+- Compare incremental results with an independent full calculation on a pinned fixture. Cover valid state, violations, missing values and runtime defaults. Exercise relevant inserts, updates, deletes and phase transitions.
+- Verify recovery around durable commits, including a replacement best head and a restart from the checkpoint.
+- Verify RPC capabilities and storage layouts on the intended chain. Measure bootstrap time, memory and per-block evaluation cost on representative workloads before enabling continuous alerts.
+- Run `bun run check` and `bun run test`. Run Chopsticks fixtures under Node.js and keep the monitor on Bun. [Invariant authoring guide](writing-invariants.md)

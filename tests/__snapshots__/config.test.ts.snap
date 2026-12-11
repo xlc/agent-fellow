@@ -23,6 +23,8 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "balance-restrictions-covered",
       "collator-candidate-deposit-order",
       "collator-candidate-ids",
+      "conviction-class-locks",
+      "conviction-voting-records",
       "dap-allocation-total",
       "dap-issuance-clock",
       "delegated-staking-pending-slash",

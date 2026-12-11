@@ -293,16 +293,6 @@ Asset Hub and Collectives. Referenda on Asset Hub, FellowshipReferenda and Ambas
 | Count | Asset Hub, Collectives | `ReferendumInfoFor` | In an ongoing ReferendumInfoFor entry with both blocks recorded, deciding begins before the confirming deadline. |
 | Count | Asset Hub, Collectives | `ReferendumInfoFor`, configured track IDs | An ongoing ReferendumInfoFor entry references a configured track for that pallet instance. Bind the track table per pallet instance and runtime profile. |
 
-#### pallet-conviction-voting
-
-Asset Hub. ConvictionVoting.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | Asset Hub | `ConvictionVoting.VotingFor` | For every VotingFor Casting entry, vote indices are strictly sorted and unique. |
-| Keyed | Asset Hub | `ConvictionVoting.VotingFor` | No VotingFor Delegating entry points back to its own account. |
-| Count | Asset Hub | `ConvictionVoting.ClassLocksFor` | Each ClassLocksFor list contains at most one entry per class ID. |
-
 #### pallet-treasury
 
 Asset Hub and Collectives. Treasury on Asset Hub, FellowshipTreasury and AmbassadorTreasury on Collectives.

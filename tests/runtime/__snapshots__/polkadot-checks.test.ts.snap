@@ -567,6 +567,21 @@ exports[`collective rank counts and both index directions agree for SecretaryCol
 ]
 `;
 
+exports[`conviction voting checks reject misordered votes, self-delegation and repeated locks: duplicate and unordered votes, self-delegation, and duplicate classes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { misordered: 0n, selfDelegations: 0n }, received { misordered: 1n, selfDelegations: 1n }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

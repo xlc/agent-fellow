@@ -82,6 +82,8 @@ Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membershi
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)
 
+The Asset Hub conviction voting checks require strictly increasing vote indices and distinct class lock IDs and report self-delegations. [Conviction voting checks](../checks/asset-hub/conviction-voting.ts)
+
 At finalized Collectives block 10,308,924, the check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed.
 
 `preimage-integrity` checks each stored preimage’s Blake2-256 digest and decoded byte length. It requires stored bytes when the current request status names a length. A request-only update reuses the check result for unchanged preimage bytes. `whitelist-preimage-requests` accepts a positive pending request before the bytes arrive. [Shared preimage checks](../checks/shared/preimage.ts)

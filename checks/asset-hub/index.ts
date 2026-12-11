@@ -9,6 +9,7 @@ import { assetHubScheduler as schedulerIntegrity } from "../shared/scheduler.ts"
 import * as accounting from "./accounting.ts"
 import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
+import * as convictionVoting from "./conviction-voting.ts"
 import * as nftChecks from "./nft-ownership.ts"
 import * as vesting from "./vesting.ts"
 
@@ -23,5 +24,6 @@ export default checksFor(
   accounting,
   nftChecks,
   vesting,
+  convictionVoting,
   { schedulerIntegrity },
 )

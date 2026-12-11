@@ -11,6 +11,7 @@ import {
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
+import * as convictionVoting from "../../checks/asset-hub/conviction-voting.ts"
 import {
   nftOwnership,
   uniquesOwnership,
@@ -2027,6 +2028,74 @@ test.each([
     }
   },
 )
+
+test("conviction voting checks reject misordered votes, self-delegation and repeated locks", async () => {
+  const f = await fixture(assetHubGenesis, convictionVoting)
+  const {
+    query: { ConvictionVoting },
+  } = await getTypedCodecs(assetHub)
+  const first = f.address(1)
+  const second = f.address(2)
+  const current = {
+    delegations: { votes: 0n, capital: 0n },
+    prior: [0, 0n] as [number, bigint],
+  }
+  const voting = (
+    account: string,
+    vote: Parameters<typeof ConvictionVoting.VotingFor.value.enc>[0],
+  ) =>
+    f.row(
+      f.key("ConvictionVoting", "VotingFor", account, 1),
+      ConvictionVoting.VotingFor.value.enc(vote),
+    )
+  const casting = (indices: number[]) =>
+    voting(first, {
+      type: "Casting",
+      value: {
+        ...current,
+        votes: indices.map((index) => [
+          index,
+          { type: "Standard", value: { vote: 128, balance: 1n } },
+        ]),
+      },
+    })
+  const delegating = (target: string) =>
+    voting(second, {
+      type: "Delegating",
+      value: {
+        ...current,
+        target,
+        balance: 1n,
+        conviction: { type: "None", value: undefined },
+      },
+    })
+  const locks = (classes: number[]) =>
+    f.row(
+      f.key("ConvictionVoting", "ClassLocksFor", first),
+      ConvictionVoting.ClassLocksFor.value.enc(classes.map((id) => [id, 1n])),
+    )
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([casting([8, 8, 7]), delegating(second), locks([1, 1])]),
+    ).toMatchSnapshot(
+      "duplicate and unordered votes, self-delegation, and duplicate classes",
+    )
+    expect(f.run([casting([7, 8]), delegating(first), locks([1, 2])])).toEqual(
+      ok,
+    )
+    expect(
+      f.run([
+        { ...casting([]), value: null },
+        { ...delegating(first), value: null },
+        { ...locks([]), value: null },
+      ]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

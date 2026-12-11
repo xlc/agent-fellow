@@ -507,6 +507,66 @@ exports[`relay BEEFY checks start at the configured genesis block: missing activ
 ]
 `;
 
+exports[`collective rank counts and both index directions agree for FellowshipCollective: unindexed member and absent cumulative rank counts 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`collective rank counts and both index directions agree for FellowshipCollective: incorrect count and index above member rank 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`collective rank counts and both index directions agree for AmbassadorCollective: unindexed member and absent cumulative rank counts 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`collective rank counts and both index directions agree for AmbassadorCollective: incorrect count and index above member rank 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`collective rank counts and both index directions agree for SecretaryCollective: unindexed member and absent cumulative rank counts 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`collective rank counts and both index directions agree for SecretaryCollective: incorrect count and index above member rank 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

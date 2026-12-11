@@ -17,6 +17,11 @@ import {
 } from "../../checks/asset-hub/nft-ownership.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
+import {
+  ambassadorRanks,
+  fellowshipRanks,
+  secretaryRanks,
+} from "../../checks/collectives/ranks.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
@@ -1960,6 +1965,68 @@ test("relay BEEFY checks start at the configured genesis block", async () => {
     f.runner.dispose()
   }
 })
+
+test.each([
+  ["FellowshipCollective", fellowshipRanks],
+  ["AmbassadorCollective", ambassadorRanks],
+  ["SecretaryCollective", secretaryRanks],
+] as const)(
+  "collective rank counts and both index directions agree for %s",
+  async (pallet, ranked) => {
+    const f = await fixture(collectivesGenesis, { ranked })
+    const { query } = await getTypedCodecs(collectives)
+    const first = f.address(1)
+    const second = f.address(2)
+    const row = (entry: string, value: Uint8Array | null, ...args: unknown[]) =>
+      f.row(f.key(pallet, entry, ...args), value)
+    const member = (account: string, rank: number) =>
+      row("Members", query[pallet].Members.value.enc(rank), account)
+    const count = (rank: number, value: number | null) =>
+      row(
+        "MemberCount",
+        value === null ? null : query[pallet].MemberCount.value.enc(value),
+        rank,
+      )
+    const index = (rank: number, slot: number, account: string) => [
+      row("IdToIndex", query[pallet].IdToIndex.value.enc(slot), rank, account),
+      row("IndexToId", query[pallet].IndexToId.value.enc(account), rank, slot),
+    ]
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([
+          member(first, 2),
+          member(second, 0),
+          count(0, 2),
+          ...index(0, 1, first),
+        ]),
+      ).toMatchSnapshot("unindexed member and absent cumulative rank counts")
+      expect(
+        f.run([
+          count(1, 1),
+          count(2, 1),
+          ...index(0, 0, second),
+          ...index(1, 0, first),
+          ...index(2, 0, first),
+        ]),
+      ).toEqual(ok)
+      expect(f.run([count(0, 1), ...index(1, 1, second)])).toMatchSnapshot(
+        "incorrect count and index above member rank",
+      )
+      const removed = index(1, 1, second).map((row) => ({
+        ...row,
+        value: null,
+      }))
+      expect(f.run([count(0, 2), ...removed])).toEqual(ok)
+      const reduced = index(2, 0, first).map((row) => ({ ...row, value: null }))
+      expect(f.run([member(first, 1), count(2, 0), ...reduced])).toEqual(ok)
+      expect(f.run([count(2, null)])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

@@ -4,10 +4,12 @@ import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 import { collectivesScheduler as schedulerIntegrity } from "../shared/scheduler.ts"
 import * as alliance from "./alliance.ts"
+import * as ranks from "./ranks.ts"
 
 export default checksFor(
   collectivesGenesis,
   await balanceReasonChecks(collectives, collectivesGenesis),
   alliance,
+  ranks,
   { schedulerIntegrity },
 )

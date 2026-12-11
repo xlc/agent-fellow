@@ -263,17 +263,6 @@ Relay. Registration, authority commitments and historical state.
 
 ### Governance, identity and collectives
 
-#### pallet-ranked-collective
-
-Collectives. FellowshipCollective, AmbassadorCollective and SecretaryCollective.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Collectives | `IdToIndex`, `IndexToId` | For each rank, IdToIndex and IndexToId are inverse mappings. |
-| Group | Collectives | `Members`, `MemberCount` | For each rank, MemberCount equals the number of Members whose rank is at least that rank. Aggregate by stored rank and derive cumulative counts. Compare missing rank counts with zero. |
-| Group | Collectives | `IndexToId`, `MemberCount` | For each rank, IndexToId contains exactly the index range from zero through MemberCount minus one. Per rank, check row count and the index bounds to prove contiguity. |
-| Group | Collectives | `Members`, `IdToIndex` | For each Members entry, IdToIndex contains that account at exactly the ranks from zero through its recorded rank. Group index ranks by account and compare coverage with the member's recorded rank. |
-
 #### pallet-core-fellowship
 
 Collectives. FellowshipCore and AmbassadorCore.

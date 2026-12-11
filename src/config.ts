@@ -91,7 +91,7 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     kind: z.literal("matrix"),
     accessTokenEnv: environmentKey,
-    baseUrl: z.string().refine((value) => matrixBaseUrl(value) !== undefined),
+    baseUrl: z.string(),
     stateDirectory: pathText.optional(),
     commands: z
       .strictObject({
@@ -343,8 +343,19 @@ export function validateConfig(
           `Invalid webhook provider ID at ${field}.id`,
         )
     }
-    if (provider.kind === "matrix" && provider.stateDirectory !== undefined)
-      provider.stateDirectory = resolve(baseDirectory, provider.stateDirectory)
+    if (provider.kind === "matrix") {
+      const baseUrl = matrixBaseUrl(provider.baseUrl)
+      if (!baseUrl)
+        throw new ConfigurationError(
+          `Invalid configuration at ${field}.baseUrl`,
+        )
+      provider.baseUrl = baseUrl
+      if (provider.stateDirectory !== undefined)
+        provider.stateDirectory = resolve(
+          baseDirectory,
+          provider.stateDirectory,
+        )
+    }
   }
   for (const [index, provider] of config.chatProviders.entries()) {
     if (provider.kind !== "script") continue
@@ -539,6 +550,10 @@ export function providerCredentialKeys(provider: ChatProvider): string[] {
         ? [provider.botTokenEnv, provider.commands.signingSecretEnv]
         : [provider.botTokenEnv]
   }
+}
+
+export function matrixStateDirectory(config: Config, provider: MatrixProvider) {
+  return provider.stateDirectory ?? join(config.dataDirectory, "matrix")
 }
 
 export function notificationInvocation(

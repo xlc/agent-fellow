@@ -7,6 +7,7 @@ import {
   type Command,
   type Config,
   ConfigurationError,
+  matrixStateDirectory,
   monitorConfig,
   providerCredentialKeys,
 } from "../config.ts"
@@ -60,13 +61,13 @@ export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
           `${field} requires ${key} in the service environment.`,
         )
     }
-    if (provider.kind === "matrix" && provider.stateDirectory)
+    if (provider.kind === "matrix")
       await checkWritableDirectory(
-        provider.stateDirectory,
+        matrixStateDirectory(config, provider),
         `${field} stateDirectory`,
       )
   }
-  const monitors = []
+  const workers = []
   for (const chain of config.chains) {
     signal.throwIfAborted()
     for (const check of chain.checks)
@@ -74,16 +75,17 @@ export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
         check.command,
         `Chain ${chain.label}, check ${check.id}`,
       )
-    if (!chain.monitor) continue
-    const projected = monitorConfig(config, chain)
-    const invariants = await loadInvariants(projected).catch(() => {
-      throw new ConfigurationError(
-        `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
-      )
-    })
-    monitors.push({ chain, invariants })
+    if (!chain.monitor && chain.checks.length === 0) continue
+    const invariants = chain.monitor
+      ? await loadInvariants(monitorConfig(config, chain)).catch(() => {
+          throw new ConfigurationError(
+            `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
+          )
+        })
+      : []
+    workers.push({ chain, invariants })
   }
-  return monitors
+  return workers
 }
 
 export async function checkOperatorStartup(
@@ -94,7 +96,7 @@ export async function checkOperatorStartup(
     config,
     signal,
   )) {
-    const registry = new InvariantRegistry(invariants)
+    const registry = chain.monitor ? new InvariantRegistry(invariants) : null
     try {
       const source = await openStateSource(
         {
@@ -102,8 +104,10 @@ export async function checkOperatorStartup(
           endpoint: chain.rpc,
           requestTimeoutMs: chain.connectionTimeoutMs,
           startupTimeoutMs: chain.connectionTimeoutMs,
-          probeWatch: async (block) =>
-            (await registry.prepareAt(chain.genesis, block)).watch,
+          probeWatch: registry
+            ? async (block) =>
+                (await registry.prepareAt(chain.genesis, block)).watch
+            : undefined,
         },
         signal,
       )

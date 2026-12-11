@@ -230,6 +230,77 @@ test("local startup checks report missing chat credentials before opening RPC", 
   }
 })
 
+test("local startup checks the default Matrix state directory", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "fellow-matrix-state-"))
+  const tokenEnv = "AGENT_FELLOW_FIXTURE_MATRIX_STARTUP_TOKEN"
+  const previous = process.env[tokenEnv]
+  try {
+    await writeFile(join(directory, "matrix"), "not a directory")
+    process.env[tokenEnv] = "fixture"
+    const config = validateConfig(
+      {
+        ...assetHubStarter({
+          chat: {
+            kind: "matrix",
+            destination: "matrix:!ops:example.test",
+            tokenEnv,
+            baseUrl: "https://matrix.example.test",
+          },
+        }),
+        dataDirectory: directory,
+      },
+      root,
+    )
+    await expect(
+      checkOperatorFiles(config, AbortSignal.timeout(1000)),
+    ).rejects.toThrowErrorMatchingInlineSnapshot(
+      `"Chat provider ops stateDirectory is not writable. Mount a volume writable by the service user."`,
+    )
+  } finally {
+    if (previous === undefined) delete process.env[tokenEnv]
+    else process.env[tokenEnv] = previous
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("startup verifies the RPC genesis for an executable-only chain", async () => {
+  const node = new RpcFixture()
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-script-startup-"))
+  try {
+    const entry = join(directory, "check.ts")
+    await writeFile(entry, "export {}")
+    const config = validateConfig(
+      {
+        dataDirectory: directory,
+        chains: [
+          {
+            genesis: otherGenesis,
+            label: "Executable fixture",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            checks: [
+              {
+                id: "fixture",
+                intervalMs: 1000,
+                command: { runtime: "bun", entry },
+              },
+            ],
+          },
+        ],
+      },
+      directory,
+    )
+    await expect(
+      checkOperatorStartup(config, AbortSignal.timeout(3000)),
+    ).rejects.toThrowErrorMatchingInlineSnapshot(
+      `"Chain Executable fixture has the wrong RPC genesis. Use an endpoint for ${otherGenesis}."`,
+    )
+  } finally {
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test.each([true, false])(
   "a setup test requires a plain message receipt (receipt: %s)",
   async (hasReceipt) => {

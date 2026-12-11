@@ -1,6 +1,5 @@
 import { SQLiteError } from "bun:sqlite"
-import { join } from "node:path"
-import type { Config } from "../config.ts"
+import { type Config, matrixStateDirectory } from "../config.ts"
 import { deliverBotMessage } from "../notifications/chat.ts"
 import { matrixRoom } from "../notifications/destinations.ts"
 import { openMatrix } from "../notifications/matrix.ts"
@@ -33,8 +32,7 @@ export async function testChatRoute(config: Config, id: string) {
         {
           accessToken: token,
           baseUrl: provider.baseUrl,
-          stateDirectory:
-            provider.stateDirectory ?? join(config.dataDirectory, "matrix"),
+          stateDirectory: matrixStateDirectory(config, provider),
         },
         [room],
       )

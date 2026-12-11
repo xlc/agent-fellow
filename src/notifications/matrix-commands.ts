@@ -1,8 +1,11 @@
 import { once } from "node:events"
-import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import type { Config, MatrixProvider } from "../config.ts"
+import {
+  type Config,
+  type MatrixProvider,
+  matrixStateDirectory,
+} from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { createLogger } from "../logger.ts"
 import { commandHandler, credential } from "./commands.ts"
@@ -40,7 +43,7 @@ export class MatrixCommands {
   ) {}
 
   async run(signal: AbortSignal) {
-    const { id, baseUrl, accessTokenEnv, stateDirectory } = this.provider
+    const { id, baseUrl, accessTokenEnv } = this.provider
     const { channelIds } = this.commands
     const log = createLogger().child({ provider: id })
     const execute = commandHandler(
@@ -52,8 +55,7 @@ export class MatrixCommands {
     const env = {
       MATRIX_BASE_URL: baseUrl,
       MATRIX_ACCESS_TOKEN: credential(accessTokenEnv, id),
-      MATRIX_STATE_DIR:
-        stateDirectory ?? join(this.config.dataDirectory, "matrix"),
+      MATRIX_STATE_DIR: matrixStateDirectory(this.config, this.provider),
     }
     const reconnect = () => sleep(2000, undefined, { signal }).catch(() => {})
     const spawn = () =>

@@ -65,6 +65,31 @@ function settings(): ConfigInput {
   }
 }
 
+test("Matrix homeserver URLs use a canonical device identity", () => {
+  const config = validateConfig(
+    {
+      ...settings(),
+      chatProviders: [
+        {
+          id: "matrix",
+          kind: "matrix",
+          baseUrl: "https://MATRIX.example.test:443/proxy///",
+          accessTokenEnv: "MATRIX_ACCESS_TOKEN",
+        },
+      ],
+    },
+    import.meta.dir,
+  )
+  expect(config.chatProviders[0]).toMatchInlineSnapshot(`
+    {
+      "accessTokenEnv": "MATRIX_ACCESS_TOKEN",
+      "baseUrl": "https://matrix.example.test/proxy",
+      "id": "matrix",
+      "kind": "matrix",
+    }
+  `)
+})
+
 test("the dry-run example validates and keeps signer settings out of monitor configuration", async () => {
   const config = await loadConfig(
     join(import.meta.dir, "..", "config.example.ts"),

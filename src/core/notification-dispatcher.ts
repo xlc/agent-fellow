@@ -1,6 +1,9 @@
-import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { ChatProvider, Config } from "../config.ts"
+import {
+  type ChatProvider,
+  type Config,
+  matrixStateDirectory,
+} from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { MatrixCommands } from "../notifications/matrix-commands.ts"
 import type {
@@ -21,7 +24,7 @@ const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
 
 function builtInEnvironment(
   provider: Exclude<ChatProvider, { kind: "script" }>,
-  dataDirectory: string,
+  config: Config,
 ): Record<string, string> | undefined {
   if (provider.kind === "matrix") {
     const token = process.env[provider.accessTokenEnv]
@@ -29,8 +32,7 @@ function builtInEnvironment(
       return {
         MATRIX_ACCESS_TOKEN: token,
         MATRIX_BASE_URL: provider.baseUrl,
-        MATRIX_STATE_DIR:
-          provider.stateDirectory ?? join(dataDirectory, "matrix"),
+        MATRIX_STATE_DIR: matrixStateDirectory(config, provider),
       }
   } else {
     const token = process.env[provider.botTokenEnv]
@@ -114,7 +116,7 @@ export class NotificationDispatcher {
     }
     const matrix = this.matrix.get(provider.id)
     if (matrix) return matrix.deliver(request, includeAck, signal)
-    const env = builtInEnvironment(provider, this.config.dataDirectory)
+    const env = builtInEnvironment(provider, this.config)
     if (!env) return unavailable
     const argv = [process.execPath, "--no-env-file", entry]
     if (includeAck) argv.push("--ack-button")

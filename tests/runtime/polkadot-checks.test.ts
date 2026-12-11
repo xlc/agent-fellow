@@ -28,6 +28,7 @@ import * as broker from "../../checks/coretime/broker.ts"
 import * as identity from "../../checks/people/identity.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayHistory from "../../checks/relay/history.ts"
+import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
@@ -3036,6 +3037,131 @@ test("relay parachain registration reconciles live rows, code references and man
     expect(run([remove(old), remove(future), remove(deposit(2, 3n))])).toEqual(
       ok,
     )
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("relay messaging checks active DMP pages and HRMP indexes and queue totals", async () => {
+  const f = await fixture(relayGenesis, relayMessaging)
+  const { query } = await getTypedCodecs(relay)
+  const { Dmp, Hrmp } = query
+  const channel = { sender: 1, recipient: 2 }
+  const second = { sender: 1, recipient: 3 }
+  const meta = (first_full: bigint, first_free: bigint) =>
+    f.row(
+      f.key("Dmp", "DownwardMessageQueueMeta", 1),
+      Dmp.DownwardMessageQueueMeta.value.enc({ first_full, first_free }),
+    )
+  const page = (index: bigint, id = 1) =>
+    f.row(
+      f.key("Dmp", "DownwardMessageQueuePages", id, index),
+      Dmp.DownwardMessageQueuePages.value.enc({
+        sent_at: 1,
+        msg: new Uint8Array(),
+      }),
+    )
+  const open = (msg_count: number, total_size: number) =>
+    f.row(
+      f.key("Hrmp", "HrmpChannels", channel),
+      Hrmp.HrmpChannels.value.enc({
+        msg_count,
+        total_size,
+        max_capacity: 8,
+        max_total_size: 100,
+        max_message_size: 50,
+        mqc_head: undefined,
+        sender_deposit: 0n,
+        recipient_deposit: 0n,
+      }),
+    )
+  const ingress = f.row(
+    f.key("Hrmp", "HrmpIngressChannelsIndex", 2),
+    Hrmp.HrmpIngressChannelsIndex.value.enc([1]),
+  )
+  const egress = (...recipients: number[]) =>
+    f.row(
+      f.key("Hrmp", "HrmpEgressChannelsIndex", 1),
+      Hrmp.HrmpEgressChannelsIndex.value.enc(recipients),
+    )
+  const messages = f.row(
+    f.key("Hrmp", "HrmpChannelContents", channel),
+    Hrmp.HrmpChannelContents.value.enc([
+      { sent_at: 1, data: new Uint8Array([1]) },
+      { sent_at: 2, data: new Uint8Array([2, 3]) },
+    ]),
+  )
+  const request = (id: typeof channel) =>
+    f.row(
+      f.key("Hrmp", "HrmpOpenChannelRequests", id),
+      Hrmp.HrmpOpenChannelRequests.value.enc({
+        confirmed: false,
+        _age: 0,
+        sender_deposit: 0n,
+        max_message_size: 50,
+        max_capacity: 8,
+        max_total_size: 100,
+      }),
+    )
+  const requests = (...channels: (typeof channel)[]) =>
+    f.row(
+      f.key("Hrmp", "HrmpOpenChannelRequestsList"),
+      Hrmp.HrmpOpenChannelRequestsList.value.enc(channels),
+    )
+  const count = (id: number, value: number) =>
+    f.row(
+      f.key("Hrmp", "HrmpOpenChannelRequestCount", id),
+      Hrmp.HrmpOpenChannelRequestCount.value.enc(value),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready, page(1n, 2)])).toEqual(ok)
+    expect(
+      f.run([
+        meta(5n, 7n),
+        page(4n),
+        page(5n),
+        page(7n),
+        open(2, 4),
+        egress(3),
+        messages,
+        requests(second),
+        request(channel),
+        count(2, 1),
+      ]),
+    ).toMatchSnapshot(
+      "missing active page, invalid channel references and mismatched open requests",
+    )
+    expect(
+      f.run([
+        page(6n),
+        remove(page(7n)),
+        open(2, 3),
+        ingress,
+        egress(2),
+        requests(channel, second),
+        request(second),
+        count(1, 2),
+        remove(count(2, 1)),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([meta(6n, 5n)])[0]).toMatchSnapshot(
+      "reversed downward message range",
+    )
+    expect(
+      f.run([
+        meta(6n, 7n),
+        open(0, 0),
+        remove(messages),
+        requests(second),
+        remove(request(channel)),
+        count(1, 1),
+      ]),
+    ).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

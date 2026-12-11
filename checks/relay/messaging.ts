@@ -1,0 +1,224 @@
+import { relay } from "../../.papi/descriptors/dist/index.js"
+import { relayGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { expect } from "../../src/invariants/expect.ts"
+import {
+  keyedStorage,
+  storageFor,
+  storageValue,
+} from "../../src/invariants/papi-storage.ts"
+import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { frameProfile } from "../shared/frame-check.ts"
+
+const profile = { ...frameProfile, chains: [relayGenesis] as const }
+const { entries } = await storageFor(relay)
+
+export const downwardMessagePages = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const { DownwardMessageQueueMeta, DownwardMessageQueuePages } = entries.Dmp
+    const meta = keyedStorage(DownwardMessageQueueMeta.resolve(runtime, codecs))
+    const pages = keyedStorage(
+      DownwardMessageQueuePages.resolve(runtime, codecs),
+    )
+    return {
+      data: { keys: [], mainTriePrefixes: [meta.prefix, pages.prefix] },
+      build({ storage, computed }) {
+        const queues = storage.map(meta)
+        const reversed = queues.count(
+          "downward message queues with reversed bounds",
+          ({ first_full, first_free }) => first_full > first_free,
+        )
+        const required = queues.sum(
+          "expected active downward message pages",
+          ({ first_full, first_free }) =>
+            first_full <= first_free ? first_free - first_full : 0n,
+        )
+        const actual = storage
+          .map(pages)
+          .sum("stored active downward message pages", (_, [id, index]) => {
+            const range = queues.get([id])
+            return range &&
+              index >= range.first_full &&
+              index < range.first_free
+              ? 1n
+              : 0n
+          })
+        // Each distinct page can fill only its own queue's range.
+        return computed("downward message page coverage", () =>
+          expect({
+            reversedRanges: reversed.get(),
+            activePages: actual.get(),
+          }).toEqual({ reversedRanges: 0, activePages: required.get() }),
+        )
+      },
+    }
+  },
+)
+
+export const hrmpChannels = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const {
+      HrmpChannels,
+      HrmpIngressChannelsIndex,
+      HrmpEgressChannelsIndex,
+      HrmpChannelContents,
+    } = entries.Hrmp
+    const channels = keyedStorage(HrmpChannels.resolve(runtime, codecs))
+    const ingress = keyedStorage(
+      HrmpIngressChannelsIndex.resolve(runtime, codecs),
+    )
+    const egress = keyedStorage(
+      HrmpEgressChannelsIndex.resolve(runtime, codecs),
+    )
+    const contents = keyedStorage(HrmpChannelContents.resolve(runtime, codecs))
+    return {
+      data: {
+        keys: [],
+        mainTriePrefixes: [
+          channels.prefix,
+          ingress.prefix,
+          egress.prefix,
+          contents.prefix,
+        ],
+      },
+      build({ storage, computed }) {
+        const open = storage.map(channels)
+        const incoming = storage.map(ingress)
+        const outgoing = storage.map(egress)
+        const inbound = incoming.map(
+          "HRMP senders per recipient",
+          (senders) => new Set(senders),
+        )
+        const outbound = outgoing.map(
+          "HRMP recipients per sender",
+          (recipients) => new Set(recipients),
+        )
+        const missingIngress = incoming.count(
+          "HRMP ingress records without an open channel",
+          (senders, [recipient]) =>
+            senders.some((sender) => !open.has([{ sender, recipient }])),
+        )
+        const missingEgress = outgoing.count(
+          "HRMP egress records without an open channel",
+          (recipients, [sender]) =>
+            recipients.some((recipient) => !open.has([{ sender, recipient }])),
+        )
+        const unindexed = open.count(
+          "open HRMP channels without both indexes",
+          (_, [{ sender, recipient }]) =>
+            !inbound.get([recipient])?.has(sender) ||
+            !outbound.get([sender])?.has(recipient),
+        )
+        const sizes = storage
+          .map(contents)
+          .map("HRMP channel message counts and payload bytes", (messages) => ({
+            count: messages.length,
+            bytes: messages.reduce(
+              (total, { data }) => total + data.byteLength,
+              0,
+            ),
+          }))
+        const wrongSizes = open.count(
+          "HRMP channels with mismatched message statistics",
+          ({ msg_count, total_size }, key) => {
+            const queued = sizes.get(key)
+            return (
+              msg_count !== (queued?.count ?? 0) ||
+              total_size !== (queued?.bytes ?? 0)
+            )
+          },
+        )
+        return computed("HRMP channel integrity", () =>
+          expect({
+            invalidIngress: missingIngress.get(),
+            invalidEgress: missingEgress.get(),
+            unindexedChannels: unindexed.get(),
+            channelsWithWrongTotals: wrongSizes.get(),
+          }).toEqual({
+            invalidIngress: 0,
+            invalidEgress: 0,
+            unindexedChannels: 0,
+            channelsWithWrongTotals: 0,
+          }),
+        )
+      },
+    }
+  },
+)
+
+export const hrmpOpenRequests = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const {
+      HrmpOpenChannelRequestsList,
+      HrmpOpenChannelRequests,
+      HrmpOpenChannelRequestCount,
+    } = entries.Hrmp
+    const list = storageValue(
+      HrmpOpenChannelRequestsList.resolve(runtime, codecs),
+    )
+    const requests = keyedStorage(
+      HrmpOpenChannelRequests.resolve(runtime, codecs),
+    )
+    const counts = keyedStorage(
+      HrmpOpenChannelRequestCount.resolve(runtime, codecs),
+    )
+    return {
+      data: {
+        keys: [list.address],
+        mainTriePrefixes: [requests.prefix, counts.prefix],
+      },
+      build({ storage, computed }) {
+        const pending = storage.map(requests)
+        const queued = storage.value(list)
+        const listed = computed(
+          "listed HRMP request keys",
+          () =>
+            new Set(
+              (queued.get() ?? []).map((channel) => requests.encode([channel])),
+            ),
+        )
+        const unlisted = pending.count(
+          "unlisted HRMP requests",
+          (_, key) => !listed.get().has(requests.encode(key)),
+        )
+        const calculated = storage.groupSums(
+          "HRMP requests per sender",
+          requests,
+          (_, [{ sender }]) => [counts.encode([sender]), [1n]],
+        )
+        const recorded = storage.groupSums(
+          "recorded HRMP request counts",
+          counts,
+          (count, key) => [counts.encode(key), [BigInt(count)]],
+        )
+        return computed("HRMP open request integrity", () => {
+          const senders = new Set([...calculated.keys(), ...recorded.keys()])
+          let mismatchedCounts = 0
+          for (const sender of senders) {
+            if (
+              (calculated.get(sender)[0] ?? 0n) !==
+              (recorded.get(sender)[0] ?? 0n)
+            )
+              mismatchedCounts++
+          }
+          return expect({
+            unlistedRequests: unlisted.get(),
+            unbackedListEntries: (queued.get() ?? []).filter(
+              (channel) => !pending.has([channel]),
+            ).length,
+            sendersWithWrongCounts: mismatchedCounts,
+          }).toEqual({
+            unlistedRequests: 0,
+            unbackedListEntries: 0,
+            sendersWithWrongCounts: 0,
+          })
+        })
+      },
+    }
+  },
+)

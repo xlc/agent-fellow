@@ -1124,6 +1124,34 @@ exports[`relay parachain registration reconciles live rows, code references and 
 }
 `;
 
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: missing active page, invalid channel references and mismatched open requests 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { reversedRanges: 0, activePages: 2n }, received { reversedRanges: 0, activePages: 1n }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0 }, received { invalidIngress: 0, invalidEgress: 1, unindexedChannels: 1, channelsWithWrongTotals: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 1, unbackedListEntries: 1, sendersWithWrongCounts: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed downward message range 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { reversedRanges: 0, activePages: 0n }, received { reversedRanges: 1, activePages: 0n }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

@@ -212,17 +212,6 @@ Asset Hub. Dap.
 | --- | --- | --- | --- |
 | Read | Asset Hub | `Dap.BudgetAllocation`, configured budget recipient keys | Every BudgetAllocation key is a registered recipient under the deployed configuration. |
 
-#### polkadot-runtime-parachains
-
-Relay. Dmp and Hrmp.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Relay | `Dmp.DownwardMessageQueueMeta`, `Dmp.DownwardMessageQueuePages` | For each para, Dmp.DownwardMessageQueueMeta has first_full <= first_free, and the active indices in that range resolve to DownwardMessageQueuePages. Ignore pages awaiting lazy deletion. Compare active page counts and bounds without allocating the entire range. Ignore pages below first_full pending cleanup. |
-| Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpIngressChannelsIndex`, `Hrmp.HrmpEgressChannelsIndex` | Each HrmpChannels entry appears in the matching sender egress and recipient ingress indices, and each index entry resolves to a channel. |
-| Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpChannelContents` | For each HrmpChannels entry, msg_count equals the number of messages in HrmpChannelContents and total_size equals the sum of the lengths of their decoded data vectors. An absent contents row represents an empty queue. Cache the message count and sum of decoded payload sizes per channel. |
-| Group | Relay | `Hrmp.HrmpOpenChannelRequestsList`, `Hrmp.HrmpOpenChannelRequests`, `Hrmp.HrmpOpenChannelRequestCount` | HrmpOpenChannelRequestsList and HrmpOpenChannelRequests agree on live requests, and the per-sender HrmpOpenChannelRequestCount matches those requests. |
-
 #### polkadot-runtime
 
 Relay. Authority commitments.

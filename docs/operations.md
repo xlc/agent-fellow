@@ -66,7 +66,7 @@ Point the selected chain in the config at a node or a Chopsticks WebSocket fixtu
 bun scripts/runtime-preflight.ts --config ./config.ts --genesis <genesis-hash> --block <candidate-block-hash>
 ```
 
-The command reads the runtime and declared state at the requested block and uses the monitor's selector and evaluation. Checks report `runnable`, `deferred`, `unsupported`, or `execution-error`. The JSON report includes the installed code and metadata hashes and the execution runtime when the configured checks request it. Start with a representative fixture when a declared prefix is large. The command keeps its snapshot in memory and opens no service databases.
+The command reads the runtime and declared state at the requested block and uses the monitor's selector and evaluation. Checks report `runnable`, `deferred`, `unsupported`, or `execution-error`. The JSON report includes the installed code and metadata hashes and the execution runtime when the configured checks request it. The command loads the snapshot into an isolated in-memory store as pages arrive and opens no service databases. Start with a representative fixture when a declared prefix is large.
 
 Exit code `0` means all checks ran, including any checks that reported a finding. Code `2` means the report contains unavailable checks. Code `1` means the command could not complete the pinned read or produce a report. A fixture or node must serve the parent runtime when a check requires it.
 

@@ -1,4 +1,9 @@
-import type { Hex, StorageAddress, StorageChange } from "../chain/source.ts"
+import {
+  ChainError,
+  type Hex,
+  type StorageAddress,
+  type StorageChange,
+} from "../chain/source.ts"
 import {
   addressId,
   canonicalAddress,
@@ -31,6 +36,32 @@ export class StateStore {
 
   constructor(rows: Iterable<StorageChange> = []) {
     for (const row of rows) this.#write(canonicalAddress(row), copy(row.value))
+  }
+
+  /** A fresh snapshot has no readers until every batch is validated. */
+  static async fromSnapshot(
+    batches: AsyncIterable<readonly StorageChange[]>,
+  ): Promise<StateStore> {
+    const state = new StateStore()
+    const missing = new Map<Hex | null, Set<Hex>>()
+    for await (const rows of batches) {
+      for (const row of rows) {
+        const address = canonicalAddress(row)
+        let absent = missing.get(address.childTrie)
+        if (absent?.has(address.key) || state.#read(address) !== undefined)
+          throw new ChainError("incomplete", "Duplicate snapshot address")
+        if (row.value !== null) {
+          state.#write(address, copy(row.value))
+          continue
+        }
+        if (!absent) {
+          absent = new Set()
+          missing.set(address.childTrie, absent)
+        }
+        absent.add(address.key)
+      }
+    }
+    return state
   }
 
   get prefixCount(): number {

@@ -8,7 +8,7 @@ import {
 } from "../chain/source.ts"
 import type { StateRepository } from "../db/state-repository.ts"
 import { addressId, canonicalAddress } from "./prefix-index.ts"
-import type { StateStore } from "./state-store.ts"
+import { StateStore } from "./state-store.ts"
 import { WatchCoverage } from "./watch-coverage.ts"
 
 /** Consumers stage these batches. Full coverage is established only after normal exhaustion. */
@@ -47,6 +47,10 @@ async function* readSnapshot(
   checkSignal(block.signal)
   if (!complete)
     throw new ChainError("incomplete", "Snapshot ended before completion")
+}
+
+export function snapshotState(block: PinnedBlock, watch: WatchPlan) {
+  return StateStore.fromSnapshot(readSnapshot(block, new WatchCoverage(watch)))
 }
 
 /** Compare a pinned snapshot with this checkpoint without mutating the store while awaiting reads. */

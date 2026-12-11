@@ -13,9 +13,7 @@ import { type Config, monitorConfig } from "../config.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRunner } from "../invariants/runner.ts"
 import { monitorLimits } from "../monitor/limits.ts"
-import { reconcileSnapshot } from "../monitor/snapshot.ts"
-import { StateStore } from "../monitor/state-store.ts"
-import { WatchCoverage } from "../monitor/watch-coverage.ts"
+import { snapshotState } from "../monitor/snapshot.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 
 function runtimeSummary({
@@ -90,19 +88,14 @@ export async function preflightRuntime(
       snapshot: (watch) => reader.snapshot(blockHash, watch, signal),
     }
     const prepared = await registry.prepareAt(genesis, pin)
-    const raw = new StateStore()
-    const rows = await reconcileSnapshot(
-      pin,
-      new WatchCoverage(prepared.watch),
-      raw,
-    )
+    const raw = await snapshotState(pin, prepared.watch)
     const runner = new InvariantRunner(raw, registry)
     try {
       checkSignal(signal)
       const { results } = runner.settle(
         prepared,
         { blockHash, covered: prepared.watch },
-        rows,
+        [],
         {
           blockNumber: block.number,
           observedAt: Date.now(),

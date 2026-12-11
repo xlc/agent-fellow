@@ -2,7 +2,6 @@ import { SlackAdapter } from "@chat-adapter/slack"
 import { createMemoryState } from "@chat-adapter/state-memory"
 import { Chat, ConsoleLogger } from "chat"
 import { ackActionId, ackLabel } from "./message.ts"
-import type { NotificationDelivery } from "./protocol.ts"
 
 const logger = new ConsoleLogger("silent")
 const webClientOptions = {
@@ -47,21 +46,12 @@ export function createSlackCommandChat(
   return { adapter, chat }
 }
 
-export function renderSlackAlert(
-  request: NotificationDelivery,
-  text: string,
-  ackButton: boolean,
-) {
+export function renderSlackMessage(text: string, deliveryId?: string) {
   const escaped = text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-  if (
-    !ackButton ||
-    request.notice.kind !== "alert" ||
-    request.notice.branch.kind !== "provisional"
-  )
-    return { text: escaped }
+  if (!deliveryId) return { text: escaped }
   return {
     text: escaped,
     blocks: [
@@ -73,7 +63,7 @@ export function renderSlackAlert(
             type: "button",
             action_id: ackActionId,
             text: { type: "plain_text", text: ackLabel },
-            value: request.deliveryId,
+            value: deliveryId,
           },
         ],
       },

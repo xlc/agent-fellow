@@ -134,59 +134,65 @@ test("local startup checks report missing chat credentials before opening RPC", 
   }
 })
 
-test("an explicitly requested setup test sends one plain message to the configured route", async () => {
-  const messages: Array<Record<string, unknown>> = []
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      if (new URL(request.url).pathname !== "/chat.postMessage")
-        return new Response(null, { status: 404 })
-      messages.push(
-        request.headers.get("content-type")?.includes("application/json")
-          ? ((await request.json()) as Record<string, unknown>)
-          : Object.fromEntries(new URLSearchParams(await request.text())),
-      )
-      return Response.json({ ok: true, ts: "1.2" })
-    },
-  })
-  try {
-    const subprocess = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        "-e",
-        `import { validateConfig } from "./src/config.ts"
+test.each([true, false])(
+  "a setup test requires a plain message receipt (receipt: %s)",
+  async (hasReceipt) => {
+    const messages: Array<Record<string, unknown>> = []
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (new URL(request.url).pathname !== "/chat.postMessage")
+          return new Response(null, { status: 404 })
+        messages.push(
+          request.headers.get("content-type")?.includes("application/json")
+            ? ((await request.json()) as Record<string, unknown>)
+            : Object.fromEntries(new URLSearchParams(await request.text())),
+        )
+        return Response.json(
+          hasReceipt ? { ok: true, ts: "1.2" } : { ok: true },
+        )
+      },
+    })
+    try {
+      const subprocess = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          `import { validateConfig } from "./src/config.ts"
        import { assetHubStarter } from "./src/operator/starter.ts"
        import { testChatRoute } from "./src/operator/chat-test.ts"
        const config = validateConfig(assetHubStarter({
          chat: { kind: "slack", destination: "slack:C123", tokenEnv: "OPERATOR_FIXTURE_TOKEN" }
        }), ".")
        await testChatRoute(config, "ops")`,
-      ],
-      {
-        cwd: root,
-        env: {
-          SLACK_API_URL: `${server.url.origin}/`,
-          OPERATOR_FIXTURE_TOKEN: "fixture",
+        ],
+        {
+          cwd: root,
+          env: {
+            SLACK_API_URL: `${server.url.origin}/`,
+            OPERATOR_FIXTURE_TOKEN: "fixture",
+          },
+          stdout: "ignore",
+          stderr: "pipe",
+          timeout: 4_000,
         },
-        stdout: "ignore",
-        stderr: "pipe",
-        timeout: 4_000,
-      },
-    )
-    const error = await subprocess.stderr.text()
-    expect(await subprocess.exited, error).toBe(0)
-    expect(messages).toHaveLength(1)
-    expect(messages[0]).toMatchObject({
-      channel: "C123",
-      text: expect.stringContaining("agent-fellow setup test"),
-    })
-    expect(messages[0]).not.toHaveProperty("blocks")
-  } finally {
-    server.stop(true)
-  }
-})
+      )
+      const error = await subprocess.stderr.text()
+      expect(await subprocess.exited, error).toBe(hasReceipt ? 0 : 1)
+      if (!hasReceipt) expect(error).toContain("Could not confirm delivery")
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toMatchObject({
+        channel: "C123",
+        text: expect.stringContaining("agent-fellow setup test"),
+      })
+      expect(messages[0]).not.toHaveProperty("blocks")
+    } finally {
+      server.stop(true)
+    }
+  },
+)
 
 test("operator startup probes declared storage, reports first results, and reopens the checkpoint", async () => {
   const node = new RpcFixture()
@@ -286,6 +292,8 @@ test("operator startup probes declared storage, reports first results, and reope
       Date.now() + 60_000,
     )
     expect(stale.chains[0]?.checks[0]?.stale).toBe(true)
+    const beforeResult = await operatorStatus(config, node.base.hash, 0)
+    expect(beforeResult.chains[0]?.checks[0]?.stale).toBe(true)
 
     const core = openCoreDatabase(join(config.dataDirectory, "agent.sqlite"))
     try {

@@ -185,12 +185,12 @@ export async function operatorStatus(
           const { id, revision, source } = check
           const result =
             latest?.get(chain.genesis, id, revision, source) ?? null
-          const ageMs = result ? Math.max(0, asOf - result.observedAt) : null
+          const ageMs = result ? asOf - result.observedAt : null
           return {
             ...check,
             result,
             ageMs,
-            stale: ageMs !== null && ageMs > config.freshnessMs,
+            stale: ageMs !== null && (ageMs < 0 || ageMs > config.freshnessMs),
             checkpointState:
               source === "monitor"
                 ? compareCheckpoint(chain.checkpoint, result, db !== undefined)
@@ -254,7 +254,11 @@ export function formatOperatorStatus(
       const result = check.result
       const outcome = result?.status ?? result?.outcome ?? "No committed result"
       const age =
-        check.ageMs === null ? "" : ` · ${Math.floor(check.ageMs / 1000)}s old`
+        check.ageMs === null
+          ? ""
+          : check.ageMs < 0
+            ? " · timestamp is ahead of the local clock"
+            : ` · ${Math.floor(check.ageMs / 1000)}s old`
       const qualifiers = [
         check.stale && "stale",
         check.checkpointState && checkpointLabels[check.checkpointState],

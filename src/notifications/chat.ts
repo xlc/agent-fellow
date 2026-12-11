@@ -15,12 +15,11 @@ import {
 import { ackActionId, ackLabel, renderNotification } from "./message.ts"
 import {
   acceptedMessage,
-  type NotificationDelivery,
   type NotificationRequest,
   type NotificationResult,
   rateLimited,
 } from "./protocol.ts"
-import { renderSlackAlert, slackClient } from "./slack.ts"
+import { renderSlackMessage, slackClient } from "./slack.ts"
 
 const logger = new ConsoleLogger("silent")
 
@@ -63,15 +62,15 @@ function classify(error: unknown, posting: boolean): NotificationResult {
 }
 
 async function prepareSend(
-  request: NotificationDelivery,
+  destination: string,
   text: string,
-  ackButton: boolean,
+  botToken: string,
+  deliveryId?: string,
 ) {
-  const { destination } = request
   const channel = slackChannel(destination)
-  if (channel && process.env.SLACK_BOT_TOKEN) {
-    const client = slackClient(process.env.SLACK_BOT_TOKEN)
-    const message = renderSlackAlert(request, text, ackButton)
+  if (channel) {
+    const client = slackClient(botToken)
+    const message = renderSlackMessage(text, deliveryId)
     return async () => {
       const result = await client.chat.postMessage({
         channel,
@@ -85,23 +84,32 @@ async function prepareSend(
       return result.ts
     }
   }
-  if (telegramDestination(destination) && process.env.TELEGRAM_BOT_TOKEN) {
+  if (telegramDestination(destination)) {
     const { createTelegramAdapter } = await import("@chat-adapter/telegram")
     const adapter = createTelegramAdapter({
-      botToken: process.env.TELEGRAM_BOT_TOKEN,
+      botToken,
       longMessages: "truncate",
       logger,
     })
-    const message = telegramAlert(
-      text,
-      ackButton &&
-        request.notice.kind === "alert" &&
-        request.notice.branch.kind === "provisional"
-        ? request.deliveryId
-        : undefined,
-    )
+    const message = telegramAlert(text, deliveryId)
     return async () =>
       (await adapter.postChannelMessage(destination, message)).id
+  }
+}
+
+export async function deliverBotMessage(
+  destination: string,
+  text: string,
+  botToken: string | undefined,
+  deliveryId?: string,
+): Promise<NotificationResult> {
+  if (!botToken) return { status: "permanent" }
+  let send: Awaited<ReturnType<typeof prepareSend>>
+  try {
+    send = await prepareSend(destination, text, botToken, deliveryId)
+    return send ? acceptedMessage(await send()) : { status: "permanent" }
+  } catch (error) {
+    return classify(error, send !== undefined)
   }
 }
 
@@ -111,18 +119,20 @@ export async function deliverNotification(
 ): Promise<NotificationResult> {
   if (request.operation === "reconcile") return { status: "unknown" }
   const text = renderNotification(request)
-  const room = matrixRoom(request.destination)
+  const { destination, notice } = request
+  const room = matrixRoom(destination)
   if (room) {
     const { deliverMatrix } = await import("./matrix.ts")
     return deliverMatrix(room, text)
   }
-  let send: Awaited<ReturnType<typeof prepareSend>>
-  try {
-    send = await prepareSend(request, text, ackButton)
-    return send ? acceptedMessage(await send()) : { status: "permanent" }
-  } catch (error) {
-    return classify(error, send !== undefined)
-  }
+  const token = destination.startsWith("slack:")
+    ? process.env.SLACK_BOT_TOKEN
+    : process.env.TELEGRAM_BOT_TOKEN
+  const deliveryId =
+    ackButton && notice.kind === "alert" && notice.branch.kind === "provisional"
+      ? request.deliveryId
+      : undefined
+  return deliverBotMessage(destination, text, token, deliveryId)
 }
 
 export function telegramAlert(

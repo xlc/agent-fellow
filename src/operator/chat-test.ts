@@ -1,9 +1,9 @@
 import { SQLiteError } from "bun:sqlite"
 import { join } from "node:path"
 import type { Config } from "../config.ts"
-import { matrixRoom, slackChannel } from "../notifications/destinations.ts"
+import { deliverBotMessage } from "../notifications/chat.ts"
+import { matrixRoom } from "../notifications/destinations.ts"
 import { openMatrix } from "../notifications/matrix.ts"
-import { slackClient } from "../notifications/slack.ts"
 
 export async function testChatRoute(config: Config, id: string) {
   const route = config.notifications.find(
@@ -22,18 +22,10 @@ export async function testChatRoute(config: Config, id: string) {
   if (!token) throw new Error(`Set ${key} in the service environment first.`)
   const text = "agent-fellow setup test. This confirms the notification route."
   try {
-    if (provider.kind === "slack") {
-      const channel = slackChannel(route.destination)
-      if (!channel) throw new Error("Invalid Slack destination")
-      await slackClient(token).chat.postMessage({ channel, text })
-    } else if (provider.kind === "telegram") {
-      const { createTelegramAdapter } = await import("@chat-adapter/telegram")
-      const { ConsoleLogger } = await import("chat")
-      const adapter = createTelegramAdapter({
-        botToken: token,
-        logger: new ConsoleLogger("silent"),
-      })
-      await adapter.postChannelMessage(route.destination, { raw: text })
+    if (provider.kind !== "matrix") {
+      const result = await deliverBotMessage(route.destination, text, token)
+      if (result.status !== "delivered")
+        throw new Error("The provider did not confirm delivery")
     } else {
       const room = matrixRoom(route.destination)
       if (!room) throw new Error("Invalid Matrix destination")

@@ -482,6 +482,31 @@ exports[`whitelist checks positive migrated and unmigrated preimage requests on 
 ]
 `;
 
+exports[`relay MMR peaks match a straightforward postorder append simulation: unexpected non-peak node 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected [ 30n, 45n ], received [ 1n, 30n, 45n ]",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay BEEFY checks start at the configured genesis block: missing active session, future session, and invalid commitments 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetHasSession: true, futureSetSessions: 0 }, received { currentSetHasSession: false, futureSetSessions: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { consecutiveIds: true, populatedSets: true }, received { consecutiveIds: false, populatedSets: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

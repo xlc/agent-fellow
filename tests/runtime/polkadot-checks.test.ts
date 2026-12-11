@@ -19,6 +19,7 @@ import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
+import * as relayMmr from "../../checks/relay/mmr.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import {
@@ -1861,6 +1862,104 @@ test.each([relayGenesis, assetHubGenesis] as const)(
     }
   },
 )
+
+test("relay MMR peaks match a straightforward postorder append simulation", async () => {
+  const f = await fixture(relayGenesis, {
+    mmrPeakPositions: relayMmr.mmrPeakPositions,
+  })
+  const {
+    query: { Mmr },
+  } = await getTypedCodecs(relay)
+  const leafCount = (leaves: number) =>
+    f.row(
+      f.key("Mmr", "NumberOfLeaves"),
+      Mmr.NumberOfLeaves.value.enc(BigInt(leaves)),
+    )
+  const node = (position: bigint, present: boolean) =>
+    f.row(
+      f.key("Mmr", "Nodes", position),
+      present ? Mmr.Nodes.value.enc(relayGenesis) : null,
+    )
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  let next = 0n
+  let former: bigint[] = []
+  const stack: { position: bigint; height: number }[] = []
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    for (let leaves = 1; leaves <= 24; leaves++) {
+      let root = { position: next++, height: 0 }
+      while (stack.at(-1)?.height === root.height) {
+        stack.pop()
+        root = { position: next++, height: root.height + 1 }
+      }
+      stack.push(root)
+      const positions = stack.map(({ position }) => position)
+      const removed = former.filter((position) => !positions.includes(position))
+      expect(
+        f.run([
+          leafCount(leaves),
+          ...removed.map((position) => node(position, false)),
+          ...positions.map((position) => node(position, true)),
+        ]),
+      ).toEqual(ok)
+      former = positions
+    }
+    expect(f.run([node(1n, true)])).toMatchSnapshot("unexpected non-peak node")
+    expect(f.run([node(1n, false)])).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("relay BEEFY checks start at the configured genesis block", async () => {
+  const { beefySetSessions, beefyMmrAuthoritySets } = relayMmr
+  const f = await fixture(relayGenesis, {
+    beefySetSessions,
+    beefyMmrAuthoritySets,
+  })
+  const { query } = await getTypedCodecs(relay)
+  const genesis = f.row(
+    f.key("Beefy", "GenesisBlock"),
+    Uint8Array.of(1, 10, 0, 0, 0), // Some(10u32)
+  )
+  const height = (value: number) =>
+    f.row(f.key("System", "Number"), query.System.Number.value.enc(value))
+  const session = (id: bigint, number: number | null) =>
+    f.row(
+      f.key("Beefy", "SetIdSession", id),
+      number === null ? null : query.Beefy.SetIdSession.value.enc(number),
+    )
+  const commitments = (followingId: bigint, followingLength: number) =>
+    (["BeefyAuthorities", "BeefyNextAuthorities"] as const).map(
+      (entry, index) =>
+        f.row(
+          f.key("BeefyMmrLeaf", entry),
+          query.BeefyMmrLeaf[entry].value.enc({
+            id: index === 0 ? 7n : followingId,
+            len: index === 0 ? 1 : followingLength,
+            keyset_commitment: relayGenesis,
+          }),
+        ),
+    )
+  const current = f.row(
+    f.key("Beefy", "ValidatorSetId"),
+    query.Beefy.ValidatorSetId.value.enc(7n),
+  )
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready, genesis, height(9)])).toEqual(ok)
+    expect(
+      f.run([height(10), current, session(8n, 1), ...commitments(9n, 0)]),
+    ).toMatchSnapshot(
+      "missing active session, future session, and invalid commitments",
+    )
+    expect(
+      f.run([session(7n, 1), session(8n, null), ...commitments(8n, 1)]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

@@ -153,22 +153,6 @@ Relay. Grandpa.
 | --- | --- | --- | --- |
 | Join | Relay | `Grandpa.CurrentSetId`, `Grandpa.SetIdSession` | After initialization, SetIdSession contains CurrentSetId and has no key greater than CurrentSetId. |
 
-#### pallet-beefy
-
-Relay. Beefy.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Relay | `Beefy.ValidatorSetId`, `Beefy.SetIdSession` | Once initialized, ValidatorSetId has a SetIdSession entry and no SetIdSession key exceeds ValidatorSetId. |
-
-#### pallet-beefy-mmr
-
-Relay. BeefyMmrLeaf.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Relay | `BeefyMmrLeaf.BeefyNextAuthorities`, `BeefyMmrLeaf.BeefyAuthorities` | After BEEFY initialization, BeefyNextAuthorities.id equals BeefyAuthorities.id + 1, and both stored set lengths are positive. |
-
 #### pallet-offences
 
 Relay. Offences.
@@ -276,7 +260,6 @@ Relay. Registration, authority commitments and historical state.
 | Join | Relay | `Registrar.Paras`, `Paras.ParaLifecycles`, `Paras.Parachains` | For each Registrar.Paras ID whose Paras.ParaLifecycles value is Parachain, Paras.Parachains contains that ID. |
 | Hash | Relay | `Beefy.Authorities`, `Beefy.NextAuthorities`, `BeefyMmrLeaf.BeefyAuthorities`, `BeefyMmrLeaf.BeefyNextAuthorities`, session activation controls | At the configured BEEFY activation phase, recomputing the key-set Merkle roots from Beefy.Authorities and Beefy.NextAuthorities yields the corresponding current and next BeefyMmrLeaf commitments. Use the deployed key conversion and Merkle algorithm. Hash the authority lists only when they change and compare sets in the matching activation phase. |
 | Join | Relay | `Historical.HistoricalSessions`, `Historical.StoredRange` | Each Historical.HistoricalSessions key lies in the half-open interval in Historical.StoredRange. When StoredRange is absent, HistoricalSessions is empty. |
-| Graph | Relay | `Mmr.Nodes`, `Mmr.NumberOfLeaves` | The key set of Mmr.Nodes equals the peak positions of the postorder MMR with Mmr.NumberOfLeaves leaves. The v2.7.0 pallet keeps only those peaks on-chain. Derive peak positions from leaf count with the deployed indexing convention. Compare key sets without reading off-chain MMR nodes. |
 
 ### Governance, identity and collectives
 

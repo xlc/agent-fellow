@@ -36,9 +36,9 @@ function mismatchedPages(
   round: number,
 ) {
   let mismatches = 0
-  for (const [key, digest] of pages.entries())
-    if (key[0] === round && hashes.get(key) !== digest) mismatches++
-  for (const [key] of hashes.entries())
+  for (const key of pages.keys())
+    if (key[0] === round && pages.get(key) !== hashes.get(key)) mismatches++
+  for (const key of hashes.keys())
     if (key[0] === round && !pages.has(key)) mismatches++
   return mismatches
 }

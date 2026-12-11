@@ -19,6 +19,7 @@ import type { Scope } from "./scope.ts"
 export interface ReactiveMap<K, V> {
   get(key: K): V | undefined
   has(key: K): boolean
+  keys(): Iterable<K>
   entries(): Iterable<[K, V]>
   map<U>(name: string, project: (value: V, key: K) => U): ReactiveMap<K, U>
   filter(name: string, test: (value: V, key: K) => boolean): ReactiveMap<K, V>
@@ -56,10 +57,19 @@ export class Collection<K, V> implements ReactiveMap<K, V> {
     return this.source.has(this.source.encode(key))
   }
 
+  *keys(): Iterable<K> {
+    for (const id of this.#presentIds()) yield this.source.key(id)
+  }
+
   *entries(): Iterable<[K, V]> {
+    for (const id of this.#presentIds())
+      yield [this.source.key(id), this.source.read(id)]
+  }
+
+  *#presentIds() {
     this.scope.assertReadable()
     for (const id of this.source.ids()) {
-      if (this.source.has(id)) yield [this.source.key(id), this.source.read(id)]
+      if (this.source.has(id)) yield id
     }
   }
 

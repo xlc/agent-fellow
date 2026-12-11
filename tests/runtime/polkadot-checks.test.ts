@@ -4707,6 +4707,10 @@ test("election hashes and signed scores follow phase changes and the current rou
         round(7),
         phase({ type: "Snapshot", value: 2 }),
         voterPage(6, 1),
+        f.row(
+          f.key("MultiBlockElection", "PagedVoterSnapshotHash", 6, 1),
+          new Uint8Array(33),
+        ),
         voterPage(7, 2),
         voterDigest(7, 2, voterHash),
         targets,
@@ -4754,6 +4758,15 @@ test("election hashes and signed scores follow phase changes and the current rou
         voterDigest(8, 1, voterHash),
       ]),
     ).toEqual(ok)
+    expect(
+      run([
+        f.row(
+          f.key("MultiBlockElection", "PagedVoterSnapshotHash", 8, 1),
+          new Uint8Array(33),
+        ),
+      ]).map(({ kind }) => kind),
+    ).toEqual(["evaluated", "execution-error"])
+    expect(run([voterDigest(8, 1, voterHash)])).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

@@ -178,6 +178,7 @@ interface Value<T> {
 interface ReactiveMap<K, V> {
   get(key: K): V | undefined;
   has(key: K): boolean;
+  keys(): Iterable<K>;
   entries(): Iterable<[K, V]>;
 
   map<U>(name: string, project: (value: V, key: K) => U): ReactiveMap<K, U>;
@@ -187,7 +188,7 @@ interface ReactiveMap<K, V> {
 }
 ```
 
-Named `computed` helpers are backed directly by MobX. A calculation that uses `entries()` to enumerate every row has collection-wide cost. Iteration order may differ across snapshots and restores, so sort explicitly for order-sensitive calculations.
+Named `computed` helpers are backed directly by MobX. Use `keys()` to inspect membership without reading the row values. Enumerating a collection has collection-wide cost. Iteration order may differ across snapshots and restores, so sort explicitly for order-sensitive calculations.
 
 `reduceIncremental` requires explicit `initial`, `project`, `add`, and `remove` operations. Start from the empty accumulator and remove each entry's old contribution on replacement or deletion. Results must depend on the current contributions independently of their arrival order. Update cost depends on the reducer's operations.
 

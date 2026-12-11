@@ -124,14 +124,6 @@ const invariantGroupSchema = z.strictObject({
   checks: z.array(invariantOptionsSchema).min(1),
 })
 
-const monitorLimitsSchema = z.strictObject({
-  snapshotBatchSize: positiveInt.default(1024),
-  maxBufferedHeads: positiveInt.default(8),
-  evaluationTimeoutMs: milliseconds.default(120_000),
-  fetchConcurrency: positiveInt.default(4),
-  retainedSyncEvents: z.int().nonnegative().default(1000),
-})
-
 const monitorSchema = z.strictObject({
   invariants: z
     .array(invariantGroupSchema)
@@ -141,7 +133,6 @@ const monitorSchema = z.strictObject({
         checks.map((check) => ({ ...check, module })),
       ),
     ),
-  limits: monitorLimitsSchema.prefault({}),
 })
 
 const governanceSchema = z.strictObject({
@@ -565,7 +556,6 @@ export const monitorConfigSchema = z.strictObject({
   statePath: absolutePath,
   heartbeatTimeoutMs: milliseconds,
   connectionTimeoutMs: milliseconds,
-  limits: monitorLimitsSchema,
   invariants: z.array(invariantSchema.extend({ module: absolutePath })).min(1),
 })
 
@@ -587,7 +577,6 @@ export function monitorConfig(
       "state.sqlite",
     ),
     connectionTimeoutMs: chain.connectionTimeoutMs,
-    limits: chain.monitor.limits,
     invariants: chain.monitor.invariants,
   }
 }

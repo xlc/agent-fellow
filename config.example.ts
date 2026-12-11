@@ -30,14 +30,6 @@ export default defineConfig({
       label: "Asset Hub",
       rpc: "ws://asset-hub-polkadot:9944",
       monitor: {
-        // The private stock node was verified to supply complete main-trie writes.
-        limits: {
-          snapshotBatchSize: 1000,
-          maxBufferedHeads: 128,
-          evaluationTimeoutMs: 240_000,
-          fetchConcurrency: 4,
-          retainedSyncEvents: 1000,
-        },
         invariants: [
           {
             module: "./checks/asset-hub/index.ts",
@@ -74,7 +66,6 @@ export default defineConfig({
       label: "Polkadot Relay",
       rpc: "ws://polkadot:9944",
       monitor: {
-        limits: { maxBufferedHeads: 128, evaluationTimeoutMs: 240_000 },
         invariants: [
           { module: "./checks/relay/index.ts", checks: accountChecks("30000") },
         ],

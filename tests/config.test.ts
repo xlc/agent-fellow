@@ -100,7 +100,6 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     "connectionTimeoutMs",
     "heartbeatTimeoutMs",
     "invariants",
-    "limits",
     "rpc",
     "statePath",
   ])

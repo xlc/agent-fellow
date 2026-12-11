@@ -31,7 +31,6 @@ function configuration(mode: string) {
             invariants: [
               { module: entry, checks: [{ id: "issuance", settings: mode }] },
             ],
-            limits: { evaluationTimeoutMs: 80 },
           },
         },
       ],
@@ -80,15 +79,22 @@ test.each(["stalled", "heartbeats"])(
     let started = false
     let heartbeats = 0
     await expect(
-      runMonitorSession(entry, genesis, monitor, AbortSignal.timeout(2500), {
-        record() {
-          throw new Error("Unexpected receipt")
+      runMonitorSession(
+        entry,
+        genesis,
+        monitor,
+        AbortSignal.timeout(2500),
+        {
+          record() {
+            throw new Error("Unexpected receipt")
+          },
+          status(frame) {
+            if (frame.kind === "evaluation") started = true
+            if (frame.kind === "heartbeat") heartbeats++
+          },
         },
-        status(frame) {
-          if (frame.kind === "evaluation") started = true
-          if (frame.kind === "heartbeat") heartbeats++
-        },
-      }),
+        80,
+      ),
     ).rejects.toThrowErrorMatchingSnapshot()
     expect(started).toBe(true)
     expect(heartbeats > 0).toBe(mode === "heartbeats")

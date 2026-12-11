@@ -104,7 +104,7 @@ Rebuild the declared coverage from the latest best state when the checkpoint is 
 
 The monitor records the source and target of skipped intervals for diagnostics. Checks evaluate the states the monitor observes, so a transient violation inside an interval can go unseen.
 
-Set `monitor.limits.evaluationTimeoutMs` for the wall-clock deadline of one evaluation and `monitor.limits.maxBufferedHeads` for the number of queued best heads. The defaults are 120,000 ms and eight heads. An occasional run can take several block intervals. While it runs, keep a small buffer of best-head updates and their available writes. On the same branch, finish the pinned evaluation and process buffered heads in order. On a fork, reconcile to the replacement branch.
+An evaluation can take several block intervals. The monitor buffers best-head updates and their available writes while an evaluation runs. On the same branch, it finishes the pinned evaluation and processes buffered heads in order. On a fork, it reconciles to the replacement branch.
 
 When the buffer fills and another head arrives, discard stale unfinished work and queued heads. Start fresh at the latest best hash, reconciling from the last durable checkpoint. A timeout or discarded run must never publish a partial result. Previously committed violations keep their block hashes and delivery history.
 
@@ -125,7 +125,7 @@ Configure:
 
 - Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. Each monitored chain restarts its child after a failed session using exponential backoff up to `retry.maxDelayMs`. A ready checkpoint resets the failure count. Exhausting the retry count stops that monitor until the service restarts. The Compose parachain nodes share one Polkadot relay RPC.
 - Invariant modules, supported runtime profiles, and semantic settings.
-- Database directory, snapshot batch limits, fetch concurrency, and retention.
+- Database directory.
 - Freshness requirements for automated actions.
 - Migration-specific progress expectations where supported.
 - Explicit proposal/vote permissions, the public `governance.proxyFor` account, and `governance.signer.secretEnv` for live signing.
@@ -215,16 +215,12 @@ Owners can acknowledge a configured issue before it first occurs or while it is 
 
 ### Limits and defaults
 
-Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe integers. Positive counts start at 1. Retry counts and diagnostic retention also accept zero.
+Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe integers. Positive counts start at 1. Retry counts also accept zero.
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
 | `chain.connectionTimeoutMs` | 10,000 | Deadline for connection setup and individual RPC reads. |
 | `chain.retry` and `notification.retry` | 5 retries, 500 ms initial, 30,000 ms maximum | Delay doubles after each retry. The maximum must be at least the initial delay. A definitive retryable notification rejection can supply a longer minimum wait. |
-| `monitor.limits.snapshotBatchSize` | 1,024 | Maximum rows in a snapshot import batch. Key pages requested from RPC are capped at 1,000. |
-| `monitor.limits.fetchConcurrency` | 4 | Maximum concurrent value-page reads per prefix scan. Pages share the same pinned hash and rows are consumed in key order. |
-| `monitor.limits.evaluationTimeoutMs` and `maxBufferedHeads` | 120,000 ms and 8 heads | Wall-clock budget per run and maximum queued best heads. |
-| `monitor.limits.retainedSyncEvents` | 1,000 | Number of recent diagnostic synchronization events retained. |
 | `freshnessMs` and `heartbeatTimeoutMs` | 30,000 and 15,000 | Maximum age of action evidence and maximum time between monitor heartbeats. |
 | `migrationProgressMs` on the `migration-progress` check entry | Unset | Optional deadline for lack of observed migration progress. |
 | `command.timeoutMs` and `maxOutputBytes` | 30,000 ms and 65,536 bytes | Wall-clock and output limits for each executable invocation. |

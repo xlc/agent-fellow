@@ -1,4 +1,5 @@
 import { type MonitorConfig, monitorInvocation } from "../config.ts"
+import { monitorLimits } from "../monitor/limits.ts"
 import type { Hex } from "../types.ts"
 import {
   type CoreFrame,
@@ -25,6 +26,7 @@ export async function runMonitorSession(
   config: MonitorConfig,
   signal: AbortSignal,
   handlers: SessionHandlers,
+  evaluationTimeoutMs = monitorLimits.evaluationTimeoutMs,
 ) {
   signal.throwIfAborted()
   const invocation = monitorInvocation(entry)
@@ -38,7 +40,7 @@ export async function runMonitorSession(
   const readiness = new MonitorReadiness(
     genesis,
     config.heartbeatTimeoutMs,
-    config.limits.evaluationTimeoutMs,
+    evaluationTimeoutMs,
   )
   const envelope = { version: PROTOCOL_VERSION, genesis } as const
   let timer: ReturnType<typeof setTimeout> | undefined

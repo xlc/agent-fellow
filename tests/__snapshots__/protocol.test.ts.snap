@@ -12,13 +12,6 @@ exports[`core frames require init first and bind ACKs and shutdown to its genesi
         "module": "/fixture/fixture.ts",
       },
     ],
-    "limits": {
-      "evaluationTimeoutMs": 120000,
-      "fetchConcurrency": 4,
-      "maxBufferedHeads": 8,
-      "retainedSyncEvents": 1000,
-      "snapshotBatchSize": 1024,
-    },
     "rpc": "ws://localhost:9944",
     "statePath": "/fixture/data/chains/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/state.sqlite",
   },

@@ -25,6 +25,7 @@ import type {
 } from "../runtime/registry.ts"
 import type { JsonValue } from "../types.ts"
 import type { HeadRun } from "./head-buffer.ts"
+import { monitorLimits } from "./limits.ts"
 import { addressId } from "./prefix-index.ts"
 import { downloadGeneration } from "./snapshot.ts"
 import { StateStore } from "./state-store.ts"
@@ -395,7 +396,7 @@ export class MonitorTransitions {
       source,
       run,
       registry,
-      this.config.limits.snapshotBatchSize,
+      monitorLimits.snapshotBatchSize,
     )
     return () => {
       const { runner, checkpoint } = activate()

@@ -6,6 +6,7 @@ import { createLogger } from "../logger.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import { MonitorTransitions } from "./checkpoint.ts"
 import { BestHeadBuffer } from "./head-buffer.ts"
+import { monitorLimits } from "./limits.ts"
 import { type MonitorWork, serveMonitor } from "./monitor.ts"
 
 /** Receive head changes while the single writer awaits RPC or the next pipe write. */
@@ -18,7 +19,7 @@ export async function followSelectedHeads(
   const stop = new AbortController()
   const signal = AbortSignal.any([session.signal, stop.signal])
   const writer = new MonitorTransitions(repo, source, registry, config)
-  const buffer = new BestHeadBuffer(source, config.limits)
+  const buffer = new BestHeadBuffer(source)
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
   let epoch = 0
@@ -50,8 +51,8 @@ export async function followSelectedHeads(
         // Reclaim one batch at a time until caught up, yielding to incoming heads between batches.
         if (
           repo.cleanup(
-            config.limits.snapshotBatchSize,
-            config.limits.retainedSyncEvents,
+            monitorLimits.snapshotBatchSize,
+            monitorLimits.retainedSyncEvents,
           )
         ) {
           await Bun.sleep(0)
@@ -64,7 +65,7 @@ export async function followSelectedHeads(
       await output.evaluation("started")
       const bounded = AbortSignal.any([
         signal,
-        AbortSignal.timeout(config.limits.evaluationTimeoutMs),
+        AbortSignal.timeout(monitorLimits.evaluationTimeoutMs),
       ])
       let aligned = false
       try {
@@ -126,16 +127,10 @@ function openMonitorSource(
       requestTimeoutMs: config.connectionTimeoutMs,
       startupTimeoutMs: config.connectionTimeoutMs,
       // Keep room for the selected queue alongside the node's normal fork and finality window.
-      maxPinnedBlocks: Math.min(
-        Number.MAX_SAFE_INTEGER,
-        128 + config.limits.maxBufferedHeads,
-      ),
-      maxBufferedBlocks: Math.min(
-        Number.MAX_SAFE_INTEGER,
-        config.limits.maxBufferedHeads + 1,
-      ),
-      pageSize: config.limits.snapshotBatchSize,
-      fetchConcurrency: config.limits.fetchConcurrency,
+      maxPinnedBlocks: 128 + monitorLimits.maxBufferedHeads,
+      maxBufferedBlocks: monitorLimits.maxBufferedHeads + 1,
+      pageSize: monitorLimits.snapshotBatchSize,
+      fetchConcurrency: monitorLimits.fetchConcurrency,
     },
     signal,
   )

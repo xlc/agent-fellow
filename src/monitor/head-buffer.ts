@@ -6,7 +6,7 @@ import {
   type PinnedBlock,
   type StateSource,
 } from "../chain/source.ts"
-import type { MonitorConfig } from "../config.ts"
+import { monitorLimits } from "./limits.ts"
 
 type Recovery =
   | "startup"
@@ -32,9 +32,9 @@ export class BestHeadBuffer {
   constructor(
     private readonly source: Pick<StateSource, "withBlock" | "retainBlock">,
     private readonly limits: Pick<
-      MonitorConfig["limits"],
+      typeof monitorLimits,
       "maxBufferedHeads" | "evaluationTimeoutMs"
-    >,
+    > = monitorLimits,
     private readonly monotonicNow = () => performance.now(),
   ) {}
 

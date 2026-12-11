@@ -36,7 +36,6 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
         label: "Polkadot Asset Hub",
         rpc: rpc ?? "ws://asset-hub-polkadot:9944",
         monitor: {
-          limits: { evaluationTimeoutMs: 240_000, maxBufferedHeads: 128 },
           invariants: [
             {
               module: "./checks/asset-hub/index.ts",

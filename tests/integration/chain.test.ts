@@ -19,6 +19,7 @@ import {
 import { startService } from "../../src/core/service.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import type { GovernanceView } from "../../src/governance/proposals.ts"
+import { monitorLimits } from "../../src/monitor/limits.ts"
 import { chopsticksFork } from "../chain/chopsticks-fork.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { otherGenesis } from "../fixtures/monitor-replay.ts"
@@ -31,6 +32,7 @@ import {
   root,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
+import { idKey } from "../reactive/fixture.ts"
 
 function pauseFixture(genesis: string, port: number | undefined) {
   return {
@@ -389,17 +391,29 @@ test("a chain that never verifies its identity exhausts its restart budget witho
 test("losing RPC between snapshot pages leaves the partial generation unpublished and recovers at the new head", async () => {
   const directory = await mkdtemp(join(tmpdir(), "fellow-import-"))
   const node = new RpcFixture()
-  const original = node.block(2, node.base, {
-    "0xaa01": "0x03",
-    "0xaa02": "0x05",
-  })
+  // Fill one group of parallel value pages, with another row still to fetch.
+  const stagedRows =
+    monitorLimits.snapshotBatchSize * monitorLimits.fetchConcurrency
+  const original = node.block(
+    2,
+    node.base,
+    Object.fromEntries(
+      Array.from({ length: stagedRows + 1 }, (_, index) => [
+        idKey(index),
+        "0x01",
+      ]),
+    ),
+  )
   const next = node.block(3, node.base, { "0xaa02": "0xff", "0xaa03": "0x02" })
   node.select(original)
   const path = join(directory, "chains", node.base.hash, "state.sqlite")
   let interrupted: unknown
   const server = loopback(node, (request) => {
     if (interrupted || request.method !== "state_getKeysPaged") return false
-    if (request.params?.[2] !== "0xaa01" || request.params[3] !== original.hash)
+    if (
+      request.params?.[2] !== idKey(stagedRows - 1) ||
+      request.params[3] !== original.hash
+    )
       return false
     const db = new Database(path, { readonly: true })
     try {
@@ -429,7 +443,6 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
           retry: { attempts: 3, initialDelayMs: 5, maxDelayMs: 20 },
           connectionTimeoutMs: 1000,
           monitor: {
-            limits: { snapshotBatchSize: 1, fetchConcurrency: 1 },
             invariants: [
               {
                 module: join(root, "tests/fixtures/accounting-invariant.ts"),
@@ -455,7 +468,7 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
       best: null,
       sequence: 0,
       status: "loading",
-      staged: 1,
+      staged: stagedRows,
     })
     const core = new Database(join(directory, "agent.sqlite"), {
       readonly: true,

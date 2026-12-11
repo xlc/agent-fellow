@@ -13,7 +13,7 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "./frame-check.ts"
-import { numberFrequencies } from "./number-frequencies.ts"
+import { numericFrequencies } from "./numeric-frequencies.ts"
 
 type TreasuryEntries = {
   Approvals: StorageEntry<[], readonly number[]>
@@ -42,7 +42,7 @@ function treasury(genesis: Hex, entries: TreasuryEntries) {
           const approved = storage.value(approvals)
           const proposalRows = storage.map(proposals)
           const spendRows = storage.map(spends)
-          const ids = numberFrequencies(
+          const ids = numericFrequencies(
             spendRows,
             "greatest allocated spend ID",
             (_, [id]) => id,

@@ -9,7 +9,7 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { numberFrequencies } from "../shared/number-frequencies.ts"
+import { numericFrequencies } from "../shared/numeric-frequencies.ts"
 import { relayClock } from "../shared/relay-clock.ts"
 
 const profile = { ...frameProfile, chains: [collectivesGenesis] as const }
@@ -41,7 +41,7 @@ function coreMembers(pallet: "FellowshipCore" | "AmbassadorCore") {
       build({ storage, computed }) {
         const currentHeight = clock.bind(storage)
         const membersById = storage.map(members)
-        const latest = numberFrequencies(
+        const latest = numericFrequencies(
           membersById,
           "latest member proof or promotion",
           (member) => Math.max(member.last_proof, member.last_promotion),
@@ -85,7 +85,7 @@ function salary(
       build({ storage, computed }) {
         const currentStatus = storage.value(status)
         const currentHeight = storage.value(height)
-        const latest = numberFrequencies(
+        const latest = numericFrequencies(
           storage.map(claimants),
           "latest claimant cycle",
           ({ last_active }) => last_active,

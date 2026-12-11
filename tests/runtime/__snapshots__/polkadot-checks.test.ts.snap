@@ -1036,6 +1036,61 @@ exports[`message queue reconciles ready rings and all retained messages on 0x91b
 ]
 `;
 
+exports[`XCM checks honor allocator saturation and defer during key migrations on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: unallocated ID, empty trap and stale version keys 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { supportedVersions: 0, notifiers: 0, targets: 0 }, received { supportedVersions: 1, notifiers: 1, targets: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`XCM checks honor allocator saturation and defer during key migrations on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: unallocated ID, empty trap and stale version keys 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { supportedVersions: 0, notifiers: 0, targets: 0 }, received { supportedVersions: 1, notifiers: 1, targets: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`XCM aliases and bridge fees enforce the reviewed parachain runtime bounds: above the alias bound and below the bridge fee minimum 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected at most 999999999999999999n, received 1000000000000000000n",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

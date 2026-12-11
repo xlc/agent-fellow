@@ -1,13 +1,16 @@
 import type { ReactiveMap } from "../../src/reactive/collection.ts"
 import type { Value } from "../../src/reactive/computed.ts"
 
-type Frequencies = {
-  readonly counts: Map<number, number>
-  readonly maximum?: number
+type Frequencies<N extends number | bigint> = {
+  readonly counts: Map<N, number>
+  readonly maximum?: N
   readonly duplicates: number
 }
 
-function addValue({ counts, maximum, duplicates }: Frequencies, id: number) {
+function addValue<N extends number | bigint>(
+  { counts, maximum, duplicates }: Frequencies<N>,
+  id: N,
+) {
   const before = counts.get(id) ?? 0
   counts.set(id, before + 1)
   return {
@@ -17,7 +20,10 @@ function addValue({ counts, maximum, duplicates }: Frequencies, id: number) {
   }
 }
 
-function removeValue({ counts, maximum, duplicates }: Frequencies, id: number) {
+function removeValue<N extends number | bigint>(
+  { counts, maximum, duplicates }: Frequencies<N>,
+  id: N,
+) {
   const before = counts.get(id) ?? 0
   if (before > 1) counts.set(id, before - 1)
   else counts.delete(id)
@@ -34,13 +40,13 @@ function removeValue({ counts, maximum, duplicates }: Frequencies, id: number) {
   }
 }
 
-export function numberFrequencies<K, V>(
+export function numericFrequencies<K, V, N extends number | bigint>(
   rows: ReactiveMap<K, V>,
   name: string,
-  project: (value: V, key: K) => number,
-): Value<Pick<Frequencies, "maximum" | "duplicates">> {
+  project: (value: V, key: K) => N,
+): Value<Pick<Frequencies<N>, "maximum" | "duplicates">> {
   return rows.reduceIncremental(name, {
-    initial: (): Frequencies => ({ counts: new Map(), duplicates: 0 }),
+    initial: (): Frequencies<N> => ({ counts: new Map(), duplicates: 0 }),
     project,
     add: addValue,
     remove: removeValue,

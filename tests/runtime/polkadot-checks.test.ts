@@ -66,6 +66,12 @@ import {
   assetHubTreasury,
   fellowshipTreasury,
 } from "../../checks/shared/treasury.ts"
+import {
+  parachainXcm,
+  relayXcm,
+  xcmAuthorizedAliases,
+  xcmBridgeFeeFactor,
+} from "../../checks/shared/xcm.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -2762,6 +2768,167 @@ test.each([
     }
   },
 )
+
+test.each([
+  [
+    assetHubGenesis,
+    "PolkadotXcm",
+    parachainXcm,
+    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+  ],
+  [
+    relayGenesis,
+    "XcmPallet",
+    relayXcm,
+    "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+  ],
+] as const)(
+  "XCM checks honor allocator saturation and defer during key migrations on %s",
+  async (genesis, pallet, checks, codeHash) => {
+    const f = await fixture(genesis, checks)
+    const xcm =
+      pallet === "XcmPallet"
+        ? (await getTypedCodecs(relay)).query.XcmPallet
+        : (await getTypedCodecs(assetHub)).query.PolkadotXcm
+    const runtime = {
+      ...f.runtime,
+      installed: { ...f.runtime.installed, codeHash },
+    }
+    const run = (rows: StorageChange[]) => f.run(rows, runtime)
+    const here = {
+      type: "V5",
+      value: { parents: 0, interior: { type: "Here", value: undefined } },
+    } as const
+    const counter = (next: bigint) =>
+      f.row(f.key(pallet, "QueryCounter"), xcm.QueryCounter.value.enc(next))
+    const queryRow = (id: bigint) =>
+      f.row(
+        f.key(pallet, "Queries", id),
+        xcm.Queries.value.enc({
+          type: "VersionNotifier",
+          value: { origin: here, is_active: true },
+        }),
+      )
+    const trap = (count: number) =>
+      f.row(
+        f.key(pallet, "AssetTraps", relayGenesis),
+        xcm.AssetTraps.value.enc(count),
+      )
+    const supported = (version: number) =>
+      f.row(
+        f.key(pallet, "SupportedVersion", version, here),
+        xcm.SupportedVersion.value.enc(4),
+      )
+    const notifier = f.row(
+      f.key(pallet, "VersionNotifiers", 4, here),
+      xcm.VersionNotifiers.value.enc(4n),
+    )
+    const target = f.row(
+      f.key(pallet, "VersionNotifyTargets", 4, here),
+      xcm.VersionNotifyTargets.value.enc([
+        4n,
+        { ref_time: 0n, proof_size: 0n },
+        4,
+      ]),
+    )
+    const migration = f.row(
+      f.key(pallet, "CurrentMigration"),
+      xcm.CurrentMigration.value.enc({
+        type: "MigrateSupportedVersion",
+        value: undefined,
+      }),
+    )
+    const remove = (row: StorageChange): StorageChange => ({
+      ...row,
+      value: null,
+    })
+    const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+    try {
+      expect(f.run([f.ready])[2]).toMatchObject({ kind: "unsupported" })
+      expect(
+        run([
+          counter(3n),
+          queryRow(3n),
+          trap(0),
+          supported(4),
+          notifier,
+          target,
+        ]),
+      ).toMatchSnapshot("unallocated ID, empty trap and stale version keys")
+      expect(run([counter(4n), trap(1), migration])[2]).toMatchObject({
+        kind: "deferred",
+        migrationId: "xcm-version-migration",
+      })
+      const max = 2n ** 64n - 1n
+      expect(
+        run([
+          counter(max),
+          queryRow(max),
+          remove(supported(4)),
+          remove(notifier),
+          remove(target),
+          supported(5),
+          remove(migration),
+        ]),
+      ).toEqual(ok)
+      expect(
+        run([remove(queryRow(max)), counter(4n), remove(trap(1))]),
+      ).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test("XCM aliases and bridge fees enforce the reviewed parachain runtime bounds", async () => {
+  const f = await fixture(assetHubGenesis, {
+    xcmAuthorizedAliases,
+    xcmBridgeFeeFactor,
+  })
+  const { query } = await getTypedCodecs(assetHub)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const here = {
+    type: "V5",
+    value: { parents: 0, interior: { type: "Here", value: undefined } },
+  } as const
+  const aliases = (count: number) =>
+    f.row(
+      f.key("PolkadotXcm", "AuthorizedAliases", here),
+      query.PolkadotXcm.AuthorizedAliases.value.enc({
+        aliasers: Array.from({ length: count }, (_, parents) => ({
+          location: { ...here, value: { ...here.value, parents } },
+          expiry: undefined,
+        })),
+        ticket: 0n,
+      }),
+    )
+  const fee = (delivery_fee_factor: bigint) =>
+    f.row(
+      f.key("ToKusamaXcmRouter", "Bridge"),
+      query.ToKusamaXcmRouter.Bridge.value.enc({
+        delivery_fee_factor,
+        is_congested: false,
+      }),
+    )
+  const minimum = 10n ** 18n
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready], runtime)).toEqual(ok)
+    expect(f.run([aliases(11), fee(minimum - 1n)], runtime)).toMatchSnapshot(
+      "above the alias bound and below the bridge fee minimum",
+    )
+    expect(f.run([aliases(10), fee(minimum)], runtime)).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

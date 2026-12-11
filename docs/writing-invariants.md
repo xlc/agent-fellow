@@ -90,6 +90,8 @@ The four parachains share checks for the unincluded segment's UMP and per-channe
 
 `message-queue-integrity` checks that the service head reaches one reciprocal ring, that each book's ready range fits its page count, and that book message counts agree with all retained pages, including overweight pages. Pinned samples passed on Relay at 34,257,187, Asset Hub at 24,252,337, Collectives at 10,309,063, Coretime at 5,682,907, and People at 13,408,511. [Message queue check](../checks/shared/message-queue.ts)
 
+The XCM checks validate allocated query IDs and positive trap counters on all five runtimes. The version-key check uses the advertised version on the reviewed runtimes and defers while the pallet's version migration is active. The parachains also check the alias limit, and Asset Hub checks the Kusama bridge's minimum fee factor. The cross-runtime checks passed on Relay at 34,257,217, Asset Hub at 24,252,427, Collectives at 10,309,078, Coretime at 5,682,923, and People at 13,408,601. The bridge check passed at Asset Hub block 24,252,469. [XCM checks](../checks/shared/xcm.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

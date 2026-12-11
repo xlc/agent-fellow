@@ -4,7 +4,7 @@ import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { numberFrequencies } from "../shared/number-frequencies.ts"
+import { numericFrequencies } from "../shared/numeric-frequencies.ts"
 
 export const assetPrecompileIndexes = defineProfiledCheck(
   "error",
@@ -46,7 +46,7 @@ export const assetPrecompileIndexes = defineProfiledCheck(
             )
           },
         )
-        const allocations = numberFrequencies(
+        const allocations = numericFrequencies(
           indexes,
           "foreign asset indexes",
           (_, [index]) => index,

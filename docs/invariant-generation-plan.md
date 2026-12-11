@@ -74,7 +74,7 @@ Each row names its target runtimes for the pinned v2.7.0 profiles. **All five** 
 
 Storage names without a pallet prefix refer to the named instance in the section. Apply instance-level checks independently in each named instance. Cross-pallet checks use the dependencies and configured adapters of the runtime in the row. Constants, reason types and runtime configuration are profile inputs.
 
-[Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state) · [Governance, identity and collectives](#governance-identity-and-collectives) · [Messaging and migrations](#messaging-and-migrations)
+[Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state) · [Governance, identity and collectives](#governance-identity-and-collectives)
 
 ### Accounts, assets and Coretime
 
@@ -305,24 +305,3 @@ Collectives. Alliance proposal holds and collective vote references.
 | --- | --- | --- | --- |
 | Group | Collectives | `AllianceMotion.CostOf`, `Balances.Holds`, Alliance proposal hold reason | Group AllianceMotion.CostOf tickets by proposer. The sum of each proposer's stored ticket amounts equals their Balances.Holds amount for AllianceProposalHoldReason. Treat a missing hold as zero and check accounts on either side. Project each ticket by proposer and compare over the union of ticket and hold owners. |
 | Join | Collectives | `FellowshipCollective.Voting`, `FellowshipReferenda.ReferendumInfoFor`, `AmbassadorCollective.Voting`, `AmbassadorReferenda.ReferendumInfoFor` | Each poll ID in FellowshipCollective.Voting or AmbassadorCollective.Voting exists in FellowshipReferenda.ReferendumInfoFor or AmbassadorReferenda.ReferendumInfoFor respectively. A completed referendum can still have vote rows. |
-
-### Messaging and migrations
-
-#### pallet-xcm
-
-All five. XcmPallet on Relay and PolkadotXcm on the parachains.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | All five | `Queries`, `QueryCounter` | Every stored Queries identifier allocated by the pallet is below QueryCounter, accounting for its configured counter semantics. Track the maximum allocated on-chain query ID. |
-| Count | All five | `AssetTraps` | Every persisted AssetTraps counter is positive. |
-| Keyed | All five | `CurrentMigration`, `SupportedVersion`, `VersionNotifiers`, `VersionNotifyTargets`, XCM key version | When PolkadotXcm.CurrentMigration or XcmPallet.CurrentMigration is absent in a reviewed XCM profile, keys in SupportedVersion, VersionNotifiers and VersionNotifyTargets use the runtime's XCM_VERSION as their first key component. Resolve the migration control first. Evaluate key versions after migration completion. |
-| Count | All four parachains | `AuthorizedAliases`, `MaxAuthorizedAliases` | Each AuthorizedAliases entry has at most 10 aliasers, the pinned pallet limit. Read the bound from the deployed pallet source. All four parachains support alias registration through a hold-based consideration. Relay disables it. |
-
-#### pallet-xcm-bridge-hub-router
-
-Asset Hub. ToKusamaXcmRouter.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Asset Hub | `ToKusamaXcmRouter.Bridge`, minimum delivery fee factor | Bridge.delivery_fee_factor is at least the minimum delivery fee factor. |

@@ -12,6 +12,12 @@ import * as parachainMessaging from "./parachain-messaging.ts"
 import * as preimage from "./preimage.ts"
 import * as system from "./system.ts"
 import { totalIssuance } from "./total-issuance.ts"
+import {
+  parachainXcm,
+  relayXcm,
+  xcmAuthorizedAliases,
+  xcmBridgeFeeFactor,
+} from "./xcm.ts"
 
 export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
   const modules: InvariantGroup[] = [
@@ -25,6 +31,9 @@ export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
     { messageQueueIntegrity: parachainMessageQueue },
     { messageQueueIntegrity: relayMessageQueue },
     preimage,
+    parachainXcm,
+    relayXcm,
+    { xcmAuthorizedAliases, xcmBridgeFeeFactor },
     ...local,
   ]
   const checks = new Map<string, InvariantDefinition>()

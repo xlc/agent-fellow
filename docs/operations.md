@@ -58,6 +58,18 @@ bun tests/chain/live.ts <private-asset-hub-ws-url> <expected-genesis-hash>
 
 The monitor uses the wildcard feed for covered main-trie writes on consecutive best blocks. It uses pinned reads for recovery and for state the feed does not cover.
 
+### Preflight a runtime upgrade
+
+Point the selected chain in the config at a node or a Chopsticks WebSocket fixture serving the candidate block. Run the preflight with the chain genesis and the exact candidate block hash.
+
+```sh
+bun scripts/runtime-preflight.ts --config ./config.ts --genesis <genesis-hash> --block <candidate-block-hash>
+```
+
+The command reads the runtime and declared state at the requested block and uses the monitor's selector and evaluation. Checks report `runnable`, `deferred`, `unsupported`, or `execution-error`. The JSON report includes the installed code and metadata hashes and the execution runtime when the configured checks request it. Start with a representative fixture when a declared prefix is large. The command keeps its snapshot in memory and opens no service databases.
+
+Exit code `0` means all checks ran, including any checks that reported a finding. Code `2` means the report contains unavailable checks. Code `1` means the command could not complete the pinned read or produce a report. A fixture or node must serve the parent runtime when a check requires it.
+
 ### Issuance and migration checks
 
 `total-issuance` subtracts the sum of free and reserved balances in `System.Account` from `Balances.TotalIssuance`. It passes when the absolute difference is at most `settings.toleranceDot` on that check's configuration entry. Set the tolerance as a nonnegative decimal string in DOT with up to ten decimal places, such as `{ toleranceDot: "0.4" }`. The check compares exact plancks. To override the Asset Hub starter's tolerance, set its `issuanceToleranceDot` option.

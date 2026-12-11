@@ -1,4 +1,3 @@
-import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import {
   createClient,
   type FollowEventWithoutRuntime,
@@ -7,17 +6,15 @@ import {
   type SubstrateClient,
 } from "@polkadot-api/substrate-client"
 import { getWsProvider, WsEvent } from "@polkadot-api/ws-provider"
-import { z } from "zod"
+import { RuntimeReader, readRpcHeader } from "./read-runtime.ts"
 import {
   abortable,
   bytes,
   checkSignal,
   decodeBlockHeader,
-  decodeRpcHeader,
   fromHex,
   hash,
   rpcFailure,
-  toHex,
 } from "./rpc.ts"
 import {
   type BestHeadEvent,
@@ -34,12 +31,7 @@ import {
 import { StorageFeed } from "./storage-feed.ts"
 import { StorageReader } from "./storage-source.ts"
 
-const codeKey = "0x3a636f6465"
 const emptyWatch: WatchPlan = { keys: [], mainTriePrefixes: [] }
-const runtimeVersion = z.object({
-  specName: z.string().min(1),
-  specVersion: z.int().nonnegative(),
-})
 type Pin = {
   kept: boolean
   readers: number
@@ -132,7 +124,7 @@ class ChainSource implements StateSource {
   readonly #pins = new Map<Hex, Pin>()
   readonly #headListeners = new Set<(event: HeadEvent) => void>()
   readonly #writeListeners = new Set<() => void>()
-  readonly #runtimeByCode = new Map<Hex, Omit<RuntimeDescriptor, "blockHash">>()
+  readonly #runtimes: RuntimeReader
   readonly #feed: StorageFeed
   #stopFeed?: () => void
   #follow?: FollowResponse
@@ -156,6 +148,7 @@ class ChainSource implements StateSource {
       page: number
     },
   ) {
+    this.#runtimes = new RuntimeReader(client, limits.request)
     this.#feed = new StorageFeed(limits.blocks, limits.bytes, (gap) => {
       if (gap) this.#publish({ kind: "storage-gap" })
       for (const notify of this.#writeListeners) notify()
@@ -185,10 +178,10 @@ class ChainSource implements StateSource {
     this.#follow = follow
     const reader = new StorageReader(
       this.client,
-      follow,
       this.limits.page,
       this.limits.request,
       this.limits.fetchConcurrency,
+      follow,
     )
     this.#reader = reader
     const combined = AbortSignal.any([signal, this.#session.signal])
@@ -200,7 +193,8 @@ class ChainSource implements StateSource {
       const watch = (await probeWatch?.(pinned)) ?? emptyWatch
       await reader.probe(target.hash, watch, pinned.signal)
       await pinned.runtime()
-      const historical = await this.#legacyHeader(
+      const historical = await readRpcHeader(
+        this.client,
         target.hash,
         this.#deadline(pinned.signal),
       )
@@ -279,7 +273,7 @@ class ChainSource implements StateSource {
     const target = hash(blockHash)
     const combined = this.#deadline(signal)
     const pin = this.#pins.get(target)
-    if (!pin) return this.#legacyHeader(target, combined)
+    if (!pin) return readRpcHeader(this.client, target, combined)
     const release = this.#hold(target)
     try {
       return await this.#pinnedHeader(target, pin, combined)
@@ -357,7 +351,7 @@ class ChainSource implements StateSource {
           block,
           signal: combined,
           snapshot: (watch) => reader.snapshot(target, watch, combined),
-          runtime: () => this.#runtimeAt(target, combined),
+          runtime: () => this.#runtimes.read(target, combined),
           executionRuntime: () => this.#executionRuntime(block, combined),
         }),
         combined,
@@ -631,23 +625,6 @@ class ChainSource implements StateSource {
     }
   }
 
-  async #legacyHeader(block: Hex, signal: AbortSignal): Promise<BlockRef> {
-    try {
-      checkSignal(signal)
-      const result = await this.client.request<unknown>(
-        "chain_getHeader",
-        [block],
-        signal,
-      )
-      checkSignal(signal)
-      if (result === null)
-        throw new ChainError("unavailable", "Historical header is unavailable")
-      return decodeRpcHeader(block, result)
-    } catch (error) {
-      throw rpcFailure(error, signal)
-    }
-  }
-
   async #executionRuntime(
     block: BlockRef,
     signal: AbortSignal,
@@ -657,62 +634,9 @@ class ChainSource implements StateSource {
     const parent = block.parentHash
     const release = this.#pins.has(parent) ? this.#hold(parent) : undefined
     try {
-      return await this.#runtimeAt(parent, signal)
+      return await this.#runtimes.read(parent, signal)
     } finally {
       release?.()
-    }
-  }
-
-  async #runtimeAt(
-    block: Hex,
-    caller: AbortSignal,
-  ): Promise<RuntimeDescriptor> {
-    const signal = this.#deadline(caller)
-    try {
-      checkSignal(signal)
-      const code = await this.client.request<unknown>(
-        "state_getStorageHash",
-        [codeKey, block],
-        signal,
-      )
-      checkSignal(signal)
-      if (code === null)
-        throw new ChainError(
-          "unavailable",
-          "Installed runtime code is unavailable",
-        )
-      const codeHash = hash(code)
-      let runtime = this.#runtimeByCode.get(codeHash)
-      if (!runtime) {
-        const [version, raw] = await Promise.all([
-          this.client.request<unknown>(
-            "state_getRuntimeVersion",
-            [block],
-            signal,
-          ),
-          this.client.request<unknown>("state_getMetadata", [block], signal),
-        ])
-        checkSignal(signal)
-        const metadata = fromHex(bytes(raw))
-        runtime = {
-          codeHash,
-          ...runtimeVersion.parse(version),
-          metadataHash: hash(toHex(Blake2256(metadata))),
-          metadata,
-        }
-        if (this.#runtimeByCode.size >= 8) {
-          const oldest = this.#runtimeByCode.keys().next()
-          if (!oldest.done) this.#runtimeByCode.delete(oldest.value)
-        }
-        this.#runtimeByCode.set(codeHash, runtime)
-      }
-      return {
-        ...runtime,
-        blockHash: block,
-        metadata: new Uint8Array(runtime.metadata),
-      }
-    } catch (error) {
-      throw rpcFailure(error, signal)
     }
   }
 }

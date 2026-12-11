@@ -153,7 +153,7 @@ Distinguish code installed in a block's post-state from the code that executed t
 
 Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
 
-The storage binding compares the metadata for each declared dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Type IDs are local to each metadata version, so the binding compares type structure. The shared issuance check assumes that `System.Account` remains the native balance account store across upgrades. An incompatible storage layout produces `unsupported` while raw replication continues. [Issuance check](../checks/shared/total-issuance.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
+The storage binding compares the metadata for each declared dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Type IDs are local to each metadata version, so the binding compares type structure. The shared issuance check assumes that `System.Account` remains the native balance account store across upgrades. An incompatible storage layout produces `unsupported` while raw replication continues. [Issuance check](../checks/shared/total-issuance.ts) · [Runtime upgrade preflight](operations.md#preflight-a-runtime-upgrade)
 
 ### Two-stage invariant definition
 

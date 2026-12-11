@@ -130,10 +130,10 @@ export class StorageReader {
 
   constructor(
     private readonly client: SubstrateClient,
-    private readonly follow: FollowResponse,
     private readonly pageSize: number,
     private readonly requestTimeoutMs: number,
     private readonly fetchConcurrency: number,
+    private readonly follow?: FollowResponse,
   ) {}
 
   async *snapshot(
@@ -320,6 +320,21 @@ export class StorageReader {
     childTrie: Hex | null,
     keys: Hex[],
     signal: AbortSignal,
+  ) {
+    const rows = await this.#rpcValues(block, childTrie, keys, signal)
+    if (rows.some(({ value }) => value === null))
+      throw new ChainError(
+        "incomplete",
+        "Pinned state omitted a listed storage value",
+      )
+    return rows
+  }
+
+  async #rpcValues(
+    block: Hex,
+    childTrie: Hex | null,
+    keys: Hex[],
+    signal: AbortSignal,
   ): Promise<StorageChange[]> {
     const deadline = AbortSignal.any([
       signal,
@@ -339,11 +354,14 @@ export class StorageReader {
       if (!Array.isArray(values) || values.length !== keys.length) {
         throw new ChainError("incomplete", "Invalid storage value page")
       }
-      return keys.map((key, index) => ({
-        key,
-        childTrie,
-        value: fromHex(bytes(values[index])),
-      }))
+      return keys.map((key, index) => {
+        const raw = values[index]
+        return {
+          key,
+          childTrie,
+          value: raw === null ? null : fromHex(bytes(raw)),
+        }
+      })
     } catch (error) {
       throw rpcFailure(error, deadline)
     }
@@ -380,6 +398,8 @@ export class StorageReader {
     keys: Hex[],
     signal: AbortSignal,
   ): Promise<StorageChange[]> {
+    const follow = this.follow
+    if (!follow) return this.#rpcValues(blockHash, childTrie, keys, signal)
     const values = new Map<Hex, Hex>()
     let pending = keys
     try {
@@ -387,6 +407,7 @@ export class StorageReader {
         checkSignal(signal)
         try {
           const discarded = await this.#operation(
+            follow,
             blockHash,
             childTrie,
             pending,
@@ -414,6 +435,7 @@ export class StorageReader {
   }
 
   #operation(
+    follow: FollowResponse,
     blockHash: Hex,
     childTrie: Hex | null,
     pending: Hex[],
@@ -438,7 +460,7 @@ export class StorageReader {
       }
       signal.addEventListener("abort", abort, { once: true })
       try {
-        cancel = this.follow.storageSubscription(
+        cancel = follow.storageSubscription(
           blockHash,
           pending.map((key) => ({ key, type: "value" })),
           childTrie,

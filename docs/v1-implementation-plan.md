@@ -10,10 +10,6 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 Run the bundled quickstart against the live Polkadot network in an isolated Compose project with fresh relay and Asset Hub volumes. Confirm both nodes reach readiness before the monitor starts. Record the first committed checkpoint and check outcomes on the deployed runtime. Restart the stack with the same volumes and confirm that the checkpoint advances. [Operator quickstart](operations.md#operator-quickstart)
 
-### Runtime upgrade preflight
-
-Add a read-only command that checks whether configured invariant modules can run against representative state at a pinned block carrying the candidate runtime. Accept state from a chain endpoint or a Chopsticks fixture. Reuse the monitor's declaration and branch selection to report whether each check is runnable, deferred, unsupported, or encountered an execution error during preparation. Include the block hash, installed runtime identity, and execution runtime identity when required. Explain any layout, code-hash, or migration condition that prevents a check from running. [Runtime-aware invariant design](writing-invariants.md#runtime-aware-invariants)
-
 ### Invariant generation
 
 Add the remaining checks and runtime coverage across the five runtimes, starting with exact reads and incremental counts. Then add keyed joins and measure the graph and hash checks. [Invariant check implementation plan](invariant-generation-plan.md)
@@ -51,7 +47,6 @@ Requires deployed and verified Collectives Pause tracks and a restricted proxy, 
 
 ## Verification and performance acceptance
 
-- **Runtime upgrade preflight.** Exercise a supported runtime, a code-hash change with matching storage layouts, and a migration that defers the check. Compare the preflight outcomes with the monitor's branch selection on the same pinned fixture. Treat missing required state as an explicit failure.
 - **Invariant generation.** Compare incremental results with a full calculation and verify recovery and runtime coverage. [Catalog acceptance](invariant-generation-plan.md#storage-and-acceptance)
 - **Chat log forwarding.** Verify forwarding is off by default and that enabled entries route matching core and monitor records by severity, source, and genesis. Send a test batch through a chat provider fixture and verify sensitive fields are absent. Simulate a burst and a provider outage to verify buffer and rate limits, local diagnostics, and timely delivery of invariant alerts and fork corrections when the provider is reachable.
 - **Fellowship transaction fixtures.** Verify prepared calls against recorded Collectives evidence and keep the target confined to fixtures. [Governance fixture acceptance](implementation/08-governance.md#transaction-preparation-fixtures)

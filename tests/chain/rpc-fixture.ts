@@ -342,6 +342,16 @@ export class RpcFixture {
         case "state_getStorageHash":
           ok(target(params[1]).code)
           break
+        case "state_getStorage": {
+          const [key, at] = params as [Hex, Hex]
+          const block = target(at)
+          ok(
+            key === "0x3a636f6465"
+              ? block.code
+              : (await values(block.hash, null, [key]))[0],
+          )
+          break
+        }
         case "state_getRuntimeVersion":
           ok({ specName: "fixture", specVersion: target(params[0]).version })
           break

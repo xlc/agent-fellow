@@ -2,12 +2,59 @@ import { expect, test } from "bun:test"
 import { openStateSource } from "../../src/chain/client.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef, Hex } from "../../src/chain/source.ts"
+import { validateConfig } from "../../src/config.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import { BestHeadBuffer } from "../../src/monitor/head-buffer.ts"
 import { downloadGeneration } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { prepareStorage } from "../../src/monitor/transition.ts"
+import { preflightRuntime } from "../../src/operator/runtime-preflight.ts"
+import { loopback, root } from "../fixtures/service-rpc.ts"
 import { chopsticksFork } from "./chopsticks-fork.ts"
+
+test("preflight reads a non-best Chopsticks overlay at its requested hash", async () => {
+  const { node, left, close } = chopsticksFork()
+  const server = loopback(node)
+  try {
+    const genesis = node.base.hash
+    const config = validateConfig(
+      {
+        chains: [
+          {
+            genesis,
+            label: "Fixture",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            monitor: {
+              invariants: [
+                {
+                  module: "tests/fixtures/accounting-invariant.ts",
+                  checks: [{ id: "fixture-accounting" }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      root,
+    )
+    const report = await preflightRuntime(
+      config,
+      genesis,
+      left.hash,
+      AbortSignal.timeout(3000),
+    )
+    expect(report.block.hash).toBe(left.hash)
+    expect(report.checks[0]?.outcome).toEqual({
+      kind: "runnable",
+      status: "error",
+      message: "Expected less than 257n, received 319n",
+      details: { total: "319" },
+    })
+  } finally {
+    await server.stop(true)
+    await close()
+  }
+})
 
 test("reads Chopsticks sibling overlays under Node while Bun follows independent heads and finality", async () => {
   const { node, left, right, close } = chopsticksFork()

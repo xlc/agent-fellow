@@ -13,7 +13,12 @@ import {
 import { openStateSource } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
-import type { Hex, StateSource, StorageChange } from "../../src/chain/source.ts"
+import type {
+  Hex,
+  StateSource,
+  StorageChange,
+  WatchPlan,
+} from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
@@ -36,30 +41,35 @@ import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 import { accounts, row } from "../reactive/fixture.ts"
 
 const empty = { keys: [], mainTriePrefixes: [] }
-const sum: LoadedInvariant = {
-  reference: { id: "sum", module: "/fixture", category: "general" },
-  definition: {
-    revision: "1",
-    level: "error",
-    declare: () => ({
-      controls: empty,
-      data: { keys: [], mainTriePrefixes: ["0xaa"] },
-      select: () => ({
-        kind: "run",
-        key: "stable",
-        observation: "sample",
-        build({ storage, computed }) {
-          const total = storage.map(accounts).sum("sum", BigInt)
-          return computed("result", () =>
-            invariantExpect(total.get()).toBeLessThan(1_000n, {
-              details: { total: String(total.get()) },
-            }),
-          )
-        },
+function sumCheck(prefix: Hex = "0xaa", limit = 1_000n): LoadedInvariant {
+  return {
+    reference: { id: "sum", module: "/fixture", category: "general" },
+    definition: {
+      revision: "1",
+      level: "error",
+      declare: () => ({
+        controls: empty,
+        data: { keys: [], mainTriePrefixes: [prefix] },
+        select: () => ({
+          kind: "run",
+          key: "stable",
+          observation: prefix,
+          build({ storage, computed }) {
+            const total = storage
+              .map({ ...accounts, prefix })
+              .sum("sum", BigInt)
+            return computed("result", () =>
+              invariantExpect(total.get()).toBeLessThan(limit, {
+                details: { total: String(total.get()) },
+              }),
+            )
+          },
+        }),
       }),
-    }),
-  },
+    },
+  }
 }
+const sum = sumCheck()
 async function waitForHead(
   source: StateSource,
   kind: "best" | "finalized",
@@ -96,6 +106,152 @@ function configuration(node: RpcFixture) {
   if (!chain) throw new Error("Missing test configuration")
   return monitorConfig(cfg, chain)
 }
+
+test.each(["direct", "net"] as const)(
+  "same-block restart reads only added watches and preserves the %s rollback edge",
+  async (kind) => {
+    const node = new RpcFixture()
+    node.base.tries.get(null)?.set("0xaa0001", "0x02")
+    const mid = node.block(2, node.base)
+    const tip = node.block(3, kind === "direct" ? node.base : mid, {
+      "0xaa0001": "0x09",
+      "0xbb0002": "0x07",
+    })
+    const signal = AbortSignal.timeout(5000)
+    const source = await openStateSource(
+      { provider: node.provider, expectedGenesisHash: node.base.hash },
+      signal,
+    )
+    const dir = await mkdtemp(join(tmpdir(), "fellow-warm-"))
+    const path = join(dir, "monitor.sqlite")
+    let repo = openStateRepository(path, node.base.hash)
+    let writer = new MonitorTransitions(
+      repo,
+      source,
+      new InvariantRegistry([sum]),
+      configuration(node),
+    )
+    function reopen(check: LoadedInvariant) {
+      writer.dispose()
+      repo.close()
+      repo = openStateRepository(path, node.base.hash)
+      writer = new MonitorTransitions(
+        repo,
+        source,
+        new InvariantRegistry([check]),
+        configuration(node),
+      )
+    }
+    const requests: WatchPlan[] = []
+    const feed = spyOn(source, "writesAt")
+    async function start(incomplete = false) {
+      const head = source.getBestObservation()
+      requests.length = 0
+      return source.withBlock(head.block.hash, signal, async (pin) => {
+        const commit = await writer.prepare({
+          head,
+          recovery: "startup",
+          check: () => pin.signal.throwIfAborted(),
+          pin: {
+            ...pin,
+            async *snapshot(watch) {
+              requests.push(watch)
+              for await (const event of pin.snapshot(watch)) {
+                if (incomplete && event.kind === "complete") return
+                yield event
+              }
+            },
+          },
+        })
+        return commit()
+      })
+    }
+    function lastOutcome() {
+      const result = repo.outbox.pending(20).at(-1)
+      if (!result) throw new Error("Missing result")
+      return JSON.parse(new TextDecoder().decode(result.frame)).outcome
+    }
+    try {
+      const initial = await start()
+      reopen(sumCheck("0xaa", 1n))
+      await start()
+      expect(requests).toEqual([])
+      expect(lastOutcome()).toMatchObject({
+        status: "error",
+        details: { total: "2" },
+      })
+      if (kind === "net") node.announce(mid)
+      node.announce(tip)
+      node.select(tip)
+      await waitForHead(source, "best", tip.hash, signal)
+      await start()
+      expect(requests.map((watch) => watch.mainTriePrefixes)).toEqual([
+        ["0xaa"],
+      ])
+      reopen(sum)
+      await start()
+      expect(requests).toEqual([])
+      expect(lastOutcome()).toMatchObject({
+        status: "ok",
+        details: { total: "9" },
+      })
+      reopen(sumCheck("0xbb"))
+      const checkpoint = repo.readCheckpoint()
+      const pending = repo.outbox.pending(10)
+      await expect(start(true)).rejects.toMatchObject({ kind: "incomplete" })
+      const failed = spyOn(repo, "commitTransition").mockImplementationOnce(
+        () => {
+          throw new Error("injected commit failure")
+        },
+      )
+      try {
+        await expect(start()).rejects.toThrow("injected commit failure")
+      } finally {
+        failed.mockRestore()
+      }
+      expect(repo.readCheckpoint()).toEqual(checkpoint)
+      expect(repo.outbox.pending(10)).toEqual(pending)
+      const { active } = await start()
+      if (!active) throw new Error("Missing refreshed checkpoint")
+      expect(initial.active?.generation).toBe(active.generation)
+      expect(requests.map((w) => w.mainTriePrefixes)).toEqual([["0xbb"]])
+      expect<StorageChange[]>([
+        ...repo.iterateState(active.generation),
+      ]).toEqual([{ ...row(2, 7), key: "0xbb0002" }])
+      expect(lastOutcome()).toMatchObject({
+        status: "ok",
+        details: { total: "7" },
+      })
+      const edge = repo.findRollback(tip.hash)
+      if (!edge) throw new Error("Missing refreshed edge")
+      expect(edge.kind).toBe(kind)
+      expect(edge.from.block.hash).toBe(node.base.hash)
+      const rollback = new StateStore(repo.iterateState(active.generation))
+      rollback.applyTransition(edge.undo)
+      expect([
+        ...rollback.scanPrefix({ childTrie: null, prefix: "0x" }),
+      ]).toEqual([row(1, 2)])
+      expect(edge.observations).toEqual([
+        { id: "sum", observation: { state: "0xaa" } },
+      ])
+      reopen(sum)
+      node.select(node.base)
+      await waitForHead(source, "best", node.base.hash, signal)
+      await start()
+      expect(requests.map((w) => w.mainTriePrefixes)).toEqual([["0xaa"]])
+      expect<StorageChange[]>([
+        ...repo.iterateState(active.generation),
+      ]).toEqual([row(1, 2)])
+      expect(feed).not.toHaveBeenCalled()
+    } finally {
+      feed.mockRestore()
+      writer.dispose()
+      repo.close()
+      source.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+)
 
 test("typed account and queue checks follow a replacement best head after reopening SQLite", async () => {
   const node = new RpcFixture()
@@ -520,7 +676,7 @@ test("a verified generation rebuild retains an unresolved observation through un
   try {
     await activate(sum)
     const sample = repo.readObservations()
-    expect(sample).toEqual([{ id: "sum", observation: { state: "sample" } }])
+    expect(sample).toEqual([{ id: "sum", observation: { state: "0xaa" } }])
     node.announce(tip)
     node.select(tip)
     await waitForHead(source, "best", tip.hash, signal)

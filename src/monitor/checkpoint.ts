@@ -36,7 +36,7 @@ import {
   TargetAncestry,
   UnusableRollback,
 } from "./synchronizer.ts"
-import { prepareStorage } from "./transition.ts"
+import { prepareStorage, prepareWatchRefresh } from "./transition.ts"
 
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
 
@@ -453,12 +453,23 @@ export class MonitorTransitions {
     const raw =
       this.#runner?.sdk.raw ??
       new StateStore(repo.iterateState(active.generation))
+    run.check()
+    const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
+    let refresh =
+      run.recovery === "startup" && active.best.block.hash === best.hash
+        ? await prepareWatchRefresh(pin, active.best.watch, prepared.watch, raw)
+        : undefined
+    run.check()
     const rewrites = reverse.length ? new Map<string, StorageChange>() : null
     if (rewrites) {
       this.dispose()
       for (const edge of reverse) {
-        const { changes } = raw.applyTransition(edge.undo)
-        for (const change of changes) rewrites.set(addressId(change), change)
+        const delta = raw.applyTransition(edge.undo)
+        // A same-tip restart rewinds just its incoming edge. Replay the old tip
+        // before its staged watch edits so settlement rebuilds undo from the edge source.
+        if (refresh) refresh = delta.undo.concat(refresh)
+        for (const change of delta.changes)
+          rewrites.set(addressId(change), change)
       }
     }
     this.#runner ??= new InvariantRunner(raw, registry)
@@ -469,20 +480,21 @@ export class MonitorTransitions {
     pin.signal.addEventListener("abort", discard, { once: true })
     try {
       run.check()
-      const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       const feedWaitMs =
         run.recovery === null
           ? Math.min(250, this.config.connectionTimeoutMs)
           : null
-      const changes = await prepareStorage(
-        source,
-        pin,
-        from,
-        prepared.watch,
-        raw,
-        feedWaitMs,
-      )
+      const changes =
+        refresh ??
+        (await prepareStorage(
+          source,
+          pin,
+          from,
+          prepared.watch,
+          raw,
+          feedWaitMs,
+        ))
       const check = await confirmFinality(
         source,
         run,

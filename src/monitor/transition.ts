@@ -13,22 +13,22 @@ import { reconcileSnapshot } from "./snapshot.ts"
 import type { StateStore } from "./state-store.ts"
 import { WatchCoverage } from "./watch-coverage.ts"
 
-/** A missing main-trie scope invalidates the feed for this target. */
+/** Read new scopes. When using a feed, missing main-trie coverage requires a full snapshot. */
 function pinnedReads(
   target: WatchCoverage,
   parent: WatchCoverage,
-  covered: WatchCoverage,
+  feed?: WatchCoverage,
 ) {
   const keys: StorageAddress[] = []
   const mainTriePrefixes: Hex[] = []
   const childTriePrefixes: { childTrie: Hex; prefix: Hex }[] = []
   for (const key of target.keys) {
-    const supplied = covered.coversKey(key)
+    const supplied = feed?.coversKey(key) ?? true
     if (!supplied && key.childTrie === null) return target
     if (!supplied || !parent.coversKey(key)) keys.push(key)
   }
   for (const scope of target.prefixes) {
-    const supplied = covered.coversPrefix(scope)
+    const supplied = feed?.coversPrefix(scope) ?? true
     if (!supplied && scope.childTrie === null) return target
     if (supplied && parent.coversPrefix(scope)) continue
     if (scope.childTrie === null) mainTriePrefixes.push(scope.prefix)
@@ -58,6 +58,21 @@ function droppedRows(
       drop({ key, childTrie: prefix.childTrie })
   }
   return [...removed.values()]
+}
+
+/** The cache already contains the previous watch at this exact block. */
+export async function prepareWatchRefresh(
+  block: PinnedStorage,
+  previous: WatchPlan,
+  watch: WatchPlan,
+  raw: StateStore,
+) {
+  checkSignal(block.signal)
+  const parent = new WatchCoverage(previous)
+  const target = new WatchCoverage(watch)
+  const read = pinnedReads(target, parent)
+  const added = read.empty ? [] : await reconcileSnapshot(block, read, raw)
+  return added.concat(droppedRows(parent, target, raw))
 }
 
 /** Stage against the previous checkpoint. A null feed wait requests pinned reads only. */

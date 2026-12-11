@@ -124,7 +124,7 @@ Track the latest best head and bound the buffer of writes while downloading. If 
 
 Open the database, validate its chain identity and local schema, and restore the applied best head, finalized boundary, and undo history. Rebuild invariant graphs and reconcile with the latest best head. Update the branch status of previously reported violations whose blocks were orphaned during downtime.
 
-Warm startup avoids the network snapshot download. Large aggregates still require an initial O(M) calculation over their M relevant entries.
+When the selected best hash matches the durable best hash, the monitor reuses cached storage for every scope covered by the checkpoint. It reads newly watched keys and prefixes at that hash, removes rows that leave coverage, and evaluates the current checks. Unchanged coverage requires no invariant-storage snapshot reads. Startup still verifies RPC capabilities and runtime identity. A different best hash requires pinned reconciliation. Large aggregates still require an initial O(M) calculation over their M relevant entries.
 
 ### Recovery after gaps or lag
 

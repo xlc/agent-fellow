@@ -11,7 +11,10 @@ import {
   reconcileSnapshot,
 } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
-import { prepareStorage } from "../../src/monitor/transition.ts"
+import {
+  prepareStorage,
+  prepareWatchRefresh,
+} from "../../src/monitor/transition.ts"
 import { WatchCoverage } from "../../src/monitor/watch-coverage.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
@@ -251,6 +254,51 @@ test("direct writes update retained scopes and pinned reads supply new and child
   raw.applyTransition(delta.undo)
   expect(raw.get(change("0xdd01", 0))).toEqual(Uint8Array.of(2))
   expect(raw.has(childRow)).toBe(false)
+})
+
+test("same-block coverage changes retain covered keys and read widened ranges in their own tries", async () => {
+  const retained = change("0xbb01", 3)
+  const absent = { key: "0xbb02" as const, childTrie: null }
+  const added = { ...change("0xaa02", 0), value: new Uint8Array() }
+  const child = {
+    ...added,
+    childTrie: "0x01" as const,
+    value: Uint8Array.of(4),
+  }
+  const initial = [change("0xaa01", 1), retained, change("0xbb03", 5)]
+  const raw = new StateStore(initial)
+  const previous = {
+    keys: [],
+    mainTriePrefixes: ["0xaa01", "0xbb"],
+  } satisfies WatchPlan
+  const watch = {
+    keys: [retained, absent, { key: child.key, childTrie: child.childTrie }],
+    mainTriePrefixes: ["0xaa"],
+  } satisfies WatchPlan
+  const requests: WatchPlan[] = []
+  const target = {
+    ...pinned([]),
+    async *snapshot(request: WatchPlan): AsyncGenerator<SnapshotEvent> {
+      requests.push(request)
+      yield { kind: "rows", rows: [change("0xaa01", 1), added, child] }
+      yield { kind: "complete", blockHash: block.hash, covered: request }
+    },
+  }
+  raw.applyTransition(await prepareWatchRefresh(target, previous, watch, raw))
+  expect(requests).toEqual([
+    {
+      keys: [{ key: child.key, childTrie: child.childTrie }],
+      mainTriePrefixes: ["0xaa"],
+      childTriePrefixes: [],
+    },
+  ])
+  expect([...raw.scanPrefix({ childTrie: null, prefix: "0x" })]).toEqual([
+    change("0xaa01", 1),
+    retained,
+    added,
+  ])
+  expect(raw.get(child)).toEqual(child.value)
+  expect(raw.has(absent)).toBe(false)
 })
 
 test("complete empty feed avoids scans while a missing main scope or a wrong hash requires the full pin", async () => {

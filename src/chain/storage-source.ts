@@ -20,6 +20,7 @@ import {
   ChainError,
   type Hex,
   type SnapshotEvent,
+  type StorageAddress,
   type StorageChange,
   type WatchPlan,
 } from "./source.ts"
@@ -74,45 +75,48 @@ export async function mainStorageValues(
   })
 }
 
-type Trie = { childTrie: Hex | null; exact: Set<Hex>; prefixes: Set<Hex> }
+type Trie = { exact: Set<Hex>; prefixes: Set<Hex> }
 
-export function normalizeWatch(watch: WatchPlan): WatchPlan {
-  return describeWatch(groupWatch(watch))
+export function mergeWatches(watches: Iterable<WatchPlan>): WatchPlan {
+  return describeWatch(groupWatches(watches))
 }
 
 function describeWatch(tries: Map<Hex | null, Trie>): WatchPlan {
-  const main = tries.get(null)
+  const keys: StorageAddress[] = []
+  const childTriePrefixes: { childTrie: Hex; prefix: Hex }[] = []
+  for (const [childTrie, { exact, prefixes }] of tries) {
+    for (const key of exact) keys.push({ childTrie, key })
+    if (childTrie !== null) {
+      for (const prefix of prefixes)
+        childTriePrefixes.push({ childTrie, prefix })
+    }
+  }
   return {
-    keys: [...tries.values()].flatMap(({ childTrie, exact }) =>
-      [...exact].map((key) => ({ childTrie, key })),
-    ),
-    mainTriePrefixes: main ? [...main.prefixes] : [],
-    childTriePrefixes: [...tries.values()].flatMap(({ childTrie, prefixes }) =>
-      childTrie === null
-        ? []
-        : [...prefixes].map((prefix) => ({ childTrie, prefix })),
-    ),
+    keys,
+    mainTriePrefixes: [...(tries.get(null)?.prefixes ?? [])],
+    childTriePrefixes,
   }
 }
 
-function groupWatch(watch: WatchPlan): Map<Hex | null, Trie> {
+function groupWatches(watches: Iterable<WatchPlan>): Map<Hex | null, Trie> {
   const tries = new Map<Hex | null, Trie>()
   const trie = (child: Hex | null) => {
     const childTrie = child === null ? null : bytes(child)
     let group = tries.get(childTrie)
     if (!group) {
-      group = { childTrie, exact: new Set(), prefixes: new Set() }
+      group = { exact: new Set(), prefixes: new Set() }
       tries.set(childTrie, group)
     }
     return group
   }
 
-  for (const address of watch.keys)
-    trie(address.childTrie).exact.add(bytes(address.key))
-  for (const prefix of watch.mainTriePrefixes)
-    trie(null).prefixes.add(bytes(prefix))
-  for (const { childTrie, prefix } of watch.childTriePrefixes ?? []) {
-    trie(childTrie).prefixes.add(bytes(prefix))
+  for (const watch of watches) {
+    for (const { childTrie, key } of watch.keys)
+      trie(childTrie).exact.add(bytes(key))
+    for (const prefix of watch.mainTriePrefixes)
+      trie(null).prefixes.add(bytes(prefix))
+    for (const { childTrie, prefix } of watch.childTriePrefixes ?? [])
+      trie(childTrie).prefixes.add(bytes(prefix))
   }
   return tries
 }
@@ -143,15 +147,16 @@ export class StorageReader {
     watch: WatchPlan,
     signal: AbortSignal,
   ): AsyncGenerator<SnapshotEvent> {
-    const tries = groupWatch(watch)
-    for (const { childTrie, exact, prefixes } of tries.values()) {
+    const tries = groupWatches([watch])
+    for (const [childTrie, { exact, prefixes }] of tries) {
       const ranges = disjointPrefixes(prefixes)
-      const coveredExact = new Set(
-        [...exact].filter((key) =>
-          ranges.some((prefix) => key.startsWith(prefix)),
-        ),
-      )
-      const uncoveredExact = [...exact].filter((key) => !coveredExact.has(key))
+      const coveredExact = new Set<Hex>()
+      const uncoveredExact: Hex[] = []
+      for (const key of exact) {
+        if (ranges.some((prefix) => key.startsWith(prefix)))
+          coveredExact.add(key)
+        else uncoveredExact.push(key)
+      }
 
       for await (const rows of this.#values(
         blockHash,
@@ -192,14 +197,10 @@ export class StorageReader {
     watch: WatchPlan,
     signal: AbortSignal,
   ): Promise<void> {
-    const tries = groupWatch(watch)
+    const tries = groupWatches([watch])
     if (!tries.has(null))
-      tries.set(null, {
-        childTrie: null,
-        exact: new Set(),
-        prefixes: new Set(),
-      })
-    for (const { childTrie, exact, prefixes } of tries.values()) {
+      tries.set(null, { exact: new Set(), prefixes: new Set() })
+    for (const [childTrie, { exact, prefixes }] of tries) {
       const prefix = prefixes.values().next().value
       const key = exact.values().next().value ?? prefix ?? probeMainKey
       const page = await this.#page(

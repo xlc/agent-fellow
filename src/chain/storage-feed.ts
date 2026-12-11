@@ -1,8 +1,8 @@
 import { z } from "zod"
 import { CHILD_STORAGE_PREFIX } from "./child-storage.ts"
 import { bytes, fromHex, hash } from "./rpc.ts"
-import type { BlockWrites, Hex, WatchPlan } from "./source.ts"
-import { normalizeWatch } from "./storage-source.ts"
+import type { BlockWrites, Hex, StorageChange, WatchPlan } from "./source.ts"
+import { mergeWatches } from "./storage-source.ts"
 
 const notification = z.object({
   block: z.string(),
@@ -74,7 +74,7 @@ export class StorageFeed {
         changes: [],
       }
     }
-    const read = normalizeWatch(watch)
+    const read = mergeWatches([watch])
     const keys = read.keys.filter(
       ({ childTrie, key }) =>
         childTrie === null && !key.startsWith(CHILD_STORAGE_PREFIX),
@@ -85,19 +85,18 @@ export class StorageFeed {
         !CHILD_STORAGE_PREFIX.startsWith(prefix),
     )
     const exact = new Set(keys.map(({ key }) => key))
-    const changes: BlockWrites["changes"] = [...batch.changes].flatMap(
-      ([key, value]) =>
+    const changes: StorageChange[] = []
+    for (const [key, value] of batch.changes) {
+      if (
         exact.has(key) ||
         mainTriePrefixes.some((prefix) => key.startsWith(prefix))
-          ? [
-              {
-                key,
-                childTrie: null,
-                value: value === null ? null : fromHex(value),
-              },
-            ]
-          : [],
-    )
+      )
+        changes.push({
+          key,
+          childTrie: null,
+          value: value === null ? null : fromHex(value),
+        })
+    }
     return {
       blockHash,
       covered: { keys, mainTriePrefixes },

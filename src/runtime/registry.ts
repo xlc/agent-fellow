@@ -7,7 +7,7 @@ import {
   type PinnedBlock,
   type WatchPlan,
 } from "../chain/source.ts"
-import { normalizeWatch } from "../chain/storage-source.ts"
+import { mergeWatches } from "../chain/storage-source.ts"
 import type {
   Declaration,
   LoadedInvariant,
@@ -55,8 +55,8 @@ function declare(
         }
       return {
         ...plan,
-        controls: normalizeWatch(plan.controls),
-        data: normalizeWatch(plan.data),
+        controls: mergeWatches([plan.controls]),
+        data: mergeWatches([plan.data]),
       }
     }
     const outcome = checkOutcomeSchema.parse(plan)
@@ -118,14 +118,14 @@ export class InvariantRegistry {
           keys: previous.keys.filter(({ childTrie }) => childTrie === null),
           mainTriePrefixes: previous.mainTriePrefixes,
         }
-    const watches = checks.flatMap(({ plan }) =>
-      "select" in plan ? [plan.controls, plan.data] : [retained],
-    )
-    const watch = normalizeWatch({
-      keys: watches.flatMap((w) => w.keys),
-      mainTriePrefixes: watches.flatMap((w) => w.mainTriePrefixes),
-      childTriePrefixes: watches.flatMap((w) => w.childTriePrefixes ?? []),
-    })
+    const watches = new Set<WatchPlan>()
+    for (const { plan } of checks) {
+      if ("select" in plan) {
+        watches.add(plan.controls)
+        watches.add(plan.data)
+      } else watches.add(retained)
+    }
+    const watch = mergeWatches(watches)
     return { runtime, checks, watch, registry: this }
   }
 }

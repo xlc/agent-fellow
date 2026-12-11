@@ -261,7 +261,7 @@ function applyObservations(
 /** A check can defer or fail before recording a new sample. Preserve its last evidence. */
 function settledObservations(
   registry: InvariantRegistry,
-  previous: Map<string, JsonValue>,
+  previous: ReadonlyMap<string, JsonValue>,
   observations: readonly MigrationObservation[],
 ) {
   const next = new Map<string, JsonValue>()
@@ -276,8 +276,8 @@ function settledObservations(
 }
 
 function observationDiff(
-  from: Map<string, JsonValue>,
-  to: Map<string, JsonValue>,
+  from: ReadonlyMap<string, JsonValue>,
+  to: ReadonlyMap<string, JsonValue>,
 ) {
   const changes: ObservationChange[] = []
   for (const [id, state] of to) {
@@ -435,9 +435,9 @@ export class MonitorTransitions {
         .readObservations()
         .map(({ id, observation }) => [id, observation.state]),
     )
-    const atAnchor = new Map(durable)
-    for (const edge of reverse) applyObservations(atAnchor, edge.observations)
-    const previous = new Map(atAnchor)
+    const previous = reverse.length ? new Map(durable) : durable
+    for (const edge of reverse) applyObservations(previous, edge.observations)
+    let rollbackObservations = previous
     let from = anchor
     // Rebuild the last edge on a refresh so undo includes new watches and still reaches its original source.
     if (
@@ -447,7 +447,8 @@ export class MonitorTransitions {
       const edge = rollbackFrom(repo, best, active.finalized)
       reverse.push(edge)
       from = edge.from
-      applyObservations(atAnchor, edge.observations)
+      rollbackObservations = new Map(previous)
+      applyObservations(rollbackObservations, edge.observations)
     }
     const raw =
       this.#runner?.sdk.raw ??
@@ -513,7 +514,7 @@ export class MonitorTransitions {
                     from,
                     to: best,
                     undo: delta.undo,
-                    observations: observationDiff(next, atAnchor),
+                    observations: observationDiff(next, rollbackObservations),
                   },
                 ]
           if (rewrites) {

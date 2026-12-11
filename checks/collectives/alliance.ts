@@ -14,6 +14,51 @@ const profile = { ...frameProfile, chains: [collectivesGenesis] as const }
 const { entries, checks } = await storageFor(collectives)
 const accountId = AccountId(0)
 
+export const allianceProposalHolds = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const tickets = keyedStorage(
+      entries.AllianceMotion.CostOf.resolve(runtime, codecs),
+    )
+    const holds = keyedStorage(entries.Balances.Holds.resolve(runtime, codecs))
+    return {
+      data: { keys: [], mainTriePrefixes: [tickets.prefix, holds.prefix] },
+      build({ storage, computed }) {
+        const required = storage.groupSums(
+          "Alliance proposal costs by owner",
+          tickets,
+          ([owner, amount]) => [holds.encode([owner]), [amount]],
+        )
+        const recorded = storage.groupSums(
+          "Alliance proposal holds by owner",
+          holds,
+          (reasons, key) => {
+            let amount = 0n
+            for (const { id, amount: held } of reasons) {
+              if (
+                id.type === "AllianceMotion" &&
+                id.value.type === "ProposalSubmission"
+              )
+                amount += held
+            }
+            return [holds.encode(key), [amount]]
+          },
+        )
+        return computed("Alliance proposal hold coverage", () => {
+          const owners = new Set([...required.keys(), ...recorded.keys()])
+          let mismatched = 0
+          for (const key of owners) {
+            if ((required.get(key)[0] ?? 0n) !== (recorded.get(key)[0] ?? 0n))
+              mismatched++
+          }
+          return expect(mismatched).toEqual(0)
+        })
+      },
+    }
+  },
+)
+
 function ordered(accounts: readonly string[], strict: boolean) {
   const limit = strict ? -1 : 0
   let previous: Uint8Array | undefined

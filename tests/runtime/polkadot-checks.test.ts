@@ -22,7 +22,9 @@ import * as alliance from "../../checks/collectives/alliance.ts"
 import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
 import {
   ambassadorRanks,
+  ambassadorVoteReferences,
   fellowshipRanks,
+  fellowshipVoteReferences,
   secretaryRanks,
 } from "../../checks/collectives/ranks.ts"
 import * as broker from "../../checks/coretime/broker.ts"
@@ -1636,7 +1638,11 @@ test("vesting joins schedules to locks at the pinned relay clock", async () => {
 })
 
 test("Alliance checks reconcile roles, retirement notices, active proposals and votes", async () => {
-  const f = await fixture(collectivesGenesis, alliance)
+  const f = await fixture(collectivesGenesis, {
+    allianceMembership: alliance.allianceMembership,
+    allianceMotionMembership: alliance.allianceMotionMembership,
+    allianceMotionProposals: alliance.allianceMotionProposals,
+  })
   const { query } = await getTypedCodecs(collectives)
   const first = f.address(1)
   const second = f.address(2)
@@ -3486,6 +3492,103 @@ test.each([
         run([{ ...completed(0), value: null }, completed(2)])[0],
       ).toMatchSnapshot("unchanged count cannot hide a missing ID")
       expect(run([completed(0), { ...completed(2), value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test("Alliance proposal holds reconcile tickets by owner and hold reason", async () => {
+  const f = await fixture(collectivesGenesis, {
+    allianceProposalHolds: alliance.allianceProposalHolds,
+  })
+  const { query } = await getTypedCodecs(collectives)
+  const ticket = (hash: Hex, amount: bigint) =>
+    f.row(
+      f.key("AllianceMotion", "CostOf", hash),
+      query.AllianceMotion.CostOf.value.enc([f.address(1), amount]),
+    )
+  const hold = (who: number, amount: bigint) =>
+    f.row(
+      f.key("Balances", "Holds", f.address(who)),
+      query.Balances.Holds.value.enc([
+        {
+          id: {
+            type: "AllianceMotion",
+            value: { type: "ProposalSubmission", value: undefined },
+          },
+          amount,
+        },
+        {
+          id: { type: "Session", value: { type: "Keys", value: undefined } },
+          amount: 9n,
+        },
+      ]),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(
+      f.run([
+        f.ready,
+        ticket(relayGenesis, 5n),
+        ticket(assetHubGenesis, 6n),
+        hold(1, 11n),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([hold(1, 5n), hold(2, 6n)])).toMatchSnapshot(
+      "amount held by the wrong owner",
+    )
+    expect(
+      f.run([remove(hold(2, 6n)), remove(ticket(assetHubGenesis, 6n))]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test.each([
+  [
+    "FellowshipCollective",
+    "FellowshipReferenda",
+    "AmbassadorReferenda",
+    fellowshipVoteReferences,
+  ],
+  [
+    "AmbassadorCollective",
+    "AmbassadorReferenda",
+    "FellowshipReferenda",
+    ambassadorVoteReferences,
+  ],
+] as const)(
+  "votes in %s resolve to the correct referendum instance",
+  async (collective, referenda, other, check) => {
+    const f = await fixture(collectivesGenesis, { check })
+    const { query } = await getTypedCodecs(collectives)
+    const poll = (pallet: typeof referenda) =>
+      f.row(
+        f.key(pallet, "ReferendumInfoFor", 2),
+        query[pallet].ReferendumInfoFor.value.enc({ type: "Killed", value: 5 }),
+      )
+    const vote = f.row(
+      f.key(collective, "Voting", 2, f.address(1)),
+      query[collective].Voting.value.enc({ type: "Aye", value: 4 }),
+    )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready, poll(other), vote])).toMatchSnapshot(
+        "referendum only exists in another instance",
+      )
+      expect(f.run([poll(referenda)])).toEqual(ok)
+      expect(
+        f.run([
+          { ...poll(referenda), value: null },
+          { ...vote, value: null },
+        ]),
+      ).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

@@ -1285,6 +1285,36 @@ exports[`referenda on AmbassadorReferenda reconcile retained IDs, queued polls a
 }
 `;
 
+exports[`Alliance proposal holds reconcile tickets by owner and hold reason: amount held by the wrong owner 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+]
+`;
+
+exports[`votes in FellowshipCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`votes in AmbassadorCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

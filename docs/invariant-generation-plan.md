@@ -74,7 +74,7 @@ Each row names its target runtimes for the pinned v2.7.0 profiles. **All five** 
 
 Storage names without a pallet prefix refer to the named instance in the section. Apply instance-level checks independently in each named instance. Cross-pallet checks use the dependencies and configured adapters of the runtime in the row. Constants, reason types and runtime configuration are profile inputs.
 
-[Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state) · [Governance, identity and collectives](#governance-identity-and-collectives)
+[Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state)
 
 ### Accounts, assets and Coretime
 
@@ -219,14 +219,3 @@ Relay. Authority commitments.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Hash | Relay | `Beefy.Authorities`, `Beefy.NextAuthorities`, `BeefyMmrLeaf.BeefyAuthorities`, `BeefyMmrLeaf.BeefyNextAuthorities`, session activation controls | At the configured BEEFY activation phase, recomputing the key-set Merkle roots from Beefy.Authorities and Beefy.NextAuthorities yields the corresponding current and next BeefyMmrLeaf commitments. Use the deployed key conversion and Merkle algorithm. Hash the authority lists only when they change and compare sets in the matching activation phase. |
-
-### Governance, identity and collectives
-
-#### collectives-polkadot-runtime
-
-Collectives. Alliance proposal holds and collective vote references.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Collectives | `AllianceMotion.CostOf`, `Balances.Holds`, Alliance proposal hold reason | Group AllianceMotion.CostOf tickets by proposer. The sum of each proposer's stored ticket amounts equals their Balances.Holds amount for AllianceProposalHoldReason. Treat a missing hold as zero and check accounts on either side. Project each ticket by proposer and compare over the union of ticket and hold owners. |
-| Join | Collectives | `FellowshipCollective.Voting`, `FellowshipReferenda.ReferendumInfoFor`, `AmbassadorCollective.Voting`, `AmbassadorReferenda.ReferendumInfoFor` | Each poll ID in FellowshipCollective.Voting or AmbassadorCollective.Voting exists in FellowshipReferenda.ReferendumInfoFor or AmbassadorReferenda.ReferendumInfoFor respectively. A completed referendum can still have vote rows. |

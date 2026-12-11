@@ -4258,6 +4258,10 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
       value: [prefix, index(2n), { type: "OnlyChild", value: undefined }],
     },
   }
+  const sameTrustBackedAsset: Location = {
+    parents: 0,
+    interior: { type: "X2", value: [prefix, index(2n)] },
+  }
   const foreign: Location = {
     parents: 1,
     interior: { type: "X1", value: { type: "Parachain", value: 2034 } },
@@ -4340,6 +4344,22 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
         localReserve(10n),
         foreignReserve(200n),
         remove(debt(unapproved, 1n)),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        instance(3),
+        market(sameTrustBackedAsset, 2),
+        debt(sameTrustBackedAsset, 800n),
+      ]),
+    ).toMatchObject([{ kind: "evaluated", status: "error" }])
+    expect(run([localReserve(18n)])).toEqual(ok)
+    expect(
+      run([
+        instance(2),
+        remove(market(sameTrustBackedAsset, 2)),
+        remove(debt(sameTrustBackedAsset, 800n)),
+        localReserve(10n),
       ]),
     ).toEqual(ok)
     expect(run([remove(localReserve(10n)), debt(trustBacked, 99n)])).toEqual(ok)

@@ -83,7 +83,7 @@ export const psmIntegrity = defineProfiledCheck(
     const debts = keyedStorage<[AssetLocation, AssetLocation], bigint>(
       PsmDebt.resolve(runtime, codecs),
     )
-    const nativeAccounts = keyedStorage(
+    const localAccounts = keyedStorage(
       entries.Assets.Account.resolve(runtime, codecs),
     )
     const foreignAccounts = keyedStorage(
@@ -96,7 +96,7 @@ export const psmIntegrity = defineProfiledCheck(
           instances.prefix,
           externals.prefix,
           debts.prefix,
-          nativeAccounts.prefix,
+          localAccounts.prefix,
           foreignAccounts.prefix,
         ],
       },
@@ -104,7 +104,7 @@ export const psmIntegrity = defineProfiledCheck(
         const registered = storage.map(instances)
         const markets = storage.map(externals)
         const claims = storage.map(debts)
-        const native = storage.map(nativeAccounts)
+        const local = storage.map(localAccounts)
         const foreign = storage.map(foreignAccounts)
         const reserves = registered.map(
           "PSM reserve accounts",
@@ -128,26 +128,45 @@ export const psmIntegrity = defineProfiledCheck(
           "PSM debt without an approved asset and instance",
           (_, key) => !registered.has([key[0]]) || !markets.has(key),
         )
-        const uncoveredReserves = markets.count(
-          "PSM external assets without sufficient reserve coverage",
-          ({ decimals }, key) => {
+        const uncoveredReserves = computed("PSM reserve coverage", () => {
+          // Multiple external locations can spend from the same asset account.
+          const obligations = new Map<
+            Hex,
+            { required: bigint; balance: bigint }
+          >()
+          let uncovered = 0
+          for (const [key, { decimals }] of markets.entries()) {
             const [internal, external] = key
             const reserve = reserves.get([internal])
-            if (reserve === undefined) return true
+            if (!reserve) {
+              uncovered++
+              continue
+            }
             const required = requiredReserve(
               claims.get(key) ?? 0n,
               reserve.decimals,
               decimals,
             )
-            if (required === 0n) return false
+            if (required === 0n) continue
             const assetId = trustBackedAsset(external)
-            const balance =
+            const [account, balance] =
               assetId === undefined
-                ? foreign.get([external, reserve.owner])?.balance
-                : native.get([assetId, reserve.owner])?.balance
-            return (balance ?? 0n) < required
-          },
-        )
+                ? [
+                    foreignAccounts.encode([external, reserve.owner]),
+                    foreign.get([external, reserve.owner])?.balance,
+                  ]
+                : [
+                    localAccounts.encode([assetId, reserve.owner]),
+                    local.get([assetId, reserve.owner])?.balance,
+                  ]
+            const existing = obligations.get(account)
+            if (existing) existing.required += required
+            else obligations.set(account, { required, balance: balance ?? 0n })
+          }
+          for (const { required, balance } of obligations.values())
+            if (balance < required) uncovered++
+          return uncovered
+        })
         return computed("PSM integrity", () =>
           expect({
             mismatchedExternalCounts: wrongCounts.get(),

@@ -7,18 +7,14 @@ import { frameCheck } from "./frame-check.ts"
 
 const profile = { chains: [assetHubGenesis, relayGenesis] } as const
 
-function indices(entries: readonly (readonly number[])[]) {
-  return entries.flatMap((entry) => entry.slice(0, 1))
-}
-
 export const disabledValidatorBounds = frameCheck(
   "error",
   ({ Session }) => {
     const disabled = Session.DisabledValidators()
     const validators = Session.Validators()
     return () => {
-      const maximum = indices(disabled()).reduce(
-        (max, index) => Math.max(max, index),
+      const maximum = disabled().reduce(
+        (max, [index = -1]) => Math.max(max, index),
         -1,
       )
       return expect(maximum).toBeLessThan(validators().length)
@@ -32,13 +28,14 @@ export const disabledValidatorOrder = frameCheck(
   ({ Session }) => {
     const disabled = Session.DisabledValidators()
     return () => {
-      const list = indices(disabled())
-      const invalid = list.findIndex(
-        (index, at) => index <= (list[at - 1] ?? -1),
-      )
-      const pair =
-        invalid < 0 ? undefined : list.slice(invalid - 1, invalid + 1)
-      return expect(pair).toEqual(undefined)
+      let previous: number | undefined
+      for (const [index] of disabled()) {
+        if (index === undefined) continue
+        if (previous !== undefined && index <= previous)
+          return expect([previous, index]).toEqual(undefined)
+        previous = index
+      }
+      return expect(undefined).toEqual(undefined)
     }
   },
   profile,

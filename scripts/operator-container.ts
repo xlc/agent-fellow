@@ -2,10 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { loadConfig } from "../src/config.ts"
 import { startService } from "../src/core/service.ts"
 import { runCli } from "../src/main.ts"
-import {
-  checkOperatorFiles,
-  checkOperatorStartup,
-} from "../src/operator/preflight.ts"
+import { checkOperatorStartup } from "../src/operator/preflight.ts"
 import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
 
 const configPath = "/opt/agent-fellow/config.ts"
@@ -14,7 +11,7 @@ async function run(args: string[]) {
   const [command, ...options] = args
   if (command === "start" && options.length === 0) {
     return runCli(["--config", configPath], async (context) => {
-      await checkOperatorFiles(context.config, context.signal)
+      await checkOperatorStartup(context.config, context.signal, "local")
       console.error("Configuration checks passed. Starting chain workers.")
       await startService(context)
     })
@@ -23,8 +20,11 @@ async function run(args: string[]) {
     command === "check" &&
     (options.length === 0 || (options.length === 1 && options[0] === "--local"))
   ) {
-    const check = options[0] ? checkOperatorFiles : checkOperatorStartup
-    await check(await loadConfig(configPath), new AbortController().signal)
+    await checkOperatorStartup(
+      await loadConfig(configPath),
+      new AbortController().signal,
+      options[0] ? "local" : "rpc",
+    )
     console.log("Startup checks passed.")
     return 0
   }

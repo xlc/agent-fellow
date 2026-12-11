@@ -12,6 +12,20 @@ export type StarterOptions = {
   chat?: StarterChat
 }
 
+const notificationRules = [
+  { id: "total-issuance-error", checkId: "total-issuance", status: "error" },
+  {
+    id: "migration-health-error",
+    checkId: "migration-health",
+    status: "error",
+  },
+  {
+    id: "migration-health-warning",
+    checkId: "migration-progress",
+    status: "warning",
+  },
+] as const
+
 export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
   const { rpcEnv, chat } = options
   const rpc = rpcEnv ? (process.env[rpcEnv] ?? "") : options.rpc
@@ -64,24 +78,11 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
       ? [{ id: "ops", providerId: "ops", destination: chat.destination }]
       : [],
     rules: chat
-      ? [
-          ...["total-issuance", "migration-health"].map(
-            (id): NonNullable<ConfigInput["rules"]>[number] => ({
-              id: `${id}-error`,
-              sourceGenesis: assetHubGenesis,
-              checkId: id,
-              status: "error",
-              actions: [{ kind: "notify", notificationId: "ops" }],
-            }),
-          ),
-          {
-            id: "migration-health-warning",
-            sourceGenesis: assetHubGenesis,
-            checkId: "migration-progress",
-            status: "warning",
-            actions: [{ kind: "notify", notificationId: "ops" }],
-          },
-        ]
+      ? notificationRules.map((rule) => ({
+          ...rule,
+          sourceGenesis: assetHubGenesis,
+          actions: [{ kind: "notify", notificationId: "ops" }],
+        }))
       : [],
   })
 }

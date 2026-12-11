@@ -46,7 +46,11 @@ async function checkWritableDirectory(path: string, field: string) {
   }
 }
 
-export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
+export async function checkOperatorStartup(
+  config: Config,
+  signal: AbortSignal,
+  mode: "local" | "rpc" = "rpc",
+) {
   signal.throwIfAborted()
   await checkWritableDirectory(config.dataDirectory, "dataDirectory")
   for (const provider of config.chatProviders) {
@@ -67,7 +71,7 @@ export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
         `${field} stateDirectory`,
       )
   }
-  const workers = []
+  const probes = []
   for (const chain of config.chains) {
     signal.throwIfAborted()
     for (const check of chain.checks)
@@ -75,28 +79,19 @@ export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
         check.command,
         `Chain ${chain.label}, check ${check.id}`,
       )
-    if (!chain.monitor && chain.checks.length === 0) continue
     const invariants = chain.monitor
       ? await loadInvariants(monitorConfig(config, chain)).catch(() => {
           throw new ConfigurationError(
             `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
           )
         })
-      : []
-    workers.push({ chain, invariants })
+      : undefined
+    if (mode === "rpc" && (invariants || chain.checks.length > 0))
+      probes.push({ chain, invariants })
   }
-  return workers
-}
 
-export async function checkOperatorStartup(
-  config: Config,
-  signal: AbortSignal,
-) {
-  for (const { chain, invariants } of await checkOperatorFiles(
-    config,
-    signal,
-  )) {
-    const registry = chain.monitor ? new InvariantRegistry(invariants) : null
+  for (const { chain, invariants } of probes) {
+    const registry = invariants && new InvariantRegistry(invariants)
     try {
       const source = await openStateSource(
         {

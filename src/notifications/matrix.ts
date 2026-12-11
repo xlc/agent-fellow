@@ -10,7 +10,7 @@ import {
   SyncState,
   safeGetRetryAfterMs,
 } from "matrix-js-sdk"
-import { matrixBaseUrl } from "./destinations.ts"
+import { matrixBaseUrl, matrixRoom } from "./destinations.ts"
 import {
   acceptedMessage,
   type NotificationResult,
@@ -19,6 +19,12 @@ import {
 import { MatrixState } from "./state.ts"
 
 const logger = new ConsoleLogger("silent")
+
+type MatrixSettings = {
+  baseUrl: string
+  accessToken: string
+  stateDirectory: string
+}
 
 // Wait for a server sync. PREPARED may only have restored cached room state.
 async function waitForSync(client: MatrixClient) {
@@ -30,7 +36,7 @@ async function waitForSync(client: MatrixClient) {
   }
 }
 
-export function matrixSettings() {
+export function matrixSettings(): MatrixSettings | undefined {
   const { MATRIX_BASE_URL, MATRIX_ACCESS_TOKEN, MATRIX_STATE_DIR } = process.env
   const baseUrl = MATRIX_BASE_URL ? matrixBaseUrl(MATRIX_BASE_URL) : undefined
   if (!baseUrl || !MATRIX_ACCESS_TOKEN) return
@@ -62,11 +68,7 @@ export function matrixFailure(
 }
 
 export async function openMatrix(
-  {
-    baseUrl,
-    accessToken,
-    stateDirectory,
-  }: NonNullable<ReturnType<typeof matrixSettings>>,
+  { baseUrl, accessToken, stateDirectory }: MatrixSettings,
   rooms: string[],
   bind?: (
     chat: Chat,
@@ -138,20 +140,17 @@ export async function openMatrix(
 }
 
 export async function deliverMatrix(
-  room: string,
+  settings: MatrixSettings,
+  destination: string,
   text: string,
 ): Promise<NotificationResult> {
-  const settings = matrixSettings()
-  if (!settings) return { status: "permanent" }
+  const room = matrixRoom(destination)
+  if (!room) return { status: "permanent" }
+  const session = await openMatrix(settings, [room])
+  if (!session) return { status: "permanent" }
   try {
-    const session = await openMatrix(settings, [room])
-    if (!session) return { status: "permanent" }
-    try {
-      return await session.send(room, text)
-    } finally {
-      await session.close()
-    }
-  } catch (error) {
-    return matrixFailure(error)
+    return await session.send(room, text)
+  } finally {
+    await session.close()
   }
 }

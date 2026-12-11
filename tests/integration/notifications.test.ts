@@ -38,6 +38,8 @@ import {
   notificationRequestSchema,
   reconcileRequest,
 } from "../../src/notifications/protocol.ts"
+import { testChatRoute } from "../../src/operator/chat-test.ts"
+import { assetHubStarter } from "../../src/operator/starter.ts"
 import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const genesis = `0x${"ab".repeat(32)}` as const
@@ -996,6 +998,7 @@ test.each(["slack", "telegram"] as const)(
 test("Matrix routes sharing a device retry before posting, and a killed owner releases its private store", async () => {
   const root = mkdtempSync(join(tmpdir(), "fellow-matrix-"))
   dirs.push(root)
+  const stateDirectory = join(root, "matrix")
   let whoami = 0
   let otherRequests = 0
   const server = Bun.serve({
@@ -1024,7 +1027,15 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
     }`
   const start = (mode: string) =>
     Bun.spawn(
-      [process.execPath, "--no-env-file", "-e", childScript, root, base, mode],
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        childScript,
+        stateDirectory,
+        base,
+        mode,
+      ],
       {
         stdin: "pipe",
         stdout: "pipe",
@@ -1033,12 +1044,14 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
       },
     )
   const holder = start("hold")
+  const tokenEnv = "AGENT_FELLOW_FIXTURE_LOCKED_MATRIX_TOKEN"
+  const previousToken = process.env[tokenEnv]
   try {
     const first = await holder.stdout.getReader().read()
     expect(new TextDecoder().decode(first.value).trim()).toBe("holding")
     const destination = "matrix:!first:local"
     const env = {
-      MATRIX_STATE_DIR: root,
+      MATRIX_STATE_DIR: stateDirectory,
       MATRIX_ACCESS_TOKEN: "fixture",
       MATRIX_BASE_URL: base,
     }
@@ -1047,7 +1060,22 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
         status: "retryable",
       })
     }
-    expect(whoami).toBe(2)
+    process.env[tokenEnv] = "fixture"
+    const config = validateConfig(
+      {
+        ...assetHubStarter({
+          chat: { kind: "matrix", baseUrl: `${base}/`, tokenEnv, destination },
+        }),
+        dataDirectory: root,
+      },
+      root,
+    )
+    await expect(
+      testChatRoute(config, "ops"),
+    ).rejects.toThrowErrorMatchingInlineSnapshot(
+      `"The Matrix device is in use. Stop agent-fellow and run the test in a one-off Compose container."`,
+    )
+    expect(whoami).toBe(3)
     expect(otherRequests).toBe(0)
     holder.kill("SIGKILL")
     await holder.exited
@@ -1055,6 +1083,8 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
     expect(await next.exited).toBe(0)
     expect(await new Response(next.stdout).json()).toEqual({ sync: "since-41" })
   } finally {
+    if (previousToken === undefined) delete process.env[tokenEnv]
+    else process.env[tokenEnv] = previousToken
     holder.kill()
     await holder.exited
     await server.stop(true)

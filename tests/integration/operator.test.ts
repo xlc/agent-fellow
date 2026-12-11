@@ -6,10 +6,7 @@ import { inspectState } from "../../scripts/inspect-state.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
-import {
-  checkOperatorFiles,
-  checkOperatorStartup,
-} from "../../src/operator/preflight.ts"
+import { checkOperatorStartup } from "../../src/operator/preflight.ts"
 import { assetHubStarter } from "../../src/operator/starter.ts"
 import {
   formatOperatorStatus,
@@ -223,7 +220,7 @@ test("local startup checks report missing chat credentials before opening RPC", 
       root,
     )
     await expect(
-      checkOperatorFiles(config, AbortSignal.timeout(1_000)),
+      checkOperatorStartup(config, AbortSignal.timeout(1_000), "local"),
     ).rejects.toThrow("requires AGENT_FELLOW_UNSET_FIXTURE_TOKEN")
   } finally {
     await rm(dataDirectory, { recursive: true, force: true })
@@ -252,7 +249,7 @@ test("local startup checks the default Matrix state directory", async () => {
       root,
     )
     await expect(
-      checkOperatorFiles(config, AbortSignal.timeout(1000)),
+      checkOperatorStartup(config, AbortSignal.timeout(1000), "local"),
     ).rejects.toThrowErrorMatchingInlineSnapshot(
       `"Chat provider ops stateDirectory is not writable. Mount a volume writable by the service user."`,
     )
@@ -290,6 +287,8 @@ test("startup verifies the RPC genesis for an executable-only chain", async () =
       },
       directory,
     )
+    await checkOperatorStartup(config, AbortSignal.timeout(3000), "local")
+    expect(node.requests).toEqual([])
     await expect(
       checkOperatorStartup(config, AbortSignal.timeout(3000)),
     ).rejects.toThrowErrorMatchingInlineSnapshot(

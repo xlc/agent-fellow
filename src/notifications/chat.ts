@@ -7,11 +7,7 @@ import {
   ConsoleLogger,
 } from "chat"
 import { z } from "zod"
-import {
-  matrixRoom,
-  slackChannel,
-  telegramDestination,
-} from "./destinations.ts"
+import { slackChannel, telegramDestination } from "./destinations.ts"
 import { ackActionId, ackLabel, renderNotification } from "./message.ts"
 import {
   acceptedMessage,
@@ -111,10 +107,17 @@ export async function deliverNotification(
   if (request.operation === "reconcile") return { status: "unknown" }
   const text = renderNotification(request)
   const { destination, notice } = request
-  const room = matrixRoom(destination)
-  if (room) {
-    const { deliverMatrix } = await import("./matrix.ts")
-    return deliverMatrix(room, text)
+  if (destination.startsWith("matrix:")) {
+    const { deliverMatrix, matrixFailure, matrixSettings } = await import(
+      "./matrix.ts"
+    )
+    const settings = matrixSettings()
+    if (!settings) return { status: "permanent" }
+    try {
+      return await deliverMatrix(settings, destination, text)
+    } catch (error) {
+      return matrixFailure(error)
+    }
   }
   const token = destination.startsWith("slack:")
     ? process.env.SLACK_BOT_TOKEN

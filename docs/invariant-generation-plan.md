@@ -149,14 +149,6 @@ Asset Hub. Psm.
 | Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
 | Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
 
-#### pallet-accumulate-and-forward
-
-Relay, Coretime, People and Collectives. AccumulateForward.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Relay, Coretime, People, Collectives | `AccumulateForward.LastForwardBlock`, relay System.Number or parachain ParachainSystem.ValidationData and ParachainSystem.LastRelayChainBlockNumber | When LastForwardBlock exists, it is at most System.Number on the relay and at most ParachainSystem.ValidationData.relay_parent_number on Coretime, People and Collectives. On a parachain without ValidationData, use LastRelayChainBlockNumber. Choose the clock in the chain profile before decoding. An absent forwarding marker means no attempt has been recorded. |
-
 #### pallet-broker
 
 Coretime. Broker.
@@ -257,9 +249,7 @@ All five. Session.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Extend | Coretime, People, Collectives | `Session.DisabledValidators`, `Session.Validators` | Verify the storage layouts and extend the existing bounds and order checks to these chains. Disabled indices must be strictly increasing and below the validator count. The unit disabling strategy normally leaves the list empty on these chains. |
 | Join | All five | `Session.NextKeys`, `Session.KeyOwner`, runtime session key types | For every (validator, session keys) entry in Session.NextKeys, decode the runtime's session key bundle. For each key type, Session.KeyOwner[(key type, raw key bytes)] equals that validator. Conversely, every KeyOwner row is present in the corresponding NextKeys bundle. Flatten each session bundle into typed key references. Compare type ID and raw bytes, not the display encoding. |
-| Read | All five | `Session.QueuedKeys` | QueuedKeys contains at most one tuple per queued validator ID. |
 
 #### pallet-aura
 
@@ -267,7 +257,6 @@ All four parachains. Aura.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Read | All four parachains | `Aura.Authorities` | Aura.Authorities is nonempty after chain initialization. |
 | Read | All four parachains | `Aura.CurrentSlot`, `Timestamp.Now`, Aura slot-duration configuration | After timestamp initialization, Aura.CurrentSlot equals floor(Timestamp.Now in milliseconds divided by the runtime's Aura slot duration in milliseconds). Use the duration of the runtime at the selected block. |
 
 #### pallet-collator-selection
@@ -276,28 +265,7 @@ All four parachains. CollatorSelection.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Read | All four parachains | `CollatorSelection.CandidateList` | The deposits in CandidateList are in nondecreasing order. Equal deposits are allowed. |
-| Read | All four parachains | `CollatorSelection.Invulnerables` | CollatorSelection.Invulnerables is in nondecreasing order of raw AccountId32 bytes. |
-| Read | All four parachains | `CollatorSelection.CandidateList` | CandidateList contains no duplicate candidate account. |
 | Join | All four parachains | `CollatorSelection.CandidateList`, `System.Account` | For native-reserve collator selection, each CandidateList deposit is covered by the corresponding account’s reserved native balance. |
-
-#### pallet-authority-discovery
-
-Relay. AuthorityDiscovery.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Relay | `AuthorityDiscovery.Keys`, `AuthorityDiscovery.NextKeys` | Neither Keys nor NextKeys contains duplicate authority IDs. |
-
-#### pallet-babe
-
-Relay. Babe.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Relay | `Babe.EpochConfig` | EpochConfig exists after BABE genesis initialization. |
-| Read | Relay | `Babe.CurrentSlot`, `Babe.GenesisSlot` | After initialization, Babe.CurrentSlot is at or after GenesisSlot. |
-| Read | Relay | `Babe.SkippedEpochs` | SkippedEpochs is strictly sorted by epoch index, and each entry's epoch index is at least its session index. |
 
 #### pallet-grandpa
 
@@ -306,7 +274,6 @@ Relay. Grandpa.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Relay | `Grandpa.CurrentSetId`, `Grandpa.SetIdSession` | After initialization, SetIdSession contains CurrentSetId and has no key greater than CurrentSetId. |
-| Read | Relay | `Grandpa.Authorities` | Authorities contains no duplicate authority ID. |
 
 #### pallet-beefy
 
@@ -315,7 +282,6 @@ Relay. Beefy.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Relay | `Beefy.ValidatorSetId`, `Beefy.SetIdSession` | Once initialized, ValidatorSetId has a SetIdSession entry and no SetIdSession key exceeds ValidatorSetId. |
-| Read | Relay | `Beefy.Authorities`, `Beefy.NextAuthorities` | Neither Authorities nor NextAuthorities contains a duplicate BEEFY key. |
 
 #### pallet-beefy-mmr
 

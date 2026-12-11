@@ -4,6 +4,8 @@ import type {
   InvariantGroup,
 } from "../../src/invariants/definition.ts"
 import * as disabledValidators from "./disabled-validators.ts"
+import * as parachainConsensus from "./parachain-consensus.ts"
+import * as parachainForwarding from "./parachain-forwarding.ts"
 import * as system from "./system.ts"
 import { totalIssuance } from "./total-issuance.ts"
 
@@ -12,6 +14,8 @@ export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
     system,
     { totalIssuance },
     disabledValidators,
+    parachainConsensus,
+    parachainForwarding,
     ...local,
   ]
   const checks = new Map<string, InvariantDefinition>()

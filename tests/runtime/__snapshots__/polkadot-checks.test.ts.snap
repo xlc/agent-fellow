@@ -54,6 +54,87 @@ exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3
 }
 `;
 
+exports[`shared checks evaluate, update, and clear findings on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: consumer and bounds failures 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 2n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected less than 2, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: out-of-order validators 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected undefined, received [ 2, 0 ]",
+  "status": "error",
+}
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: consumer and bounds failures 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 2n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected less than 2, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: out-of-order validators 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected undefined, received [ 2, 0 ]",
+  "status": "error",
+}
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: consumer and bounds failures 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 2n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected less than 2, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: out-of-order validators 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected undefined, received [ 2, 0 ]",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

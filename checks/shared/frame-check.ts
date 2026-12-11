@@ -1,7 +1,7 @@
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
 
-export const frameCheck = assetHubStorage.checks({
+export const frameProfile = {
   needsExecutionRuntime: true,
   guard(runtime, codecs) {
     const { controls, observe } = frameMigrationControls(runtime, codecs)
@@ -23,4 +23,8 @@ export const frameCheck = assetHubStorage.checks({
       },
     }
   },
-})
+} satisfies CheckProfile
+
+export const frameCheck = assetHubStorage.checks(frameProfile)
+
+import type { CheckProfile } from "../../src/invariants/storage.ts"

@@ -1,11 +1,8 @@
-import {
-  assetHubGenesis,
-  relayGenesis,
-} from "../../src/chain/polkadot-genesis.ts"
+import { polkadotChains } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/monitor/index.ts"
 import { frameCheck } from "./frame-check.ts"
 
-const profile = { chains: [assetHubGenesis, relayGenesis] } as const
+const profile = { chains: polkadotChains }
 
 export const disabledValidatorBounds = frameCheck(
   "error",

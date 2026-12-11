@@ -9,10 +9,13 @@ import {
   relay,
 } from "../../.papi/descriptors/dist/index.js"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
+import * as relayConsensus from "../../checks/relay/consensus.ts"
 import {
   disabledValidatorBounds,
   disabledValidatorOrder,
 } from "../../checks/shared/disabled-validators.ts"
+import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
+import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
 import {
   accountConsumerReferences,
   accountExistenceReferences,
@@ -114,6 +117,9 @@ async function fixture(
   return {
     runner,
     runtime,
+    row,
+    key,
+    address,
     ready: row(
       key("System", "LastRuntimeUpgrade"),
       query.System.LastRuntimeUpgrade.value.enc({
@@ -325,7 +331,7 @@ test.each(runtimes.map(({ genesis }) => genesis))(
   },
 )
 
-test.each([assetHubGenesis, relayGenesis] as const)(
+test.each(runtimes.map(({ genesis }) => genesis))(
   "shared checks evaluate, update, and clear findings on %s",
   async (genesis) => {
     const f = await fixture(genesis)
@@ -340,7 +346,7 @@ test.each([assetHubGenesis, relayGenesis] as const)(
       expect(initial[0]).toEqual({ kind: "evaluated", status: "ok" })
       expect(initial[1]).toEqual({ kind: "evaluated", status: "ok" })
       expect(initial[2]).toEqual({ kind: "evaluated", status: "ok" })
-      if (genesis === relayGenesis)
+      if (genesis !== assetHubGenesis)
         expect(initial[3]).toMatchObject({ kind: "unsupported" })
 
       const scans = f.runner.sdk.counters.prefixScans
@@ -365,6 +371,208 @@ test.each([assetHubGenesis, relayGenesis] as const)(
       expect(f.run([])[2]).toMatchSnapshot("out-of-order validators")
       expect(f.run([f.disabled(0, 1)]).slice(1, 3)).toEqual([
         { kind: "evaluated", status: "ok" },
+        { kind: "evaluated", status: "ok" },
+      ])
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  assetHubGenesis,
+  collectivesGenesis,
+  coretimeGenesis,
+  peopleGenesis,
+] as const)(
+  "parachain consensus reads the pinned layouts on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, parachainConsensus)
+    const { query } = await getTypedCodecs(assetHub)
+    const [one, two] = [f.address(1), f.address(2)] as const
+    const authority = `0x${"01".repeat(32)}` as const
+    const { Session, Aura, Timestamp, CollatorSelection } = query
+    const snapshot = (valid: boolean) => [
+      f.ready,
+      f.row(
+        f.key("Session", "QueuedKeys"),
+        Session.QueuedKeys.value.enc([
+          [one, authority],
+          [valid ? two : one, authority],
+        ]),
+      ),
+      f.row(f.key("Timestamp", "Now"), Timestamp.Now.value.enc(12_000n)),
+      f.row(
+        f.key("Aura", "Authorities"),
+        Aura.Authorities.value.enc(valid ? [authority] : []),
+      ),
+      f.row(
+        f.key("CollatorSelection", "CandidateList"),
+        CollatorSelection.CandidateList.value.enc([
+          { who: one, deposit: 20n },
+          { who: valid ? two : one, deposit: valid ? 20n : 10n },
+        ]),
+      ),
+      f.row(
+        f.key("CollatorSelection", "Invulnerables"),
+        CollatorSelection.Invulnerables.value.enc(
+          valid ? [one, two] : [two, one],
+        ),
+      ),
+    ]
+    try {
+      expect(f.run([f.ready])).toEqual(
+        Array(5).fill({ kind: "evaluated", status: "ok" }),
+      )
+      expect(
+        f
+          .run(snapshot(false))
+          .map((outcome) => outcome.kind === "evaluated" && outcome.status),
+      ).toEqual(Array(5).fill("error"))
+      expect(f.run(snapshot(true))).toEqual(
+        Array(5).fill({ kind: "evaluated", status: "ok" }),
+      )
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test("relay authority and BABE checks report invalid state and clear on replacement data", async () => {
+  const f = await fixture(relayGenesis, relayConsensus)
+  const { query } = await getTypedCodecs(relay)
+  const byteKey = `0x${"01".repeat(32)}` as const
+  const beefyKey = `0x02${"01".repeat(32)}` as const
+  const {
+    AuthorityDiscovery,
+    Babe,
+    Grandpa,
+    Beefy,
+    System,
+    AccumulateForward,
+    Session,
+  } = query
+  const keys = {
+    grandpa: byteKey,
+    babe: byteKey,
+    para_validator: byteKey,
+    para_assignment: byteKey,
+    authority_discovery: byteKey,
+    beefy: beefyKey,
+  }
+  const steps = (valid: boolean) => [
+    f.ready,
+    f.row(
+      f.key("Session", "QueuedKeys"),
+      Session.QueuedKeys.value.enc([
+        [f.address(1), keys],
+        [f.address(valid ? 2 : 1), keys],
+      ]),
+    ),
+    f.row(
+      f.key("AuthorityDiscovery", "Keys"),
+      AuthorityDiscovery.Keys.value.enc(valid ? [byteKey] : [byteKey, byteKey]),
+    ),
+    f.row(f.key("Babe", "GenesisSlot"), Babe.GenesisSlot.value.enc(10n)),
+    f.row(
+      f.key("Babe", "CurrentSlot"),
+      Babe.CurrentSlot.value.enc(valid ? 10n : 9n),
+    ),
+    f.row(
+      f.key("Babe", "EpochConfig"),
+      valid
+        ? Babe.EpochConfig.value.enc({
+            c: [1n, 4n],
+            allowed_slots: { type: "PrimarySlots", value: undefined },
+          })
+        : null,
+    ),
+    f.row(
+      f.key("Babe", "SkippedEpochs"),
+      Babe.SkippedEpochs.value.enc(
+        valid
+          ? [
+              [10n, 1],
+              [12n, 2],
+            ]
+          : [
+              [10n, 1],
+              [9n, 2],
+            ],
+      ),
+    ),
+    f.row(
+      f.key("Grandpa", "Authorities"),
+      Grandpa.Authorities.value.enc(
+        valid
+          ? [[byteKey, 1n]]
+          : [
+              [byteKey, 1n],
+              [byteKey, 1n],
+            ],
+      ),
+    ),
+    f.row(
+      f.key("Beefy", "NextAuthorities"),
+      Beefy.NextAuthorities.value.enc(
+        valid ? [beefyKey] : [beefyKey, beefyKey],
+      ),
+    ),
+    f.row(f.key("System", "Number"), System.Number.value.enc(10)),
+    f.row(
+      f.key("AccumulateForward", "LastForwardBlock"),
+      AccumulateForward.LastForwardBlock.value.enc(valid ? 10 : 11),
+    ),
+  ]
+  try {
+    expect(f.run([f.ready])).toEqual(
+      Array(8).fill({ kind: "evaluated", status: "ok" }),
+    )
+    const invalid = f.run(steps(false))
+    expect(
+      invalid.filter(
+        (outcome) => outcome.kind === "evaluated" && outcome.status === "error",
+      ),
+    ).toHaveLength(8)
+    expect(f.run(steps(true))).toEqual(
+      Array(8).fill({ kind: "evaluated", status: "ok" }),
+    )
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test.each([collectivesGenesis, coretimeGenesis, peopleGenesis] as const)(
+  "forwarding uses current relay validation data and falls back to the saved relay height on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, { parachainForwardBlockBounds })
+    const { query } = await getTypedCodecs(coretime)
+    const forward = f.row(
+      f.key("AccumulateForward", "LastForwardBlock"),
+      query.AccumulateForward.LastForwardBlock.value.enc(7),
+    )
+    const saved = f.row(
+      f.key("ParachainSystem", "LastRelayChainBlockNumber"),
+      query.ParachainSystem.LastRelayChainBlockNumber.value.enc(6),
+    )
+    const current = f.row(
+      f.key("ParachainSystem", "ValidationData"),
+      query.ParachainSystem.ValidationData.value.enc({
+        parent_head: new Uint8Array(),
+        relay_parent_number: 7,
+        relay_parent_storage_root: genesis,
+        max_pov_size: 1,
+      }),
+    )
+    try {
+      expect(f.run([f.ready, saved, forward, current])).toEqual([
+        { kind: "evaluated", status: "ok" },
+      ])
+      expect(f.run([{ ...current, value: null }])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(f.run([{ ...forward, value: null }])).toEqual([
         { kind: "evaluated", status: "ok" },
       ])
     } finally {

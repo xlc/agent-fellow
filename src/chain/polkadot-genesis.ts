@@ -9,10 +9,11 @@ export const coretimeGenesis =
 export const collectivesGenesis =
   "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
 
-export const polkadotChains = [
+export const polkadotParachains = [
   assetHubGenesis,
-  relayGenesis,
   peopleGenesis,
   coretimeGenesis,
   collectivesGenesis,
 ] as const
+
+export const polkadotChains = [relayGenesis, ...polkadotParachains] as const

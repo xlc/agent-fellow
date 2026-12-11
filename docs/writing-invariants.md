@@ -44,8 +44,8 @@ Each chain runs the module against its own pinned state and records its own outc
 | [`account-existence-references`](../checks/shared/system.ts) | All five | Every `System.Account` with a nonzero free, reserved, or frozen balance has a provider or sufficient reference. Reports a warning for rows with neither reference. |
 | [`account-consumer-references`](../checks/shared/system.ts) | All five | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
 | [`total-issuance`](../checks/shared/total-issuance.ts) | All five | Reported native DOT issuance is within the configured tolerance of the sum of free and reserved account balances. [Issuance settings](operations.md#issuance-and-migration-checks) |
-| [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
-| [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | All five | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | All five | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
 | [`migration-health`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a stuck FRAME migration cursor. |
 | [`migration-progress`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a verified migration phase that has stopped progressing past its configured deadline. |
@@ -53,6 +53,8 @@ Each chain runs the module against its own pinned state and records its own outc
 The [example configuration](../config.example.ts) registers both account checks and issuance on all five runtimes and the two migration checks on Asset Hub. To enable the session or asset checks, add their IDs under the corresponding network's monitor. The account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
 
 FRAME can store a nonce without retaining a provider or sufficient reference. The existence check requires balance state. The consumer check applies to every stored account. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs)
+
+The optional consensus checks cover the v2.7.0 reference layouts. The [relay module](../checks/relay/consensus.ts) covers authority lists, BABE epochs and slots, queued validator IDs, and the accumulation forwarding clock. The [parachain module](../checks/shared/parachain-consensus.ts) covers queued validator IDs, Aura initialization, and collator lists. The [forwarding module](../checks/shared/parachain-forwarding.ts) checks the relay clock on Collectives, Coretime, and People. [Collator selection storage rules](https://github.com/paritytech/polkadot-sdk/blob/master/cumulus/pallets/collator-selection/src/lib.rs) · [Pinned monitor fixtures](../tests/runtime/polkadot-checks.test.ts)
 
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 

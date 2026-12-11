@@ -2,10 +2,16 @@ node_modules/
 dist/
 coverage/
 /.papi/descriptors/
+.DS_Store
+
 .env
 .env.*
 !.env.example
 /config.ts
+.agent-fellow-*/
+
+/data/
 *.sqlite
+*.sqlite-journal
 *.sqlite-shm
 *.sqlite-wal

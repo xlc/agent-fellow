@@ -78,15 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Consensus, staking and relay state
 
-#### pallet-election-provider-multi-block
-
-Asset Hub. MultiBlockElection and MultiBlockElectionSigned.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Hash | Asset Hub | `MultiBlockElection.PagedVoterSnapshot`, `MultiBlockElection.PagedVoterSnapshotHash`, `MultiBlockElection.PagedTargetSnapshot`, `MultiBlockElection.PagedTargetSnapshotHash`, `MultiBlockElection.CurrentPhase`, `MultiBlockElection.Round` | For each (round, page) in PagedVoterSnapshot or PagedTargetSnapshot, verify the Blake2-256 hash of the SCALE-encoded page value against its corresponding PagedVoterSnapshotHash or PagedTargetSnapshotHash row. Cache each page digest. Identify the active snapshot round and handle legitimate page creation and cleanup in the phase selector. |
-| Join | Asset Hub | `MultiBlockElectionSigned.SortedScores`, `MultiBlockElectionSigned.SubmissionMetadataStorage`, `MultiBlockElection.CurrentPhase`, `MultiBlockElection.Round` | For each (account, score) in MultiBlockElectionSigned.SortedScores[round] during the signed phase, SubmissionMetadataStorage[round, account] exists and its claimed_score equals score. |
-
 #### polkadot-runtime
 
 Relay. Authority commitments.

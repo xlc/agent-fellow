@@ -15,6 +15,7 @@ import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient
 import * as bounties from "../../checks/asset-hub/bounties.ts"
 import * as convictionVoting from "../../checks/asset-hub/conviction-voting.ts"
 import { delegatedStakingIntegrity } from "../../checks/asset-hub/delegated-staking.ts"
+import * as electionChecks from "../../checks/asset-hub/election.ts"
 import {
   nftOwnership,
   uniquesOwnership,
@@ -4587,6 +4588,140 @@ test("voter bags check threshold boundaries, reciprocal links and unique reachab
     )
     expect(f.run([bag(first, 1, 2), bag(second, 3, 3)])).toEqual(ok)
     expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("election hashes and signed scores follow phase changes and the current round", async () => {
+  const f = await fixture(assetHubGenesis, electionChecks)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  const {
+    query: { MultiBlockElection: election, MultiBlockElectionSigned: signed },
+  } = await getTypedCodecs(assetHub)
+  const phase = (
+    value: Parameters<typeof election.CurrentPhase.value.enc>[0],
+  ) =>
+    f.row(
+      f.key("MultiBlockElection", "CurrentPhase"),
+      election.CurrentPhase.value.enc(value),
+    )
+  const round = (value: number) =>
+    f.row(f.key("MultiBlockElection", "Round"), election.Round.value.enc(value))
+  const voterHash =
+    "0x5fc864c96f51b7e61ba8555649df2c8e0161264512f2958414d7b3de798d90ca"
+  const targetHash =
+    "0x507041bd63d34c9d492fe6de1c4650a55f548ca2a453b23136e86a940dcb97cc"
+  const voterPage = (roundId: number, page: number) =>
+    f.row(
+      f.key("MultiBlockElection", "PagedVoterSnapshot", roundId, page),
+      election.PagedVoterSnapshot.value.enc([
+        [f.address(2), 3n, [f.address(1)]],
+      ]),
+    )
+  const voterDigest = (roundId: number, page: number, hash: Hex) =>
+    f.row(
+      f.key("MultiBlockElection", "PagedVoterSnapshotHash", roundId, page),
+      election.PagedVoterSnapshotHash.value.enc(hash),
+    )
+  const targets = f.row(
+    f.key("MultiBlockElection", "PagedTargetSnapshot", 7, 2),
+    election.PagedTargetSnapshot.value.enc([f.address(1)]),
+  )
+  const targetDigest = f.row(
+    f.key("MultiBlockElection", "PagedTargetSnapshotHash", 7, 2),
+    election.PagedTargetSnapshotHash.value.enc(targetHash),
+  )
+  const score = { minimal_stake: 1n, sum_stake: 2n, sum_stake_squared: 3n }
+  const ranking = f.row(
+    f.key("MultiBlockElectionSigned", "SortedScores", 7),
+    signed.SortedScores.value.enc([
+      [f.address(1), score],
+      [f.address(2), score],
+    ]),
+  )
+  const submission = (id: number, claimed = score) =>
+    f.row(
+      f.key(
+        "MultiBlockElectionSigned",
+        "SubmissionMetadataStorage",
+        7,
+        f.address(id),
+      ),
+      signed.SubmissionMetadataStorage.value.enc({
+        deposit: 0n,
+        fee: 0n,
+        reward: 0n,
+        base: 0n,
+        claimed_score: claimed,
+        pages: [],
+      }),
+    )
+  const remove = (row: StorageChange) => ({ ...row, value: null })
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+
+  try {
+    expect(
+      run([
+        f.ready,
+        round(7),
+        phase({ type: "Snapshot", value: 2 }),
+        voterPage(6, 1),
+        voterPage(7, 2),
+        voterDigest(7, 2, voterHash),
+        targets,
+        targetDigest,
+        ranking,
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        phase({ type: "Signed", value: 50 }),
+        voterDigest(7, 2, targetHash),
+        voterDigest(7, 1, voterHash),
+        remove(targetDigest),
+        submission(1, { ...score, sum_stake_squared: 4n }),
+      ]),
+    ).toMatchSnapshot(
+      "wrong digest, orphan hash, missing hash and incorrect signed scores",
+    )
+    expect(
+      run([
+        voterDigest(7, 2, voterHash),
+        voterPage(7, 1),
+        targetDigest,
+        submission(1),
+        submission(2),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        phase({ type: "SignedValidation", value: 51 }),
+        remove(submission(2)),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        round(8),
+        phase({ type: "Off", value: undefined }),
+        remove(targets),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        phase({ type: "Snapshot", value: 1 }),
+        voterPage(8, 1),
+        voterDigest(8, 1, voterHash),
+      ]),
+    ).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

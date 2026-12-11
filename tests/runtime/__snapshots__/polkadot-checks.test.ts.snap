@@ -1659,3 +1659,18 @@ exports[`voter bags check threshold boundaries, reciprocal links and unique reac
   },
 ]
 `;
+
+exports[`election hashes and signed scores follow phase changes and the current round: wrong digest, orphan hash, missing hash and incorrect signed scores 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { voterPageMismatches: 0, targetPageMismatches: 0 }, received { voterPageMismatches: 2, targetPageMismatches: 1 }",
+    "status": "error",
+  },
+]
+`;

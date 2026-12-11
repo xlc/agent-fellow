@@ -37,6 +37,8 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "delegated-staking-unclaimed",
       "disabled-validator-bounds",
       "disabled-validator-order",
+      "election-signed-scores",
+      "election-snapshot-hashes",
       "foreign-asset-ledger",
       "incomplete-session-report-leftover",
       "invulnerable-collator-order",

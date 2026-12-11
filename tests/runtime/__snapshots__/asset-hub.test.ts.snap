@@ -4,12 +4,12 @@ exports[`issuance resumes after upgrade hooks and retains unresolved migration e
 {
   "details": {
     "accountedPlancks": "1180591620717411303436",
-    "reportedPlancks": "1180591630717411303436",
-    "signedDifferencePlancks": "10000000000000",
-    "tolerancePlancks": "10000000000000",
+    "reportedPlancks": "1180591626717411303437",
+    "signedDifferencePlancks": "6000000000001",
+    "tolerancePlancks": "6000000000000",
   },
   "kind": "evaluated",
-  "message": "Native issuance and account balances differ by at least 1000 DOT (values in plancks). Expected less than 10000000000000n, received 10000000000000n",
+  "message": "Expected at most 6000000000000n, received 6000000000001n",
   "status": "error",
 }
 `;

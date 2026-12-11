@@ -1,16 +1,6 @@
-import { accountChecks } from "../shared/account-checks.ts"
-import {
-  disabledValidatorBounds,
-  disabledValidatorOrder,
-} from "../shared/disabled-validators.ts"
-import { assetSufficientAccounts } from "./asset-sufficient-accounts.ts"
-import { migrationHealth, migrationProgressCheck } from "./migration-health.ts"
+import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { checksFor } from "../shared/checks-for.ts"
+import * as assets from "./asset-sufficient-accounts.ts"
+import * as migrations from "./migration-health.ts"
 
-export default [
-  ...accountChecks,
-  disabledValidatorBounds,
-  disabledValidatorOrder,
-  assetSufficientAccounts,
-  migrationHealth,
-  migrationProgressCheck,
-]
+export default checksFor(assetHubGenesis, assets, migrations)

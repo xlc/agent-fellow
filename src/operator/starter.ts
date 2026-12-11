@@ -8,7 +8,7 @@ export type StarterChat =
 export type StarterOptions = {
   rpc?: string
   rpcEnv?: string
-  trustStorageFeed?: boolean
+  issuanceToleranceDot?: string
   chat?: StarterChat
 }
 
@@ -36,13 +36,18 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
         label: "Polkadot Asset Hub",
         rpc: rpc ?? "ws://asset-hub-polkadot:9944",
         monitor: {
-          trustStorageFeed: options.trustStorageFeed ?? rpc === undefined,
           limits: { evaluationTimeoutMs: 240_000, maxBufferedHeads: 128 },
           invariants: [
             {
               module: "./checks/asset-hub/index.ts",
               checks: [
-                { id: "total-issuance", category: "accounting" },
+                {
+                  id: "total-issuance",
+                  category: "accounting",
+                  settings: {
+                    toleranceDot: options.issuanceToleranceDot ?? "600",
+                  },
+                },
                 { id: "migration-health", category: "migration-health" },
                 {
                   id: "migration-progress",

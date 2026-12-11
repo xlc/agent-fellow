@@ -2,7 +2,7 @@ export {
   type CheckContext,
   defineInvariant,
   type InvariantDefinition,
-  type InvariantMetadata,
+  type InvariantLevel,
   type Selection,
   type SelectionContext,
 } from "../invariants/definition.ts"

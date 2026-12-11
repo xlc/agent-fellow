@@ -33,19 +33,21 @@ import {
   assetHubRuntime,
 } from "../fixtures/asset-hub.ts"
 
-test("issuance requires an absolute difference below 1,000 DOT", () => {
-  const threshold = 10_000_000_000_000n
-  const accounted = 2n * threshold
-  const statusFor = (difference: bigint) =>
+test("issuance accepts the configured absolute tolerance, including zero", () => {
+  const tolerance = 4_000_000_000n
+  const accounted = 2n * tolerance
+  const statusFor = (difference: bigint, limit = tolerance) =>
     assertionOutcome(
-      totalIssuance,
-      evaluateIssuance(accounted + difference, accounted),
+      totalIssuance.level,
+      evaluateIssuance(accounted + difference, accounted, limit),
     ).status
 
-  expect(statusFor(1n - threshold)).toBe("ok")
-  expect(statusFor(threshold - 1n)).toBe("ok")
-  expect(statusFor(-threshold)).toBe("error")
-  expect(statusFor(threshold)).toBe("error")
+  expect(statusFor(-tolerance)).toBe("ok")
+  expect(statusFor(tolerance)).toBe("ok")
+  expect(statusFor(-tolerance - 1n)).toBe("error")
+  expect(statusFor(tolerance + 1n)).toBe("error")
+  expect(statusFor(0n, 0n)).toBe("ok")
+  expect(statusFor(1n, 0n)).toBe("error")
 })
 
 test("issuance resumes after upgrade hooks and retains unresolved migration evidence", async () => {
@@ -84,7 +86,7 @@ async function checkAssetHubMigration(
     value,
   })
   const amount = 2n ** 70n
-  const tolerance = 10_000_000_000_000n
+  const tolerance = 6_000_000_000_000n
   const balance = (free: bigint, reserved: bigint) =>
     encode("System", "Account", {
       nonce: 0,
@@ -186,7 +188,7 @@ async function checkAssetHubMigration(
     const violation = await run([
       raw(
         issuance,
-        encode("Balances", "TotalIssuance", amount + 12n + tolerance),
+        encode("Balances", "TotalIssuance", amount + 13n + tolerance),
       ),
     ])
     const violationHeight = height
@@ -211,7 +213,7 @@ async function checkAssetHubMigration(
     })
     expect(installing[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const applied = { ...next, execution: next.installed }
-    const reported = amount + 13n + tolerance
+    const reported = amount + 14n + tolerance
     const resumed = await run(
       [
         marker(next.installed.specVersion),

@@ -2,12 +2,7 @@ import { expect } from "../../src/monitor/index.ts"
 import { frameCheck } from "./frame-check.ts"
 
 export const accountExistenceReferences = frameCheck(
-  {
-    id: "account-existence-references",
-    message:
-      "System accounts with balance state have neither a provider nor a sufficient reference",
-    level: "warning",
-  },
+  "warning",
   ({ System }) => {
     const unreferenced = System.Account.count(
       ({ providers, sufficients, data }) => {
@@ -22,16 +17,9 @@ export const accountExistenceReferences = frameCheck(
   },
 )
 
-export const accountConsumerReferences = frameCheck(
-  {
-    id: "account-consumer-references",
-    message: "System accounts have consumers without a provider",
-    level: "error",
-  },
-  ({ System }) => {
-    const orphaned = System.Account.count(
-      ({ providers, consumers }) => providers === 0 && consumers > 0,
-    )
-    return () => expect(orphaned()).toEqual(0n)
-  },
-)
+export const accountConsumerReferences = frameCheck("error", ({ System }) => {
+  const orphaned = System.Account.count(
+    ({ providers, consumers }) => providers === 0 && consumers > 0,
+  )
+  return () => expect(orphaned()).toEqual(0n)
+})

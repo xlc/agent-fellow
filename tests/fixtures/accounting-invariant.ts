@@ -2,12 +2,9 @@ import { defineInvariant } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { accounts } from "../reactive/fixture.ts"
 
-export default [
-  defineInvariant({
-    id: "fixture-accounting",
+export default {
+  fixtureAccounting: defineInvariant("error", {
     revision: "1",
-    message: "Fixture account total exceeds its limit",
-    level: "error",
     declare: () => ({
       controls: { keys: [], mainTriePrefixes: [] },
       data: { keys: [], mainTriePrefixes: [accounts.prefix] },
@@ -32,4 +29,4 @@ export default [
       }),
     }),
   }),
-]
+}

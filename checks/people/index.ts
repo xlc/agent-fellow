@@ -1,1 +1,4 @@
-export { accountChecks as default } from "../shared/account-checks.ts"
+import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { checksFor } from "../shared/checks-for.ts"
+
+export default checksFor(peopleGenesis)

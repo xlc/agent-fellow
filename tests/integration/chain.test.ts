@@ -164,8 +164,18 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     await checkState(node.base)
     node.announce(left)
     node.announce(right)
+    const requestsBeforeFeed = node.requests.length
     node.select(left)
+    node.writes(left, [
+      ["0xaa01", "0x10"],
+      ["0xaa03", "0x30"],
+    ])
     await until("violation", () => results().length === 2)
+    expect(
+      node.requests
+        .slice(requestsBeforeFeed)
+        .filter(({ method }) => method === "state_getKeysPaged"),
+    ).toEqual([])
     expect(node.finalized.hash).toBe(node.base.hash)
     await until(
       "provisional delivery",
@@ -490,10 +500,12 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
   await writeFile(
     module,
     `import { expect } from ${JSON.stringify(new URL("../../src/invariants/expect.ts", import.meta.url).href)}
+    import { defineInvariant } from ${JSON.stringify(new URL("../../src/invariants/definition.ts", import.meta.url).href)}
     const watch={keys:[],mainTriePrefixes:["0xaa"]}
-    export default [{id:"large",revision:"1",level:"warning",message:"x".repeat(900000),
+    const details="x".repeat(900000)
+    export default {large:defineInvariant("warning",{revision:"1",
       declare:()=>({controls:watch,data:watch,
-        select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>expect(1).toEqual(0))})})}]`,
+        select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>expect(1).toEqual(0,{details}))})})})}`,
   )
   const cfg = validateConfig(
     {

@@ -138,11 +138,13 @@ export async function operatorStatus(
           ? readMonitor(monitor.statePath, chain.genesis)
           : null,
         checks: [
-          ...invariants.map(({ definition: { id, revision } }) => ({
-            id,
-            revision,
-            source: "monitor" as const,
-          })),
+          ...invariants.map(
+            ({ reference: { id }, definition: { revision } }) => ({
+              id,
+              revision,
+              source: "monitor" as const,
+            }),
+          ),
           ...chain.checks.map(({ id, revision }) => ({
             id,
             revision,

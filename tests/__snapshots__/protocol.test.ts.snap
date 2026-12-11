@@ -21,7 +21,6 @@ exports[`core frames require init first and bind ACKs and shutdown to its genesi
     },
     "rpc": "ws://localhost:9944",
     "statePath": "/fixture/data/chains/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/state.sqlite",
-    "trustStorageFeed": false,
   },
   "genesis": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "kind": "init",

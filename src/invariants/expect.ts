@@ -1,6 +1,6 @@
 import { inspect, isDeepStrictEqual } from "node:util"
 import type { CheckOutcome, JsonValue } from "../types.ts"
-import type { InvariantMetadata } from "./definition.ts"
+import type { InvariantLevel } from "./definition.ts"
 
 const assertion = Symbol("invariant assertion")
 
@@ -56,11 +56,21 @@ export function expect(actual: unknown) {
         )
       return compare(actual < expected, "less than ", expected, context)
     },
+    toBeLessThanOrEqual(
+      expected: number | bigint,
+      context?: Diagnostic,
+    ): Assertion {
+      if (!numeric(actual) || !numeric(expected))
+        throw new TypeError(
+          "Expected numeric operands for a less-than-or-equal assertion",
+        )
+      return compare(actual <= expected, "at most ", expected, context)
+    },
   }
 }
 
 export function assertionOutcome(
-  { message, level }: Pick<InvariantMetadata, "message" | "level">,
+  level: InvariantLevel,
   result: Assertion,
 ): Extract<CheckOutcome, { kind: "evaluated" }> {
   const value = result?.[assertion]
@@ -73,7 +83,7 @@ export function assertionOutcome(
   return {
     kind: "evaluated",
     status: level,
-    message: `${message}. ${diagnostic}`,
+    message: diagnostic,
     ...details,
   }
 }

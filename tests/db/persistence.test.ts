@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { migrationProgressCheck } from "../../checks/asset-hub/migration-health.ts"
+import { migrationProgress as migrationProgressCheck } from "../../checks/asset-hub/migration-health.ts"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type {
   BlockRef,
@@ -770,7 +770,7 @@ test("reopens a migration progress window and restores its baseline on a fork", 
   const comparison = migrationProgress(replacement, 10)
   if ("kind" in comparison)
     throw new Error("Expected a known progress deadline")
-  const outcome = assertionOutcome(migrationProgressCheck, comparison)
+  const outcome = assertionOutcome(migrationProgressCheck.level, comparison)
   repo.commitTransition({
     expected: second,
     best: head(right),

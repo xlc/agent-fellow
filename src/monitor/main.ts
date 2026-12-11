@@ -123,7 +123,6 @@ function openMonitorSource(
       endpoint: config.rpc,
       probeWatch: async (pin) =>
         (await registry.prepareAt(repo.genesis, pin, previous)).watch,
-      trustStorageFeed: config.trustStorageFeed,
       requestTimeoutMs: config.connectionTimeoutMs,
       startupTimeoutMs: config.connectionTimeoutMs,
       // Keep room for the selected queue alongside the node's normal fork and finality window.

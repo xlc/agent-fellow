@@ -28,21 +28,22 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StorageChange, WatchPlan } from "../../src/chain/source.ts"
-import type {
-  InvariantDefinition,
-  RuntimeContext,
+import {
+  type InvariantGroup,
+  invariantId,
+  type RuntimeContext,
 } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import type { JsonValue } from "../../src/types.ts"
 
-const definitions = [
+const definitions = {
   accountConsumerReferences,
   disabledValidatorBounds,
   disabledValidatorOrder,
   assetSufficientAccounts,
-]
+}
 
 type FixtureAccount = [
   providers: number,
@@ -69,7 +70,7 @@ const runtimes = [
 
 async function fixture(
   genesis: Hex = assetHubGenesis,
-  checks: readonly InvariantDefinition[] = definitions,
+  checks: InvariantGroup = definitions,
 ) {
   const profile = runtimes.find((runtime) => runtime.genesis === genesis)
   if (!profile) throw new Error("Missing runtime fixture")
@@ -96,10 +97,10 @@ async function fixture(
   const runner = new InvariantRunner(
     new StateStore(),
     new InvariantRegistry(
-      checks.map((definition) => ({
+      Object.entries(checks).map(([name, definition]) => ({
         definition,
         reference: {
-          id: definition.id,
+          id: invariantId(name),
           module: "/fixture",
           category: "general",
         },
@@ -219,14 +220,14 @@ async function fixture(
 }
 
 test("compatible chains can run account checks alongside genesis-scoped checks", async () => {
-  const f = await fixture(assetHubGenesis, [
+  const f = await fixture(assetHubGenesis, {
     accountExistenceReferences,
     accountConsumerReferences,
     disabledValidatorBounds,
     disabledValidatorOrder,
     assetSufficientAccounts,
     totalIssuance,
-  ])
+  })
   try {
     const outcomes = f.run([f.ready], {
       ...f.runtime,
@@ -248,10 +249,10 @@ test("compatible chains can run account checks alongside genesis-scoped checks",
 test.each(runtimes.map(({ genesis }) => genesis))(
   "both account reference checks match a full state calculation on %s",
   async (genesis) => {
-    const f = await fixture(genesis, [
+    const f = await fixture(genesis, {
       accountExistenceReferences,
       accountConsumerReferences,
-    ])
+    })
     const accounts = new Map<number, FixtureAccount>()
 
     function compare(updates: [number, FixtureAccount | null][]) {
@@ -281,14 +282,14 @@ test.each(runtimes.map(({ genesis }) => genesis))(
           : {
               kind: "evaluated",
               status: "warning",
-              message: `${accountExistenceReferences.message}. Expected 0n, received ${unreferenced}n`,
+              message: `Expected 0n, received ${unreferenced}n`,
             },
         orphaned === 0
           ? { kind: "evaluated", status: "ok" }
           : {
               kind: "evaluated",
               status: "error",
-              message: `${accountConsumerReferences.message}. Expected 0n, received ${orphaned}n`,
+              message: `Expected 0n, received ${orphaned}n`,
             },
       ])
     }
@@ -426,9 +427,10 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
     {
       definition: totalIssuance,
       reference: {
-        id: totalIssuance.id,
+        id: "total-issuance",
         module: "/fixture",
         category: "accounting",
+        settings: { toleranceDot: "0.4" },
       },
     },
   ])
@@ -453,7 +455,7 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
         {
           childTrie: null,
           key: issuance,
-          value: query.Balances.TotalIssuance.value.enc(10_000_000_000_000n),
+          value: query.Balances.TotalIssuance.value.enc(4_000_000_001n),
         },
       ],
       { blockNumber: 1, observedAt: 1, previous: new Map(), continuous: false },
@@ -461,6 +463,10 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
     expect(result.results[0]?.outcome).toMatchObject({
       kind: "evaluated",
       status: "error",
+      details: {
+        signedDifferencePlancks: "4000000001",
+        tolerancePlancks: "4000000000",
+      },
     })
 
     const metadataWithCursor = await assetHub.getMetadata()

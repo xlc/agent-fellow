@@ -4,9 +4,13 @@ The examples use the V1 invariant SDK. Checks share the raw watch cache and comp
 
 ## Define an invariant group
 
-Put network-specific checks in `checks/<network>/` and reusable checks and helpers in `checks/shared/`. Each network's `index.ts` default-exports the checks available for that network. The [root index](../checks/index.ts) lists those groups by genesis hash. Each check has an `id`, a failure `message`, a `level` of `warning` or `error`, and one assertion. Define a separate invariant for each additional assertion.
+Put network-specific checks in `checks/<network>/` and reusable checks and helpers in `checks/shared/`. Each network's `index.ts` default-exports the checks available for that network. The [root index](../checks/index.ts) lists those groups by genesis hash. Pass `"warning"` or `"error"` as the first argument when defining a check. The monitor converts each export name to a check ID, such as `accountConsumerReferences` to `account-consumer-references`.
 
-A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message. [System checks](../checks/shared/system.ts)
+Export checks by name. `checksFor` collects the checks from each supplied module or group and applies the chain allowlists. For a module that also exports helpers, pass the check exports in an object, as `checksFor` does for `totalIssuance`. Register a new shared module in [`checks-for.ts`](../checks/shared/checks-for.ts), or import a new network-specific module in its network index.
+
+A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. A failed assertion reports its expected and actual values alongside the check ID. [System checks](../checks/shared/system.ts)
+
+The evaluation function can accept a `settings` getter for the JSON settings on its configured check entry. [Issuance check](../checks/shared/total-issuance.ts)
 
 - `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
 - `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
@@ -29,7 +33,7 @@ invariants: [
 ],
 ```
 
-Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Configurations can also register an invariant group for multiple chains using `sharedInvariants`. Set `monitor: {}` on a chain that receives all its checks through `sharedInvariants`.
+Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Renaming an export changes the recorded identity and requires updating configuration references. Configurations can also register an invariant group for multiple chains using `sharedInvariants`. Set `monitor: {}` on a chain that receives all its checks through `sharedInvariants`.
 
 `frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
@@ -160,11 +164,8 @@ type AccountingPhase =
   | { kind: "pending" | "migrating" | "stuck"; id: string }
   | { kind: "unknown" };
 
-const totalIssuance = defineInvariant({
-  id: "total-issuance",
+const totalIssuance = defineInvariant("error", {
   revision: "1",
-  message: "Native issuance differs from the account sum",
-  level: "error",
 
   declare(runtime, codecs) {
     const profile = issuanceProfiles.match(runtime, codecs)
@@ -191,7 +192,7 @@ const totalIssuance = defineInvariant({
   },
 })
 
-export default [totalIssuance]
+export default { totalIssuance }
 ```
 
 The declaration covers the raw keys and prefixes needed by the candidate branches, including migration source and destination stores. The runner verifies coverage at the target hash before applying changes, then calls the selector against the applied controls. Inspect the current selector with `rawDependencies(runner.selection(id), limits)` when a declaration matched. Profiles supply expected storage descriptors, phase detection, codecs and accounting rules. The example does not assume a universal migration identifier or runtime version.

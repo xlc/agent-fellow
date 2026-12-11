@@ -264,9 +264,11 @@ function settledObservations(
   observations: readonly MigrationObservation[],
 ) {
   const next = new Map<string, JsonValue>()
-  for (const { definition } of registry.checks) {
-    const state = previous.get(definition.id)
-    if (state !== undefined) next.set(definition.id, state)
+  for (const {
+    reference: { id },
+  } of registry.checks) {
+    const state = previous.get(id)
+    if (state !== undefined) next.set(id, state)
   }
   applyObservations(next, observations)
   return next
@@ -457,7 +459,7 @@ export class MonitorTransitions {
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       const feedWaitMs =
-        run.recovery === null && this.config.trustStorageFeed
+        run.recovery === null
           ? Math.min(250, this.config.connectionTimeoutMs)
           : null
       const changes = await prepareStorage(

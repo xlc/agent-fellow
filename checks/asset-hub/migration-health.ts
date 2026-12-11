@@ -1,7 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import {
   defineInvariant,
-  type InvariantMetadata,
+  type InvariantLevel,
   type Unavailable,
 } from "../../src/invariants/definition.ts"
 import {
@@ -12,18 +12,17 @@ import {
 import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
 import {
   type MigrationState,
-  migrationProgress,
+  migrationProgress as measureMigrationProgress,
 } from "../../src/runtime/migrations.ts"
 
 function migrationCheck(
-  metadata: InvariantMetadata,
+  level: InvariantLevel,
   measure: (
     state: MigrationState,
     deadline?: number,
   ) => Assertion | Unavailable,
 ) {
-  return defineInvariant({
-    ...metadata,
+  return defineInvariant(level, {
     revision: "1",
     chains: [assetHubGenesis],
     needsExecutionRuntime: true,
@@ -44,9 +43,9 @@ function migrationCheck(
           if ("kind" in result) return { ...result, observation: state }
           return {
             kind: "run",
-            key: JSON.stringify(assertionOutcome(metadata, result)),
+            key: JSON.stringify(assertionOutcome(level, result)),
             observation: state,
-            build: ({ computed }) => computed(metadata.id, () => result),
+            build: ({ computed }) => computed("assertion", () => result),
           }
         },
       }
@@ -54,22 +53,11 @@ function migrationCheck(
   })
 }
 
-export const migrationHealth = migrationCheck(
-  {
-    id: "migration-health",
-    message: "A FRAME runtime migration is stuck",
-    level: "error",
-  },
-  ({ phase }) =>
-    expect(phase.kind === "stuck" ? phase.id : undefined).toEqual(undefined),
+export const migrationHealth = migrationCheck("error", ({ phase }) =>
+  expect(phase.kind === "stuck" ? phase.id : undefined).toEqual(undefined),
 )
 
-export const migrationProgressCheck = migrationCheck(
-  {
-    id: "migration-progress",
-    message:
-      "A FRAME runtime migration has reached its progress deadline (milliseconds)",
-    level: "warning",
-  },
-  migrationProgress,
+export const migrationProgress = migrationCheck(
+  "warning",
+  measureMigrationProgress,
 )

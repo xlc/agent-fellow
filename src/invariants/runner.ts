@@ -65,7 +65,7 @@ class CheckInstance {
       this.dropBranch()
       return plan
     }
-    const { id } = this.loaded.definition
+    const { id } = this.loaded.reference
     const control = this.sdk.control(plan.controls)
     this.selector = control.computed(`select ${id}`, () => {
       // Declaration already consulted this runtime to choose the raw controls and data.
@@ -99,7 +99,7 @@ class CheckInstance {
       this.branch = { key: decision.key, scope }
       const result = decision.build(scope)
       this.sdk.observeResult(scope.scope, id, {
-        get: () => assertionOutcome(this.loaded.definition, result.get()),
+        get: () => assertionOutcome(this.loaded.definition.level, result.get()),
       })
     } catch {
       this.dropBranch()
@@ -124,7 +124,7 @@ export class InvariantRunner {
   selection(id: string) {
     return this.#checks
       .values()
-      .find((check) => check.loaded.definition.id === id)?.selector
+      .find((check) => check.loaded.reference.id === id)?.selector
   }
 
   settle(
@@ -165,7 +165,7 @@ export class InvariantRunner {
           const check = this.#checks.get(loaded)
           if (!check) throw new Error("Missing configured invariant")
           const outcome = check.select(plan, runtime, sample, observations)
-          if (outcome) unavailable.set(check.loaded.definition.id, outcome)
+          if (outcome) unavailable.set(loaded.reference.id, outcome)
         }
       },
     )
@@ -173,7 +173,8 @@ export class InvariantRunner {
     const results: StagedResult[] = Array.from(
       this.#checks.values(),
       (check) => {
-        const { id, revision } = check.loaded.definition
+        const { id } = check.loaded.reference
+        const { revision } = check.loaded.definition
         const outcome = unavailable.get(id) ?? settled.outcomes.get(id)
         if (!outcome) throw new Error("Missing settled invariant outcome")
         return {

@@ -16,7 +16,10 @@ import type { Hex, StateSource, StorageChange } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
-import type { LoadedInvariant } from "../../src/invariants/definition.ts"
+import {
+  invariantId,
+  type LoadedInvariant,
+} from "../../src/invariants/definition.ts"
 import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import {
   MonitorTransitions,
@@ -35,9 +38,7 @@ const empty = { keys: [], mainTriePrefixes: [] }
 const sum: LoadedInvariant = {
   reference: { id: "sum", module: "/fixture", category: "general" },
   definition: {
-    id: "sum",
     revision: "1",
-    message: "Unexpected fixture total",
     level: "error",
     declare: () => ({
       controls: empty,
@@ -137,25 +138,28 @@ test("typed account checks follow a replacement best head after reopening SQLite
     block.metadata = toHex(metadata)
     block.tries.get(null)?.set(upgradeKey, applied)
   }
-  const definition = assetHubStorage.checks()(
-    { id: "account-sum", message: "Unexpected account sum", level: "error" },
-    ({ System }) => {
-      const total = System.Account.sum(({ data }) => data.free + data.reserved)
-      return () => {
-        const amount = total()
-        return invariantExpect(amount).toBeLessThan(100n, {
-          details: { total: String(amount) },
-        })
-      }
-    },
-  )
+  const accountSum = assetHubStorage.checks()("error", ({ System }) => {
+    const total = System.Account.sum(({ data }) => data.free + data.reserved)
+    return () => {
+      const amount = total()
+      return invariantExpect(amount).toBeLessThan(100n, {
+        details: { total: String(amount) },
+      })
+    }
+  })
   const registry = new InvariantRegistry(
-    [definition, accountExistenceReferences, accountConsumerReferences].map(
-      (check) => ({
-        definition: { ...check, chains: [node.base.hash] },
-        reference: { id: check.id, module: "/fixture", category: "general" },
-      }),
-    ),
+    Object.entries({
+      accountSum,
+      accountExistenceReferences,
+      accountConsumerReferences,
+    }).map(([name, definition]) => ({
+      definition: { ...definition, chains: [node.base.hash] },
+      reference: {
+        id: invariantId(name),
+        module: "/fixture",
+        category: "general",
+      },
+    })),
   )
   const signal = AbortSignal.timeout(5000)
   const source = await openStateSource(
@@ -202,7 +206,7 @@ test("typed account checks follow a replacement best head after reopening SQLite
       )
     const outcome = (id: string) =>
       results.find((frame) => frame.checkId === id)?.outcome
-    expect(outcome(definition.id)).toMatchObject({
+    expect(outcome("account-sum")).toMatchObject({
       kind: "evaluated",
       details: { total: String(fullTotal) },
     })
@@ -218,21 +222,21 @@ test("typed account checks follow a replacement best head after reopening SQLite
       accounts.filter(
         ({ providers, consumers }) => providers > 0 || consumers === 0,
       ).length
-    expect(outcome(accountExistenceReferences.id)).toMatchObject(
+    expect(outcome("account-existence-references")).toMatchObject(
       unreferenced
         ? {
             kind: "evaluated",
             status: "warning",
-            message: `${accountExistenceReferences.message}. Expected 0n, received ${unreferenced}n`,
+            message: `Expected 0n, received ${unreferenced}n`,
           }
         : { kind: "evaluated", status: "ok" },
     )
-    expect(outcome(accountConsumerReferences.id)).toMatchObject(
+    expect(outcome("account-consumer-references")).toMatchObject(
       orphaned
         ? {
             kind: "evaluated",
             status: "error",
-            message: `${accountConsumerReferences.message}. Expected 0n, received ${orphaned}n`,
+            message: `Expected 0n, received ${orphaned}n`,
           }
         : { kind: "evaluated", status: "ok" },
     )

@@ -20,7 +20,6 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
         provider: node.provider,
         probeWatch: () => watch,
         pageSize: 2,
-        trustStorageFeed: true,
       },
       signal,
     )

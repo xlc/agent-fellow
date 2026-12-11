@@ -56,13 +56,9 @@ export type Declaration = {
   select(context: SelectionContext): Selection
 }
 
-export type InvariantMetadata = {
-  id: string
-  message: string
-  level: "warning" | "error"
-}
+export type InvariantLevel = "warning" | "error"
 
-export type InvariantDefinition = InvariantMetadata & {
+type InvariantSpec = {
   revision: string
   /** Restrict execution to these chains even when a module is configured elsewhere. */
   chains?: readonly [Hex, ...Hex[]]
@@ -73,30 +69,30 @@ export type InvariantDefinition = InvariantMetadata & {
   ): Declaration | Extract<Unavailable, { kind: "unsupported" }>
 }
 
+export type InvariantDefinition = InvariantSpec & { level: InvariantLevel }
+
 export function defineInvariant(
-  definition: InvariantDefinition,
+  level: InvariantLevel,
+  spec: InvariantSpec,
 ): InvariantDefinition {
-  idSchema.parse(definition.id)
-  idSchema.parse(definition.revision)
-  if (typeof definition.message !== "string" || !definition.message.trim())
-    throw new Error("Missing invariant message")
-  if (definition.level !== "warning" && definition.level !== "error")
+  const { revision, needsExecutionRuntime, chains, declare } = spec
+  idSchema.parse(revision)
+  if (level !== "warning" && level !== "error")
     throw new Error("Invalid invariant level")
-  if (typeof definition.declare !== "function")
+  if (typeof declare !== "function")
     throw new Error("Missing invariant declaration")
-  if (definition.chains === undefined) return definition
-  const [first, ...rest] = definition.chains
   return {
-    id: definition.id,
-    message: definition.message,
-    level: definition.level,
-    revision: definition.revision,
-    needsExecutionRuntime: definition.needsExecutionRuntime,
-    chains: [
-      hashSchema.parse(first),
-      ...rest.map((hash) => hashSchema.parse(hash)),
-    ],
-    declare: definition.declare.bind(definition),
+    level,
+    revision,
+    needsExecutionRuntime,
+    chains:
+      chains === undefined
+        ? undefined
+        : [
+            hashSchema.parse(chains[0]),
+            ...chains.slice(1).map((hash) => hashSchema.parse(hash)),
+          ],
+    declare: declare.bind(spec),
   }
 }
 
@@ -105,25 +101,39 @@ export type LoadedInvariant = {
   definition: InvariantDefinition
 }
 
+export type InvariantGroup = Readonly<Record<string, InvariantDefinition>>
+
+export function invariantId(name: string) {
+  return idSchema.parse(
+    name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`),
+  )
+}
+
+export async function loadInvariantGroup(path: string) {
+  const { default: exported }: { default: InvariantGroup } = await import(
+    pathToFileURL(path).href
+  )
+  if (!exported || typeof exported !== "object" || Array.isArray(exported))
+    throw new Error("Invariant module must default-export an object of checks")
+  const group = new Map<string, InvariantDefinition>()
+  for (const [name, definition] of Object.entries(exported)) {
+    const id = invariantId(name)
+    if (group.has(id)) throw new Error(`Duplicate invariant ID ${id} in module`)
+    group.set(id, defineInvariant(definition.level, definition))
+  }
+  if (group.size === 0) throw new Error("Invariant module has no checks")
+  return group
+}
+
 export async function loadInvariants(
   config: MonitorConfig,
 ): Promise<LoadedInvariant[]> {
   const paths = new Set(config.invariants.map(({ module }) => module))
   const groups = new Map(
     await Promise.all(
-      [...paths].map(async (path) => {
-        const { default: exported } = await import(pathToFileURL(path).href)
-        if (!Array.isArray(exported) || exported.length === 0)
-          throw new Error("Invariant module must export a nonempty group")
-        const group = new Map<string, InvariantDefinition>()
-        for (const item of exported) {
-          const definition = defineInvariant(item)
-          if (group.has(definition.id))
-            throw new Error(`Duplicate invariant ID ${definition.id} in module`)
-          group.set(definition.id, definition)
-        }
-        return [path, group] as const
-      }),
+      [...paths].map(
+        async (path) => [path, await loadInvariantGroup(path)] as const,
+      ),
     ),
   )
   return config.invariants.map((reference) => {

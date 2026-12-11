@@ -11,7 +11,11 @@ import {
   notificationInvocation,
   validateConfig,
 } from "../src/config.ts"
-import { loadInvariants } from "../src/invariants/definition.ts"
+import {
+  invariantId,
+  loadInvariantGroup,
+  loadInvariants,
+} from "../src/invariants/definition.ts"
 
 const source =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -83,7 +87,7 @@ test("the dry-run example validates and keeps signer settings out of monitor con
         const loaded = await loadInvariants(monitorConfig(config, chain))
         return {
           chain: chain.label,
-          available: available.map(({ id }) => id),
+          available: Object.keys(available).map(invariantId).sort(),
           invariants: loaded.map(({ reference: { module, ...check } }) => ({
             ...check,
             module: relative(project, module),
@@ -99,8 +103,28 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     "limits",
     "rpc",
     "statePath",
-    "trustStorageFeed",
   ])
+})
+
+test("invariant exports that resolve to the same check ID are rejected", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-checks-"))
+  try {
+    const path = join(directory, "checks.ts")
+    await writeFile(
+      path,
+      `const check = {
+        revision: "1",
+        level: "error",
+        declare: () => ({ kind: "unsupported", reason: "Fixture" }),
+      }
+      export default { totalIssuance: check, "total-issuance": check }`,
+    )
+    await expect(
+      loadInvariantGroup(path),
+    ).rejects.toThrowErrorMatchingSnapshot()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test("shared invariants resolve into each selected monitor and its rules", () => {

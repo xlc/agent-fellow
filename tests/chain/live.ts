@@ -24,7 +24,6 @@ const signal = AbortSignal.timeout(45_000)
 const options = {
   endpoint,
   expectedGenesisHash: hash(expectedGenesis),
-  trustStorageFeed: true,
 }
 const reference = createClient(getWsProvider(endpoint))
 let source: StateSource | undefined

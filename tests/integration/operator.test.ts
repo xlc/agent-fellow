@@ -38,9 +38,10 @@ test("operator startup and monitoring skip child RPC outside Asset Hub", async (
     await writeFile(
       module,
       `import { expect } from ${JSON.stringify(new URL("../../src/invariants/expect.ts", import.meta.url).href)}
+import { defineInvariant } from ${JSON.stringify(new URL("../../src/invariants/definition.ts", import.meta.url).href)}
 const empty = { keys: [], mainTriePrefixes: [] }
-const check = (id, controls, data) => ({
-  id, revision: "1", level: "error", message: "Child watch failed",
+const check = (controls, data) => defineInvariant("error", {
+  revision: "1",
   declare: () => ({
     controls, data,
     select: () => ({
@@ -49,10 +50,10 @@ const check = (id, controls, data) => ({
     }),
   }),
 })
-export default [
-  check("child-key", { ...empty, keys: [{ childTrie: "0xab", key: "0xaa01" }] }, empty),
-  check("child-prefix", empty, { ...empty, childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }] }),
-]`,
+export default {
+  childKey: check({ ...empty, keys: [{ childTrie: "0xab", key: "0xaa01" }] }, empty),
+  childPrefix: check(empty, { ...empty, childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }] }),
+}`,
     )
     const raw = {
       dataDirectory: directory,
@@ -117,13 +118,13 @@ test("the Compose starter enables local monitoring and configures optional chat 
   const bundled = validateConfig(assetHubStarter(), root)
   expect(bundled.chains).toHaveLength(1)
   expect(bundled.chains[0]?.rpc).toBe("ws://asset-hub-polkadot:9944")
-  expect(bundled.chains[0]?.monitor?.trustStorageFeed).toBe(true)
   expect(bundled.notifications).toEqual([])
   expect(bundled.dryRun).toBe(true)
 
   const external = validateConfig(
     assetHubStarter({
       rpc: "wss://asset-hub.example.test",
+      issuanceToleranceDot: "600.5",
       chat: {
         kind: "slack",
         destination: "slack:C123",
@@ -132,7 +133,12 @@ test("the Compose starter enables local monitoring and configures optional chat 
     }),
     root,
   )
-  expect(external.chains[0]?.monitor?.trustStorageFeed).toBe(false)
+  expect(external.chains[0]?.rpc).toBe("wss://asset-hub.example.test")
+  expect(
+    external.chains[0]?.monitor?.invariants.find(
+      (check) => check.id === "total-issuance",
+    )?.settings,
+  ).toEqual({ toleranceDot: "600.5" })
   expect(external.chatProviders).toEqual([
     { id: "ops", kind: "slack", botTokenEnv: "TEST_SLACK_TOKEN" },
   ])

@@ -4,14 +4,14 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
 [
   {
     "available": [
-      "account-existence-references",
       "account-consumer-references",
-      "total-issuance",
+      "account-existence-references",
+      "asset-sufficient-accounts",
       "disabled-validator-bounds",
       "disabled-validator-order",
-      "asset-sufficient-accounts",
       "migration-health",
       "migration-progress",
+      "total-issuance",
     ],
     "chain": "Asset Hub",
     "invariants": [
@@ -40,13 +40,16 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "category": "accounting",
         "id": "total-issuance",
         "module": "checks/asset-hub/index.ts",
+        "settings": {
+          "toleranceDot": "600",
+        },
       },
     ],
   },
   {
     "available": [
-      "account-existence-references",
       "account-consumer-references",
+      "account-existence-references",
       "total-issuance",
     ],
     "chain": "Polkadot Collectives",
@@ -65,16 +68,19 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "category": "accounting",
         "id": "total-issuance",
         "module": "checks/collectives/index.ts",
+        "settings": {
+          "toleranceDot": "2000",
+        },
       },
     ],
   },
   {
     "available": [
-      "account-existence-references",
       "account-consumer-references",
-      "total-issuance",
+      "account-existence-references",
       "disabled-validator-bounds",
       "disabled-validator-order",
+      "total-issuance",
     ],
     "chain": "Polkadot Relay",
     "invariants": [
@@ -92,13 +98,16 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "category": "accounting",
         "id": "total-issuance",
         "module": "checks/relay/index.ts",
+        "settings": {
+          "toleranceDot": "30000",
+        },
       },
     ],
   },
   {
     "available": [
-      "account-existence-references",
       "account-consumer-references",
+      "account-existence-references",
       "total-issuance",
     ],
     "chain": "Polkadot People",
@@ -117,13 +126,16 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "category": "accounting",
         "id": "total-issuance",
         "module": "checks/people/index.ts",
+        "settings": {
+          "toleranceDot": "0.4",
+        },
       },
     ],
   },
   {
     "available": [
-      "account-existence-references",
       "account-consumer-references",
+      "account-existence-references",
       "total-issuance",
     ],
     "chain": "Polkadot Coretime",
@@ -142,11 +154,16 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "category": "accounting",
         "id": "total-issuance",
         "module": "checks/coretime/index.ts",
+        "settings": {
+          "toleranceDot": "2",
+        },
       },
     ],
   },
 ]
 `;
+
+exports[`invariant exports that resolve to the same check ID are rejected 1`] = `"Duplicate invariant ID total-issuance in module"`;
 
 exports[`shared invariants resolve into each selected monitor and its rules 1`] = `"Duplicate ID at sharedInvariants.0.chains.0"`;
 

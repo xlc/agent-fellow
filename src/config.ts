@@ -142,7 +142,6 @@ const monitorSchema = z.strictObject({
       ),
     ),
   limits: monitorLimitsSchema.prefault({}),
-  trustStorageFeed: z.boolean().default(false),
 })
 
 const governanceSchema = z.strictObject({
@@ -568,7 +567,6 @@ export const monitorConfigSchema = z.strictObject({
   connectionTimeoutMs: milliseconds,
   limits: monitorLimitsSchema,
   invariants: z.array(invariantSchema.extend({ module: absolutePath })).min(1),
-  trustStorageFeed: z.boolean(),
 })
 
 export type MonitorConfig = z.output<typeof monitorConfigSchema>
@@ -591,7 +589,6 @@ export function monitorConfig(
     connectionTimeoutMs: chain.connectionTimeoutMs,
     limits: chain.monitor.limits,
     invariants: chain.monitor.invariants,
-    trustStorageFeed: chain.monitor.trustStorageFeed,
   }
 }
 

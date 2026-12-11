@@ -137,7 +137,10 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
   const countAlerts = () => core.db.select().from(actions).all().length
   const accounted = 10_000_000_000_000n
   const issuanceOutcome = (reported: bigint) =>
-    assertionOutcome(totalIssuance, evaluateIssuance(reported, accounted))
+    assertionOutcome(
+      totalIssuance.level,
+      evaluateIssuance(reported, accounted, accounted / 2n),
+    )
   try {
     const reply = executeChatCommand(core, config, owner, ack)
     expect(reply).toContain("Acknowledgment recorded")

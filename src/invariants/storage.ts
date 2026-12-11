@@ -7,14 +7,14 @@ import type { JsonValue } from "../types.ts"
 import {
   defineInvariant,
   type InvariantDefinition,
-  type InvariantMetadata,
+  type InvariantLevel,
   type RuntimeContext,
   type SelectionContext,
   type Unavailable,
 } from "./definition.ts"
 import type { Assertion } from "./expect.ts"
 
-export type Evaluate = () => Assertion
+export type Evaluate = (settings: () => JsonValue | undefined) => Assertion
 type GuardDecision = (Unavailable | { kind: "ready" }) & {
   observation?: JsonValue
 }
@@ -80,12 +80,12 @@ function planReads(setup: (reads: StorageReads) => Evaluate) {
 
   return {
     data: { keys, mainTriePrefixes },
-    bind(storage: BranchStorage) {
+    bind(storage: BranchStorage): Evaluate {
       for (const bind of bindings) bind(storage)
-      return () => {
+      return (settings) => {
         phase = "evaluating"
         try {
-          return evaluate()
+          return evaluate(settings)
         } finally {
           phase = "idle"
         }
@@ -95,7 +95,7 @@ function planReads(setup: (reads: StorageReads) => Evaluate) {
 }
 
 export function defineStorageCheck(
-  metadata: InvariantMetadata,
+  level: InvariantLevel,
   profile: CheckProfile,
   setup: (
     reads: StorageReads,
@@ -103,8 +103,7 @@ export function defineStorageCheck(
     codecs: StorageCodecs,
   ) => Evaluate,
 ): InvariantDefinition {
-  return defineInvariant({
-    ...metadata,
+  return defineInvariant(level, {
     revision: profile.revision ?? "1",
     chains: profile.chains,
     needsExecutionRuntime: profile.needsExecutionRuntime,
@@ -122,7 +121,9 @@ export function defineStorageCheck(
             observation: decision?.observation,
             key: runtimeIdentity(runtime.installed),
             build({ storage, computed }) {
-              return computed(metadata.id, reads.bind(storage))
+              const evaluate = reads.bind(storage)
+              const settings = () => context.settings.get().settings
+              return computed("assertion", () => evaluate(settings))
             },
           }
         },

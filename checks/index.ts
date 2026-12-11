@@ -6,18 +6,16 @@ import {
   relayGenesis,
 } from "../src/chain/polkadot-genesis.ts"
 import type { Hex } from "../src/chain/source.ts"
-import type { InvariantDefinition } from "../src/invariants/definition.ts"
+import type { InvariantGroup } from "../src/invariants/definition.ts"
 import assetHub from "./asset-hub/index.ts"
 import collectives from "./collectives/index.ts"
 import coretime from "./coretime/index.ts"
 import people from "./people/index.ts"
 import relay from "./relay/index.ts"
 
-type CheckGroup = readonly InvariantDefinition[]
-
-export const checksByGenesis: ReadonlyMap<Hex, CheckGroup> = new Map<
+export const checksByGenesis: ReadonlyMap<Hex, InvariantGroup> = new Map<
   Hex,
-  CheckGroup
+  InvariantGroup
 >([
   [assetHubGenesis, assetHub],
   [collectivesGenesis, collectives],

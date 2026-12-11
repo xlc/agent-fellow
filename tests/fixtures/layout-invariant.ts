@@ -2,12 +2,9 @@ import { defineInvariant } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 
 const marker = { childTrie: null, key: "0xf0" } as const
-export default [
-  defineInvariant({
-    id: "layout-fixture",
+export default {
+  layoutFixture: defineInvariant("error", {
     revision: "1",
-    message: "Fixture balance exceeds its limit",
-    level: "error",
     declare({ installed }, codecs) {
       const entry = installed.specVersion === 1 ? "Items" : "Opaque"
       const codec = codecs.get(installed, "Fixture", entry)
@@ -55,4 +52,4 @@ export default [
       }
     },
   }),
-]
+}

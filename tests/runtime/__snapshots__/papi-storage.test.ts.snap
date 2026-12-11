@@ -6,7 +6,7 @@ exports[`a shared group evaluates independent assertions on Asset Hub and relay 
 [
   {
     "kind": "evaluated",
-    "message": "Fixture issuance exceeds its limit. Expected less than 1n, received 5n",
+    "message": "Expected less than 1n, received 5n",
     "status": "error",
   },
   {
@@ -20,12 +20,12 @@ exports[`a shared group evaluates independent assertions on Asset Hub and relay 
 [
   {
     "kind": "evaluated",
-    "message": "Fixture issuance exceeds its limit. Expected less than 1n, received 7n",
+    "message": "Expected less than 1n, received 7n",
     "status": "error",
   },
   {
     "kind": "evaluated",
-    "message": "Fixture issuance exceeds its limit. Expected less than 6n, received 7n",
+    "message": "Expected less than 6n, received 7n",
     "status": "warning",
   },
 ]

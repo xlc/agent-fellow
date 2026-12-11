@@ -11,6 +11,7 @@ import {
 import {
   defineInvariant,
   type InvariantDefinition,
+  type InvariantLevel,
   type LoadedInvariant,
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
@@ -37,10 +38,14 @@ const context: RuntimeContext = {
 }
 const empty = { keys: [], mainTriePrefixes: [] }
 const control = { childTrie: null, key: "0xff" } as const
-function loaded(definition: InvariantDefinition): LoadedInvariant {
+function loaded(
+  id: string,
+  level: InvariantLevel,
+  spec: Omit<InvariantDefinition, "level">,
+): LoadedInvariant {
   return {
-    definition: defineInvariant(definition),
-    reference: { id: definition.id, module: "/fixture", category: "general" },
+    definition: defineInvariant(level, spec),
+    reference: { id, module: "/fixture", category: "general" },
   }
 }
 
@@ -53,11 +58,9 @@ test("only Asset Hub can prepare child-trie watches", () => {
     childTriePrefixes: [childPrefix],
   }
   const registry = new InvariantRegistry([
-    loaded({
-      id: "child-watch",
+    loaded("child-watch", "error", {
       revision: "1",
-      message: "Child watch failed",
-      level: "error",
+
       declare: () => ({
         controls: { ...empty, keys: [childKey] },
         data: { ...empty, childTriePrefixes: [childPrefix] },
@@ -96,22 +99,22 @@ test("only Asset Hub can prepare child-trie watches", () => {
 
 test("scoped declarations retain their receiver and skip execution metadata on other chains", async () => {
   class ScopedInvariant {
-    get id() {
+    get reason() {
       return "scoped-fixture"
     }
 
     readonly revision = "1"
-    readonly message = "Scoped check failed"
-    readonly level = "error"
     readonly chains = [`0x${genesis.slice(2).toUpperCase()}`] as const
     readonly needsExecutionRuntime = true
 
     declare() {
-      return { kind: "unsupported", reason: this.id } as const
+      return { kind: "unsupported", reason: this.reason } as const
     }
   }
 
-  const registry = new InvariantRegistry([loaded(new ScopedInvariant())])
+  const registry = new InvariantRegistry([
+    loaded("scoped-fixture", "error", new ScopedInvariant()),
+  ])
   expect(registry.prepare(context, empty).checks[0]?.plan).toEqual({
     kind: "unsupported",
     reason: "scoped-fixture",
@@ -140,11 +143,9 @@ test("scoped declarations retain their receiver and skip execution metadata on o
 test("selectors switch before decoding, retain stable branches, and isolate failures", () => {
   let builds = 0
   let contributions = 0
-  const sum = loaded({
-    id: "sum",
+  const sum = loaded("sum", "error", {
     revision: "1",
-    message: "Fixture sum is outside its bound",
-    level: "error",
+
     declare(runtime) {
       if (runtime.installed.specName !== "test")
         return { kind: "unsupported", reason: "Unknown descriptors" }
@@ -183,11 +184,9 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       }
     },
   })
-  const independent = loaded({
-    id: "other",
+  const independent = loaded("other", "warning", {
     revision: "1",
-    message: "Independent check failed",
-    level: "warning",
+
     declare: () => ({
       data: empty,
       controls: empty,
@@ -302,11 +301,9 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
   const runner = new InvariantRunner(
     new StateStore(),
     new InvariantRegistry([
-      loaded({
-        id: "hooks",
+      loaded("hooks", "error", {
         revision: "1",
-        message: "Runtime hook check failed",
-        level: "error",
+
         needsExecutionRuntime: true,
         declare: () => ({ kind: "unsupported", reason: "fixture" }),
       }),
@@ -371,11 +368,9 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
 })
 
 test("an invalid migration observation stays local to its check", () => {
-  const bad = loaded({
-    id: "broken",
+  const bad = loaded("broken", "error", {
     revision: "1",
-    message: "Broken check",
-    level: "error",
+
     declare: () => ({
       controls: empty,
       data: empty,
@@ -386,11 +381,9 @@ test("an invalid migration observation stays local to its check", () => {
       }),
     }),
   })
-  const good = loaded({
-    id: "good",
+  const good = loaded("good", "error", {
     revision: "1",
-    message: "Good check failed",
-    level: "error",
+
     declare: () => ({ kind: "unsupported", reason: "No profile" }),
   })
   const registry = new InvariantRegistry([bad, good])

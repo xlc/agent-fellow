@@ -1,11 +1,4 @@
-import { accountChecks } from "../shared/account-checks.ts"
-import {
-  disabledValidatorBounds,
-  disabledValidatorOrder,
-} from "../shared/disabled-validators.ts"
+import { relayGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { checksFor } from "../shared/checks-for.ts"
 
-export default [
-  ...accountChecks,
-  disabledValidatorBounds,
-  disabledValidatorOrder,
-]
+export default checksFor(relayGenesis)

@@ -1,1 +1,4 @@
-export { accountChecks as default } from "../shared/account-checks.ts"
+import { coretimeGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { checksFor } from "../shared/checks-for.ts"
+
+export default checksFor(coretimeGenesis)

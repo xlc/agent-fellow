@@ -50,7 +50,6 @@ type Pin = {
 export type ChainSourceOptions = {
   expectedGenesisHash: Hex
   probeWatch?: (block: PinnedBlock) => WatchPlan | Promise<WatchPlan>
-  trustStorageFeed?: boolean
   requestTimeoutMs?: number
   startupTimeoutMs?: number
   maxPinnedBlocks?: number
@@ -115,12 +114,7 @@ export async function openStateSource(
     checkSignal(startup)
     if (genesis !== expectedGenesisHash)
       throw new ChainError("genesis-mismatch", "Unexpected chain genesis hash")
-    source = new ChainSource(
-      client,
-      genesis,
-      limits,
-      options.trustStorageFeed ?? false,
-    )
+    source = new ChainSource(client, genesis, limits)
     await source.start(options.probeWatch, startup)
     return source
   } catch (error) {
@@ -161,7 +155,6 @@ class ChainSource implements StateSource {
       fetchConcurrency: number
       page: number
     },
-    private readonly trustedFeed: boolean,
   ) {
     this.#feed = new StorageFeed(limits.blocks, limits.bytes, (gap) => {
       if (gap) this.#publish({ kind: "storage-gap" })
@@ -309,7 +302,6 @@ class ChainSource implements StateSource {
     const wait = AbortSignal.any([combined, deadline])
     for (;;) {
       checkSignal(combined)
-      if (!this.trustedFeed) break
       const batch = this.#feed.get(target, watch)
       if (batch) return batch
       if (waitMs === 0 || deadline.aborted) break
@@ -420,8 +412,7 @@ class ChainSource implements StateSource {
             // PAPI callback types only expose strings, so preserve the wire ID.
             const unsubscribe = subscribe(id as string, {
               next: (event) => {
-                if (this.trustedFeed && !this.#session.signal.aborted)
-                  this.#feed.accept(event)
+                if (!this.#session.signal.aborted) this.#feed.accept(event)
               },
               error: (cause) => {
                 this.close(

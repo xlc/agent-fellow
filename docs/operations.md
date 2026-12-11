@@ -13,7 +13,7 @@ docker compose up -d
 
 The nodes use named volumes and wait for their readiness checks before the monitor starts. During cold synchronization, `docker compose ps -a` shows node health, and `docker compose logs -f polkadot asset-hub-polkadot` shows progress. Rerunning `docker compose up -d` reuses those volumes. `AGENT_FELLOW_NODE_START_PERIOD` sets the bundled node health-check grace period, which defaults to two hours. The service checks config mounts and state-directory access at startup. Each monitor checks its chain identity and RPC capabilities for the declared watches on its own connection before beginning its first snapshot.
 
-For an existing Asset Hub full node, pass its WebSocket URL to `assetHubStarter({ rpc: "wss://..." })` in `config.ts`, then run `docker compose -f compose.yaml up -d` to start the service alone. For an authenticated endpoint, use `assetHubStarter({ rpcEnv: "ASSET_HUB_RPC" })` and put the URL in the deployment environment. The endpoint must be reachable inside the service container. Supply a private endpoint with the required RPC methods and enable `trustStorageFeed` only after verifying its wildcard storage feed. [Verify the chain adapter](#verify-the-chain-adapter)
+For an existing Asset Hub full node, pass its WebSocket URL to `assetHubStarter({ rpc: "wss://..." })` in `config.ts`, then run `docker compose -f compose.yaml up -d` to start the service alone. For an authenticated endpoint, use `assetHubStarter({ rpcEnv: "ASSET_HUB_RPC" })` and put the URL in the deployment environment. Supply a private endpoint reachable from the service container that provides the required RPC methods, including wildcard `state_subscribeStorage`. [Verify the chain adapter](#verify-the-chain-adapter)
 
 ### Guided setup and day-to-day commands
 
@@ -56,11 +56,23 @@ From the trusted RPC network, compare pinned snapshots, feed updates, and reconn
 bun tests/chain/live.ts <private-asset-hub-ws-url> <expected-genesis-hash>
 ```
 
-The probe explicitly enables trusted stock-node feed coverage. The adapter defaults to pinned reconciliation until that capability is verified.
+The monitor uses the wildcard feed for covered main-trie writes on consecutive best blocks. It uses pinned reads for recovery and for state the feed does not cover.
 
 ### Issuance and migration checks
 
-`total-issuance` subtracts the sum of free and reserved balances in `System.Account` from `Balances.TotalIssuance`. It passes when the absolute difference is below 1,000 DOT. Holds are already counted in reserved balances. Freezes restrict spending, and inactive issuance is included in total issuance. After a runtime upgrade, verify that `System.Account` is still the balances account store.
+`total-issuance` subtracts the sum of free and reserved balances in `System.Account` from `Balances.TotalIssuance`. It passes when the absolute difference is at most `settings.toleranceDot` on that check's configuration entry. Set the tolerance as a nonnegative decimal string in DOT with up to ten decimal places, such as `{ toleranceDot: "0.4" }`. The check compares exact plancks. To override the Asset Hub starter's tolerance, set its `issuanceToleranceDot` option.
+
+The example tolerances round the absolute differences from these December 11, 2026 finalized snapshots up to one significant figure. The scan read issuance and all account balances at the same block on each chain.
+
+| Chain | Finalized block | Reported minus accounted (DOT) | Tolerance (DOT) |
+| --- | ---: | ---: | ---: |
+| Asset Hub | 24,248,880 | −514.1481327876 | 600 |
+| Collectives | 10,308,462 | −1,004.700130656 | 2,000 |
+| Relay | 34,255,976 | 21,663.598117034 | 30,000 |
+| People | 13,404,927 | 0.3480613 | 0.4 |
+| Coretime | 5,682,307 | 1.0995756975 | 2 |
+
+Holds are already counted in reserved balances. Freezes restrict spending, and inactive issuance is included in total issuance. After a runtime upgrade, verify that `System.Account` is still the balances account store.
 
 The check resumes once the FRAME controls indicate stable state. It watches the applied runtime upgrade marker and the migration cursor when the runtime exposes it. `migration-health` reports a stuck cursor as an error. `migration-progress` warns when a verified progress deadline expires. Clearing an unresolved cursor leaves its completion unknown.
 

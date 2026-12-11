@@ -167,20 +167,17 @@ test("typed entries keep the reference representation and reject incompatible st
 
 test("typed reads use FRAME defaults and require inputs to be registered before evaluation", async () => {
   const checks = assetHubStorage.checks()
-  const defaults = checks(
-    { id: "defaults", message: "Incorrect storage defaults", level: "error" },
-    ({ Staking, System }) => {
-      const commission = Staking.MaxCommission()
-      const upgrade = System.LastRuntimeUpgrade()
-      return () =>
-        invariantExpect([commission(), upgrade()]).toEqual([
-          1_000_000_000,
-          undefined,
-        ])
-    },
-  )
+  const defaults = checks("error", ({ Staking, System }) => {
+    const commission = Staking.MaxCommission()
+    const upgrade = System.LastRuntimeUpgrade()
+    return () =>
+      invariantExpect([commission(), upgrade()]).toEqual([
+        1_000_000_000,
+        undefined,
+      ])
+  })
   const late = checks(
-    { id: "late", message: "Unexpected late read", level: "error" },
+    "error",
     ({ Balances }) =>
       () =>
         invariantExpect(Balances.TotalIssuance()()).toEqual(0n),
@@ -188,9 +185,9 @@ test("typed reads use FRAME defaults and require inputs to be registered before 
   const target = runtime(assetHubGenesis, await assetHub.getMetadata())
   const empty = { keys: [], mainTriePrefixes: [] }
   const registry = new InvariantRegistry(
-    [defaults, late].map((definition) => ({
+    Object.entries({ defaults, late }).map(([id, definition]) => ({
       definition,
-      reference: { id: definition.id, module: "/fixture", category: "general" },
+      reference: { id, module: "/fixture", category: "general" },
     })),
   )
   const runner = new InvariantRunner(new StateStore(), registry)
@@ -219,11 +216,7 @@ test("typed reads use FRAME defaults and require inputs to be registered before 
 
 test("value-only aggregates reject reads of other storage inputs", async () => {
   const definition = assetHubStorage.checks()(
-    {
-      id: "dependent-sum",
-      message: "Nonzero weighted balance",
-      level: "error",
-    },
+    "error",
     ({ Balances, System }) => {
       const issuance = Balances.TotalIssuance()
       const total = System.Account.sum(() => issuance())
@@ -239,7 +232,11 @@ test("value-only aggregates reject reads of other storage inputs", async () => {
   const registry = new InvariantRegistry([
     {
       definition,
-      reference: { id: definition.id, module: "/fixture", category: "general" },
+      reference: {
+        id: "dependent-sum",
+        module: "/fixture",
+        category: "general",
+      },
     },
   ])
   const runner = new InvariantRunner(new StateStore(), registry)
@@ -270,31 +267,28 @@ test("value-only aggregates reject reads of other storage inputs", async () => {
 })
 
 // Keep these compiler assertions out of runtime execution.
-export const storageTypes = assetHubStorage.checks()(
-  { id: "storage-types", message: "Unexpected storage type", level: "error" },
-  (query) => {
-    const { Balances, System } = query
-    System.Account("address")
-    // @ts-expect-error Unknown pallet.
-    query.Missing.Account()
-    // @ts-expect-error Unknown storage entry.
-    System.Missing()
-    // @ts-expect-error An exact map read requires key arguments.
-    System.Account()
-    // @ts-expect-error The account key is an SS58 string.
-    System.Account(1)
-    // @ts-expect-error The account key tuple has one argument.
-    System.Account("address", "extra")
-    // @ts-expect-error A plain entry takes no key arguments.
-    Balances.TotalIssuance(1)
-    // @ts-expect-error The incremental sum needs a map prefix.
-    Balances.TotalIssuance.sum((value) => value)
-    // @ts-expect-error The decoded account does not have this field.
-    System.Account.sum(({ nonexistent }) => nonexistent)
-    const marker = System.LastRuntimeUpgrade()
-    return () => {
-      // @ts-expect-error Optional entries can be absent.
-      return invariantExpect(marker().spec_name).toEqual("fixture")
-    }
-  },
-)
+export const storageTypes = assetHubStorage.checks()("error", (query) => {
+  const { Balances, System } = query
+  System.Account("address")
+  // @ts-expect-error Unknown pallet.
+  query.Missing.Account()
+  // @ts-expect-error Unknown storage entry.
+  System.Missing()
+  // @ts-expect-error An exact map read requires key arguments.
+  System.Account()
+  // @ts-expect-error The account key is an SS58 string.
+  System.Account(1)
+  // @ts-expect-error The account key tuple has one argument.
+  System.Account("address", "extra")
+  // @ts-expect-error A plain entry takes no key arguments.
+  Balances.TotalIssuance(1)
+  // @ts-expect-error The incremental sum needs a map prefix.
+  Balances.TotalIssuance.sum((value) => value)
+  // @ts-expect-error The decoded account does not have this field.
+  System.Account.sum(({ nonexistent }) => nonexistent)
+  const marker = System.LastRuntimeUpgrade()
+  return () => {
+    // @ts-expect-error Optional entries can be absent.
+    return invariantExpect(marker().spec_name).toEqual("fixture")
+  }
+})

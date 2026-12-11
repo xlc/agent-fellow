@@ -222,7 +222,6 @@ test("buffered heads keep their pins and trusted writes until evaluation, includ
     {
       provider: node.provider,
       expectedGenesisHash: node.base.hash,
-      trustStorageFeed: true,
     },
     signal,
   )

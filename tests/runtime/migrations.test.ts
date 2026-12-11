@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { migrationProgressCheck } from "../../checks/asset-hub/migration-health.ts"
+import { migrationProgress as migrationProgressCheck } from "../../checks/asset-hub/migration-health.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
 import {
   type MigrationPhase,
@@ -13,7 +13,7 @@ function progressOutcome(state: MigrationState, deadline?: number) {
   const result = migrationProgress(state, deadline)
   return "kind" in result
     ? result
-    : assertionOutcome(migrationProgressCheck, result)
+    : assertionOutcome(migrationProgressCheck.level, result)
 }
 
 test("migration progress retains its deadline across duplicate heads and resets it after a gap", () => {

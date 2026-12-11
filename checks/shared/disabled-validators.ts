@@ -12,11 +12,7 @@ function indices(entries: readonly (readonly number[])[]) {
 }
 
 export const disabledValidatorBounds = frameCheck(
-  {
-    id: "disabled-validator-bounds",
-    message: "A disabled validator index is outside the active set",
-    level: "error",
-  },
+  "error",
   ({ Session }) => {
     const disabled = Session.DisabledValidators()
     const validators = Session.Validators()
@@ -32,11 +28,7 @@ export const disabledValidatorBounds = frameCheck(
 )
 
 export const disabledValidatorOrder = frameCheck(
-  {
-    id: "disabled-validator-order",
-    message: "Disabled validator indices are out of strict order",
-    level: "error",
-  },
+  "error",
   ({ Session }) => {
     const disabled = Session.DisabledValidators()
     return () => {

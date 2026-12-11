@@ -7,11 +7,17 @@ import {
 } from "./src/chain/polkadot-genesis.ts"
 import { defineConfig, type InvariantGroupInput } from "./src/config.ts"
 
-const accountChecks = [
-  { id: "account-existence-references" },
-  { id: "account-consumer-references" },
-  { id: "total-issuance", category: "accounting" },
-] satisfies InvariantGroupInput["checks"]
+function accountChecks(toleranceDot: string): InvariantGroupInput["checks"] {
+  return [
+    { id: "account-existence-references" },
+    { id: "account-consumer-references" },
+    {
+      id: "total-issuance",
+      category: "accounting",
+      settings: { toleranceDot },
+    },
+  ]
+}
 
 export default defineConfig({
   dryRun: true,
@@ -25,7 +31,6 @@ export default defineConfig({
       rpc: "ws://asset-hub-polkadot:9944",
       monitor: {
         // The private stock node was verified to supply complete main-trie writes.
-        trustStorageFeed: true,
         limits: {
           snapshotBatchSize: 1000,
           maxBufferedHeads: 128,
@@ -43,7 +48,7 @@ export default defineConfig({
                 category: "migration-health",
                 migrationProgressMs: 600_000,
               },
-              ...accountChecks,
+              ...accountChecks("600"),
             ],
           },
         ],
@@ -54,9 +59,11 @@ export default defineConfig({
       label: "Polkadot Collectives",
       rpc: "ws://collectives-polkadot:9944",
       monitor: {
-        trustStorageFeed: true,
         invariants: [
-          { module: "./checks/collectives/index.ts", checks: accountChecks },
+          {
+            module: "./checks/collectives/index.ts",
+            checks: accountChecks("2000"),
+          },
         ],
       },
       // Select a verified Pause track before enabling either permission.
@@ -67,10 +74,9 @@ export default defineConfig({
       label: "Polkadot Relay",
       rpc: "ws://polkadot:9944",
       monitor: {
-        trustStorageFeed: true,
         limits: { maxBufferedHeads: 128, evaluationTimeoutMs: 240_000 },
         invariants: [
-          { module: "./checks/relay/index.ts", checks: accountChecks },
+          { module: "./checks/relay/index.ts", checks: accountChecks("30000") },
         ],
       },
     },
@@ -79,9 +85,8 @@ export default defineConfig({
       label: "Polkadot People",
       rpc: "ws://people-polkadot:9944",
       monitor: {
-        trustStorageFeed: true,
         invariants: [
-          { module: "./checks/people/index.ts", checks: accountChecks },
+          { module: "./checks/people/index.ts", checks: accountChecks("0.4") },
         ],
       },
     },
@@ -90,9 +95,8 @@ export default defineConfig({
       label: "Polkadot Coretime",
       rpc: "ws://coretime-polkadot:9944",
       monitor: {
-        trustStorageFeed: true,
         invariants: [
-          { module: "./checks/coretime/index.ts", checks: accountChecks },
+          { module: "./checks/coretime/index.ts", checks: accountChecks("2") },
         ],
       },
     },

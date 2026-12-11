@@ -28,7 +28,6 @@ function open(node: RpcFixture, overrides: Partial<ChainSourceOptions> = {}) {
     {
       provider: node.provider,
       expectedGenesisHash: node.base.hash,
-      trustStorageFeed: true,
       pageSize: 1,
       ...overrides,
     },
@@ -217,15 +216,6 @@ test("never certifies a missing notification, an invalid batch, or an evicted ba
     ).rejects.toMatchObject({ kind: "session-lost" })
   } finally {
     source.close()
-  }
-  const reopened = await open(node, { trustStorageFeed: false })
-  try {
-    node.writes(last, [[main.key, "0x03"]])
-    expect(
-      (await reopened.writesAt(last.hash, mainWatch, 0, signal)).covered,
-    ).toEqual(noCoverage)
-  } finally {
-    reopened.close()
   }
 })
 

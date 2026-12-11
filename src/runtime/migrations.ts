@@ -80,13 +80,8 @@ export function migrationHealth(
     case "unknown":
       return { kind: "unsupported", reason: phase.reason }
     case "idle":
-      return { kind: "evaluated", status: "ok", message: "No active migration" }
     case "complete":
-      return {
-        kind: "evaluated",
-        status: "ok",
-        message: `Migration ${phase.id} completed`,
-      }
+      return { kind: "evaluated", status: "ok" }
     case "stuck":
       return {
         kind: "evaluated",
@@ -102,18 +97,19 @@ export function migrationHealth(
       const elapsed = progressSince === null ? null : observedAt - progressSince
       const stalled =
         progressMs !== undefined && elapsed !== null && elapsed >= progressMs
-      return {
-        kind: "evaluated",
-        status: stalled ? "warning" : "ok",
-        message: stalled
-          ? `Migration ${phase.id} has shown no progress for ${elapsed} ms`
-          : `Migration ${phase.id} is ${phase.kind}`,
-        details: {
-          startedAt: phase.startedAt,
-          progress: phase.progress,
-          elapsedMs: elapsed,
-        },
+      const details = {
+        startedAt: phase.startedAt,
+        progress: phase.progress,
+        elapsedMs: elapsed,
       }
+      return stalled
+        ? {
+            kind: "evaluated",
+            status: "warning",
+            message: `Migration ${phase.id} has shown no progress for ${elapsed} ms`,
+            details,
+          }
+        : { kind: "evaluated", status: "ok", details }
     }
   }
 }

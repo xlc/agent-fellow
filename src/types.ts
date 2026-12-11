@@ -34,16 +34,30 @@ export const blockIdentitySchema = z.strictObject({
   number: z.int().nonnegative(),
 })
 
-export const checkResultSchema = z.strictObject({
-  status: z.enum(["ok", "warning", "error"]),
-  message: z.string(),
+const checkDetails = {
   condition: idSchema.optional(),
   details: jsonValueSchema.optional(),
+}
+const passingResult = z.strictObject({
+  status: z.literal("ok"),
+  message: z.string().optional(),
+  ...checkDetails,
 })
-export type CheckResult = z.output<typeof checkResultSchema>
+const reportedFinding = z.strictObject({
+  status: z.enum(["warning", "error"]),
+  message: z.string(),
+  ...checkDetails,
+})
+export const checkResultSchema = z.discriminatedUnion("status", [
+  passingResult,
+  reportedFinding,
+])
 
 export const checkOutcomeSchema = z.discriminatedUnion("kind", [
-  checkResultSchema.extend({ kind: z.literal("evaluated") }),
+  z.discriminatedUnion("status", [
+    passingResult.extend({ kind: z.literal("evaluated") }),
+    reportedFinding.extend({ kind: z.literal("evaluated") }),
+  ]),
   z.strictObject({
     kind: z.literal("deferred"),
     migrationId: idSchema,

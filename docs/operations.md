@@ -44,6 +44,8 @@ Compose starts the shared Polkadot relay node with Asset Hub. To run every confi
 
 The stock nodes supply best-head events, main-trie writes, and reads for recovery. Attach the monitor to `agent-fellow-rpc` and connect to `ws://<service-name>:9944`. All five services enable `--rpc-methods=unsafe` for wildcard `state_subscribeStorage`. RPC access is controlled by membership in the trusted Docker network, and no RPC ports are published to the host.
 
+The [five-chain configuration example](../config.example.ts) registers `total-issuance` once for every bundled node. The example routes only Asset Hub issuance findings to its configured notification and Pause rules.
+
 All nodes use warp sync and ParityDB. State and block pruning use the same block count for each chain, targeting about 12 hours at its usual cadence. The relay and Asset Hub use 256 MiB trie caches. Coretime, People, and Collectives use 128 MiB.
 
 In one live run, 45 Asset Hub best heads arrived about 1.98 seconds apart at the median. Account changes were applied in 1.12 ms at the median and 9.56 ms at the maximum across seven changed blocks. Net account recovery took 44 ms across three blocks and 60 ms across 15 blocks. These timings cover storage feed and account updates. The full monitor and local delivery measurements follow below. Asset Hub reached readiness from empty volumes in 33 minutes 32 seconds.
@@ -124,7 +126,17 @@ At finalized block 24,216,168 (`0xfe20cf39964872059c525c9de86eac46f7feebf4121b89
 
 A direct paged enumeration at that hash decoded 1,957,538 `System.Account` values. Total free was 7,560,570,740,884,641,445 plancks and total reserved was 9,599,677,921,542,342,030. `Balances.TotalIssuance` was 17,160,243,520,945,605,599 plancks, giving a signed difference of −5,141,481,377,876. Inactive issuance was 303,713,327,004,629,910 plancks.
 
-The `total-issuance` module evaluates this verified runtime after migration checks pass. It compares reported issuance with the sum of free and reserved account balances and passes when the absolute difference is strictly below 1,000 DOT. The observed difference of about 514.148 DOT falls within that tolerance. A new runtime requires verification that `System.Account` still holds the native balances before its code hash can be accepted.
+The shared `total-issuance` module compares reported issuance with the sum of free and reserved account balances. It passes when the absolute difference is strictly below 1,000 DOT. The check assumes `System.Account` remains the balances account store across upgrades and resumes once the FRAME controls indicate stable state. It watches the runtime-upgrade marker and also watches the migration cursor when the runtime metadata includes it. [v2.7.0 reference release](https://github.com/polkadot-fellows/runtimes/releases/tag/v2.7.0)
+
+At the finalized blocks below, the check's outcome matched an independent sum over every account row. The signed difference is reported issuance minus account balances.
+
+| Chain | Finalized block | Signed difference (plancks) | Outcome |
+| --- | --- | ---: | --- |
+| Asset Hub | [24,216,168](https://assethub-polkadot.subscan.io/block/0xfe20cf39964872059c525c9de86eac46f7feebf4121b89e6ebf546d8ae74592c) | −5,141,481,377,876 | Pass |
+| Polkadot Relay | [34,254,815](https://polkadot.subscan.io/block/0xee1142a0d18cd474caf488c62d51f99c98a0387e983e6838b2c9c909f5d22018) | 216,635,981,170,340 | Excess |
+| People | [13,401,486](https://people-polkadot.subscan.io/block/0x119123cfad7fad69c4a377a84d075455a98e9869a2768d81555d37b820ca6fe0) | 3,480,613,000 | Pass |
+| Coretime | [5,681,729](https://coretime-polkadot.subscan.io/block/0x4bed2fa5627627bf8d2ca0fc2220dbd3debe2171131996b13f8061287dd43674) | 10,995,756,975 | Pass |
+| Collectives | [10,307,885](https://collectives-polkadot.subscan.io/block/0x6be36a864742ef879c57f55243c320bf4dfc7e5a79045da928c83d42068f6f0f) | −10,047,001,306,560 | Shortfall |
 
 The separate `migration-health` module checks the applied upgrade marker and FRAME cursor. A stuck cursor yields a migration error. Clearing an observed unresolved cursor leaves its completion unknown.
 

@@ -18,7 +18,6 @@ import {
   prepareGeneration,
 } from "../../src/monitor/checkpoint.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
-import { defineStorageInvariant, storageSum } from "../../src/monitor/index.ts"
 import { followSelectedHeads } from "../../src/monitor/main.ts"
 import { MonitorOutput } from "../../src/monitor/output.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
@@ -111,18 +110,10 @@ test("a generated account sum follows a replacement best head after reopening SQ
   const right = node.block(3, node.base, { [key(2)]: balance(3n) })
   for (const block of [node.base, left, right])
     block.metadata = toHex(rawMetadata)
-  const definition = defineStorageInvariant(
-    {
-      id: "account-sum",
-      storage: {
-        total: storageSum(
-          assetHubStorage("System", "Account"),
-          ({ data }) => data.free + data.reserved,
-        ),
-      },
-    },
-    ({ total }) => ({ status: "ok", message: String(total) }),
-  )
+  const definition = assetHubStorage.checks()("account-sum", ({ System }) => {
+    const total = System.Account.sum(({ data }) => data.free + data.reserved)
+    return () => String(total())
+  })
   const registry = new InvariantRegistry([
     {
       definition,

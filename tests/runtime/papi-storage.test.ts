@@ -6,6 +6,7 @@ import {
   metadata,
   u128,
 } from "@polkadot-api/substrate-bindings"
+import { getTypedCodecs } from "polkadot-api"
 import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { toHex } from "../../src/chain/rpc.ts"
@@ -15,7 +16,6 @@ import {
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
-import { storageSum, storageValue } from "../../src/monitor/index.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
@@ -98,7 +98,7 @@ test("a shared generated storage definition evaluates independent Asset Hub and 
       )
       expect(result.results[0]?.outcome).toEqual({
         kind: "evaluated",
-        status: "ok",
+        status: "error",
         message: String(amount),
       })
       const invalid = runner.settle(
@@ -114,9 +114,9 @@ test("a shared generated storage definition evaluates independent Asset Hub and 
         [{ ...issuanceAddress, value: null }],
         sample,
       )
-      expect(deleted.results[0]?.outcome).toMatchObject({
+      expect(deleted.results[0]?.outcome).toEqual({
         kind: "evaluated",
-        message: "0",
+        status: "ok",
       })
     } finally {
       runner.dispose()
@@ -134,7 +134,7 @@ test("typed entries keep the reference representation and reject incompatible st
   }
   const current = runtime(assetHubGenesis, metadata.enc(candidate))
   const codecs = new StorageCodecs()
-  const source = assetHubStorage("System", "Account")
+  const source = assetHubStorage.entries.System.Account
   const address = AccountId(0).dec(new Uint8Array(32).fill(5))
   const resolved = source.resolve(current, codecs)
   expect(resolved.decodeKey(resolved.key(address))).toEqual([address])
@@ -149,31 +149,134 @@ test("typed entries keep the reference representation and reject incompatible st
   issuance.fallback = toHex(u128.enc(1n))
   const changed = runtime(assetHubGenesis, metadata.enc(candidate))
   expect(() =>
-    assetHubStorage("Balances", "TotalIssuance").resolve(changed, codecs),
+    assetHubStorage.entries.Balances.TotalIssuance.resolve(changed, codecs),
   ).toThrow("Unknown storage layout for Balances.TotalIssuance")
 })
 
+test("typed reads use FRAME defaults and require inputs to be registered before evaluation", async () => {
+  const checks = assetHubStorage.checks()
+  const defaults = checks("defaults", ({ Staking, System }) => {
+    const commission = Staking.MaxCommission()
+    const upgrade = System.LastRuntimeUpgrade()
+    return () => {
+      if (commission() !== 1_000_000_000 || upgrade() !== undefined)
+        return "Absent values differ from their FRAME defaults"
+    }
+  })
+  const late = checks(
+    "late",
+    ({ Balances }) =>
+      () =>
+        String(Balances.TotalIssuance()()),
+  )
+  const target = runtime(assetHubGenesis, await assetHub.getMetadata())
+  const empty = { keys: [], mainTriePrefixes: [] }
+  const registry = new InvariantRegistry(
+    [defaults, late].map((definition) => ({
+      definition,
+      reference: { id: definition.id, module: "/fixture", category: "general" },
+    })),
+  )
+  const runner = new InvariantRunner(new StateStore(), registry)
+  try {
+    const plan = registry.prepare(target, empty)
+    expect(plan.watch.keys).toHaveLength(2)
+    const settled = runner.settle(
+      plan,
+      { blockHash: target.installed.blockHash, covered: plan.watch },
+      [],
+      {
+        blockNumber: 1,
+        observedAt: 1,
+        previous: new Map(),
+        continuous: false,
+      },
+    )
+    expect(settled.results.map(({ outcome }) => outcome)).toEqual([
+      { kind: "evaluated", status: "ok" },
+      { kind: "execution-error", message: "Invariant execution failed" },
+    ])
+  } finally {
+    runner.dispose()
+  }
+})
+
+test("value-only aggregates reject reads of other storage inputs", async () => {
+  const definition = assetHubStorage.checks()(
+    "dependent-sum",
+    ({ Balances, System }) => {
+      const issuance = Balances.TotalIssuance()
+      const total = System.Account.sum(() => issuance())
+      return () => {
+        if (total()) return "Nonzero weighted balance"
+      }
+    },
+  )
+  const target = runtime(assetHubGenesis, await assetHub.getMetadata())
+  const account = assetHubStorage.entries.System.Account.resolve(
+    target,
+    new StorageCodecs(),
+  )
+  const { query } = await getTypedCodecs(assetHub)
+  const registry = new InvariantRegistry([
+    {
+      definition,
+      reference: { id: definition.id, module: "/fixture", category: "general" },
+    },
+  ])
+  const runner = new InvariantRunner(new StateStore(), registry)
+  try {
+    const plan = registry.prepare(target, { keys: [], mainTriePrefixes: [] })
+    const report = runner.settle(
+      plan,
+      { blockHash: target.installed.blockHash, covered: plan.watch },
+      [
+        {
+          childTrie: null,
+          key: account.key(AccountId(0).dec(new Uint8Array(32).fill(1))),
+          value: query.System.Account.value.enc({
+            nonce: 0,
+            consumers: 0,
+            providers: 1,
+            sufficients: 0,
+            data: { free: 1n, reserved: 0n, frozen: 0n, flags: 0n },
+          }),
+        },
+      ],
+      { blockNumber: 1, observedAt: 1, previous: new Map(), continuous: false },
+    )
+    expect(report.results[0]?.outcome.kind).toBe("execution-error")
+  } finally {
+    runner.dispose()
+  }
+})
+
 // Keep these compiler assertions out of runtime execution.
-export function checkStorageTypes() {
-  const account = assetHubStorage("System", "Account")
-  const issuance = assetHubStorage("Balances", "TotalIssuance")
-  storageValue(account, { args: ["address"] })
-  // @ts-expect-error Unknown pallet.
-  assetHubStorage("Missing", "Account")
-  // @ts-expect-error Unknown storage entry.
-  assetHubStorage("System", "Missing")
-  // @ts-expect-error An exact map read requires key arguments.
-  storageValue(account)
-  // @ts-expect-error The account key is an SS58 string.
-  storageValue(account, { args: [1] })
-  // @ts-expect-error The account key tuple has one argument.
-  storageValue(account, { args: ["address", "extra"] })
-  // @ts-expect-error A plain entry takes no key arguments.
-  storageValue(issuance, { args: [1] })
-  // @ts-expect-error The fallback has to match the decoded value type.
-  storageValue(issuance, { fallback: 0 })
-  // @ts-expect-error The incremental sum needs a map prefix.
-  storageSum(issuance, (value) => value)
-  // @ts-expect-error The decoded account does not have this field.
-  storageSum(account, ({ nonexistent }) => nonexistent)
-}
+export const storageTypes = assetHubStorage.checks()(
+  "storage-types",
+  (query) => {
+    const { Balances, System } = query
+    System.Account("address")
+    // @ts-expect-error Unknown pallet.
+    query.Missing.Account()
+    // @ts-expect-error Unknown storage entry.
+    System.Missing()
+    // @ts-expect-error An exact map read requires key arguments.
+    System.Account()
+    // @ts-expect-error The account key is an SS58 string.
+    System.Account(1)
+    // @ts-expect-error The account key tuple has one argument.
+    System.Account("address", "extra")
+    // @ts-expect-error A plain entry takes no key arguments.
+    Balances.TotalIssuance(1)
+    // @ts-expect-error The incremental sum needs a map prefix.
+    Balances.TotalIssuance.sum((value) => value)
+    // @ts-expect-error The decoded account does not have this field.
+    System.Account.sum(({ nonexistent }) => nonexistent)
+    const marker = System.LastRuntimeUpgrade()
+    return () => {
+      // @ts-expect-error Optional entries can be absent.
+      return marker().spec_name
+    }
+  },
+)

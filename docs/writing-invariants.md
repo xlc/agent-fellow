@@ -4,30 +4,27 @@ The examples use the V1 invariant SDK. Checks share the raw watch cache and comp
 
 ## Define and register a check
 
-Use `defineStorageInvariant` for checks built from exact main-trie keys and sums over storage maps. Name the inputs and supply a synchronous evaluation function. PAPI supplies the storage types and codecs. The SDK derives the watches and settles aggregates before evaluating the result.
+A check sets up its typed reads, then returns the function that evaluates them. The SDK plans the watches from those calls and settles aggregates before running that function. A returned string is an error finding. Returning nothing records a pass.
 
 ```ts
-import { defineStorageInvariant, storageValue } from "../src/monitor/index.ts"
-import { assetHubStorage } from "../src/runtime/asset-hub-storage.ts"
+import { polkadotCheck } from "../src/runtime/polkadot.ts"
 
-export default defineStorageInvariant(
-  {
-    id: "issuance-present",
-    storage: {
-      issuance: storageValue(assetHubStorage("Balances", "TotalIssuance")),
-    },
-  },
-  ({ issuance }) =>
-    issuance === undefined
-      ? { status: "warning", message: "Total issuance is missing" }
-      : { status: "ok", message: `Total issuance is ${issuance}` },
-)
+export default polkadotCheck("account-consumer-references", ({ System }) => {
+  const orphaned = System.Account.count(
+    ({ providers, consumers }) => providers === 0 && consumers > 0,
+  )
+
+  return () => {
+    const n = orphaned()
+    if (n) return `${n} System accounts have consumers without a provider`
+  }
+})
 ```
 
-- TypeScript infers `issuance` as `bigint | undefined` from the PAPI descriptor. An explicit `{ fallback: 0n }` handles confirmed absence and narrows the input to `bigint`. Use `{ args: [...] }` for an exact map entry. TypeScript checks the key tuple.
-- `storageSum(entry, project)` supplies the generated row type to the projection and exposes a `bigint` total. It processes changed rows incrementally after the initial scan. Keep the projection deterministic and use strings for amounts in JSON result details.
-- The monitor checks the storage layout against the reference descriptor before using its codec on cached state. An unrecognized layout produces `unsupported`. Malformed covered bytes produce `execution-error`.
-- Revision defaults to `"1"`. Bump it when changing a predicate should require a new finding acknowledgment. A `guard` can read declared migration controls and return `ready`, `deferred`, or `unsupported` before the SDK decodes affected data. Use `defineInvariant` for custom branch selection or other operators such as reactive maps and child-trie storage. [Asset Hub issuance check](../checks/total-issuance/index.ts)
+- `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
+- `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
+- Return an object with `message` and an optional `condition`, `details`, or warning `status` when a check needs them. Use a stable condition for findings that owners can acknowledge. Use strings for amounts in JSON details.
+- The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/total-issuance/index.ts)
 
 ### Assign checks to chains
 
@@ -36,8 +33,8 @@ Register a single-chain check in that chain’s `monitor.invariants`. To reuse o
 ```ts
 sharedInvariants: [
   {
-    id: "issuance-present",
-    module: "./checks/issuance-present.ts",
+    id: "account-consumer-references",
+    module: "./checks/account-consumer-references.ts",
     chains: [firstGenesis, secondGenesis],
   },
 ],
@@ -45,9 +42,19 @@ sharedInvariants: [
 
 Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Set `chains: [verifiedGenesis]` in a chain-specific module to enforce its scope during runtime preparation.
 
+### Optional Polkadot checks
+
+| Module and check ID | Chains | Predicate |
+| --- | --- | --- |
+| [`account-consumer-references`](../checks/account-consumer-references.ts) | Relay and Asset Hub | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
+| [`disabled-validators`](../checks/disabled-validators.ts) | Relay and Asset Hub | The disabled validator indices form a strictly increasing list within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`asset-sufficient-accounts`](../checks/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
+
+Register the first two under `sharedInvariants` and the asset check under the Asset Hub monitor. These modules wait for the FRAME migration controls to establish stable state. At the reference blocks below, both complete disabled lists were empty, all 764 trust-backed asset records met the bound, and a 128-account sample on each chain contained no consumer references without a provider. The account check watches the full `System.Account` prefix. Its first evaluation scans that prefix and updates the count from subsequent row changes.
+
 ### Generate descriptors
 
-Run `bun run generate:storage` after installing dependencies or updating a reference runtime. PAPI reads the SCALE metadata files listed in [its config](../.papi/polkadot-api.json). To add a runtime, capture its metadata at a reviewed block, save the SCALE file under `.papi/metadata`, and register it with `bun ./node_modules/polkadot-api/bin/cli.js add <name> -f <file>`. Use `await storageFor(descriptor)` to create the module's typed storage binding. Keep genesis, block, code hash, and metadata digest with the reference evidence. [PAPI codegen](https://papi.how/codegen/)
+Run `bun run generate:storage` after installing dependencies or updating a reference runtime. PAPI reads the SCALE metadata files listed in [its config](../.papi/polkadot-api.json). To add a runtime, capture its metadata at a pinned block, save the SCALE file under `.papi/metadata`, and register it with `bun ./node_modules/polkadot-api/bin/cli.js add <name> -f <file>`. Use `(await storageFor(descriptor)).checks(profile)` to create a check factory. Keep genesis, block, code hash, and metadata digest with the reference evidence. [PAPI codegen](https://papi.how/codegen/)
 
 | Descriptor | Genesis | Reference block | Runtime code hash | Metadata BLAKE2-256 |
 | --- | --- | --- | --- | --- |
@@ -139,7 +146,7 @@ Distinguish code installed in a block's post-state from the code that executed t
 
 Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
 
-Compare the metadata for each declared storage dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Compare type structure across metadata versions because type IDs are local to each version. When descriptors remain compatible, also verify that the new runtime preserves the accounting or storage semantics the profile relies on. The Asset Hub issuance check requires a verified code hash because it assumes `System.Account` is the native balance account store. Report `unsupported` when the runtime does not meet the profile's requirements and continue raw replication. [Issuance check](../checks/total-issuance/index.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
+The storage binding compares the metadata for each declared dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Type IDs are local to each metadata version, so the binding compares type structure. The shared issuance check assumes that `System.Account` remains the native balance account store across upgrades. An incompatible storage layout produces `unsupported` while raw replication continues. [Issuance check](../checks/total-issuance/index.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
 
 ### Two-stage invariant definition
 
@@ -168,7 +175,13 @@ type Selection =
 type CheckOutcome =
   | {
       kind: "evaluated";
-      status: "ok" | "warning" | "error";
+      status: "ok";
+      message?: string;
+      details?: JsonValue;
+    }
+  | {
+      kind: "evaluated";
+      status: "warning" | "error";
       message: string;
       condition?: string;
       details?: JsonValue;

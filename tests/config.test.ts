@@ -71,9 +71,13 @@ test("the dry-run example validates and keeps signer settings out of monitor con
   expect(projection.statePath).toBe(
     join(config.dataDirectory, "chains", chain.genesis, "state.sqlite"),
   )
-  expect(projection.invariants[0]?.module).toBe(
-    join(import.meta.dir, "..", "checks/total-issuance/index.ts"),
-  )
+  expect(config.chains).toHaveLength(5)
+  for (const monitored of config.chains)
+    expect(monitorConfig(config, monitored).invariants).toContainEqual({
+      id: "total-issuance",
+      category: "accounting",
+      module: join(import.meta.dir, "..", "checks/total-issuance/index.ts"),
+    })
   expect(Object.keys(projection).sort()).toEqual([
     "connectionTimeoutMs",
     "heartbeatTimeoutMs",
@@ -83,7 +87,6 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     "statePath",
     "trustStorageFeed",
   ])
-  expect(config.chains[1]?.monitor).toBeUndefined()
 })
 
 test("shared invariants resolve into each selected monitor and its rules", () => {

@@ -4,6 +4,6 @@ import { storageFor } from "../invariants/papi-storage.ts"
 export const assetHubStorage = await storageFor(assetHub)
 
 export const assetHubMigrationStorage = {
-  upgrade: assetHubStorage("System", "LastRuntimeUpgrade"),
-  cursor: assetHubStorage("MultiBlockMigrations", "Cursor"),
+  upgrade: assetHubStorage.entries.System.LastRuntimeUpgrade,
+  cursor: assetHubStorage.entries.MultiBlockMigrations.Cursor,
 }

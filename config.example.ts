@@ -1,6 +1,12 @@
 import { defineConfig } from "./src/config.ts"
 import { collectivesGenesis } from "./src/governance/fellowship-referenda.ts"
 import { assetHubGenesis } from "./src/runtime/frame-migrations.ts"
+import {
+  coretimeGenesis,
+  peopleGenesis,
+  polkadotChains,
+  relayGenesis,
+} from "./src/runtime/polkadot.ts"
 
 export default defineConfig({
   dryRun: true,
@@ -24,11 +30,6 @@ export default defineConfig({
         },
         invariants: [
           {
-            id: "total-issuance",
-            module: "./checks/total-issuance/index.ts",
-            category: "accounting",
-          },
-          {
             id: "migration-health",
             module: "./checks/migration-health.ts",
             category: "migration-health",
@@ -41,8 +42,38 @@ export default defineConfig({
       genesis: collectivesGenesis,
       label: "Polkadot Collectives",
       rpc: "ws://collectives-polkadot:9944",
+      monitor: { trustStorageFeed: true },
       // Select a verified Pause track before enabling either permission.
       governance: { track: 0, allowProposal: false, allowVote: false },
+    },
+    {
+      genesis: relayGenesis,
+      label: "Polkadot Relay",
+      rpc: "ws://polkadot:9944",
+      monitor: {
+        trustStorageFeed: true,
+        limits: { maxBufferedHeads: 128, evaluationTimeoutMs: 240_000 },
+      },
+    },
+    {
+      genesis: peopleGenesis,
+      label: "Polkadot People",
+      rpc: "ws://people-polkadot:9944",
+      monitor: { trustStorageFeed: true },
+    },
+    {
+      genesis: coretimeGenesis,
+      label: "Polkadot Coretime",
+      rpc: "ws://coretime-polkadot:9944",
+      monitor: { trustStorageFeed: true },
+    },
+  ],
+  sharedInvariants: [
+    {
+      id: "total-issuance",
+      module: "./checks/total-issuance/index.ts",
+      category: "accounting",
+      chains: [...polkadotChains],
     },
   ],
   chatProviders: [

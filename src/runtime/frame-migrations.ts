@@ -1,5 +1,4 @@
 import type { StorageCodecs } from "../chain/codecs.ts"
-import { ChainError } from "../chain/source.ts"
 import type {
   RuntimeContext,
   SelectionContext,
@@ -12,7 +11,6 @@ import {
   observeMigration,
 } from "./migrations.ts"
 
-/** Asset Hub Polkadot v2.7.0, finalized block 24,216,168. See the pinned evidence in Operations. */
 export const assetHubGenesis =
   "0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f"
 const unresolved = {
@@ -26,17 +24,15 @@ export function frameMigrationControls(
   codecs: StorageCodecs,
   storage: typeof assetHubMigrationStorage,
 ) {
-  if (runtime.genesis !== assetHubGenesis)
-    throw new ChainError("unsupported", "Unknown Asset Hub chain")
   const last = storage.upgrade.resolve(runtime, codecs)
-  const cursor = storage.cursor.resolve(runtime, codecs)
+  const cursor = storage.cursor.resolveIfPresent(runtime, codecs)
   const upgrade = { address: { childTrie: null, key: last.key() }, codec: last }
-  const position = {
+  const position = cursor && {
     address: { childTrie: null, key: cursor.key() },
     codec: cursor,
   }
   const controls = {
-    keys: [upgrade.address, position.address],
+    keys: position ? [upgrade.address, position.address] : [upgrade.address],
     mainTriePrefixes: [],
   }
   function phase(
@@ -45,7 +41,7 @@ export function frameMigrationControls(
   ): MigrationPhase {
     const { installed, execution } = ctx.runtime.get()
     const applied = ctx.storage.value(upgrade).get()
-    const current = ctx.storage.value(position).get()
+    const current = position && ctx.storage.value(position).get()
     if (current?.type === "Stuck")
       return { kind: "stuck", id: "frame-migrations" }
     const prior = previous?.phase

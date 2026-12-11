@@ -20,6 +20,7 @@ export function decodeStorageValue<T>(codec: Codec<T>, raw: Uint8Array): T {
 export type StorageCodec = {
   readonly layout: Hex
   readonly identity: string
+  readonly fallback: unknown
   key(...args: readonly unknown[]): Hex
   prefix(...args: unknown[]): Hex
   decodeKey(key: Hex): readonly unknown[] | null
@@ -40,6 +41,20 @@ export class StorageCodecs {
     pallet: string,
     entry: string,
   ): StorageCodec {
+    const codec = this.find(runtime, pallet, entry)
+    if (!codec)
+      throw new ChainError(
+        "unsupported",
+        `Unsupported storage codec for ${pallet}.${entry}`,
+      )
+    return codec
+  }
+
+  find(
+    runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
+    pallet: string,
+    entry: string,
+  ): StorageCodec | undefined {
     try {
       let cached = this.#metadata.get(runtime.metadataHash)
       if (!cached) {
@@ -65,7 +80,11 @@ function buildMetadataCodecs(raw: Uint8Array) {
   const metadata = unifyMetadata(decAnyMetadata(raw))
   const builder = getDynamicBuilder(getLookupFn(metadata))
   const entries = new Map<string, StorageCodec>()
-  return (pallet: string, entry: string, identity: Hex): StorageCodec => {
+  return (
+    pallet: string,
+    entry: string,
+    identity: Hex,
+  ): StorageCodec | undefined => {
     const id = JSON.stringify([pallet, entry])
     const existing = entries.get(id)
     if (existing) return existing
@@ -73,8 +92,7 @@ function buildMetadataCodecs(raw: Uint8Array) {
       (item) => item.name === pallet,
     )?.storage
     const item = storage?.items.find((item) => item.name === entry)
-    if (!storage || !item)
-      throw new Error("Storage entry missing from metadata")
+    if (!storage || !item) return undefined
     const codec = builder.buildStorage(pallet, entry)
     const actualPrefix = Storage(storage.prefix)(entry).enc()
     const builderPrefix = codec.keys.enc()
@@ -92,6 +110,7 @@ function buildMetadataCodecs(raw: Uint8Array) {
     const result: StorageCodec = {
       identity: JSON.stringify([identity, pallet, entry]),
       layout: storageLayout(metadata.lookup, storage, item),
+      fallback: codec.fallback,
       prefix,
       key(...args) {
         if (args.length !== codec.len)

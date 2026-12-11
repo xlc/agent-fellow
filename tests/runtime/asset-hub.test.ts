@@ -28,15 +28,15 @@ test("issuance requires an absolute difference below 1,000 DOT", () => {
   const threshold = 10_000_000_000_000n
   const accounted = 2n * threshold
   const statusFor = (difference: bigint) =>
-    evaluateIssuance(accounted + difference, accounted).status
+    evaluateIssuance(accounted + difference, accounted)?.condition
 
-  expect(statusFor(1n - threshold)).toBe("ok")
-  expect(statusFor(threshold - 1n)).toBe("ok")
-  expect(statusFor(-threshold)).toBe("error")
-  expect(statusFor(threshold)).toBe("error")
+  expect(statusFor(1n - threshold)).toBeUndefined()
+  expect(statusFor(threshold - 1n)).toBeUndefined()
+  expect(statusFor(-threshold)).toBe("issuance-shortfall")
+  expect(statusFor(threshold)).toBe("issuance-excess")
 })
 
-test("the shipped checks apply the Asset Hub issuance tolerance and retain unresolved migration evidence", async () => {
+test("issuance resumes after upgrade hooks and retains unresolved migration evidence", async () => {
   const config = await loadConfig(
     new URL("../../config.example.ts", import.meta.url).pathname,
   )
@@ -146,7 +146,10 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
         id: `${height}-${result.checkId}`,
       })
     }
-    return output.results.map((r) => r.outcome)
+    const byCheck = new Map(
+      output.results.map(({ checkId, outcome }) => [checkId, outcome]),
+    )
+    return [byCheck.get("total-issuance"), byCheck.get("migration-health")]
   }
   try {
     const k1 = account.key(AccountId().dec(new Uint8Array(32).fill(1)))
@@ -157,11 +160,7 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
       raw(k2, balance(7n, 2n)),
       raw(issuance, encode("Balances", "TotalIssuance", amount + 10n)),
     ])
-    expect(initial[0]).toMatchObject({
-      kind: "evaluated",
-      status: "ok",
-      details: { signedDifferencePlancks: "-2" },
-    })
+    expect(initial[0]).toEqual({ kind: "evaluated", status: "ok" })
     expect(initial[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const violation = run([
       raw(
@@ -195,8 +194,8 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
     })
     expect(installing[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const applied = { ...next, execution: next.installed }
-    const reported = amount + 13n
-    const unsupported = run(
+    const reported = amount + 13n + tolerance
+    const resumed = run(
       [
         marker(2007001),
         raw(k1, balance(10n, 1n)),
@@ -204,12 +203,7 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
       ],
       applied,
     )
-    expect(unsupported[0]).toMatchObject({
-      kind: "unsupported",
-      reason: "Unverified native balance accounting runtime",
-    })
-    expect(unsupported[1]).toMatchObject({ kind: "evaluated", status: "ok" })
-    const recovered = run([marker(2007000)], runtime, 4)
+    expect(resumed[1]).toMatchObject({ kind: "evaluated", status: "ok" })
     const accountRows = [...snapshot].filter(([key]) =>
       key.startsWith(account.prefix()),
     )
@@ -218,9 +212,9 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
       const { data } = accountCodec.dec(value)
       return sum + data.free + data.reserved
     }, 0n)
-    expect(recovered[0]).toMatchObject({
+    expect(resumed[0]).toMatchObject({
       kind: "evaluated",
-      status: "ok",
+      status: "error",
       details: {
         reportedPlancks: String(reported),
         accountedPlancks: String(fullTotal),
@@ -228,12 +222,21 @@ test("the shipped checks apply the Asset Hub issuance tolerance and retain unres
         tolerancePlancks: String(tolerance),
       },
     })
-    const stuck = run([raw(cursor, Uint8Array.of(1))])
+    expect(run([], applied, 4)[0]).toEqual(resumed[0])
+    const pass = run(
+      [raw(issuance, encode("Balances", "TotalIssuance", fullTotal))],
+      applied,
+    )
+    expect(pass[0]).toEqual({ kind: "evaluated", status: "ok" })
+    const stuck = run([raw(cursor, Uint8Array.of(1))], applied)
     const stuckHeight = height
     expect(stuck[0]).toMatchObject({ kind: "deferred" })
     expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
-    for (const result of [run([raw(cursor, null)]), run([])]) {
-      expect(result.map((o) => o.kind)).toEqual(["unsupported", "unsupported"])
+    for (const result of [
+      run([raw(cursor, null)], applied),
+      run([], applied),
+    ]) {
+      expect(result.map((o) => o?.kind)).toEqual(["unsupported", "unsupported"])
     }
     expect(
       core.db

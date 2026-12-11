@@ -163,6 +163,36 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
   }
 })
 
+test.each([0, ""])(
+  "falsy storage subscription ID %j receives writes and is used to unsubscribe",
+  async (id) => {
+    const node = new RpcFixture()
+    node.storageSubscriptionId = id
+    const source = await open(node)
+    try {
+      node.writes(node.base, [[main.key, "0x01"]])
+      const plan = { keys: [main], mainTriePrefixes: [] }
+      expect(
+        await source.writesAt(
+          node.base.hash,
+          plan,
+          0,
+          AbortSignal.timeout(1000),
+        ),
+      ).toMatchObject({
+        covered: plan,
+        changes: [{ ...main, value: fromHex("0x01") }],
+      })
+    } finally {
+      source.close()
+    }
+    expect(
+      node.requests.find(({ method }) => method === "state_unsubscribeStorage")
+        ?.params,
+    ).toEqual([id])
+  },
+)
+
 test("never certifies a missing notification, an invalid batch, or an evicted batch", async () => {
   const node = new RpcFixture()
   const source = await open(node, { maxBufferedBlocks: 2 })

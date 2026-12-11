@@ -135,6 +135,12 @@ export function defineProfiledCheck(
     chains: profile.chains,
     needsExecutionRuntime: profile.needsExecutionRuntime,
     declare(runtime, codecs) {
+      const installed = runtimeIdentity(runtime.installed)
+      const execution = runtime.execution && runtimeIdentity(runtime.execution)
+      const key =
+        profile.needsExecutionRuntime && execution !== installed
+          ? `${installed}/${execution ?? "unavailable"}`
+          : installed
       const guard = profile.guard?.(runtime, codecs)
       const { data, build } = declare(runtime, codecs)
       return {
@@ -146,7 +152,7 @@ export function defineProfiledCheck(
           return {
             kind: "run",
             observation: decision?.observation,
-            key: runtimeIdentity(runtime.installed),
+            key,
             build(scope) {
               return build(scope, () => context.settings.get().settings)
             },

@@ -322,56 +322,67 @@ export class MonitorTransitions {
         return true
       throw new ChainError("incomplete", "Conflicting finalized ancestry")
     }
-    const applied = new TargetAncestry(active.best.block, source, signal)
-    if (!(await applied.contains(finalized))) {
-      if (await incoming.contains(old)) return false
-      throw new ChainError("incomplete", "Conflicting finalized ancestry")
-    }
-    const newer: Rollback[] = []
-    let endpoint = active.best
-    while (endpoint.block.number > finalized.number) {
-      const edge = rollbackFrom(repo, endpoint.block, old)
-      if (edge.from.block.number < finalized.number) {
-        const raw = new StateStore(repo.iterateState(active.generation))
-        for (const prior of newer) raw.applyTransition(prior.undo)
-        await source.withBlock(finalized.hash, signal, async (pin) => {
-          const prepared = await this.registry.prepareAt(
-            repo.genesis,
-            pin,
-            edge.from.watch,
-          )
-          const undo = await prepareStorage(
-            source,
-            pin,
-            endpoint,
-            prepared.watch,
-            raw,
-            null,
-          )
-          pin.signal.throwIfAborted()
-          repo.advanceFinality(
-            expected,
-            finalized,
-            {
-              kind:
-                endpoint.block.parentHash === finalized.hash ? "direct" : "net",
-              from: context(finalized, prepared),
-              to: endpoint.block,
-              undo,
-              // Preserve the last actual observations preceding the skipped interval.
-              observations: edge.observations,
-            },
-            descriptors(prepared),
-          )
-        })
-        return true
+    // An intermediate boundary may require a snapshot after the ancestry lookup.
+    const release =
+      finalized.number < active.best.block.number
+        ? source.retainBlock(finalized.hash)
+        : undefined
+    try {
+      const applied = new TargetAncestry(active.best.block, source, signal)
+      if (!(await applied.contains(finalized))) {
+        if (await incoming.contains(old)) return false
+        throw new ChainError("incomplete", "Conflicting finalized ancestry")
       }
-      newer.push(edge)
-      endpoint = edge.from
+      const newer: Rollback[] = []
+      let endpoint = active.best
+      while (endpoint.block.number > finalized.number) {
+        const edge = rollbackFrom(repo, endpoint.block, old)
+        if (edge.from.block.number < finalized.number) {
+          const raw = new StateStore(repo.iterateState(active.generation))
+          for (const prior of newer) raw.applyTransition(prior.undo)
+          await source.withBlock(finalized.hash, signal, async (pin) => {
+            const prepared = await this.registry.prepareAt(
+              repo.genesis,
+              pin,
+              edge.from.watch,
+            )
+            const undo = await prepareStorage(
+              source,
+              pin,
+              endpoint,
+              prepared.watch,
+              raw,
+              null,
+            )
+            pin.signal.throwIfAborted()
+            repo.advanceFinality(
+              expected,
+              finalized,
+              {
+                kind:
+                  endpoint.block.parentHash === finalized.hash
+                    ? "direct"
+                    : "net",
+                from: context(finalized, prepared),
+                to: endpoint.block,
+                undo,
+                // Preserve the last actual observations preceding the skipped interval.
+                observations: edge.observations,
+              },
+              descriptors(prepared),
+            )
+          })
+          return true
+        }
+        newer.push(edge)
+        endpoint = edge.from
+      }
+      signal.throwIfAborted()
+      repo.advanceFinality(expected, finalized)
+      return true
+    } finally {
+      release?.()
     }
-    signal.throwIfAborted()
-    repo.advanceFinality(expected, finalized)
-    return true
   }
 
   async prepare(run: HeadRun): Promise<() => MonitorCheckpoint> {

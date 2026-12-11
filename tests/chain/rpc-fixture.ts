@@ -122,6 +122,7 @@ export class RpcFixture {
   best: FixtureBlock
   finalized: FixtureBlock
   discard = 0
+  storageSubscriptionId: string | number = "storage"
   pauseStorage = false
   readonly pausedHeaders = new Map<Hex, Promise<void>>()
   brokenPageAt?: Hex
@@ -199,7 +200,7 @@ export class RpcFixture {
 
   rawWrites(result: unknown): void {
     for (const receive of this.connections)
-      this.#notify(receive, "storage", result)
+      this.#notify(receive, this.storageSubscriptionId, result)
   }
 
   announce(block: FixtureBlock): void {
@@ -235,7 +236,7 @@ export class RpcFixture {
 
   #notify(
     receive: (message: JsonRpcMessage) => void,
-    subscription: string,
+    subscription: string | number,
     result: unknown,
   ): void {
     receive({
@@ -282,7 +283,7 @@ export class RpcFixture {
           ok(this.base.hash)
           break
         case "state_subscribeStorage":
-          ok("storage")
+          ok(this.storageSubscriptionId)
           break
         case "chainHead_v1_unpin":
         case "chainHead_v1_unfollow":

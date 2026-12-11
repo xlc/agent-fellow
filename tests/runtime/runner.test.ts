@@ -17,6 +17,7 @@ import {
 } from "../../src/invariants/definition.ts"
 import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
+import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { rawDependencies } from "../../src/reactive/computed.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
@@ -138,6 +139,63 @@ test("scoped declarations retain their receiver and skip execution metadata on o
     kind: "unsupported",
     reason: "Invariant does not support this chain",
   })
+})
+
+test("an execution-aware profile rebuilds when only the execution runtime changes", () => {
+  const check: LoadedInvariant = {
+    reference: {
+      id: "execution-profile",
+      module: "/fixture",
+      category: "general",
+    },
+    definition: defineProfiledCheck(
+      "error",
+      { needsExecutionRuntime: true },
+      ({ execution }) => ({
+        data: empty,
+        build: ({ computed }) =>
+          computed("execution version", () =>
+            invariantExpect(execution?.specVersion).toEqual(1),
+          ),
+      }),
+    ),
+  }
+  const registry = new InvariantRegistry([check])
+  const runner = new InvariantRunner(new StateStore(), registry)
+  const sample = {
+    blockNumber: 1,
+    observedAt: 1,
+    continuous: false,
+    previous: new Map(),
+  }
+  const evaluate = (execution: RuntimeContext["execution"]) => {
+    const prepared = registry.prepare({ ...context, execution }, empty)
+    return runner.settle(
+      prepared,
+      { blockHash: context.installed.blockHash, covered: empty },
+      [],
+      sample,
+    ).results[0]?.outcome
+  }
+  try {
+    expect(evaluate(context.installed)).toEqual({
+      kind: "evaluated",
+      status: "ok",
+    })
+    expect(
+      evaluate({
+        ...context.installed,
+        codeHash: otherGenesis,
+        specVersion: 2,
+      }),
+    ).toMatchObject({ kind: "evaluated", status: "error" })
+    expect(evaluate(context.installed)).toEqual({
+      kind: "evaluated",
+      status: "ok",
+    })
+  } finally {
+    runner.dispose()
+  }
 })
 
 test("selectors switch before decoding, retain stable branches, and isolate failures", () => {

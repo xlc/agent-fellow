@@ -32,6 +32,15 @@ import { StorageFeed } from "./storage-feed.ts"
 import { StorageReader } from "./storage-source.ts"
 
 const emptyWatch: WatchPlan = { keys: [], mainTriePrefixes: [] }
+const storageSubscriptionNamespace = crypto.randomUUID()
+
+function storageSubscriptionKey(id: string | number) {
+  // PAPI's notification router ignores falsy IDs. Keep the original ID for RPC calls.
+  return id === 0 || id === ""
+    ? `${storageSubscriptionNamespace}:${JSON.stringify(id)}`
+    : id
+}
+
 type Pin = {
   kept: boolean
   readers: number
@@ -98,7 +107,25 @@ export async function openStateSource(
             }
           },
         })
-  const client = createClient(provider)
+  const client = createClient((receive) =>
+    provider((message) => {
+      if (
+        "method" in message &&
+        message.method === "state_storage" &&
+        (message.params?.subscription === 0 ||
+          message.params?.subscription === "")
+      ) {
+        return receive({
+          ...message,
+          params: {
+            ...message.params,
+            subscription: storageSubscriptionKey(message.params.subscription),
+          },
+        })
+      }
+      receive(message)
+    }),
+  )
   try {
     const genesis = hash(
       await client.request("chainSpec_v1_genesisHash", [], startup),
@@ -393,7 +420,7 @@ class ChainSource implements StateSource {
         [],
         {
           onSuccess: (id, subscribe) => {
-            if (!id) {
+            if (typeof id !== "string" && typeof id !== "number") {
               reject(
                 new ChainError(
                   "unsupported",
@@ -402,9 +429,9 @@ class ChainSource implements StateSource {
               )
               return
             }
-            // JSON-RPC permits subscription IDs to be strings or numbers. The
-            // PAPI callback types only expose strings, so preserve the wire ID.
-            const unsubscribe = subscribe(id as string, {
+            // PAPI also routes truthy numeric IDs despite its string-only type.
+            const key = storageSubscriptionKey(id) as string
+            const unsubscribe = subscribe(key, {
               next: (event) => {
                 if (!this.#session.signal.aborted) this.#feed.accept(event)
               },

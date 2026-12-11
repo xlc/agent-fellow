@@ -447,7 +447,18 @@ test("cold activation commits only the best result, with reverse state and migra
       f.finalize(mid)
       await waitForHead(source, "finalized", mid.hash, signal)
       const final = source.getFinalizedHead()
-      expect(await worker.advanceFinality(final, signal)).toBe(true)
+      const headerAt = source.headerAt.bind(source)
+      const advanceDuringAncestryRead = spyOn(source, "headerAt")
+      advanceDuringAncestryRead.mockImplementationOnce(async (hash, signal) => {
+        f.finalize(tip)
+        await waitForHead(source, "finalized", tip.hash, signal)
+        return headerAt(hash, signal)
+      })
+      try {
+        expect(await worker.advanceFinality(final, signal)).toBe(true)
+      } finally {
+        advanceDuringAncestryRead.mockRestore()
+      }
       expect(repo.readCheckpoint()).toMatchObject({
         sequence: before.sequence,
         active: { best: before.active?.best, finalized: final },
@@ -466,6 +477,10 @@ test("cold activation commits only the best result, with reverse state and migra
       await expect(
         worker.advanceFinality({ ...final, hash: tip.hash }, signal),
       ).rejects.toThrowErrorMatchingSnapshot()
+      expect(
+        await worker.advanceFinality(source.getFinalizedHead(), signal),
+      ).toBe(true)
+      expect(repo.readCheckpoint().active?.finalized.hash).toBe(tip.hash)
     } finally {
       worker.dispose()
     }

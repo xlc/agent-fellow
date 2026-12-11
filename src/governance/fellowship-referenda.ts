@@ -7,6 +7,7 @@ import {
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
 import { z } from "zod"
 import { decodeStorageValue } from "../chain/codecs.ts"
+import { collectivesGenesis } from "../chain/polkadot-genesis.ts"
 import { bytes, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError, type Hex } from "../chain/source.ts"
 import { storageLayout } from "../chain/storage-layout.ts"
@@ -18,9 +19,6 @@ import {
   matchProposal,
   type ReferendumCandidate,
 } from "./referenda.ts"
-
-export const collectivesGenesis =
-  "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2"
 
 export const fellowshipCall = z
   .discriminatedUnion("type", [

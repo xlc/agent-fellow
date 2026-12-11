@@ -1,9 +1,6 @@
+import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
 import { defineInvariant } from "../src/invariants/definition.ts"
-import { assetHubMigrationStorage } from "../src/runtime/asset-hub-storage.ts"
-import {
-  assetHubGenesis,
-  frameMigrationControls,
-} from "../src/runtime/frame-migrations.ts"
+import { frameMigrationControls } from "../src/runtime/frame-migrations.ts"
 import { migrationHealth } from "../src/runtime/migrations.ts"
 
 export default defineInvariant({
@@ -12,11 +9,7 @@ export default defineInvariant({
   chains: [assetHubGenesis],
   needsExecutionRuntime: true,
   declare(runtime, codecs) {
-    const { controls, observe } = frameMigrationControls(
-      runtime,
-      codecs,
-      assetHubMigrationStorage,
-    )
+    const { controls, observe } = frameMigrationControls(runtime, codecs)
     return {
       controls,
       data: { keys: [], mainTriePrefixes: [] },

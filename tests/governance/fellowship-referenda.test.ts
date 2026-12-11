@@ -6,11 +6,9 @@ import {
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
+import { collectivesGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
-import {
-  collectivesGenesis,
-  fellowshipReferenda,
-} from "../../src/governance/fellowship-referenda.ts"
+import { fellowshipReferenda } from "../../src/governance/fellowship-referenda.ts"
 import {
   callIdentity,
   selectReferendum,

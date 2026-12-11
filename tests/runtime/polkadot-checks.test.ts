@@ -7,14 +7,16 @@ import assetSufficientAccounts from "../../checks/asset-sufficient-accounts.ts"
 import disabledValidators from "../../checks/disabled-validators.ts"
 import totalIssuance from "../../checks/total-issuance/index.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
+import {
+  assetHubGenesis,
+  collectivesGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StorageChange, WatchPlan } from "../../src/chain/source.ts"
-import { collectivesGenesis } from "../../src/governance/fellowship-referenda.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
-import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
-import { relayGenesis } from "../../src/runtime/polkadot.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import type { JsonValue } from "../../src/types.ts"
 

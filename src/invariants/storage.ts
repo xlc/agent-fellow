@@ -44,7 +44,16 @@ function outcome(finding: ReturnType<Evaluate>): CheckOutcome {
   return { ...finding, kind: "evaluated", status: finding.status ?? "error" }
 }
 
-function readsFor() {
+type StorageReads = {
+  value<T>(descriptor: ValueDescriptor<T> & { whenMissing(): T }): () => T
+  sum(
+    name: string,
+    prefix: Hex,
+    decode: (raw: Uint8Array) => bigint,
+  ): () => bigint
+}
+
+function planReads(setup: (reads: StorageReads) => Evaluate) {
   const keys: StorageAddress[] = []
   const mainTriePrefixes: Hex[] = []
   const bindings: ((storage: BranchStorage) => void)[] = []
@@ -64,38 +73,37 @@ function readsFor() {
     }
   }
 
-  return {
-    data: { keys, mainTriePrefixes },
-    close() {
-      phase = "idle"
-    },
-    evaluate(check: Evaluate) {
-      phase = "evaluating"
-      try {
-        return outcome(check())
-      } finally {
-        phase = "idle"
-      }
-    },
-    bind(storage: BranchStorage) {
-      for (const bind of bindings) bind(storage)
-    },
-    value<T>(descriptor: ValueDescriptor<T> & { whenMissing(): T }) {
+  const evaluate = setup({
+    value(descriptor) {
       const read = input((storage) => storage.value(descriptor))
       keys.push(descriptor.address)
       return read
     },
-    sum(name: string, prefix: Hex, decode: (raw: Uint8Array) => bigint) {
+    sum(name, prefix, decode) {
       const read = input((storage) =>
         storage.sumValues(name, { childTrie: null, prefix }, decode),
       )
       mainTriePrefixes.push(prefix)
       return read
     },
+  })
+  phase = "idle"
+
+  return {
+    data: { keys, mainTriePrefixes },
+    bind(storage: BranchStorage) {
+      for (const bind of bindings) bind(storage)
+      return () => {
+        phase = "evaluating"
+        try {
+          return outcome(evaluate())
+        } finally {
+          phase = "idle"
+        }
+      }
+    },
   }
 }
-
-export type StorageReads = Pick<ReturnType<typeof readsFor>, "value" | "sum">
 
 export function defineStorageCheck(
   id: string,
@@ -113,9 +121,7 @@ export function defineStorageCheck(
     needsExecutionRuntime: profile.needsExecutionRuntime,
     declare(runtime, codecs) {
       const guard = profile.guard?.(runtime, codecs)
-      const reads = readsFor()
-      const evaluate = setup(reads, runtime, codecs)
-      reads.close()
+      const reads = planReads((reads) => setup(reads, runtime, codecs))
       return {
         controls: guard?.controls ?? { keys: [], mainTriePrefixes: [] },
         data: reads.data,
@@ -127,8 +133,7 @@ export function defineStorageCheck(
             observation: decision?.observation,
             key: runtimeIdentity(runtime.installed),
             build({ storage, computed }) {
-              reads.bind(storage)
-              return computed(id, () => reads.evaluate(evaluate))
+              return computed(id, reads.bind(storage))
             },
           }
         },

@@ -9,6 +9,10 @@ import {
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
+import {
+  assetHubGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import {
@@ -18,11 +22,8 @@ import {
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
-import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 
-const relayGenesis =
-  "0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3"
 const issuanceAddress = {
   childTrie: null,
   key: "0xc2261276cc9d1f8598ea4b6a74b15c2f57c875e4cff74148e4628f264b974c80",

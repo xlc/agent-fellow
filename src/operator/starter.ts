@@ -1,5 +1,5 @@
+import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import { type ConfigInput, defineConfig } from "../config.ts"
-import { assetHubGenesis } from "../runtime/frame-migrations.ts"
 
 export type StarterChat =
   | { kind: "slack" | "telegram"; destination: string; tokenEnv: string }

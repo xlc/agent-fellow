@@ -8,6 +8,7 @@ import {
 } from "@polkadot-api/substrate-bindings"
 import { evaluateIssuance } from "../../checks/total-issuance/index.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { StorageChange, WatchPlan } from "../../src/chain/source.ts"
 import { loadConfig, monitorConfig } from "../../src/config.ts"
@@ -20,7 +21,6 @@ import {
 } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
-import { assetHubGenesis } from "../../src/runtime/frame-migrations.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import type { Hex, JsonValue } from "../../src/types.ts"
 

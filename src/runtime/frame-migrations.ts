@@ -3,7 +3,7 @@ import type {
   RuntimeContext,
   SelectionContext,
 } from "../invariants/definition.ts"
-import type { assetHubMigrationStorage } from "./asset-hub-storage.ts"
+import { assetHubStorage } from "./asset-hub-storage.ts"
 import {
   type MigrationPhase,
   type MigrationState,
@@ -11,8 +11,9 @@ import {
   observeMigration,
 } from "./migrations.ts"
 
-export const assetHubGenesis =
-  "0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f"
+const upgradeEntry = assetHubStorage.entries.System.LastRuntimeUpgrade
+const cursorEntry = assetHubStorage.entries.MultiBlockMigrations.Cursor
+
 const unresolved = {
   kind: "unknown",
   id: "frame-migrations",
@@ -22,10 +23,10 @@ const unresolved = {
 export function frameMigrationControls(
   runtime: RuntimeContext,
   codecs: StorageCodecs,
-  storage: typeof assetHubMigrationStorage,
 ) {
-  const last = storage.upgrade.resolve(runtime, codecs)
-  const cursor = storage.cursor.resolveIfPresent(runtime, codecs)
+  const { installed, execution } = runtime
+  const last = upgradeEntry.resolve(runtime, codecs)
+  const cursor = cursorEntry.resolveIfPresent(runtime, codecs)
   const upgrade = { address: { childTrie: null, key: last.key() }, codec: last }
   const position = cursor && {
     address: { childTrie: null, key: cursor.key() },
@@ -39,7 +40,6 @@ export function frameMigrationControls(
     ctx: SelectionContext,
     previous: MigrationState | null,
   ): MigrationPhase {
-    const { installed, execution } = ctx.runtime.get()
     const applied = ctx.storage.value(upgrade).get()
     const current = position && ctx.storage.value(position).get()
     if (current?.type === "Stuck")
@@ -78,7 +78,7 @@ export function frameMigrationControls(
       ctx.previous === null ? null : migrationStateSchema.parse(ctx.previous)
     return observeMigration(
       phase(ctx, previous),
-      { hash: ctx.runtime.get().installed.blockHash, number: ctx.blockNumber },
+      { hash: installed.blockHash, number: ctx.blockNumber },
       ctx.observedAt,
       previous,
       ctx.continuous,

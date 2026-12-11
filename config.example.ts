@@ -1,12 +1,12 @@
-import { defineConfig } from "./src/config.ts"
-import { collectivesGenesis } from "./src/governance/fellowship-referenda.ts"
-import { assetHubGenesis } from "./src/runtime/frame-migrations.ts"
 import {
+  assetHubGenesis,
+  collectivesGenesis,
   coretimeGenesis,
   peopleGenesis,
   polkadotChains,
   relayGenesis,
-} from "./src/runtime/polkadot.ts"
+} from "./src/chain/polkadot-genesis.ts"
+import { defineConfig } from "./src/config.ts"
 
 export default defineConfig({
   dryRun: true,

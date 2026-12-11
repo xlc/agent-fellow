@@ -14,13 +14,11 @@ import {
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
 import { z } from "zod"
 import { decodeStorageValue } from "../chain/codecs.ts"
+import { collectivesGenesis } from "../chain/polkadot-genesis.ts"
 import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
 import { ChainError } from "../chain/source.ts"
 import { fellowshipReceipt } from "./fellowship-receipt.ts"
-import {
-  collectivesGenesis,
-  fellowshipReferenda,
-} from "./fellowship-referenda.ts"
+import { fellowshipReferenda } from "./fellowship-referenda.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
 
 const signedBlock = z.object({

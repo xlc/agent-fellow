@@ -145,22 +145,6 @@ All four parachains. CollatorSelection.
 | --- | --- | --- | --- |
 | Join | All four parachains | `CollatorSelection.CandidateList`, `System.Account` | For native-reserve collator selection, each CandidateList deposit is covered by the corresponding account’s reserved native balance. |
 
-#### pallet-grandpa
-
-Relay. Grandpa.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Relay | `Grandpa.CurrentSetId`, `Grandpa.SetIdSession` | After initialization, SetIdSession contains CurrentSetId and has no key greater than CurrentSetId. |
-
-#### pallet-offences
-
-Relay. Offences.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Relay | `Offences.ConcurrentReportsIndex`, `Offences.Reports` | Every report ID in ConcurrentReportsIndex resolves to a Reports row. |
-
 #### pallet-staking-async-ah-client
 
 Relay. StakingAhClient.
@@ -238,14 +222,13 @@ Relay. Registrar deposit accounting.
 
 #### polkadot-runtime-parachains
 
-Relay. Paras, ParasShared, Dmp and Hrmp.
+Relay. Paras, Dmp and Hrmp.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Relay | `Paras.Parachains`, `Paras.ParaLifecycles`, `Paras.Heads`, `Paras.CurrentCodeHash` | Every live parachain in Paras.Parachains has a registered lifecycle, an active head and a current validation code hash. |
 | Join | Relay | `Paras.CurrentCodeHash`, `Paras.PastCodeHash`, `Paras.FutureCodeHash`, `Paras.CodeByHash` | Every retained current, past or future validation-code hash that the deployed runtime still references resolves to CodeByHash. Join retained references to stored code using the deployed lifecycle. Prefer a key-presence projection so unchanged Wasm blobs are not repeatedly decoded. |
 | Join | Relay | `Paras.PvfActiveVoteList`, `Paras.PvfActiveVoteMap` | PvfActiveVoteList agrees with the keys in PvfActiveVoteMap. |
-| Read | Relay | `ParasShared.CurrentSessionIndex`, `ParasShared.ActiveValidatorIndices`, `Session.CurrentIndex`, `Session.Validators` | When ParasShared.CurrentSessionIndex equals Session.CurrentIndex, ParasShared.ActiveValidatorIndices is duplicate-free and every index is below the length of Session.Validators. Use the full session set for these indices. |
 | Group | Relay | `Dmp.DownwardMessageQueueMeta`, `Dmp.DownwardMessageQueuePages` | For each para, Dmp.DownwardMessageQueueMeta has first_full <= first_free, and the active indices in that range resolve to DownwardMessageQueuePages. Ignore pages awaiting lazy deletion. Compare active page counts and bounds without allocating the entire range. Ignore pages below first_full pending cleanup. |
 | Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpIngressChannelsIndex`, `Hrmp.HrmpEgressChannelsIndex` | Each HrmpChannels entry appears in the matching sender egress and recipient ingress indices, and each index entry resolves to a channel. |
 | Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpChannelContents` | For each HrmpChannels entry, msg_count equals the number of messages in HrmpChannelContents and total_size equals the sum of the lengths of their decoded data vectors. An absent contents row represents an empty queue. Cache the message count and sum of decoded payload sizes per channel. |
@@ -253,13 +236,12 @@ Relay. Paras, ParasShared, Dmp and Hrmp.
 
 #### polkadot-runtime
 
-Relay. Registration, authority commitments and historical state.
+Relay. Registration and authority commitments.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Relay | `Registrar.Paras`, `Paras.ParaLifecycles`, `Paras.Parachains` | For each Registrar.Paras ID whose Paras.ParaLifecycles value is Parachain, Paras.Parachains contains that ID. |
 | Hash | Relay | `Beefy.Authorities`, `Beefy.NextAuthorities`, `BeefyMmrLeaf.BeefyAuthorities`, `BeefyMmrLeaf.BeefyNextAuthorities`, session activation controls | At the configured BEEFY activation phase, recomputing the key-set Merkle roots from Beefy.Authorities and Beefy.NextAuthorities yields the corresponding current and next BeefyMmrLeaf commitments. Use the deployed key conversion and Merkle algorithm. Hash the authority lists only when they change and compare sets in the matching activation phase. |
-| Join | Relay | `Historical.HistoricalSessions`, `Historical.StoredRange` | Each Historical.HistoricalSessions key lies in the half-open interval in Historical.StoredRange. When StoredRange is absent, HistoricalSessions is empty. |
 
 ### Governance, identity and collectives
 

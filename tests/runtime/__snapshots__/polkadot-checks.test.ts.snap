@@ -748,6 +748,72 @@ exports[`identity judgements require strictly increasing registrar indices: dupl
 ]
 `;
 
+exports[`relay history checks follow report and session index changes: missing report and range with inconsistent GRANDPA sessions 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay history checks follow report and session index changes: exclusive upper endpoint 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`relay history checks follow report and session index changes: referenced rows removed 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay parachain validator indices use the full validator set of the matching session: duplicate and out of bounds 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unique: true, withinSession: true }, received { unique: false, withinSession: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

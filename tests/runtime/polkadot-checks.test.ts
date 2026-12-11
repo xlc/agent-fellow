@@ -27,6 +27,7 @@ import {
 import * as broker from "../../checks/coretime/broker.ts"
 import * as identity from "../../checks/people/identity.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
+import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
@@ -2344,6 +2345,113 @@ test("identity judgements require strictly increasing registrar indices", async 
     expect(f.run([registration([5, 2])])).toMatchSnapshot("unsorted judgements")
     expect(f.run([registration([5, 5])])).toMatchSnapshot("duplicate registrar")
     expect(f.run([{ ...registration([]), value: null }])).toEqual([ok])
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("relay history checks follow report and session index changes", async () => {
+  const f = await fixture(relayGenesis, relayHistory)
+  const { query } = await getTypedCodecs(relay)
+  const { Historical, Grandpa, Offences } = query
+  const index = f.row(
+    f.key(
+      "Offences",
+      "ConcurrentReportsIndex",
+      `0x${"11".repeat(16)}`,
+      new Uint8Array(),
+    ),
+    Offences.ConcurrentReportsIndex.value.enc([relayGenesis]),
+  )
+  const report = f.row(
+    f.key("Offences", "Reports", relayGenesis),
+    Offences.Reports.value.enc({
+      offender: [f.address(1), { total: 0n, own: 0n, others: [] }],
+      reporters: [],
+    }),
+  )
+  const historical = (id: number) =>
+    f.row(
+      f.key("Historical", "HistoricalSessions", id),
+      Historical.HistoricalSessions.value.enc([relayGenesis, 1]),
+    )
+  const range = f.row(
+    f.key("Historical", "StoredRange"),
+    Historical.StoredRange.value.enc([5, 7]),
+  )
+  const setId = (id: bigint) =>
+    f.row(f.key("Grandpa", "CurrentSetId"), Grandpa.CurrentSetId.value.enc(id))
+  const setSession = (id: bigint) =>
+    f.row(
+      f.key("Grandpa", "SetIdSession", id),
+      Grandpa.SetIdSession.value.enc(3),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(4).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([index, historical(5), setId(2n), setSession(3n)]),
+    ).toMatchSnapshot(
+      "missing report and range with inconsistent GRANDPA sessions",
+    )
+    expect(f.run([report, range, historical(6), setId(3n)])).toEqual(ok)
+    expect(f.run([historical(7)])[1]).toMatchSnapshot(
+      "exclusive upper endpoint",
+    )
+    expect(f.run([remove(historical(7))])).toEqual(ok)
+    expect(
+      f.run([remove(report), remove(range), remove(setSession(3n))]),
+    ).toMatchSnapshot("referenced rows removed")
+    expect(
+      f.run([
+        remove(index),
+        remove(historical(5)),
+        remove(historical(6)),
+        setSession(3n),
+      ]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("relay parachain validator indices use the full validator set of the matching session", async () => {
+  const f = await fixture(relayGenesis, {
+    parachainValidatorIndices: relayHistory.parachainValidatorIndices,
+  })
+  const { query } = await getTypedCodecs(relay)
+  const paraSession = f.row(
+    f.key("ParasShared", "CurrentSessionIndex"),
+    query.ParasShared.CurrentSessionIndex.value.enc(3),
+  )
+  const session = f.row(
+    f.key("Session", "CurrentIndex"),
+    query.Session.CurrentIndex.value.enc(3),
+  )
+  const validators = f.row(
+    f.key("Session", "Validators"),
+    query.Session.Validators.value.enc([
+      f.address(1),
+      f.address(2),
+      f.address(3),
+    ]),
+  )
+  const indices = (active: number[]) =>
+    f.row(
+      f.key("ParasShared", "ActiveValidatorIndices"),
+      query.ParasShared.ActiveValidatorIndices.value.enc(active),
+    )
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(
+      f.run([f.ready, validators, indices([2, 3, 2]), paraSession]),
+    ).toEqual(ok)
+    expect(f.run([session])).toMatchSnapshot("duplicate and out of bounds")
+    expect(f.run([indices([2])])).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

@@ -110,14 +110,18 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
   }),
 ])
 
-const invariantSchema = z.strictObject({
+const invariantOptionsSchema = z.strictObject({
   id: idSchema,
-  module: pathText,
   category: z
     .enum(["general", "accounting", "migration-health"])
     .default("general"),
   settings: jsonValueSchema.optional(),
   migrationProgressMs: milliseconds.optional(),
+})
+const invariantSchema = invariantOptionsSchema.extend({ module: pathText })
+const invariantGroupSchema = z.strictObject({
+  module: pathText,
+  checks: z.array(invariantOptionsSchema).min(1),
 })
 
 const monitorLimitsSchema = z.strictObject({
@@ -129,7 +133,14 @@ const monitorLimitsSchema = z.strictObject({
 })
 
 const monitorSchema = z.strictObject({
-  invariants: z.array(invariantSchema).default([]),
+  invariants: z
+    .array(invariantGroupSchema)
+    .default([])
+    .transform((groups) =>
+      groups.flatMap(({ module, checks }) =>
+        checks.map((check) => ({ ...check, module })),
+      ),
+    ),
   limits: monitorLimitsSchema.prefault({}),
   trustStorageFeed: z.boolean().default(false),
 })
@@ -199,7 +210,7 @@ const actionSchema = z.discriminatedUnion("kind", [
 const configSchema = z.strictObject({
   chains: z.array(chainSchema).min(1),
   sharedInvariants: z
-    .array(invariantSchema.extend({ chains: z.array(hashSchema).min(1) }))
+    .array(invariantGroupSchema.extend({ chains: z.array(hashSchema).min(1) }))
     .default([]),
   dataDirectory: pathText.default("data"),
   dryRun: z.boolean().default(true),
@@ -252,6 +263,7 @@ const configSchema = z.strictObject({
 })
 
 export type ConfigInput = z.input<typeof configSchema>
+export type InvariantGroupInput = z.input<typeof invariantGroupSchema>
 export type Config = Omit<z.output<typeof configSchema>, "sharedInvariants">
 export type Command = z.output<typeof commandSchema>
 export type Notification = Config["notifications"][number]
@@ -365,8 +377,8 @@ export function validateConfig(
       monitor: chain.monitor,
       governance: chain.governance,
     })
-    for (const [i, invariant] of (chain.monitor?.invariants ?? []).entries()) {
-      addId(chainChecks, invariant.id, `${field}.monitor.invariants.${i}.id`)
+    for (const invariant of chain.monitor?.invariants ?? []) {
+      addId(chainChecks, invariant.id, `${field}.monitor.invariants`)
       invariant.module = resolve(baseDirectory, invariant.module)
     }
     for (const [i, check] of chain.checks.entries()) {
@@ -381,16 +393,18 @@ export function validateConfig(
   }
   for (const [
     index,
-    { chains: targets, ...invariant },
+    { chains: targets, module, checks },
   ] of sharedInvariants.entries()) {
-    invariant.module = resolve(baseDirectory, invariant.module)
+    const path = resolve(baseDirectory, module)
     for (const [targetIndex, genesis] of targets.entries()) {
       const field = `sharedInvariants.${index}.chains.${targetIndex}`
       const chain = chains.get(genesis)
       if (!chain?.monitor)
         throw new ConfigurationError(`Unknown monitored chain at ${field}`)
-      addId(chain.checks, invariant.id, field)
-      chain.monitor.invariants.push(invariant)
+      for (const check of checks) {
+        addId(chain.checks, check.id, field)
+        chain.monitor.invariants.push({ ...check, module: path })
+      }
     }
   }
   for (const [index, { monitor }] of config.chains.entries()) {

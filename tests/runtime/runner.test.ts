@@ -6,6 +6,7 @@ import {
   type LoadedInvariant,
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
+import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { rawDependencies } from "../../src/reactive/computed.ts"
@@ -42,6 +43,8 @@ test("scoped declarations retain their receiver and skip execution metadata on o
     }
 
     readonly revision = "1"
+    readonly message = "Scoped check failed"
+    readonly level = "error"
     readonly chains = [`0x${genesis.slice(2).toUpperCase()}`] as const
     readonly needsExecutionRuntime = true
 
@@ -82,6 +85,8 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
   const sum = loaded({
     id: "sum",
     revision: "1",
+    message: "Fixture sum is outside its bound",
+    level: "error",
     declare(runtime) {
       if (runtime.installed.specName !== "test")
         return { kind: "unsupported", reason: "Unknown descriptors" }
@@ -108,11 +113,12 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
                 contributions++
                 return BigInt(value)
               })
-              return ctx.computed("outcome", () => ({
-                kind: "evaluated",
-                status: "ok",
-                message: String(total.get()),
-              }))
+              return ctx.computed("outcome", () => {
+                const value = total.get()
+                return invariantExpect(value).toBeLessThan(100n, {
+                  details: { total: String(value) },
+                })
+              })
             },
           }
         },
@@ -122,6 +128,8 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
   const independent = loaded({
     id: "other",
     revision: "1",
+    message: "Independent check failed",
+    level: "warning",
     declare: () => ({
       data: empty,
       controls: empty,
@@ -129,11 +137,7 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
         kind: "run",
         key: "always",
         build: (ctx) =>
-          ctx.computed("constant", () => ({
-            kind: "evaluated",
-            status: "ok",
-            message: "alive",
-          })),
+          ctx.computed("constant", () => invariantExpect(0).toEqual(0)),
       }),
     }),
   })
@@ -158,13 +162,13 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
         previous: new Map(),
       },
     )
-    expect(result.results[1]?.outcome).toMatchObject({ message: "alive" })
+    expect(result.results[1]?.outcome).toMatchObject({ status: "ok" })
     previous = prepared.watch
     return result
   }
   try {
     expect(run([row(1, 4), row(2, 6)]).results[0]?.outcome).toMatchObject({
-      message: "10",
+      details: { total: "10" },
     })
     const selector = runner.selection("sum")
     if (!selector) throw new Error("Missing selection")
@@ -184,7 +188,7 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       },
     }
     expect(run([row(2, 7)], upgraded).results[0]?.outcome).toMatchObject({
-      message: "11",
+      details: { total: "11" },
     })
     expect([builds, contributions]).toEqual([1, 3])
     const deferred = run([
@@ -211,7 +215,9 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       row(2, 20),
       row(3, 7),
     ])
-    expect(stable.results[0]?.outcome).toMatchObject({ message: "27" })
+    expect(stable.results[0]?.outcome).toMatchObject({
+      details: { total: "27" },
+    })
     expect(builds).toBe(2)
     expect(() =>
       runner.settle(
@@ -225,8 +231,10 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
           previous: new Map(),
         },
       ),
-    ).toThrow("cover")
-    expect(run([]).results[0]?.outcome).toMatchObject({ message: "27" })
+    ).toThrowErrorMatchingSnapshot()
+    expect(run([]).results[0]?.outcome).toMatchObject({
+      details: { total: "27" },
+    })
   } finally {
     runner.dispose()
   }
@@ -239,6 +247,8 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
       loaded({
         id: "hooks",
         revision: "1",
+        message: "Runtime hook check failed",
+        level: "error",
         needsExecutionRuntime: true,
         declare: () => ({ kind: "unsupported", reason: "fixture" }),
       }),
@@ -277,14 +287,14 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
         { ...pin, runtime: async () => parent },
         empty,
       ),
-    ).rejects.toThrow("different block")
+    ).rejects.toThrowErrorMatchingSnapshot()
     await expect(
       runner.registry.prepareAt(
         genesis,
         { ...pin, executionRuntime: async () => context.installed },
         empty,
       ),
-    ).rejects.toThrow("different block")
+    ).rejects.toThrowErrorMatchingSnapshot()
     await expect(
       runner.registry.prepareAt(
         genesis,
@@ -296,7 +306,7 @@ test("pinned preparation binds both descriptors to their blocks and tolerates a 
         },
         empty,
       ),
-    ).rejects.toThrow("Disconnected")
+    ).rejects.toThrowErrorMatchingSnapshot()
   } finally {
     runner.dispose()
   }
@@ -306,6 +316,8 @@ test("an invalid migration observation stays local to its check", () => {
   const bad = loaded({
     id: "broken",
     revision: "1",
+    message: "Broken check",
+    level: "error",
     declare: () => ({
       controls: empty,
       data: empty,
@@ -319,6 +331,8 @@ test("an invalid migration observation stays local to its check", () => {
   const good = loaded({
     id: "good",
     revision: "1",
+    message: "Good check failed",
+    level: "error",
     declare: () => ({ kind: "unsupported", reason: "No profile" }),
   })
   const registry = new InvariantRegistry([bad, good])

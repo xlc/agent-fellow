@@ -6,7 +6,10 @@ import {
   decAnyMetadata,
   unifyMetadata,
 } from "@polkadot-api/substrate-bindings"
-import { evaluateIssuance } from "../../checks/total-issuance/index.ts"
+import {
+  evaluateIssuance,
+  totalIssuance,
+} from "../../checks/total-issuance/index.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
@@ -19,6 +22,7 @@ import {
   loadInvariants,
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
+import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
@@ -28,7 +32,10 @@ test("issuance requires an absolute difference below 1,000 DOT", () => {
   const threshold = 10_000_000_000_000n
   const accounted = 2n * threshold
   const statusFor = (difference: bigint) =>
-    evaluateIssuance(accounted + difference, accounted)?.condition
+    assertionOutcome(
+      totalIssuance,
+      evaluateIssuance(accounted + difference, accounted),
+    ).condition
 
   expect(statusFor(1n - threshold)).toBeUndefined()
   expect(statusFor(threshold - 1n)).toBeUndefined()
@@ -149,7 +156,11 @@ test("issuance resumes after upgrade hooks and retains unresolved migration evid
     const byCheck = new Map(
       output.results.map(({ checkId, outcome }) => [checkId, outcome]),
     )
-    return [byCheck.get("total-issuance"), byCheck.get("migration-health")]
+    return [
+      byCheck.get("total-issuance"),
+      byCheck.get("migration-health"),
+      byCheck.get("migration-progress"),
+    ]
   }
   try {
     const k1 = account.key(AccountId().dec(new Uint8Array(32).fill(1)))
@@ -169,11 +180,7 @@ test("issuance resumes after upgrade hooks and retains unresolved migration evid
       ),
     ])
     const violationHeight = height
-    expect(violation[0]).toMatchObject({
-      kind: "evaluated",
-      status: "error",
-      message: expect.stringContaining(`${tolerance} plancks`),
-    })
+    expect(violation[0]).toMatchSnapshot("issuance outside tolerance")
     const next: RuntimeContext = {
       ...runtime,
       installed: {
@@ -232,11 +239,16 @@ test("issuance resumes after upgrade hooks and retains unresolved migration evid
     const stuckHeight = height
     expect(stuck[0]).toMatchObject({ kind: "deferred" })
     expect(stuck[1]).toMatchObject({ kind: "evaluated", status: "error" })
+    expect(stuck[2]).toMatchObject({ kind: "evaluated", status: "ok" })
     for (const result of [
       run([raw(cursor, null)], applied),
       run([], applied),
     ]) {
-      expect(result.map((o) => o?.kind)).toEqual(["unsupported", "unsupported"])
+      expect(result.map((o) => o?.kind)).toEqual([
+        "unsupported",
+        "unsupported",
+        "unsupported",
+      ])
     }
     expect(
       core.db

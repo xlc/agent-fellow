@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import {
   type ConfigInput,
   loadConfig,
@@ -26,9 +26,8 @@ function settings(): ConfigInput {
         monitor: {
           invariants: [
             {
-              id: "issuance",
               module: "checks/issuance.ts",
-              category: "accounting",
+              checks: [{ id: "issuance", category: "accounting" }],
             },
           ],
         },
@@ -72,12 +71,18 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     join(config.dataDirectory, "chains", chain.genesis, "state.sqlite"),
   )
   expect(config.chains).toHaveLength(5)
-  for (const monitored of config.chains)
-    expect(monitorConfig(config, monitored).invariants).toContainEqual({
-      id: "total-issuance",
-      category: "accounting",
-      module: join(import.meta.dir, "..", "checks/total-issuance/index.ts"),
-    })
+  const project = join(import.meta.dir, "..")
+  expect(
+    config.chains.map((chain) => ({
+      chain: chain.label,
+      invariants: monitorConfig(config, chain).invariants.map(
+        ({ module, ...check }) => ({
+          ...check,
+          module: relative(project, module),
+        }),
+      ),
+    })),
+  ).toMatchSnapshot("invariants by chain")
   expect(Object.keys(projection).sort()).toEqual([
     "connectionTimeoutMs",
     "heartbeatTimeoutMs",
@@ -95,8 +100,8 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
   if (!first || !second) throw new Error("Missing fixture chains")
   second.monitor = {}
   const entry = {
-    id: "shared-health",
     module: "checks/health.ts",
+    checks: [{ id: "shared-health" }],
     chains: [source, `0x${"B".repeat(64)}`] as const,
   }
   config.sharedInvariants = [{ ...entry, chains: [...entry.chains] }]
@@ -106,7 +111,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
     ...rule,
     id: "shared",
     sourceGenesis: target,
-    checkId: entry.id,
+    checkId: "shared-health",
   })
 
   const validated = validateConfig(config, "/fixture")
@@ -121,19 +126,21 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
     category: "general",
   })
 
-  config.sharedInvariants = [{ ...entry, id: "issuance", chains: [source] }]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Duplicate ID at sharedInvariants.0.chains.0",
-  )
+  config.sharedInvariants = [
+    { ...entry, checks: [{ id: "issuance" }], chains: [source] },
+  ]
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   config.sharedInvariants = [{ ...entry, chains: [source, source] }]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Duplicate ID at sharedInvariants.0.chains.1",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   config.sharedInvariants = [{ ...entry, chains: [target] }]
   second.monitor = undefined
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Unknown monitored chain at sharedInvariants.0.chains.0",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("duplicate genesis hashes are rejected after normalization", () => {
@@ -143,9 +150,9 @@ test("duplicate genesis hashes are rejected after normalization", () => {
     label: "Duplicate",
     rpc: "ws://localhost:9944",
   })
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Duplicate chain at chains.2.genesis",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("one notification route can use distinct policies for warnings and errors", () => {
@@ -179,9 +186,9 @@ test("one notification route can use distinct policies for warnings and errors",
       ],
     },
   ]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Conflicting notification repeat policy at rules.1.actions.0.repeat",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   const intervalRule = config.rules[1]
   if (!intervalRule) throw new Error("Missing interval rule")
   intervalRule.status = "warning"
@@ -197,7 +204,8 @@ test("one notification route can use distinct policies for warnings and errors",
 test("a non-JSON invariant setting reports the configuration field", () => {
   const [chain, ...otherChains] = settings().chains
   const invariant = chain?.monitor?.invariants?.[0]
-  if (!invariant) throw new Error("Missing invariant")
+  const check = invariant?.checks[0]
+  if (!invariant || !check) throw new Error("Missing invariant")
   expect(() =>
     validateConfig(
       {
@@ -205,7 +213,12 @@ test("a non-JSON invariant setting reports the configuration field", () => {
           {
             ...chain,
             monitor: {
-              invariants: [{ ...invariant, settings: { threshold: 1n } }],
+              invariants: [
+                {
+                  ...invariant,
+                  checks: [{ ...check, settings: { threshold: 1n } }],
+                },
+              ],
             },
           },
           ...otherChains,
@@ -213,7 +226,7 @@ test("a non-JSON invariant setting reports the configuration field", () => {
       },
       "/fixture",
     ),
-  ).toThrow("chains.0.monitor.invariants.0.settings")
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely", () => {
@@ -222,7 +235,7 @@ test("missing checks, invalid commands, endpoints, and out-of-range operational 
   if (!chain) throw new Error("Missing source chain")
   expect(() =>
     validateConfig({ ...config, freshnessMs: 0 }, "/fixture"),
-  ).toThrow("freshnessMs")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig(
       {
@@ -231,7 +244,7 @@ test("missing checks, invalid commands, endpoints, and out-of-range operational 
       },
       "/fixture",
     ),
-  ).toThrow(/^Invalid configuration at chains.0.rpc$/)
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig(
       {
@@ -240,7 +253,7 @@ test("missing checks, invalid commands, endpoints, and out-of-range operational 
       },
       "/fixture",
     ),
-  ).toThrow("maxDelayMs")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig(
       {
@@ -260,7 +273,7 @@ test("missing checks, invalid commands, endpoints, and out-of-range operational 
       },
       "/fixture",
     ),
-  ).toThrow("Duplicate ID at chains.0.checks.0.id")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig(
       {
@@ -280,16 +293,16 @@ test("missing checks, invalid commands, endpoints, and out-of-range operational 
       },
       "/fixture",
     ),
-  ).toThrow("command.args")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig(
       { ...config, chains: [{ ...chain, monitor: undefined }] },
       "/fixture",
     ),
-  ).toThrow("Unknown check")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     validateConfig({ ...config, chains: [chain] }, "/fixture"),
-  ).toThrow("Unknown governance target")
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("proposal and vote permissions are independently enforced for live cross-chain rules", () => {
@@ -299,13 +312,13 @@ test("proposal and vote permissions are independently enforced for live cross-ch
   expect(validateConfig(config, "/fixture").dryRun).toBe(true)
 
   config.dryRun = false
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Proposal permission required",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   governance.governance.allowProposal = true
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Vote permission required",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   governance.governance.allowVote = true
   governance.governance.proxyFor = "fixture-account"
   const dryRun = validateConfig({ ...config, dryRun: true }, "/fixture")
@@ -313,9 +326,9 @@ test("proposal and vote permissions are independently enforced for live cross-ch
     proxyFor: "fixture-account",
   })
   expect(dryRun.chains[1]?.governance?.signer).toBeUndefined()
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Signing configuration required",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   governance.governance.signer = {
     secretEnv: "PROXY_KEY",
   }
@@ -329,7 +342,7 @@ test("proposal and vote permissions are independently enforced for live cross-ch
     { vote: "aye", propose: false },
   )
 
-  const invariant = monitored.monitor?.invariants?.[0]
+  const invariant = monitored.monitor?.invariants?.[0]?.checks[0]
   if (!invariant) throw new Error("Missing invariant")
   expect(invariant.category).toBe("accounting")
 })
@@ -348,9 +361,9 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
       command: { runtime: "bun", entry: "probe.ts", env: ["proxy_key"] },
     },
   ]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Protected environment variable",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   const [check] = targetChain.checks
   if (!check) throw new Error("Missing executable check")
   check.command.env = ["NOTIFIER_TOKEN"]
@@ -362,16 +375,16 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
       credentialEnv: ["NOTIFIER_TOKEN"],
     },
   ]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Protected environment variable at chains.1.checks.0.command.env",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
   targetChain.checks = []
   const [notification] = config.chatProviders
   if (notification?.kind !== "script") throw new Error("Missing notifier")
   notification.credentialEnv = ["BUN_OPTIONS"]
-  expect(() => validateConfig(config, "/fixture")).toThrow(
-    "Protected environment variable",
-  )
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("Bun subprocesses use explicit environments and skip automatic env-file loading", async () => {

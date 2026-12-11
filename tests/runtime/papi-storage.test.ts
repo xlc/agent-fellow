@@ -19,6 +19,7 @@ import {
   loadInvariants,
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
+import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
@@ -47,15 +48,15 @@ function runtime(
   }
 }
 
-test("a shared generated storage definition evaluates independent Asset Hub and relay state", async () => {
+test("a shared group evaluates independent assertions on Asset Hub and relay state", async () => {
   const chains = [assetHubGenesis, relayGenesis] as const
   const config = validateConfig(
     {
       sharedInvariants: [
         {
           chains,
-          id: "reported-issuance",
           module: "../fixtures/shared-storage-invariant.ts",
+          checks: [{ id: "reported-issuance" }, { id: "issuance-warning" }],
         },
       ],
       chains: chains.map((genesis) => ({
@@ -70,6 +71,15 @@ test("a shared generated storage definition evaluates independent Asset Hub and 
 
   const [assetHubChain, relayChain] = config.chains
   if (!assetHubChain || !relayChain) throw new Error("Missing fixture chains")
+  const projected = monitorConfig(config, assetHubChain)
+  const reference = projected.invariants[0]
+  if (!reference) throw new Error("Missing fixture invariant")
+  await expect(
+    loadInvariants({
+      ...projected,
+      invariants: [{ ...reference, id: "missing" }],
+    }),
+  ).rejects.toThrowErrorMatchingSnapshot()
   for (const [chain, descriptor, amount] of [
     [assetHubChain, assetHub, 5n],
     [relayChain, relay, 7n],
@@ -97,28 +107,29 @@ test("a shared generated storage definition evaluates independent Asset Hub and 
         [{ ...issuanceAddress, value: u128.enc(amount) }],
         sample,
       )
-      expect(result.results[0]?.outcome).toEqual({
-        kind: "evaluated",
-        status: "error",
-        message: String(amount),
-      })
+      expect(result.results.map(({ outcome }) => outcome)).toMatchSnapshot(
+        chain.label,
+      )
       const invalid = runner.settle(
         plan,
         coverage,
         [{ ...issuanceAddress, value: Uint8Array.of(1) }],
         sample,
       )
-      expect(invalid.results[0]?.outcome.kind).toBe("execution-error")
+      expect(invalid.results.map(({ outcome }) => outcome.kind)).toEqual([
+        "execution-error",
+        "execution-error",
+      ])
       const deleted = runner.settle(
         plan,
         coverage,
         [{ ...issuanceAddress, value: null }],
         sample,
       )
-      expect(deleted.results[0]?.outcome).toEqual({
-        kind: "evaluated",
-        status: "ok",
-      })
+      expect(deleted.results.map(({ outcome }) => outcome)).toEqual([
+        { kind: "evaluated", status: "ok" },
+        { kind: "evaluated", status: "ok" },
+      ])
     } finally {
       runner.dispose()
     }
@@ -151,24 +162,28 @@ test("typed entries keep the reference representation and reject incompatible st
   const changed = runtime(assetHubGenesis, metadata.enc(candidate))
   expect(() =>
     assetHubStorage.entries.Balances.TotalIssuance.resolve(changed, codecs),
-  ).toThrow("Unknown storage layout for Balances.TotalIssuance")
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("typed reads use FRAME defaults and require inputs to be registered before evaluation", async () => {
   const checks = assetHubStorage.checks()
-  const defaults = checks("defaults", ({ Staking, System }) => {
-    const commission = Staking.MaxCommission()
-    const upgrade = System.LastRuntimeUpgrade()
-    return () => {
-      if (commission() !== 1_000_000_000 || upgrade() !== undefined)
-        return "Absent values differ from their FRAME defaults"
-    }
-  })
+  const defaults = checks(
+    { id: "defaults", message: "Incorrect storage defaults", level: "error" },
+    ({ Staking, System }) => {
+      const commission = Staking.MaxCommission()
+      const upgrade = System.LastRuntimeUpgrade()
+      return () =>
+        invariantExpect([commission(), upgrade()]).toEqual([
+          1_000_000_000,
+          undefined,
+        ])
+    },
+  )
   const late = checks(
-    "late",
+    { id: "late", message: "Unexpected late read", level: "error" },
     ({ Balances }) =>
       () =>
-        String(Balances.TotalIssuance()()),
+        invariantExpect(Balances.TotalIssuance()()).toEqual(0n),
   )
   const target = runtime(assetHubGenesis, await assetHub.getMetadata())
   const empty = { keys: [], mainTriePrefixes: [] }
@@ -204,13 +219,15 @@ test("typed reads use FRAME defaults and require inputs to be registered before 
 
 test("value-only aggregates reject reads of other storage inputs", async () => {
   const definition = assetHubStorage.checks()(
-    "dependent-sum",
+    {
+      id: "dependent-sum",
+      message: "Nonzero weighted balance",
+      level: "error",
+    },
     ({ Balances, System }) => {
       const issuance = Balances.TotalIssuance()
       const total = System.Account.sum(() => issuance())
-      return () => {
-        if (total()) return "Nonzero weighted balance"
-      }
+      return () => invariantExpect(total()).toEqual(0n)
     },
   )
   const target = runtime(assetHubGenesis, await assetHub.getMetadata())
@@ -254,7 +271,7 @@ test("value-only aggregates reject reads of other storage inputs", async () => {
 
 // Keep these compiler assertions out of runtime execution.
 export const storageTypes = assetHubStorage.checks()(
-  "storage-types",
+  { id: "storage-types", message: "Unexpected storage type", level: "error" },
   (query) => {
     const { Balances, System } = query
     System.Account("address")
@@ -277,7 +294,7 @@ export const storageTypes = assetHubStorage.checks()(
     const marker = System.LastRuntimeUpgrade()
     return () => {
       // @ts-expect-error Optional entries can be absent.
-      return marker().spec_name
+      return invariantExpect(marker().spec_name).toEqual("fixture")
     }
   },
 )

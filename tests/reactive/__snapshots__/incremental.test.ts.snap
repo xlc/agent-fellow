@@ -1,0 +1,7 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`raw state rejects the reserved child trie identity before changing any row 1`] = `"Empty child trie identifier"`;
+
+exports[`rejects undeclared reads and treats missing coverage as a failed transition 1`] = `"Undeclared storage prefix"`;
+
+exports[`rejects undeclared reads and treats missing coverage as a failed transition 2`] = `"Undeclared storage address"`;

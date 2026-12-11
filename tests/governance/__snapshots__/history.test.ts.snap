@@ -1,0 +1,5 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a pruned body preserves verified ancestry and a history view stays at its opening finality 1`] = `"Pinned header did not match its block hash"`;
+
+exports[`padded module errors preserve the following proxy outcome and still reject trailing bytes 1`] = `"Invalid SCALE storage value"`;

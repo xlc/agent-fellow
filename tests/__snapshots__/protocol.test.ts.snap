@@ -1,0 +1,42 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`core frames require init first and bind ACKs and shutdown to its genesis: monitor init 1`] = `
+{
+  "config": {
+    "connectionTimeoutMs": 10000,
+    "heartbeatTimeoutMs": 15000,
+    "invariants": [
+      {
+        "category": "general",
+        "id": "issuance",
+        "module": "/fixture/fixture.ts",
+      },
+    ],
+    "limits": {
+      "evaluationTimeoutMs": 120000,
+      "fetchConcurrency": 4,
+      "maxBufferedHeads": 8,
+      "retainedSyncEvents": 1000,
+      "snapshotBatchSize": 1024,
+    },
+    "rpc": "ws://localhost:9944",
+    "statePath": "/fixture/data/chains/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/state.sqlite",
+    "trustStorageFeed": false,
+  },
+  "genesis": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "init",
+  "version": 1,
+}
+`;
+
+exports[`a failed correction receipt closes readiness and leaves its frame unacknowledged 1`] = `"Receipt failed"`;
+
+exports[`stale and conflicting ready checkpoints cannot authorize a previously observed violation 1`] = `"Monitor protocol failure (unexpected-checkpoint)"`;
+
+exports[`stale and conflicting ready checkpoints cannot authorize a previously observed violation 2`] = `"Monitor protocol failure (unexpected-checkpoint)"`;
+
+exports[`failure (Broken ACK pipe) revokes readiness before transport cleanup 1`] = `"Broken ACK pipe"`;
+
+exports[`failure (invalid-json) revokes readiness before transport cleanup 1`] = `"Monitor protocol failure (invalid-json)"`;
+
+exports[`a descendant run retains fresh evidence until liveness lapses, without extending its run deadline 1`] = `"Monitor protocol failure (unexpected-frame)"`;

@@ -1,0 +1,155 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the dry-run example validates and keeps signer settings out of monitor configuration: invariants by chain 1`] = `
+[
+  {
+    "chain": "Asset Hub",
+    "invariants": [
+      {
+        "category": "migration-health",
+        "id": "migration-health",
+        "module": "checks/migration-health.ts",
+      },
+      {
+        "category": "migration-health",
+        "id": "migration-progress",
+        "migrationProgressMs": 600000,
+        "module": "checks/migration-health.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-existence-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-consumer-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "accounting",
+        "id": "total-issuance",
+        "module": "checks/total-issuance/index.ts",
+      },
+    ],
+  },
+  {
+    "chain": "Polkadot Collectives",
+    "invariants": [
+      {
+        "category": "general",
+        "id": "account-existence-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-consumer-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "accounting",
+        "id": "total-issuance",
+        "module": "checks/total-issuance/index.ts",
+      },
+    ],
+  },
+  {
+    "chain": "Polkadot Relay",
+    "invariants": [
+      {
+        "category": "general",
+        "id": "account-existence-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-consumer-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "accounting",
+        "id": "total-issuance",
+        "module": "checks/total-issuance/index.ts",
+      },
+    ],
+  },
+  {
+    "chain": "Polkadot People",
+    "invariants": [
+      {
+        "category": "general",
+        "id": "account-existence-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-consumer-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "accounting",
+        "id": "total-issuance",
+        "module": "checks/total-issuance/index.ts",
+      },
+    ],
+  },
+  {
+    "chain": "Polkadot Coretime",
+    "invariants": [
+      {
+        "category": "general",
+        "id": "account-existence-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "general",
+        "id": "account-consumer-references",
+        "module": "checks/system.ts",
+      },
+      {
+        "category": "accounting",
+        "id": "total-issuance",
+        "module": "checks/total-issuance/index.ts",
+      },
+    ],
+  },
+]
+`;
+
+exports[`shared invariants resolve into each selected monitor and its rules 1`] = `"Duplicate ID at sharedInvariants.0.chains.0"`;
+
+exports[`shared invariants resolve into each selected monitor and its rules 2`] = `"Duplicate ID at sharedInvariants.0.chains.1"`;
+
+exports[`shared invariants resolve into each selected monitor and its rules 3`] = `"Unknown monitored chain at sharedInvariants.0.chains.0"`;
+
+exports[`duplicate genesis hashes are rejected after normalization 1`] = `"Duplicate chain at chains.2.genesis"`;
+
+exports[`one notification route can use distinct policies for warnings and errors 1`] = `"Conflicting notification repeat policy at rules.1.actions.0.repeat"`;
+
+exports[`a non-JSON invariant setting reports the configuration field 1`] = `"Invalid configuration at chains.0.monitor.invariants.0.checks.0.settings"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 1`] = `"Invalid configuration at freshnessMs"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 2`] = `"Invalid configuration at chains.0.rpc"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 3`] = `"Invalid configuration at chains.0.retry.maxDelayMs"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 4`] = `"Duplicate ID at chains.0.checks.0.id"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 5`] = `"Invalid configuration at chains.0.checks.0.command.args"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 6`] = `"Unknown check at rules.0.checkId"`;
+
+exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 7`] = `"Unknown governance target at rules.0.actions.0.targetGenesis"`;
+
+exports[`proposal and vote permissions are independently enforced for live cross-chain rules 1`] = `"Proposal permission required at rules.0.actions.0.propose"`;
+
+exports[`proposal and vote permissions are independently enforced for live cross-chain rules 2`] = `"Vote permission required at rules.0.actions.0.vote"`;
+
+exports[`proposal and vote permissions are independently enforced for live cross-chain rules 3`] = `"Signing configuration required at rules.0.actions.0"`;
+
+exports[`checks and notifiers cannot request signing or Bun option variables 1`] = `"Protected environment variable at chains.1.checks.0.command.env"`;
+
+exports[`checks and notifiers cannot request signing or Bun option variables 2`] = `"Protected environment variable at chains.1.checks.0.command.env"`;
+
+exports[`checks and notifiers cannot request signing or Bun option variables 3`] = `"Protected environment variable at chatProviders.0"`;

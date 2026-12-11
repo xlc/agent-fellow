@@ -1,0 +1,9 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`cold activation commits only the best result, with reverse state and migration evidence to finality 1`] = `"Conflicting finalized ancestry"`;
+
+exports[`warm fork recovery preserves the published checkpoint on failure and corrects only the orphaned fork 1`] = `"injected commit failure"`;
+
+exports[`rebuild fork recovery preserves the published checkpoint on failure and corrects only the orphaned fork 1`] = `"injected commit failure"`;
+
+exports[`cold activation checks finality through commit for the conflicting sibling block 1`] = `"Finality changed before commit"`;

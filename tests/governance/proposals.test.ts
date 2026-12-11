@@ -112,7 +112,7 @@ test("proposal preparation waits for agreeing preimages and reports the operator
       }),
       absent,
     ),
-  ).rejects.toThrow("missing state")
+  ).rejects.toThrowErrorMatchingSnapshot()
 })
 test("a selected referendum stays fixed across a closed poll, fork, and opposite vote", async () => {
   const signal = AbortSignal.timeout(2000)
@@ -172,7 +172,7 @@ test("a selected referendum stays fixed across a closed poll, fork, and opposite
     kind: "blocked",
     reason: "not-votable",
   })
-  await expect(next({ ...open, genesis: "0x02" }, open)).rejects.toThrow(
-    "different chain",
-  )
+  await expect(
+    next({ ...open, genesis: "0x02" }, open),
+  ).rejects.toThrowErrorMatchingSnapshot()
 })

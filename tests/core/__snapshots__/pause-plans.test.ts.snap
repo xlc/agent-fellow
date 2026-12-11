@@ -1,0 +1,17 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`reopening releases unsigned reservations and preserves a possibly broadcast attempt until finalized settlement 1`] = `"Selected referendum conflicts with the stored action"`;
+
+exports[`reopening releases unsigned reservations and preserves a possibly broadcast attempt until finalized settlement 2`] = `"Selected referendum conflicts with the stored action"`;
+
+exports[`the governance executor preserves the signing boundary for expired 1`] = `
+"[
+  {
+    "code": "custom",
+    "path": [],
+    "message": "Transaction mortality excludes every future block"
+  }
+]"
+`;
+
+exports[`the governance executor preserves the signing boundary for lost-reply 1`] = `"Disconnected"`;

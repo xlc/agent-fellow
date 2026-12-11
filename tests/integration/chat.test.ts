@@ -68,7 +68,9 @@ function fixtureConfig(provider: unknown = slack, destination = "slack:C10") {
           label: "Fixture",
           rpc: "ws://fixture",
           monitor: {
-            invariants: [{ id: result.checkId, module: "./unused.ts" }],
+            invariants: [
+              { module: "./unused.ts", checks: [{ id: result.checkId }] },
+            ],
           },
         },
       ],

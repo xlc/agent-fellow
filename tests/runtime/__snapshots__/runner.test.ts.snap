@@ -1,0 +1,9 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`selectors switch before decoding, retain stable branches, and isolate failures 1`] = `"Verified state does not cover the selected invariant target"`;
+
+exports[`pinned preparation binds both descriptors to their blocks and tolerates a pruned parent 1`] = `"Runtime descriptor belongs to a different block"`;
+
+exports[`pinned preparation binds both descriptors to their blocks and tolerates a pruned parent 2`] = `"Runtime descriptor belongs to a different block"`;
+
+exports[`pinned preparation binds both descriptors to their blocks and tolerates a pruned parent 3`] = `"Disconnected"`;

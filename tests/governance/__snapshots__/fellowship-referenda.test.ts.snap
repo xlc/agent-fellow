@@ -1,0 +1,11 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 1`] = `"Stored preimage differs from its hash or length"`;
+
+exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 2`] = `"Storage value page did not match the requested block and keys"`;
+
+exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 3`] = `"Invalid SCALE storage value"`;
+
+exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 1`] = `"Unverified Fellowship voting policy"`;
+
+exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 2`] = `"Selected referendum is absent"`;

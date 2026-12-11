@@ -1,0 +1,34 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a shared group evaluates independent assertions on Asset Hub and relay state 1`] = `"Invariant missing is missing from its module"`;
+
+exports[`a shared group evaluates independent assertions on Asset Hub and relay state: 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Fixture issuance exceeds its limit. Expected less than 1n, received 5n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`a shared group evaluates independent assertions on Asset Hub and relay state: 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Fixture issuance exceeds its limit. Expected less than 1n, received 7n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Fixture issuance exceeds its limit. Expected less than 6n, received 7n",
+    "status": "warning",
+  },
+]
+`;
+
+exports[`typed entries keep the reference representation and reject incompatible storage layouts 1`] = `"Unknown storage layout for Balances.TotalIssuance"`;

@@ -49,9 +49,8 @@ function pauseFixture(genesis: string, port: number | undefined) {
       monitor: {
         invariants: [
           {
-            id: "fixture-accounting",
-            category: "accounting",
             module: join(root, "tests/fixtures/accounting-invariant.ts"),
+            checks: [{ id: "fixture-accounting", category: "accounting" }],
           },
         ],
       },
@@ -157,7 +156,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
         outcome: {
           kind: "evaluated",
           status: total > 256n ? "error" : "ok",
-          message: String(total),
+          details: { total: String(total) },
         },
       })
     }
@@ -320,8 +319,8 @@ test("a chain that never verifies its identity exhausts its restart budget witho
   const monitor = {
     invariants: [
       {
-        id: "fixture-accounting",
         module: join(root, "tests/fixtures/accounting-invariant.ts"),
+        checks: [{ id: "fixture-accounting" }],
       },
     ],
   }
@@ -423,8 +422,8 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
             limits: { snapshotBatchSize: 1, fetchConcurrency: 1 },
             invariants: [
               {
-                id: "fixture-accounting",
                 module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                checks: [{ id: "fixture-accounting" }],
               },
             ],
           },
@@ -455,7 +454,7 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
       expect(
         core
           .query(`SELECT block_hash AS hash, json_extract(payload,'$.outcome.status') AS status,
-        json_extract(payload,'$.outcome.message') AS total FROM observations`)
+        json_extract(payload,'$.outcome.details.total') AS total FROM observations`)
           .all(),
       ).toEqual([{ hash: next.hash, status: "error", total: "257" }])
     } finally {
@@ -490,11 +489,11 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
   const module = join(directory, "large.ts")
   await writeFile(
     module,
-    `const watch={keys:[],mainTriePrefixes:["0xaa"]}
-    export default {id:"large",revision:"1",declare:()=>({controls:watch,data:watch,
-      select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>({
-        kind:"evaluated",status:"warning",message:"x".repeat(900000)
-      }))})})}`,
+    `import { expect } from ${JSON.stringify(new URL("../../src/invariants/expect.ts", import.meta.url).href)}
+    const watch={keys:[],mainTriePrefixes:["0xaa"]}
+    export default [{id:"large",revision:"1",level:"warning",message:"x".repeat(900000),
+      declare:()=>({controls:watch,data:watch,
+        select:()=>({kind:"run",key:"large",build:({computed})=>computed("result",()=>expect(1).toEqual(0))})})}]`,
   )
   const cfg = validateConfig(
     {
@@ -504,7 +503,7 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
           genesis: node.base.hash,
           label: "Fixture",
           rpc: `ws://127.0.0.1:${server.port}`,
-          monitor: { invariants: [{ id: "large", module }] },
+          monitor: { invariants: [{ module, checks: [{ id: "large" }] }] },
         },
       ],
     },

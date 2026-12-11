@@ -1,5 +1,9 @@
 import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
-import { type ConfigInput, defineConfig } from "../config.ts"
+import {
+  type ConfigInput,
+  defineConfig,
+  type InvariantGroupInput,
+} from "../config.ts"
 
 export type StarterChat =
   | { kind: "slack" | "telegram"; destination: string; tokenEnv: string }
@@ -15,19 +19,23 @@ export type StarterOptions = {
 export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
   const { rpcEnv, chat } = options
   const rpc = rpcEnv ? (process.env[rpcEnv] ?? "") : options.rpc
-  const checks = [
+  const groups: InvariantGroupInput[] = [
     {
-      id: "total-issuance",
       module: "./checks/total-issuance/index.ts",
-      category: "accounting",
+      checks: [{ id: "total-issuance", category: "accounting" }],
     },
     {
-      id: "migration-health",
       module: "./checks/migration-health.ts",
-      category: "migration-health",
-      migrationProgressMs: 600_000,
+      checks: [
+        { id: "migration-health", category: "migration-health" },
+        {
+          id: "migration-progress",
+          category: "migration-health",
+          migrationProgressMs: 600_000,
+        },
+      ],
     },
-  ] as const
+  ]
   const chatProviders: ConfigInput["chatProviders"] = chat
     ? [
         chat.kind === "matrix"
@@ -51,7 +59,7 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
         monitor: {
           trustStorageFeed: options.trustStorageFeed ?? rpc === undefined,
           limits: { evaluationTimeoutMs: 240_000, maxBufferedHeads: 128 },
-          invariants: [...checks],
+          invariants: groups,
         },
       },
     ],
@@ -61,8 +69,8 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
       : [],
     rules: chat
       ? [
-          ...checks.map(
-            ({ id }): NonNullable<ConfigInput["rules"]>[number] => ({
+          ...["total-issuance", "migration-health"].map(
+            (id): NonNullable<ConfigInput["rules"]>[number] => ({
               id: `${id}-error`,
               sourceGenesis: assetHubGenesis,
               checkId: id,
@@ -73,7 +81,7 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
           {
             id: "migration-health-warning",
             sourceGenesis: assetHubGenesis,
-            checkId: "migration-health",
+            checkId: "migration-progress",
             status: "warning",
             actions: [{ kind: "notify", notificationId: "ops" }],
           },

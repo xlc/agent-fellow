@@ -1,0 +1,5 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`ancestry stays unknown if an intermediate header is missing or disconnected 1`] = `"Missing historical header"`;
+
+exports[`deadline expiry during synchronous work leaves the commit unentered 1`] = `"Head evaluation deadline elapsed"`;

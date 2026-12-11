@@ -5,6 +5,10 @@ import { join } from "node:path"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub } from "../../.papi/descriptors/dist/index.js"
+import {
+  accountConsumerReferences,
+  accountExistenceReferences,
+} from "../../checks/system.ts"
 import { openStateSource } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { fromHex, toHex } from "../../src/chain/rpc.ts"
@@ -13,6 +17,7 @@ import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import type { LoadedInvariant } from "../../src/invariants/definition.ts"
+import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import {
   MonitorTransitions,
   prepareGeneration,
@@ -32,6 +37,8 @@ const sum: LoadedInvariant = {
   definition: {
     id: "sum",
     revision: "1",
+    message: "Unexpected fixture total",
+    level: "error",
     declare: () => ({
       controls: empty,
       data: { keys: [], mainTriePrefixes: ["0xaa"] },
@@ -41,11 +48,11 @@ const sum: LoadedInvariant = {
         observation: "sample",
         build({ storage, computed }) {
           const total = storage.map(accounts).sum("sum", BigInt)
-          return computed("result", () => ({
-            kind: "evaluated",
-            status: "ok",
-            message: String(total.get()),
-          }))
+          return computed("result", () =>
+            invariantExpect(total.get()).toBeLessThan(1_000n, {
+              details: { total: String(total.get()) },
+            }),
+          )
         },
       }),
     }),
@@ -70,7 +77,14 @@ function configuration(node: RpcFixture) {
           genesis: node.base.hash,
           label: "fixture",
           rpc: "ws://localhost",
-          monitor: { invariants: [sum.reference] },
+          monitor: {
+            invariants: [
+              {
+                module: sum.reference.module,
+                checks: [{ id: sum.reference.id }],
+              },
+            ],
+          },
         },
       ],
     },
@@ -81,45 +95,68 @@ function configuration(node: RpcFixture) {
   return monitorConfig(cfg, chain)
 }
 
-test("a generated account sum follows a replacement best head after reopening SQLite", async () => {
+test("typed account checks follow a replacement best head after reopening SQLite", async () => {
   const node = new RpcFixture()
-  const rawMetadata = await assetHub.getMetadata()
-  const keys = new StorageCodecs().get(
-    { metadata: rawMetadata, metadataHash: toHex(Blake2256(rawMetadata)) },
-    "System",
-    "Account",
+  const metadata = await assetHub.getMetadata()
+  const reference = { metadata, metadataHash: toHex(Blake2256(metadata)) }
+  const codecs = new StorageCodecs()
+  const keys = codecs.get(reference, "System", "Account")
+  const { query } = await getTypedCodecs(assetHub)
+  const codec = query.System.Account.value
+  const upgradeKey = codecs.get(reference, "System", "LastRuntimeUpgrade").key()
+  const applied = toHex(
+    query.System.LastRuntimeUpgrade.value.enc({
+      spec_name: "fixture",
+      spec_version: node.base.version,
+    }),
   )
-  const codec = (await getTypedCodecs(assetHub)).query.System.Account.value
   const key = (i: number) =>
     keys.key(AccountId().dec(new Uint8Array(32).fill(i)))
-  const balance = (free: bigint) =>
+  const account = (
+    free: bigint,
+    providers: number,
+    consumers: number,
+    sufficients: number,
+  ) =>
     toHex(
       codec.enc({
         nonce: 0,
-        consumers: 1,
-        providers: 1,
-        sufficients: 0,
+        consumers,
+        providers,
+        sufficients,
         data: { free, reserved: 1n, frozen: 0n, flags: 0n },
       }),
     )
-  node.base.tries.get(null)?.set(key(1), balance(2n))
+  node.base.tries.get(null)?.set(key(1), account(2n, 1, 1, 0))
   const left = node.block(2, node.base, {
-    [key(1)]: balance(8n),
-    [key(2)]: balance(5n),
+    [key(1)]: account(8n, 0, 1, 1),
+    [key(2)]: account(5n, 0, 0, 0),
   })
-  const right = node.block(3, node.base, { [key(2)]: balance(3n) })
-  for (const block of [node.base, left, right])
-    block.metadata = toHex(rawMetadata)
-  const definition = assetHubStorage.checks()("account-sum", ({ System }) => {
-    const total = System.Account.sum(({ data }) => data.free + data.reserved)
-    return () => String(total())
-  })
-  const registry = new InvariantRegistry([
-    {
-      definition,
-      reference: { id: definition.id, module: "/fixture", category: "general" },
+  const right = node.block(3, node.base, { [key(2)]: account(3n, 0, 0, 1) })
+  for (const block of [node.base, left, right]) {
+    block.metadata = toHex(metadata)
+    block.tries.get(null)?.set(upgradeKey, applied)
+  }
+  const definition = assetHubStorage.checks()(
+    { id: "account-sum", message: "Unexpected account sum", level: "error" },
+    ({ System }) => {
+      const total = System.Account.sum(({ data }) => data.free + data.reserved)
+      return () => {
+        const amount = total()
+        return invariantExpect(amount).toBeLessThan(100n, {
+          details: { total: String(amount) },
+        })
+      }
     },
-  ])
+  )
+  const registry = new InvariantRegistry(
+    [definition, accountExistenceReferences, accountConsumerReferences].map(
+      (check) => ({
+        definition: { ...check, chains: [node.base.hash] },
+        reference: { id: check.id, module: "/fixture", category: "general" },
+      }),
+    ),
+  )
   const signal = AbortSignal.timeout(5000)
   const source = await openStateSource(
     { provider: node.provider, expectedGenesisHash: node.base.hash },
@@ -149,20 +186,56 @@ test("a generated account sum follows a replacement best head after reopening SQ
     })
     const rows = block.tries.get(null)
     if (!rows) throw new Error("Missing fixture state")
-    const fullTotal = [...rows.values()].reduce((total, value) => {
-      const { data } = codec.dec(fromHex(value))
-      return total + data.free + data.reserved
-    }, 0n)
-    const result = repo.outbox
+    const accountPrefix = keys.prefix()
+    const accounts = [...rows].flatMap(([key, value]) =>
+      key.startsWith(accountPrefix) ? [codec.dec(fromHex(value))] : [],
+    )
+    const fullTotal = accounts.reduce(
+      (total, { data }) => total + data.free + data.reserved,
+      0n,
+    )
+    const results = repo.outbox
       .pending(20)
       .map(({ frame }) => JSON.parse(new TextDecoder().decode(frame)))
-      .find(
+      .filter(
         (frame) => frame.kind === "result" && frame.block.hash === block.hash,
       )
-    expect(result?.outcome).toMatchObject({
+    const outcome = (id: string) =>
+      results.find((frame) => frame.checkId === id)?.outcome
+    expect(outcome(definition.id)).toMatchObject({
       kind: "evaluated",
-      message: String(fullTotal),
+      details: { total: String(fullTotal) },
     })
+    const funded = accounts.filter(({ data }) =>
+      [data.free, data.reserved, data.frozen].some(Boolean),
+    )
+    const unreferenced =
+      funded.length -
+      funded.filter(({ providers, sufficients }) => providers + sufficients > 0)
+        .length
+    const orphaned =
+      accounts.length -
+      accounts.filter(
+        ({ providers, consumers }) => providers > 0 || consumers === 0,
+      ).length
+    expect(outcome(accountExistenceReferences.id)).toMatchObject(
+      unreferenced
+        ? {
+            kind: "evaluated",
+            status: "warning",
+            message: `${accountExistenceReferences.message}. Expected 0n, received ${unreferenced}n`,
+          }
+        : { kind: "evaluated", status: "ok" },
+    )
+    expect(outcome(accountConsumerReferences.id)).toMatchObject(
+      orphaned
+        ? {
+            kind: "evaluated",
+            status: "error",
+            message: `${accountConsumerReferences.message}. Expected 0n, received ${orphaned}n`,
+          }
+        : { kind: "evaluated", status: "ok" },
+    )
   }
 
   try {
@@ -182,7 +255,9 @@ test("a generated account sum follows a replacement best head after reopening SQ
     const active = repo.readCheckpoint().active
     if (!active) throw new Error("Missing replacement checkpoint")
     expect(
-      [...repo.iterateState(active.generation)].map(({ key }) => key),
+      [...repo.iterateState(active.generation)]
+        .map(({ key }) => key)
+        .filter((key) => key.startsWith(keys.prefix())),
     ).toEqual([key(2)])
   } finally {
     writer.dispose()
@@ -254,7 +329,7 @@ test("cold activation commits only the best result, with reverse state and migra
       {
         block: { hash: tip.hash },
         observedAt: head.observedAt,
-        outcome: { message: "13" },
+        outcome: { details: { total: "13" } },
       },
     ])
     const worker = new MonitorTransitions(
@@ -303,7 +378,7 @@ test("cold activation commits only the best result, with reverse state and migra
       expect(await worker.advanceFinality(active.finalized, signal)).toBe(true)
       await expect(
         worker.advanceFinality({ ...final, hash: tip.hash }, signal),
-      ).rejects.toThrow("Conflicting")
+      ).rejects.toThrowErrorMatchingSnapshot()
     } finally {
       worker.dispose()
     }
@@ -423,9 +498,9 @@ test.each(["warm", "rebuild"] as const)(
         throw new Error("injected commit failure")
       })
       try {
-        await expect(go(right, "branch-change")).rejects.toThrow(
-          "injected commit failure",
-        )
+        await expect(
+          go(right, "branch-change"),
+        ).rejects.toThrowErrorMatchingSnapshot()
       } finally {
         fail.mockRestore()
       }
@@ -454,7 +529,10 @@ test.each(["warm", "rebuild"] as const)(
           .map((f) => f.orphanedResultId)
           .sort(),
       ).toEqual(original.map((r) => r.id).sort())
-      expect(frames.slice(4).map((f) => f.outcome.message)).toEqual(["12", "7"])
+      expect(frames.slice(4).map((f) => f.outcome.details.total)).toEqual([
+        "12",
+        "7",
+      ])
       const active = repo.readCheckpoint().active
       if (!active) throw new Error("Missing checkpoint")
       const raw = new StateStore(repo.iterateState(active.generation))
@@ -599,7 +677,7 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
           node.select(sibling)
           node.finalize(sibling, [tip])
           await waitForHead(source, "finalized", sibling.hash, signal)
-          expect(commit).toThrow("Finality changed")
+          expect(commit).toThrowErrorMatchingSnapshot()
           expect(repo.readCheckpoint().active).toBeNull()
           return
         }

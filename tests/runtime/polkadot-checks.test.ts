@@ -1,20 +1,34 @@
 import { expect, test } from "bun:test"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
-import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
-import accountConsumerReferences from "../../checks/account-consumer-references.ts"
-import assetSufficientAccounts from "../../checks/asset-sufficient-accounts.ts"
+import {
+  assetHub,
+  collectives,
+  coretime,
+  people,
+  relay,
+} from "../../.papi/descriptors/dist/index.js"
+import { assetSufficientAccounts } from "../../checks/asset-sufficient-accounts.ts"
 import disabledValidators from "../../checks/disabled-validators.ts"
-import totalIssuance from "../../checks/total-issuance/index.ts"
+import {
+  accountConsumerReferences,
+  accountExistenceReferences,
+} from "../../checks/system.ts"
+import { totalIssuance } from "../../checks/total-issuance/index.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
   collectivesGenesis,
+  coretimeGenesis,
+  peopleGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StorageChange, WatchPlan } from "../../src/chain/source.ts"
-import type { RuntimeContext } from "../../src/invariants/definition.ts"
+import type {
+  InvariantDefinition,
+  RuntimeContext,
+} from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
@@ -22,19 +36,47 @@ import type { JsonValue } from "../../src/types.ts"
 
 const definitions = [
   accountConsumerReferences,
-  disabledValidators,
+  ...disabledValidators,
   assetSufficientAccounts,
 ]
-async function fixture(genesis: Hex = assetHubGenesis) {
-  const isAssetHub = genesis === assetHubGenesis
-  const descriptor = isAssetHub ? assetHub : relay
+
+type FixtureAccount = [
+  providers: number,
+  consumers: number,
+  sufficients: number,
+  state?: { nonce?: number; free?: bigint; reserved?: bigint; frozen?: bigint },
+]
+
+const runtimes = [
+  { genesis: assetHubGenesis, descriptor: assetHub, specName: "statemint" },
+  { genesis: relayGenesis, descriptor: relay, specName: "polkadot" },
+  {
+    genesis: coretimeGenesis,
+    descriptor: coretime,
+    specName: "coretime-polkadot",
+  },
+  { genesis: peopleGenesis, descriptor: people, specName: "people-polkadot" },
+  {
+    genesis: collectivesGenesis,
+    descriptor: collectives,
+    specName: "collectives",
+  },
+] as const
+
+async function fixture(
+  genesis: Hex = assetHubGenesis,
+  checks: readonly InvariantDefinition[] = definitions,
+) {
+  const profile = runtimes.find((runtime) => runtime.genesis === genesis)
+  if (!profile) throw new Error("Missing runtime fixture")
+  const { descriptor, specName } = profile
   const metadata = await descriptor.getMetadata()
   const installed = {
     blockHash: genesis,
     metadata,
     metadataHash: toHex(Blake2256(metadata)),
     codeHash: genesis,
-    specName: isAssetHub ? "statemint" : "polkadot",
+    specName,
     specVersion: 2007000,
   } as const
   const { query } = await getTypedCodecs(assetHub)
@@ -50,7 +92,7 @@ async function fixture(genesis: Hex = assetHubGenesis) {
   const runner = new InvariantRunner(
     new StateStore(),
     new InvariantRegistry(
-      definitions.map((definition) => ({
+      checks.map((definition) => ({
         definition,
         reference: {
           id: definition.id,
@@ -74,25 +116,29 @@ async function fixture(genesis: Hex = assetHubGenesis) {
         spec_version: installed.specVersion,
       }),
     ),
-    cursor: row(
-      key("MultiBlockMigrations", "Cursor"),
-      query.MultiBlockMigrations.Cursor.value.enc({
-        type: "Stuck",
-        value: undefined,
-      }),
-    ),
-    account(
-      id: number,
-      refs: [providers: number, consumers: number, sufficients: number] | null,
-    ) {
+    cursor() {
+      return row(
+        key("MultiBlockMigrations", "Cursor"),
+        query.MultiBlockMigrations.Cursor.value.enc({
+          type: "Stuck",
+          value: undefined,
+        }),
+      )
+    },
+    account(id: number, refs: FixtureAccount | null) {
       const value =
         refs &&
         query.System.Account.value.enc({
-          nonce: 0,
+          nonce: refs[3]?.nonce ?? 0,
           providers: refs[0],
           consumers: refs[1],
           sufficients: refs[2],
-          data: { free: 0n, reserved: 0n, frozen: 0n, flags: 0n },
+          data: {
+            free: refs[3]?.free ?? 0n,
+            reserved: refs[3]?.reserved ?? 0n,
+            frozen: refs[3]?.frozen ?? 0n,
+            flags: 0n,
+          },
         })
       return row(key("System", "Account", address(id)), value)
     },
@@ -168,6 +214,86 @@ async function fixture(genesis: Hex = assetHubGenesis) {
   }
 }
 
+test.each(runtimes.map(({ genesis }) => genesis))(
+  "both account reference checks match a full state calculation on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, [
+      accountExistenceReferences,
+      accountConsumerReferences,
+    ])
+    const accounts = new Map<number, FixtureAccount>()
+
+    function compare(updates: [number, FixtureAccount | null][]) {
+      for (const [id, refs] of updates) {
+        if (refs) accounts.set(id, refs)
+        else accounts.delete(id)
+      }
+      const all = [...accounts.values()]
+      const funded = all.filter(([, , , state]) =>
+        [state?.free ?? 0n, state?.reserved ?? 0n, state?.frozen ?? 0n].some(
+          Boolean,
+        ),
+      )
+      const existing = funded.filter(
+        ([providers, , sufficients]) => providers + sufficients > 0,
+      )
+      const validConsumers = all.filter(
+        ([providers, consumers]) => providers > 0 || consumers === 0,
+      )
+      const unreferenced = funded.length - existing.length
+      const orphaned = all.length - validConsumers.length
+      expect(
+        f.run([f.ready, ...updates.map(([id, refs]) => f.account(id, refs))]),
+      ).toEqual([
+        unreferenced === 0
+          ? { kind: "evaluated", status: "ok" }
+          : {
+              kind: "evaluated",
+              status: "warning",
+              condition: "missing-existence-reference",
+              message: `${accountExistenceReferences.message}. Expected 0n, received ${unreferenced}n`,
+            },
+        orphaned === 0
+          ? { kind: "evaluated", status: "ok" }
+          : {
+              kind: "evaluated",
+              status: "error",
+              message: `${accountConsumerReferences.message}. Expected 0n, received ${orphaned}n`,
+            },
+      ])
+    }
+
+    try {
+      compare([
+        [1, [1, 0, 0, { free: 1n }]],
+        [2, [0, 0, 1, { free: 1n }]],
+        [3, [0, 0, 0, { nonce: 7 }]],
+        [4, [0, 0, 0]],
+      ])
+      const scans = f.runner.sdk.counters.prefixScans
+      compare([
+        [2, [0, 1, 1, { free: 1n }]],
+        [3, [0, 0, 0, { nonce: 7, free: 1n }]],
+        [5, [0, 0, 0, { reserved: 1n }]],
+        [6, [0, 0, 0, { frozen: 1n }]],
+      ])
+      compare([
+        [1, [0, 1, 0]],
+        [3, [0, 0, 0, { nonce: 8 }]],
+        [5, null],
+        [6, [0, 0, 1, { frozen: 1n }]],
+      ])
+      compare([
+        [1, null],
+        [2, [1, 1, 0]],
+      ])
+      expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
 test.each([assetHubGenesis, relayGenesis] as const)(
   "shared checks evaluate, update, and clear findings on %s",
   async (genesis) => {
@@ -182,8 +308,9 @@ test.each([assetHubGenesis, relayGenesis] as const)(
       ])
       expect(initial[0]).toEqual({ kind: "evaluated", status: "ok" })
       expect(initial[1]).toEqual({ kind: "evaluated", status: "ok" })
+      expect(initial[2]).toEqual({ kind: "evaluated", status: "ok" })
       if (genesis === relayGenesis)
-        expect(initial[2]).toMatchObject({ kind: "unsupported" })
+        expect(initial[3]).toMatchObject({ kind: "unsupported" })
 
       const scans = f.runner.sdk.counters.prefixScans
       const changed = f.run([
@@ -191,13 +318,9 @@ test.each([assetHubGenesis, relayGenesis] as const)(
         f.account(3, [0, 1, 0]),
         f.disabled(2),
       ])
-      expect(changed[0]).toMatchObject({
-        status: "error",
-        message: "2 System accounts have consumers without a provider",
-      })
-      expect(changed[1]).toMatchObject({
-        condition: "disabled-index-out-of-range",
-      })
+      expect(changed.slice(0, 3)).toMatchSnapshot(
+        "consumer and bounds failures",
+      )
       expect(f.runner.sdk.counters.prefixScans).toBe(scans)
       const repaired = f.run([
         f.account(1, [1, 1, 0]),
@@ -205,11 +328,14 @@ test.each([assetHubGenesis, relayGenesis] as const)(
         f.disabled(1, 1),
       ])
       expect(repaired[0]).toMatchObject({ status: "ok" })
-      expect(repaired[1]).toMatchObject({ condition: "disabled-index-order" })
-      expect(f.run([f.disabled(1, 0)])[1]).toMatchObject({
-        condition: "disabled-index-order",
-      })
-      expect(f.run([f.disabled(0, 1)])[1]).toMatchObject({ status: "ok" })
+      expect(repaired[1]).toMatchObject({ status: "ok" })
+      expect(repaired[2]).toMatchObject({ status: "error" })
+      expect(f.run([f.disabled(2, 0)])[1]).toMatchObject({ status: "error" })
+      expect(f.run([])[2]).toMatchSnapshot("out-of-order validators")
+      expect(f.run([f.disabled(0, 1)]).slice(1, 3)).toEqual([
+        { kind: "evaluated", status: "ok" },
+        { kind: "evaluated", status: "ok" },
+      ])
     } finally {
       f.runner.dispose()
     }
@@ -220,27 +346,24 @@ test("the asset bound skips destruction and defers during a migration", async ()
   const f = await fixture()
   try {
     const initial = f.run([f.ready, f.asset(1, 2, 3), f.asset(2, 0, 1, true)])
-    expect(initial[2]).toMatchObject({
-      status: "error",
-      message:
-        "1 trust-backed assets report more sufficient accounts than total accounts",
-    })
-    expect(f.run([f.asset(1, 3, 3)])[2]).toMatchObject({ status: "ok" })
+    expect(initial[3]).toMatchSnapshot("asset counters exceed the bound")
+    expect(f.run([f.asset(1, 3, 3)])[3]).toMatchObject({ status: "ok" })
     const upgraded: RuntimeContext = {
       ...f.runtime,
       installed: { ...f.runtime.installed, codeHash: relayGenesis },
     }
     expect(f.run([], upgraded).map((outcome) => outcome.kind)).toEqual(
-      Array(3).fill("evaluated"),
+      Array(4).fill("evaluated"),
     )
-    expect(f.run([f.cursor], upgraded).map((outcome) => outcome.kind)).toEqual(
-      Array(3).fill("deferred"),
+    const cursor = f.cursor()
+    expect(f.run([cursor], upgraded).map((outcome) => outcome.kind)).toEqual(
+      Array(4).fill("deferred"),
     )
     expect(
       f
-        .run([{ ...f.cursor, value: null }], upgraded)
+        .run([{ ...cursor, value: null }], upgraded)
         .map((outcome) => outcome.kind),
-    ).toEqual(Array(3).fill("unsupported"))
+    ).toEqual(Array(4).fill("unsupported"))
   } finally {
     f.runner.dispose()
   }

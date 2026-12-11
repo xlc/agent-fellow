@@ -51,10 +51,10 @@ Review any remaining relay lease or crowdloan obligations as finite cleanup work
 
 ## Implementation order
 
-The catalog below defines 178 work items. Keep the existing module and check IDs for checks that already have callers.
+The catalog below defines 176 remaining work items. Keep the existing module and check IDs for checks that already have callers.
 
-1. **Verify existing checks and prepare runtime profiles.** Use the Relay and Asset Hub descriptors already in the repository. Generate descriptors for Coretime, People and Collectives before enabling their checks. Match genesis, installed runtime and required layouts, and reuse the FRAME migration controls where the runtime exposes them. For each check, verify the configured semantics even when its layout matches another chain. [Descriptor workflow](writing-invariants.md#generate-descriptors)
-2. **Implement exact reads and value-only aggregates.** Start with account references, balances, migration status and authority lists. Then add bounded reads, row-local predicates and whole-map counts. Reuse the typed storage factory and its existing incremental sums and counts.
+1. **Verify existing checks and prepare runtime profiles.** Use the descriptors for all five runtimes. Match genesis, installed runtime and required layouts, and reuse the FRAME migration controls where the runtime exposes them. For each check, verify the configured semantics even when its layout matches another chain. [Descriptor workflow](writing-invariants.md#generate-descriptors)
+2. **Implement exact reads and value-only aggregates.** Start with balances, migration status and authority lists. Then add bounded reads, row-local predicates and whole-map counts. Reuse the typed storage factory and its existing incremental sums and counts.
 3. **Implement key-aware checks and joins.** Start with Asset Hub asset counts, deposits and holds, then cover staking, governance, relay registration, Coretime regions and People indices. Use the existing reactive map API for key-aware evaluation. Share decoded maps and per-key group totals between checks on the same chain.
 4. **Implement traversals and hashes.** Cover queue and bag links, BEEFY and MMR commitments, election snapshots and Revive code. Cache hashes per changed row or aggregate input. Start with a pinned full calculation, then measure bootstrap and best-head costs before enabling continuous evaluation.
 
@@ -63,7 +63,6 @@ The catalog below defines 178 work items. Keep the existing module and check IDs
 | Module | Remaining work |
 | --- | --- |
 | [Native issuance](../checks/total-issuance/index.ts) | Confirm the strict 1,000 DOT threshold, reviewed account-store semantics and migration handling on Relay and Asset Hub. The module currently lists all five genesis hashes. Verify the native accounting profile independently on Coretime, People and Collectives before treating the shared module as supported there. |
-| [Account consumer references](../checks/account-consumer-references.ts) | Verify the existing Relay and Asset Hub profiles, then verify the other three runtimes before expanding coverage. The provider-or-sufficient reference check is separate. |
 | [Disabled validators](../checks/disabled-validators.ts) | Reuse the existing strict ordering and bounds check. Verify the session layout and activation rules on each additional runtime before extending its scope. |
 | [Migration health](../checks/migration-health.ts) | Reuse the Asset Hub stuck result. Verify the cursor and upgrade controls for Relay and People before enabling these profiles. |
 | [Asset sufficient accounts](../checks/asset-sufficient-accounts.ts) | Keep the existing bound on recorded counters and add the distinct per-asset comparison with actual Sufficient account rows. Share the account aggregation with the total-account check. |
@@ -74,9 +73,9 @@ The catalog below defines 178 work items. Keep the existing module and check IDs
 - The catalog's work column describes the implementation. **Read** uses exact keys and a synchronous comparison. **Count** counts failing value-only rows. **Reduce** compares counts, totals or extrema using an incremental aggregate. **Keyed** checks a row and its decoded key. **Join** resolves associated rows or compares sets. **Group** maintains per-key totals, counts or bounds. **Graph** checks bounded traversal or derived node positions. **Hash** caches verification by input version. **Verify** exercises an existing check. **Extend** builds on one.
 - Evaluate inputs at one block hash. Use per-profile initialization, upgrade and migration gates. A valid empty map, absent optional row and metadata default can have different meanings. Report unsupported layouts, deferred migrations and execution errors through the existing outcomes. For a cross-pallet predicate that depends on another chain's receipt, use the local on-chain status only where it proves the stated relationship.
 - For every new check, compare the monitor result with an independent full calculation on a pinned fixture. Exercise a valid snapshot, a violation and the applicable insert, update, delete, missing/default and phase-boundary cases. For shared operators, exercise checkpoint recovery and a replacement best head. Verify the intended node's RPC coverage and measure bootstrap cost, memory and update fan-out before enabling alerts. Run `bun run check` and `bun run test`. Run Chopsticks fixtures under Node.js and keep the monitor on Bun. [Writing invariants](writing-invariants.md) · [V1 verification](v1-implementation-plan.md#verification-and-performance-acceptance)
-- Register shared modules once under sharedInvariants with the reviewed genesis hashes. Register single-chain modules under monitor.invariants. Roll out with notification rules and bounded diagnostics. Keep large checks in pinned verification until their live cost is measured.
+- Export related checks as an invariant group. Give each definition a message, a level and one assertion. Register shared groups under `sharedInvariants` with verified genesis hashes and local groups under `monitor.invariants`. Select the check IDs in each group and configure notification rules by check ID. Keep large checks in pinned verification until their live cost is measured.
 
-The runtime scopes below apply to the planned checks. Pallets in the inventory without a corresponding predicate remain discovery work.
+The runtime scopes below apply to the planned checks. Review pallets without an implemented or planned predicate for additional state checks. [Optional Polkadot checks](writing-invariants.md#optional-polkadot-checks)
 
 ## Check catalog
 
@@ -85,15 +84,6 @@ Storage names without a pallet prefix refer to the instance named in the heading
 [Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state) · [Governance, identity and collectives](#governance-identity-and-collectives) · [Messaging and migrations](#messaging-and-migrations)
 
 ### Accounts, assets and Coretime
-
-#### frame-system
-
-All five. System.
-
-| Work | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- |
-| Count | `System.Account` | A persistent System.Account entry has at least one provider or sufficient reference. |
-| Verify | `System.Account` | Every System.Account with a nonzero consumer count has at least one provider. |
 
 #### pallet-balances
 

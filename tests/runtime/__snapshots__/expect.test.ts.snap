@@ -1,0 +1,42 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`invariant equality compares decoded values and reports differing amounts: matching values 1`] = `
+{
+  "kind": "evaluated",
+  "status": "ok",
+}
+`;
+
+exports[`invariant equality compares decoded values and reports differing amounts: differing values 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Checked amount differs. Expected 2n, received 1267650600228229401496703205376n",
+  "status": "error",
+}
+`;
+
+exports[`large assertion diagnostics keep previews of both values 1`] = `"Checked amount differs. Expected [ 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'bbbbb…, received [ 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaa…"`;
+
+exports[`an invariant result accepts exactly one assertion 1`] = `"An invariant must return one assertion"`;
+
+exports[`numeric assertions reject invalid operands: NaN operand 1`] = `"Expected numeric operands for a less-than assertion"`;
+
+exports[`numeric assertions reject invalid operands: string operand 1`] = `"Expected numeric operands for a less-than assertion"`;
+
+exports[`assertions compute lazy diagnostics only on failure: passing bound 1`] = `
+{
+  "kind": "evaluated",
+  "status": "ok",
+}
+`;
+
+exports[`assertions compute lazy diagnostics only on failure: failing bound 1`] = `
+{
+  "details": {
+    "count": 1,
+  },
+  "kind": "evaluated",
+  "message": "Checked amount differs. Expected less than 2, received 2",
+  "status": "error",
+}
+`;

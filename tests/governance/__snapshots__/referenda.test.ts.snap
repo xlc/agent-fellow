@@ -1,0 +1,9 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`incomplete, wrong-chain, and canceled scans cannot authorize creation 1`] = `"Invalid RPC byte string"`;
+
+exports[`incomplete, wrong-chain, and canceled scans cannot authorize creation 2`] = `"Referendum scan completed at another block"`;
+
+exports[`incomplete, wrong-chain, and canceled scans cannot authorize creation 3`] = `"Referendum scan ended before completion"`;
+
+exports[`incomplete, wrong-chain, and canceled scans cannot authorize creation 4`] = `"Referendum lookup belongs to a different chain"`;

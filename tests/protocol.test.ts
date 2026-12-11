@@ -99,7 +99,11 @@ test("core frames require init first and bind ACKs and shutdown to its genesis",
           genesis,
           rpc: "ws://localhost:9944",
           label: "fixture",
-          monitor: { invariants: [{ id: "issuance", module: "fixture.ts" }] },
+          monitor: {
+            invariants: [
+              { module: "fixture.ts", checks: [{ id: "issuance" }] },
+            ],
+          },
           governance: {
             track: 0,
             proxyFor: "test",
@@ -131,8 +135,8 @@ test("core frames require init first and bind ACKs and shutdown to its genesis",
     shutdown,
   ])
   expect(readAfterShutdown).toBe(false)
-  expect(Buffer.from(encodeFrame(init)).toString()).not.toContain(
-    "TEST_SIGNING_KEY",
+  expect(JSON.parse(Buffer.from(encodeFrame(init)).toString())).toMatchSnapshot(
+    "monitor init",
   )
   expect(
     await collect(
@@ -408,7 +412,7 @@ test("a failed correction receipt closes readiness and leaves its frame unacknow
       },
       onStatus() {},
     }),
-  ).rejects.toThrow("Receipt failed")
+  ).rejects.toThrowErrorMatchingSnapshot()
   expect(acked).toEqual([])
   expect(eligible()).toBe(false)
 })
@@ -417,7 +421,7 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
   const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
   readiness.observe(ready)
   readiness.observe(correction)
-  expect(() => readiness.observe(ready)).toThrow("unexpected-checkpoint")
+  expect(() => readiness.observe(ready)).toThrowErrorMatchingSnapshot()
   readiness.observe(replacementReady)
   expect(
     readiness.allowsAccountingViolation(
@@ -442,7 +446,7 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
         block: replacement.block,
       },
     }),
-  ).toThrow("unexpected-checkpoint")
+  ).toThrowErrorMatchingSnapshot()
   expect(
     conflicting.allowsAccountingViolation(
       result,
@@ -459,7 +463,7 @@ test.each([
   { bytes: Buffer.from("{broken}\n"), message: "invalid-json" },
 ])(
   "failure ($message) revokes readiness before transport cleanup",
-  async ({ bytes, message }) => {
+  async ({ bytes }) => {
     const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
     const closing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -492,7 +496,7 @@ test.each([
       ).toBe(false)
     } finally {
       release.resolve()
-      await expect(received).rejects.toThrow(message)
+      await expect(received).rejects.toThrowErrorMatchingSnapshot()
     }
   },
 )
@@ -548,8 +552,8 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   session.observe(ready)
   expect(eligible()).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
-  expect(() => session.observe({ ...evaluation, phase: "started" })).toThrow(
-    "unexpected-frame",
-  )
+  expect(() =>
+    session.observe({ ...evaluation, phase: "started" }),
+  ).toThrowErrorMatchingSnapshot()
   expect(session.remainingMs()).toBe(0)
 })

@@ -1,0 +1,67 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: consumer and bounds failures 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "System accounts have consumers without a provider. Expected 0n, received 2n",
+    "status": "error",
+  },
+  {
+    "condition": "disabled-index-out-of-range",
+    "kind": "evaluated",
+    "message": "A disabled validator index is outside the active set. Expected less than 2, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: out-of-order validators 1`] = `
+{
+  "condition": "disabled-index-order",
+  "kind": "evaluated",
+  "message": "Disabled validator indices are out of strict order. Expected undefined, received [ 2, 0 ]",
+  "status": "error",
+}
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: consumer and bounds failures 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "System accounts have consumers without a provider. Expected 0n, received 2n",
+    "status": "error",
+  },
+  {
+    "condition": "disabled-index-out-of-range",
+    "kind": "evaluated",
+    "message": "A disabled validator index is outside the active set. Expected less than 2, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: out-of-order validators 1`] = `
+{
+  "condition": "disabled-index-order",
+  "kind": "evaluated",
+  "message": "Disabled validator indices are out of strict order. Expected undefined, received [ 2, 0 ]",
+  "status": "error",
+}
+`;
+
+exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Trust-backed assets report more sufficient accounts than total accounts. Expected 0n, received 1n",
+  "status": "error",
+}
+`;

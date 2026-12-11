@@ -1,0 +1,16 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`issuance resumes after upgrade hooks and retains unresolved migration evidence: issuance outside tolerance 1`] = `
+{
+  "condition": "issuance-excess",
+  "details": {
+    "accountedPlancks": "1180591620717411303436",
+    "reportedPlancks": "1180591630717411303436",
+    "signedDifferencePlancks": "10000000000000",
+    "tolerancePlancks": "10000000000000",
+  },
+  "kind": "evaluated",
+  "message": "Native issuance and account balances differ by at least 1000 DOT (values in plancks). Expected less than 10000000000000n, received 10000000000000n",
+  "status": "error",
+}
+`;

@@ -50,8 +50,7 @@ async function collect(
         expect(result.blockHash).toBe(block)
         expect(complete).toBe(false)
         expect(result.covered.keys).toHaveLength(plan.keys.length)
-        for (const key of plan.keys)
-          expect(result.covered.keys).toContainEqual(key)
+        expect(result.covered.keys).toEqual(expect.arrayContaining(plan.keys))
         expect(result.covered.mainTriePrefixes).toEqual(plan.mainTriePrefixes)
         expect(result.covered.childTriePrefixes).toEqual(
           plan.childTriePrefixes ?? [],
@@ -130,8 +129,7 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
       0,
       AbortSignal.timeout(1000),
     )
-    expect(partial.covered.keys).toContainEqual(main)
-    expect(partial.covered.keys).not.toContainEqual(child)
+    expect(partial.covered.keys).toMatchSnapshot("certified exact keys")
     expect(partial.covered.childTriePrefixes ?? []).toEqual([])
     expect(partial.changes).toEqual([
       { ...main, value: fromHex("0x") },
@@ -415,9 +413,9 @@ test("distinguishes installed and execution runtime and selects metadata-specifi
         expect(() => old.decode(fromHex("0x01000000"))).toThrow()
         const opaque = codecs.get(fresh, "Fixture", "Opaque")
         expect(opaque.decodeKey(opaque.key(4))).toBeNull()
-        expect(() => codecs.get(installed, "Missing", "Items")).toThrow(
-          "Unsupported storage codec",
-        )
+        expect(() =>
+          codecs.get(installed, "Missing", "Items"),
+        ).toThrowErrorMatchingSnapshot()
         // A profile that needs a reversible key cannot use Opaque, but raw replication can.
         const rawKey = opaque.key(4)
         const populated = node.block(3, next, { [rawKey]: "0x09000000" }, {}, 2)

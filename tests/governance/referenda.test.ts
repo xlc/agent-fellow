@@ -93,7 +93,7 @@ test("incomplete, wrong-chain, and canceled scans cannot authorize creation", as
       true,
       signal,
     ),
-  ).rejects.toThrow("Invalid RPC byte string")
+  ).rejects.toThrowErrorMatchingSnapshot()
   await expect(
     selectReferendum(
       proposal,
@@ -102,10 +102,10 @@ test("incomplete, wrong-chain, and canceled scans cannot authorize creation", as
       true,
       signal,
     ),
-  ).rejects.toThrow("another block")
+  ).rejects.toThrowErrorMatchingSnapshot()
   await expect(
     selectReferendum(proposal, view([]), view([], false), true, signal),
-  ).rejects.toThrow("before completion")
+  ).rejects.toThrowErrorMatchingSnapshot()
   await expect(
     selectReferendum(
       proposal,
@@ -114,7 +114,7 @@ test("incomplete, wrong-chain, and canceled scans cannot authorize creation", as
       true,
       signal,
     ),
-  ).rejects.toThrow("different chain")
+  ).rejects.toThrowErrorMatchingSnapshot()
   await expect(
     selectReferendum(proposal, view([]), view([]), true, AbortSignal.abort()),
   ).rejects.toThrow()

@@ -1,6 +1,8 @@
 import { z } from "zod"
 import type { BlockRef } from "../chain/source.ts"
-import { blockIdentitySchema, type CheckOutcome, idSchema } from "../types.ts"
+import type { Unavailable } from "../invariants/definition.ts"
+import { type Assertion, expect } from "../invariants/expect.ts"
+import { blockIdentitySchema, idSchema } from "../types.ts"
 
 const phaseSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("idle") }),
@@ -71,45 +73,25 @@ export function observeMigration(
   return state
 }
 
-export function migrationHealth(
+export function migrationProgress(
   state: MigrationState,
   progressMs?: number,
-): CheckOutcome {
+): Assertion | Extract<Unavailable, { kind: "unsupported" }> {
   const { phase, progressSince, observedAt } = state
-  switch (phase.kind) {
-    case "unknown":
-      return { kind: "unsupported", reason: phase.reason }
-    case "idle":
-    case "complete":
-      return { kind: "evaluated", status: "ok" }
-    case "stuck":
-      return {
-        kind: "evaluated",
-        status: "error",
-        message: `Migration ${phase.id} is stuck`,
-      }
-    default: {
-      if (progressMs !== undefined && progressSince === null)
-        return {
-          kind: "unsupported",
-          reason: `No reliable progress marker for ${phase.id}`,
-        }
-      const elapsed = progressSince === null ? null : observedAt - progressSince
-      const stalled =
-        progressMs !== undefined && elapsed !== null && elapsed >= progressMs
-      const details = {
-        startedAt: phase.startedAt,
-        progress: phase.progress,
-        elapsedMs: elapsed,
-      }
-      return stalled
-        ? {
-            kind: "evaluated",
-            status: "warning",
-            message: `Migration ${phase.id} has shown no progress for ${elapsed} ms`,
-            details,
-          }
-        : { kind: "evaluated", status: "ok", details }
+  if (phase.kind === "unknown")
+    return { kind: "unsupported", reason: phase.reason }
+  if (!("progress" in phase)) return expect(null).toEqual(null)
+  if (progressMs !== undefined && progressSince === null)
+    return {
+      kind: "unsupported",
+      reason: `No reliable progress marker for ${phase.id}`,
     }
-  }
+  const elapsedMs = progressSince === null ? null : observedAt - progressSince
+  return expect(elapsedMs ?? 0).toBeLessThan(progressMs ?? Infinity, {
+    details: {
+      startedAt: phase.startedAt,
+      progress: phase.progress,
+      elapsedMs,
+    },
+  })
 }

@@ -28,7 +28,9 @@ function configuration(mode: string) {
           label: "chain",
           rpc: "ws://localhost",
           monitor: {
-            invariants: [{ id: "issuance", module: entry, settings: mode }],
+            invariants: [
+              { module: entry, checks: [{ id: "issuance", settings: mode }] },
+            ],
             limits: { evaluationTimeoutMs: 80 },
           },
         },
@@ -87,7 +89,7 @@ test.each(["stalled", "heartbeats"])(
           if (frame.kind === "heartbeat") heartbeats++
         },
       }),
-    ).rejects.toThrow("deadline elapsed")
+    ).rejects.toThrowErrorMatchingSnapshot()
     expect(started).toBe(true)
     expect(heartbeats > 0).toBe(mode === "heartbeats")
   },
@@ -114,7 +116,7 @@ test("a new monitor process replays a committed result after losing the ACK and 
         },
         status() {},
       }),
-    ).rejects.toThrow("Lost ACK")
+    ).rejects.toThrowErrorMatchingSnapshot()
     const statuses: string[] = []
     await runMonitorSession(
       worker,

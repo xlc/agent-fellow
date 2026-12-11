@@ -53,9 +53,8 @@ function settings(targetGenesis: SubmissionEvidence["genesis"] = otherGenesis) {
           monitor: {
             invariants: [
               {
-                id: result.checkId,
-                category: "accounting",
                 module: "check.ts",
+                checks: [{ id: result.checkId, category: "accounting" }],
               },
             ],
           },
@@ -319,7 +318,7 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
     core.close()
     core = openCoreDatabase(path)
     expect(discardUnsignedAttempts(core)).toBe(0)
-    expect(() => selectPoll(core, action.id, 8)).toThrow("conflicts")
+    expect(() => selectPoll(core, action.id, 8)).toThrowErrorMatchingSnapshot()
     expect(outstandingSubmissions(core)).toMatchObject([
       { id, reservation: { evidence: result.id }, signed },
     ])
@@ -340,7 +339,7 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
       status: "superseded",
       referendumIndex: 7,
     })
-    expect(() => selectPoll(core, action.id, 8)).toThrow("conflicts")
+    expect(() => selectPoll(core, action.id, 8)).toThrowErrorMatchingSnapshot()
   } finally {
     core.close()
     rmSync(directory, { recursive: true, force: true })
@@ -614,9 +613,9 @@ test.each([
           AbortSignal.timeout(1000),
         )
       if (scenario === "expired")
-        await expect(send()).rejects.toThrow("mortality")
+        await expect(send()).rejects.toThrowErrorMatchingSnapshot()
       else if (scenario === "lost-reply")
-        await expect(send()).rejects.toThrow("Disconnected")
+        await expect(send()).rejects.toThrowErrorMatchingSnapshot()
       else if (scenario === "accepted") expect(await send()).toBeString()
       else expect(await send()).toBeNull()
       expect(signed).toBe(scenario !== "before-sign" && scenario !== "expired")

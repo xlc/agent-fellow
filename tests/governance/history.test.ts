@@ -52,9 +52,9 @@ test("a pruned body preserves verified ancestry and a history view stays at its 
     replies.set("chain_getBlock", {
       block: { header: { ...header, number: "0x2" }, extrinsics: [] },
     })
-    await expect(history.block(tip.hash, signal)).rejects.toThrow(
-      "did not match",
-    )
+    await expect(
+      history.block(tip.hash, signal),
+    ).rejects.toThrowErrorMatchingSnapshot()
     replies.set("chain_getBlock", null)
     replies.set("chain_getHeader", null)
     expect(await history.block(tip.hash, signal)).toBeNull()
@@ -116,7 +116,7 @@ test("padded module errors preserve the following proxy outcome and still reject
       },
     ])
     raw += "00"
-    await expect(read()).rejects.toThrow("Invalid SCALE storage value")
+    await expect(read()).rejects.toThrowErrorMatchingSnapshot()
   } finally {
     client.destroy()
   }

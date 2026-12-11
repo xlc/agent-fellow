@@ -62,7 +62,7 @@ The probe explicitly enables trusted stock-node feed coverage. The adapter defau
 
 `total-issuance` subtracts the sum of free and reserved balances in `System.Account` from `Balances.TotalIssuance`. It passes when the absolute difference is below 1,000 DOT. Holds are already counted in reserved balances. Freezes restrict spending, and inactive issuance is included in total issuance. After a runtime upgrade, verify that `System.Account` is still the balances account store.
 
-The check resumes once the FRAME controls indicate stable state. It watches the applied runtime upgrade marker and the migration cursor when the runtime exposes it. The separate `migration-health` module checks the applied upgrade marker and FRAME cursor. A stuck cursor yields a migration error. Clearing an observed unresolved cursor leaves its completion unknown.
+The check resumes once the FRAME controls indicate stable state. It watches the applied runtime upgrade marker and the migration cursor when the runtime exposes it. `migration-health` reports a stuck cursor as an error. `migration-progress` warns when a verified progress deadline expires. Clearing an unresolved cursor leaves its completion unknown.
 
 ## Startup, recovery, and latest-state behavior
 
@@ -216,7 +216,7 @@ Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe inte
 | `monitor.limits.evaluationTimeoutMs` and `maxBufferedHeads` | 120,000 ms and 8 heads | Wall-clock budget per run and maximum queued best heads. |
 | `monitor.limits.retainedSyncEvents` | 1,000 | Number of recent diagnostic synchronization events retained. |
 | `freshnessMs` and `heartbeatTimeoutMs` | 30,000 and 15,000 | Maximum age of action evidence and maximum time between monitor heartbeats. |
-| `invariant.migrationProgressMs` | Unset | Optional deadline for lack of observed migration progress. |
+| `migrationProgressMs` on the `migration-progress` check entry | Unset | Optional deadline for lack of observed migration progress. |
 | `command.timeoutMs` and `maxOutputBytes` | 30,000 ms and 65,536 bytes | Wall-clock and output limits for each executable invocation. |
 
 ## Fork simulation

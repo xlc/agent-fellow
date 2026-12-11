@@ -1,0 +1,5 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`proposal preparation waits for agreeing preimages and reports the operator prerequisite 1`] = `"missing state"`;
+
+exports[`a selected referendum stays fixed across a closed poll, fork, and opposite vote 1`] = `"Governance view belongs to a different chain"`;

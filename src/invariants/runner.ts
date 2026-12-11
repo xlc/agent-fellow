@@ -25,6 +25,7 @@ import type {
   RuntimeContext,
   Selection,
 } from "./definition.ts"
+import { assertionOutcome } from "./expect.ts"
 
 type Sample = {
   blockNumber: number
@@ -96,7 +97,10 @@ class CheckInstance {
       this.dropBranch()
       const scope = this.sdk.branch(plan.data)
       this.branch = { key: decision.key, scope }
-      this.sdk.observeResult(scope.scope, id, decision.build(scope))
+      const result = decision.build(scope)
+      this.sdk.observeResult(scope.scope, id, {
+        get: () => assertionOutcome(this.loaded.definition, result.get()),
+      })
     } catch {
       this.dropBranch()
       return executionFailure

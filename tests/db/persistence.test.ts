@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { migrationProgressCheck } from "../../checks/migration-health.ts"
 import { inspectState } from "../../scripts/inspect-state.ts"
 import type {
   BlockRef,
@@ -26,9 +27,10 @@ import {
   type StagedResult,
   type StagedRollback,
 } from "../../src/db/state-types.ts"
+import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { planRollback, TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import {
-  migrationHealth,
+  migrationProgress,
   migrationStateSchema,
   observeMigration,
 } from "../../src/runtime/migrations.ts"
@@ -215,23 +217,23 @@ test("restores BLOB identity and removes interrupted imports without changing th
     row("0x01", [4]),
     row("0x11", null),
   ])
-  expect(() => fixture.repo.completeGeneration(loading, base.hash)).toThrow(
-    "different block",
-  )
+  expect(() =>
+    fixture.repo.completeGeneration(loading, base.hash),
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     fixture.repo.writeSnapshotBatch(loading, [
       row("0x02", [1]),
       row("0x03", [], "0x"),
     ]),
-  ).toThrow("Empty child")
+  ).toThrowErrorMatchingSnapshot()
   const staged: StorageChange[] = [...fixture.repo.iterateState(loading)]
   expect(staged).toEqual([row("0x01", [4])])
   expect(fixture.repo.cleanup(1, 0)).toBe(0)
 
   const reopened = fixture.reopen()
-  expect(() => openStateRepository(fixture.path, hash(99))).toThrow(
-    "genesis mismatch",
-  )
+  expect(() =>
+    openStateRepository(fixture.path, hash(99)),
+  ).toThrowErrorMatchingSnapshot()
   expect(reopened.readCheckpoint()).toEqual(initial)
   expect(snapshot(reopened)).toEqual([
     row("0xaa", []),
@@ -303,7 +305,7 @@ test("activation and transition failures preserve the prior durable state, inclu
       results: [result, invalid],
       observations: [observation(12)],
     }),
-  ).toThrow("invalid-payload")
+  ).toThrowErrorMatchingSnapshot()
   let repo = fixture.reopen()
   expect(repo.readCheckpoint()).toEqual(initial)
   expect(snapshot(repo)).toEqual([row("0xaa", [1])])
@@ -332,7 +334,7 @@ test("activation and transition failures preserve the prior durable state, inclu
       changes: [],
       results: [],
     }),
-  ).toThrow("conflicts with its block parent")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     repo.commitTransition({
       expected: committed,
@@ -346,7 +348,7 @@ test("activation and transition failures preserve the prior durable state, inclu
       observations: [observation(13)],
       results: [invalid],
     }),
-  ).toThrow("invalid-payload")
+  ).toThrowErrorMatchingSnapshot()
   repo = fixture.reopen()
   expect(repo.readCheckpoint()).toEqual(committed)
   expect(snapshot(repo)).toEqual([row("0xaa", [2])])
@@ -468,7 +470,7 @@ test("same-head watch refresh replaces the final undo and retains the original r
     changes: [row("0xdd", [6])],
     results: [result],
   }
-  expect(() => repo.commitTransition(refresh)).toThrow("replacement undo")
+  expect(() => repo.commitTransition(refresh)).toThrowErrorMatchingSnapshot()
   const refreshed = repo.commitTransition({
     ...refresh,
     anchor: base,
@@ -531,9 +533,9 @@ test("rebases finality inside a net transition with newer undo and can then fork
     changes: [row("0xaa", [4])],
     results: [result],
   })
-  expect(() => repo.advanceFinality(advanced, inside)).toThrow(
-    "rebased rollback",
-  )
+  expect(() =>
+    repo.advanceFinality(advanced, inside),
+  ).toThrowErrorMatchingSnapshot()
   expect(repo.readCheckpoint()).toEqual(advanced)
   const rebased = repo.advanceFinality(
     advanced,
@@ -543,7 +545,7 @@ test("rebases finality inside a net transition with newer undo and can then fork
   expect(rebased.sequence).toBe(advanced.sequence)
   expect(() =>
     repo.advanceFinality(rebased, { ...inside, hash: hash(99) }),
-  ).toThrow("conflicts")
+  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     repo.commitTransition({
       expected: advanced,
@@ -554,7 +556,7 @@ test("rebases finality inside a net transition with newer undo and can then fork
       changes: [],
       results: [],
     }),
-  ).toThrow("checkpoint changed")
+  ).toThrowErrorMatchingSnapshot()
 
   repo = fixture.reopen()
   expect(repo.readCheckpoint()).toEqual(rebased)
@@ -627,7 +629,7 @@ test("a replacement generation retracts acknowledged and pending results while k
   }
   expect(() =>
     repo.commitTransition({ ...refresh, orphans: [sharedFrame.id] }),
-  ).toThrow("Invalid orphaned result")
+  ).toThrowErrorMatchingSnapshot()
   const refreshed = repo.commitTransition(refresh)
   const [secondLeft] = repo.outbox.pending(1, firstLeft)
   if (!secondLeft) throw new Error("Missing refreshed result")
@@ -765,7 +767,10 @@ test("reopens a migration progress window and restores its baseline on a fork", 
     migrationStateSchema.parse(restored?.observation?.state),
     true,
   )
-  const outcome = migrationHealth(replacement, 10)
+  const comparison = migrationProgress(replacement, 10)
+  if ("kind" in comparison)
+    throw new Error("Expected a known progress deadline")
+  const outcome = assertionOutcome(migrationProgressCheck, comparison)
   repo.commitTransition({
     expected: second,
     best: head(right),
@@ -774,7 +779,7 @@ test("reopens a migration progress window and restores its baseline on a fork", 
     path: [edge(head(common), right, [], [record])],
     observations: [{ id, observation: { state: replacement } }],
     changes: [],
-    results: [{ ...result, checkId: "migration-health", outcome }],
+    results: [{ ...result, checkId: "migration-progress", outcome }],
   })
   expect(read()).toEqual(observeMigration(phase, right, 112, baseline, true))
   expect(outcome).toMatchObject({

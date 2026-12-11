@@ -1,0 +1,20 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`reports independent ordered heads and ties wildcard coverage to the requested block and scope: certified exact keys 1`] = `
+[
+  {
+    "childTrie": null,
+    "key": "0xaa01",
+  },
+  {
+    "childTrie": null,
+    "key": "0xaa09",
+  },
+  {
+    "childTrie": null,
+    "key": "0x10",
+  },
+]
+`;
+
+exports[`distinguishes installed and execution runtime and selects metadata-specific encoders 1`] = `"Unsupported storage codec for Missing.Items"`;

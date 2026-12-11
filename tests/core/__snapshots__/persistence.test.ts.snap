@@ -1,0 +1,13 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`core receipt and action history survive reopen as one transaction 1`] = `"Existing database is not a monitor database"`;
+
+exports[`core receipt and action history survive reopen as one transaction 2`] = `"Existing database is not a migrated core database"`;
+
+exports[`a durable frame commits once with its effects and a failed correction replays after restart 1`] = `"Rule write failed"`;
+
+exports[`a durable frame commits once with its effects and a failed correction replays after restart 2`] = `"Conflicting monitor receipt ID"`;
+
+exports[`a durable frame commits once with its effects and a failed correction replays after restart 3`] = `"Out-of-order monitor receipt"`;
+
+exports[`a durable frame commits once with its effects and a failed correction replays after restart 4`] = `"Conflicting monitor checkpoint"`;

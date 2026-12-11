@@ -61,9 +61,7 @@ test("ancestry stays unknown if an intermediate header is missing or disconnecte
     },
     AbortSignal.timeout(1000),
   )
-  await expect(missing.contains(f.base)).rejects.toThrow(
-    "Missing historical header",
-  )
+  await expect(missing.contains(f.base)).rejects.toThrowErrorMatchingSnapshot()
 })
 
 function pins(f: RpcFixture): Pick<StateSource, "withBlock" | "retainBlock"> {
@@ -184,7 +182,7 @@ test("deadline expiry during synchronous work leaves the commit unentered", asyn
         commits++
       }
     }),
-  ).rejects.toThrow("deadline")
+  ).rejects.toThrowErrorMatchingSnapshot()
   expect(commits).toBe(0)
   await buffer.runNext(signal, async (run) => {
     expect([run.recovery, run.head.observedAt]).toEqual(["retry", 10])
@@ -270,8 +268,7 @@ test("buffered heads keep their pins and trusted writes until evaluation, includ
     const unpinned = node.requests
       .filter((req) => req.method === "chainHead_v1_unpin")
       .flatMap((req) => req.params?.[1] ?? [])
-    expect(unpinned).toContain(one.hash)
-    expect(unpinned).toContain(two.hash)
+    expect(unpinned).toEqual(expect.arrayContaining([one.hash, two.hash]))
   } finally {
     buffer.clear()
     source.close()

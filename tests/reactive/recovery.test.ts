@@ -94,7 +94,7 @@ test("rebuilds a settled graph from SQLite after the outcome and checkpoint comm
               },
             ],
           }),
-        ).toThrow("invalid-payload")
+        ).toThrowErrorMatchingSnapshot()
       } finally {
         sdk.dispose()
       }

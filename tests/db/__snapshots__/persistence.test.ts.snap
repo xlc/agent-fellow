@@ -1,0 +1,23 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`restores BLOB identity and removes interrupted imports without changing the active snapshot 1`] = `"Snapshot coverage has a different block hash"`;
+
+exports[`restores BLOB identity and removes interrupted imports without changing the active snapshot 2`] = `"Empty child trie identifier"`;
+
+exports[`restores BLOB identity and removes interrupted imports without changing the active snapshot 3`] = `"Monitor database genesis mismatch"`;
+
+exports[`activation and transition failures preserve the prior durable state, including queued frames 1`] = `"Monitor protocol failure (invalid-payload)"`;
+
+exports[`activation and transition failures preserve the prior durable state, including queued frames 2`] = `"Rollback link conflicts with its block parent"`;
+
+exports[`activation and transition failures preserve the prior durable state, including queued frames 3`] = `"Monitor protocol failure (invalid-payload)"`;
+
+exports[`same-head watch refresh replaces the final undo and retains the original runtime and observations 1`] = `"Same-head state changes require replacement undo"`;
+
+exports[`rebases finality inside a net transition with newer undo and can then fork from the rebased boundary 1`] = `"Finality needs a rebased rollback link"`;
+
+exports[`rebases finality inside a net transition with newer undo and can then fork from the rebased boundary 2`] = `"Finality conflicts with the durable boundary"`;
+
+exports[`rebases finality inside a net transition with newer undo and can then fork from the rebased boundary 3`] = `"Monitor checkpoint changed while preparing the write"`;
+
+exports[`a replacement generation retracts acknowledged and pending results while keeping the common ancestor 1`] = `"Invalid orphaned result"`;

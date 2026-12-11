@@ -93,12 +93,12 @@ test("core receipt and action history survive reopen as one transaction", () => 
     } finally {
       reopened.close()
     }
-    expect(() => openStateRepository(path, genesis)).toThrow(
-      "not a monitor database",
-    )
+    expect(() =>
+      openStateRepository(path, genesis),
+    ).toThrowErrorMatchingSnapshot()
     const monitorPath = join(dir, "monitor.sqlite")
     openStateRepository(monitorPath, genesis).close()
-    expect(() => openCoreDatabase(monitorPath)).toThrow("not a migrated core")
+    expect(() => openCoreDatabase(monitorPath)).toThrowErrorMatchingSnapshot()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -145,7 +145,7 @@ test("a durable frame commits once with its effects and a failed correction repl
           throw new Error("Rule write failed")
         },
       }),
-    ).toThrow("Rule write failed")
+    ).toThrowErrorMatchingSnapshot()
     expect(
       core.db
         .select()
@@ -164,7 +164,7 @@ test("a durable frame commits once with its effects and a failed correction repl
     ).toBe(false)
     expect(() =>
       recordFrame(core, { ...result, revision: "different" }),
-    ).toThrow("Conflicting monitor receipt ID")
+    ).toThrowErrorMatchingSnapshot()
     expect(
       recordFrame(core, correction, {
         apply(row) {
@@ -201,12 +201,12 @@ test("a durable frame commits once with its effects and a failed correction repl
       [correction.id, false],
       [replacement.id, false],
     ])
-    expect(() => recordFrame(core, { ...result, id: "late" })).toThrow(
-      "Out-of-order monitor receipt",
-    )
-    expect(() => recordFrame(core, { ...replacement, id: "second" })).toThrow(
-      "Conflicting monitor checkpoint",
-    )
+    expect(() =>
+      recordFrame(core, { ...result, id: "late" }),
+    ).toThrowErrorMatchingSnapshot()
+    expect(() =>
+      recordFrame(core, { ...replacement, id: "second" }),
+    ).toThrowErrorMatchingSnapshot()
     expect(
       recordFrame(core, {
         ...replacement,

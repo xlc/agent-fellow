@@ -30,10 +30,15 @@ export default defineConfig({
         },
         invariants: [
           {
-            id: "migration-health",
             module: "./checks/migration-health.ts",
-            category: "migration-health",
-            migrationProgressMs: 600_000,
+            checks: [
+              { id: "migration-health", category: "migration-health" },
+              {
+                id: "migration-progress",
+                category: "migration-health",
+                migrationProgressMs: 600_000,
+              },
+            ],
           },
         ],
       },
@@ -70,9 +75,16 @@ export default defineConfig({
   ],
   sharedInvariants: [
     {
-      id: "total-issuance",
+      module: "./checks/system.ts",
+      checks: [
+        { id: "account-existence-references" },
+        { id: "account-consumer-references" },
+      ],
+      chains: [...polkadotChains],
+    },
+    {
       module: "./checks/total-issuance/index.ts",
-      category: "accounting",
+      checks: [{ id: "total-issuance", category: "accounting" }],
       chains: [...polkadotChains],
     },
   ],
@@ -119,7 +131,7 @@ export default defineConfig({
     {
       id: "migration-warning",
       sourceGenesis: assetHubGenesis,
-      checkId: "migration-health",
+      checkId: "migration-progress",
       status: "warning",
       actions: [{ kind: "notify", notificationId: "ops" }],
     },

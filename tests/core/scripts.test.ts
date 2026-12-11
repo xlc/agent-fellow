@@ -116,7 +116,7 @@ test("reaps timed-out checks and propagates shutdown cancellation", async () => 
   }
   const pid = Number(readFileSync(started, "utf8"))
   stop.abort(new Error("service stopping"))
-  await expect(run).rejects.toThrow("service stopping")
+  await expect(run).rejects.toThrowErrorMatchingSnapshot()
   expect(pid).toBeGreaterThan(0)
   expect(() => process.kill(pid, 0)).toThrow()
 })

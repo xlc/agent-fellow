@@ -218,9 +218,8 @@ test("operator startup probes declared storage, reports first results, and reope
         monitor: {
           invariants: [
             {
-              id: "fixture-accounting",
               module: join(root, "tests/fixtures/accounting-invariant.ts"),
-              category: "accounting",
+              checks: [{ id: "fixture-accounting", category: "accounting" }],
             },
           ],
         },

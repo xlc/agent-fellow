@@ -86,7 +86,7 @@ describe("raw state", () => {
         change("0xaa", 7),
         { ...change("0xaa", 9), childTrie: "0x" },
       ]),
-    ).toThrow("Empty child trie identifier")
+    ).toThrowErrorMatchingSnapshot()
     expect(store.get({ childTrie: null, key: "0xaa" })).toEqual(
       Uint8Array.of(1),
     )
@@ -206,15 +206,15 @@ test("rejects undeclared reads and treats missing coverage as a failed transitio
     () => {},
     () => {
       const ctx = sdk.branch(watch)
-      expect(() => ctx.storage.map({ ...accounts, prefix: "0x" })).toThrow(
-        "Undeclared",
-      )
+      expect(() =>
+        ctx.storage.map({ ...accounts, prefix: "0x" }),
+      ).toThrowErrorMatchingSnapshot()
       expect(() =>
         ctx.storage.value({
           address: change("0xbb", 0),
           codec: accounts.codec,
         }),
-      ).toThrow("Undeclared")
+      ).toThrowErrorMatchingSnapshot()
     },
   )
   expect(accepted.kind).toBe("settled")

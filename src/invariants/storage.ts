@@ -3,22 +3,18 @@ import type { Hex, StorageAddress, WatchPlan } from "../chain/source.ts"
 import { runtimeIdentity } from "../db/state-types.ts"
 import type { Value } from "../reactive/computed.ts"
 import type { BranchStorage, ValueDescriptor } from "../reactive/storage.ts"
-import type { CheckOutcome, JsonValue } from "../types.ts"
+import type { JsonValue } from "../types.ts"
 import {
   defineInvariant,
   type InvariantDefinition,
+  type InvariantMetadata,
   type RuntimeContext,
   type SelectionContext,
   type Unavailable,
 } from "./definition.ts"
+import type { Assertion } from "./expect.ts"
 
-export type Finding = {
-  message: string
-  condition?: string
-  details?: JsonValue
-  status?: "warning" | "error"
-}
-export type Evaluate = () => Finding | string | undefined
+export type Evaluate = () => Assertion
 type GuardDecision = (Unavailable | { kind: "ready" }) & {
   observation?: JsonValue
 }
@@ -35,13 +31,6 @@ export type CheckProfile = Pick<
     controls: WatchPlan
     select(context: SelectionContext): GuardDecision
   }
-}
-
-function outcome(finding: ReturnType<Evaluate>): CheckOutcome {
-  if (finding === undefined) return { kind: "evaluated", status: "ok" }
-  if (typeof finding === "string")
-    return { kind: "evaluated", status: "error", message: finding }
-  return { ...finding, kind: "evaluated", status: finding.status ?? "error" }
 }
 
 type StorageReads = {
@@ -96,7 +85,7 @@ function planReads(setup: (reads: StorageReads) => Evaluate) {
       return () => {
         phase = "evaluating"
         try {
-          return outcome(evaluate())
+          return evaluate()
         } finally {
           phase = "idle"
         }
@@ -106,7 +95,7 @@ function planReads(setup: (reads: StorageReads) => Evaluate) {
 }
 
 export function defineStorageCheck(
-  id: string,
+  metadata: InvariantMetadata,
   profile: CheckProfile,
   setup: (
     reads: StorageReads,
@@ -115,7 +104,7 @@ export function defineStorageCheck(
   ) => Evaluate,
 ): InvariantDefinition {
   return defineInvariant({
-    id,
+    ...metadata,
     revision: profile.revision ?? "1",
     chains: profile.chains,
     needsExecutionRuntime: profile.needsExecutionRuntime,
@@ -133,7 +122,7 @@ export function defineStorageCheck(
             observation: decision?.observation,
             key: runtimeIdentity(runtime.installed),
             build({ storage, computed }) {
-              return computed(id, reads.bind(storage))
+              return computed(metadata.id, reads.bind(storage))
             },
           }
         },

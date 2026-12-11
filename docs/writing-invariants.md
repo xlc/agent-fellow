@@ -2,39 +2,50 @@
 
 The examples use the V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
-## Define and register a check
+## Define an invariant group
 
-A check sets up its typed reads, then returns the function that evaluates them. The SDK plans the watches from those calls and settles aggregates before running that function. A returned string is an error finding. Returning nothing records a pass.
+Each invariant file exports a nonempty array of definitions. Each definition has an `id`, a failure `message`, a `level` of `warning` or `error`, and one assertion. Define a separate invariant for each additional assertion. Import shared computations and matcher helpers from ordinary TypeScript modules.
+
+A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message.
 
 ```ts
+import { expect } from "../src/monitor/index.ts"
 import { polkadotCheck } from "../src/runtime/polkadot.ts"
 
-export default polkadotCheck("account-consumer-references", ({ System }) => {
-  const orphaned = System.Account.count(
-    ({ providers, consumers }) => providers === 0 && consumers > 0,
-  )
+const consumerReferences = polkadotCheck(
+  {
+    id: "account-consumer-references",
+    message: "System accounts have consumers without a provider",
+    level: "error",
+  },
+  ({ System }) => {
+    const orphaned = System.Account.count(
+      ({ providers, consumers }) => providers === 0 && consumers > 0,
+    )
+    return () => expect(orphaned()).toEqual(0n)
+  },
+)
 
-  return () => {
-    const n = orphaned()
-    if (n) return `${n} System accounts have consumers without a provider`
-  }
-})
+export default [consumerReferences]
 ```
 
 - `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
 - `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
-- Return an object with `message` and an optional `condition`, `details`, or warning `status` when a check needs them. Use a stable condition for findings that owners can acknowledge. Use strings for amounts in JSON details.
+- Use `toEqual` for strict deep equality and `toBeLessThan` for a strict numeric bound. Both accept optional `details` and a stable `condition` for a finding that owners can acknowledge. Pass a function returning those options to calculate them only on failure. Use strings for large amounts in JSON details.
 - The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/total-issuance/index.ts)
 
 ### Assign checks to chains
 
-Register a single-chain check in that chain’s `monitor.invariants`. To reuse one check on selected chains, declare its module once in the top-level `sharedInvariants`. For example, a config with two monitored chains can include this entry:
+Register a group in a chain's `monitor.invariants` or in `sharedInvariants` for several chains. Each entry names the module and lists the check IDs to run. Place any settings or accounting category on the corresponding check entry. This entry runs both System checks on two chains.
 
 ```ts
 sharedInvariants: [
   {
-    id: "account-consumer-references",
-    module: "./checks/account-consumer-references.ts",
+    module: "./checks/system.ts",
+    checks: [
+      { id: "account-existence-references" },
+      { id: "account-consumer-references" },
+    ],
     chains: [firstGenesis, secondGenesis],
   },
 ],
@@ -46,11 +57,17 @@ Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs t
 
 | Module and check ID | Chains | Predicate |
 | --- | --- | --- |
-| [`account-consumer-references`](../checks/account-consumer-references.ts) | Relay and Asset Hub | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
-| [`disabled-validators`](../checks/disabled-validators.ts) | Relay and Asset Hub | The disabled validator indices form a strictly increasing list within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`account-existence-references`](../checks/system.ts) | All five | Every `System.Account` with a nonzero free, reserved, or frozen balance has a provider or sufficient reference. Reports a warning for rows with neither reference. |
+| [`account-consumer-references`](../checks/system.ts) | All five | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
+| [`disabled-validator-bounds`](../checks/disabled-validators.ts) | Relay and Asset Hub | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`disabled-validator-order`](../checks/disabled-validators.ts) | Relay and Asset Hub | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`asset-sufficient-accounts`](../checks/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
 
-Register the first two under `sharedInvariants` and the asset check under the Asset Hub monitor. These modules wait for the FRAME migration controls to establish stable state. At the reference blocks below, both complete disabled lists were empty, all 764 trust-backed asset records met the bound, and a 128-account sample on each chain contained no consumer references without a provider. The account check watches the full `System.Account` prefix. Its first evaluation scans that prefix and updates the count from subsequent row changes.
+Register the account and session checks under `sharedInvariants` and the asset check under the Asset Hub monitor. The [example configuration](../config.example.ts) registers both account checks on all five runtimes. These modules wait for the FRAME migration controls to establish stable state. Both account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
+
+FRAME can store a nonce without retaining a provider or sufficient reference. The existence check requires balance state. The consumer check applies to every stored account. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs)
+
+At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors
 
@@ -60,6 +77,9 @@ Run `bun run generate:storage` after installing dependencies or updating a refer
 | --- | --- | --- | --- | --- |
 | `assetHub` | `0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f` | [24,216,168](https://assethub-polkadot.subscan.io/block/0xfe20cf39964872059c525c9de86eac46f7feebf4121b89e6ebf546d8ae74592c) | `0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136` | `0xf7360939d38463a376ddd7e36e15b0caf6d4879c823c37b7309309928e496dfd` |
 | `relay` | `0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3` | [34,254,268](https://polkadot.subscan.io/block/0xeb3b144fd82f235f3a1e7b73802d739476832e4806e5d8b3cce40c2a18a35f13) | `0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b` | `0x04e5715789f29ba5d39bdf1eabe27572836acc603cfa22eddfe0e6390d9412c5` |
+| `coretime` | `0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4` | [5,681,457](https://coretime-polkadot.subscan.io/block/0x721e34be6fa7729005881ec3605c0f83b9fe1b8d89178761f757761292254d5c) | `0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1` | `0x34be96c6a1bd9a12319ca60504d58118db52e578be26bc634bb043d5e70b96ce` |
+| `people` | `0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008` | [13,399,860](https://people-polkadot.subscan.io/block/0x2236dc90bbd3cb157170e99a969ebcfe81c658e3332e79d3822a57962816e04c) | `0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3` | `0xb3ba5edac197202d05a6886156e85efc6b6413ca73641f3791cfa8bcd8ca37fd` |
+| `collectives` | `0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2` | [10,307,613](https://collectives-polkadot.subscan.io/block/0xcd686351b13609fe41dc7131912497ae8fa83527f8f926c81ef74f3ff6ffd87e) | `0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332` | `0x4bc863accafb1cd5307c534b22ce9b04521e23d70eb69a9c47baea89ea302d00` |
 
 ## Reactive SDK and incremental computations
 
@@ -152,9 +172,11 @@ The storage binding compares the metadata for each declared dependency across up
 
 ```ts
 interface InvariantDefinition {
-  id: string;
-  revision: string;
-  declare(runtime: RuntimeContext, codecs: StorageCodecs): Declaration | Unsupported;
+  id: string
+  revision: string
+  message: string
+  level: "warning" | "error"
+  declare(runtime: RuntimeContext, codecs: StorageCodecs): Declaration | Unsupported
 }
 
 interface Declaration {
@@ -167,7 +189,7 @@ type Selection =
   | {
       kind: "run";
       key: string;
-      build: (context: CheckContext) => Value<CheckOutcome>;
+      build: (context: CheckContext) => Value<Assertion>;
     }
   | { kind: "deferred"; migrationId: string; reason: string }
   | { kind: "unsupported"; reason: string };
@@ -201,9 +223,11 @@ type AccountingPhase =
   | { kind: "pending" | "migrating" | "stuck"; id: string }
   | { kind: "unknown" };
 
-export default defineInvariant({
+const totalIssuance = defineInvariant({
   id: "total-issuance",
   revision: "1",
+  message: "Native issuance differs from the account sum",
+  level: "error",
 
   declare(runtime, codecs) {
     const profile = issuanceProfiles.match(runtime, codecs)
@@ -228,7 +252,9 @@ export default defineInvariant({
       },
     }
   },
-});
+})
+
+export default [totalIssuance]
 ```
 
 The declaration covers the raw keys and prefixes needed by the candidate branches, including migration source and destination stores. The runner verifies coverage at the target hash before applying changes, then calls the selector against the applied controls. Inspect the current selector with `rawDependencies(runner.selection(id), limits)` when a declaration matched. Profiles supply expected storage descriptors, phase detection, codecs and accounting rules. The example does not assume a universal migration identifier or runtime version.
@@ -238,22 +264,15 @@ The declaration covers the raw keys and prefixes needed by the candidate branche
 A stable profile can construct this graph:
 
 ```ts
-const accounts = ctx.storage.map(profile.accounts);
-const issuance = ctx.storage.value(profile.totalIssuance);
+const accounts = ctx.storage.map(profile.accounts)
+const issuance = ctx.storage.value(profile.totalIssuance)
 
-const accountTotal = accounts.sum("account-total", profile.balanceOf);
+const accountTotal = accounts.sum("account-total", profile.balanceOf)
 const difference = ctx.computed("issuance-difference", () =>
   issuance.get() - accountTotal.get(),
-);
+)
 
-return ctx.computed("issuance-result", () => ({
-  kind: "evaluated" as const,
-  status: difference.get() === 0n ? "ok" as const : "error" as const,
-  message: difference.get() === 0n
-    ? "Issuance matches balances"
-    : "Issuance mismatch",
-  details: { difference: difference.get().toString() },
-}));
+return ctx.computed("issuance-result", () => expect(difference.get()).toEqual(0n))
 ```
 
 The profile must verify the real account store and accounting formula for the chosen chain/runtime. Document which balances, temporary stores, and adjustments count, and which fields overlap. Do not assume every balance-looking field is additive.
@@ -287,9 +306,9 @@ Set an optional `condition` on evaluated warnings and errors that owners may ack
 
 When completion is established, dispose obsolete branch resources, build the selected stable branch from the current snapshot, and perform one full calculation over its affected data. This includes changes received while the check was deferred. Then resume incremental updates.
 
-Add a separate migration-health invariant for explicit failure/stuck markers and profile-configured progress deadlines. Persist observation history where needed, label unknown start times after recovery, and avoid treating missed events as evidence of failure.
+Define separate invariants for explicit stuck markers and profile-configured progress deadlines. Persist observation history where needed, label unknown start times after recovery, and avoid treating missed events as evidence of failure.
 
-A deadline raises a migration-health result; it does not imply completion or make the accounting check pass. Do not use a fixed number of ignored blocks as the migration protocol.
+The `migration-progress` check warns when a verified progress deadline expires. Accounting still requires verified completion before it resumes. Use runtime markers to establish completion.
 
 [1]: https://mobx.js.org/computeds.html "MobX computed caching and suspension"
 [2]: https://mobx.js.org/custom-observables.html "MobX custom atoms"

@@ -7,6 +7,15 @@
     },
     "relay": {
       "metadata": ".papi/metadata/relay.scale"
+    },
+    "coretime": {
+      "metadata": ".papi/metadata/coretime.scale"
+    },
+    "people": {
+      "metadata": ".papi/metadata/people.scale"
+    },
+    "collectives": {
+      "metadata": ".papi/metadata/collectives.scale"
     }
   },
   "options": {

@@ -1,0 +1,83 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the start script shows help 1`] = `
+"agent-fellow [options]
+
+Options:
+  --version  Show version number                                       [boolean]
+  --config   Path to the service configuration, relative to the caller  [string]
+  --dry-run  Print unsigned governance transactions to stdout          [boolean]
+  --help     Show help                                                 [boolean]
+"
+`;
+
+exports[`--dry-run overrides live configuration before requiring signing credentials 1`] = `
+[
+  {
+    "level": 50,
+    "msg": "Signing configuration required at rules.0.actions.0",
+  },
+]
+`;
+
+exports[`the start script rejects unknown arguments 1`] = `
+"Unknown argument: unknown
+"
+`;
+
+exports[`live governance cannot be enabled by negating the dry-run flag 1`] = `
+"Set dryRun to false in the configuration to enable live governance
+"
+`;
+
+exports[`a dry-run flag after the argument terminator fails instead of being ignored 1`] = `
+"Unexpected positional argument
+"
+`;
+
+exports[`the start script resolves the config path from the caller's directory 1`] = `
+[
+  {
+    "level": 50,
+    "msg": "Invalid configuration at chains",
+  },
+]
+`;
+
+exports[`the default invocation shows help without loading a service 1`] = `
+"agent-fellow [options]
+
+Options:
+  --version  Show version number                                       [boolean]
+  --config   Path to the service configuration, relative to the caller  [string]
+  --dry-run  Print unsigned governance transactions to stdout          [boolean]
+  --help     Show help                                                 [boolean]
+"
+`;
+
+exports[`an absent or invalid configuration exits before trying to start the core 1`] = `
+[
+  {
+    "level": 50,
+    "msg": "Could not load the configuration module",
+  },
+]
+`;
+
+exports[`a shutdown-failure service handles SIGTERM and closes resources in reverse order 1`] = `
+[
+  {
+    "level": 50,
+    "msg": "Service startup or execution failed",
+  },
+]
+`;
+
+exports[`a partial startup failure closes the acquired resource and hides the raw exception 1`] = `
+[
+  {
+    "level": 50,
+    "msg": "Service startup or execution failed",
+  },
+]
+`;

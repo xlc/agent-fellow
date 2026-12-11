@@ -9,8 +9,22 @@ import { runCli as runServiceCli } from "../src/main.ts"
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
 function runCli(...args: string[]) {
-  return Bun.spawnSync([execPath, "run", "start", ...args], {
+  return Bun.spawnSync([execPath, "run", "--silent", "start", ...args], {
     cwd: projectRoot,
+  })
+}
+
+function diagnostics(stderr: string) {
+  const log = stderr.trim()
+  if (!log) return []
+  return log.split("\n").map((line) => {
+    const {
+      time: _time,
+      pid: _pid,
+      hostname: _hostname,
+      ...event
+    } = JSON.parse(line)
+    return event
   })
 }
 
@@ -18,8 +32,7 @@ test("the start script shows help", () => {
   const result = runCli("--help")
 
   expect(result.exitCode).toBe(0)
-  expect(result.stdout.toString()).toContain("agent-fellow [options]")
-  expect(result.stdout.toString()).toContain("--dry-run")
+  expect(result.stdout.toString()).toMatchSnapshot()
 })
 
 test("--dry-run overrides live configuration before requiring signing credentials", async () => {
@@ -34,7 +47,9 @@ test("--dry-run overrides live configuration before requiring signing credential
         label: "Test governance",
         rpc: "ws://localhost:9944",
         governance: { track: 0, allowProposal: true, proxyFor: "member" },
-        monitor: { invariants: [{ id: "issuance", module: "check.ts" }] },
+        monitor: {
+          invariants: [{ module: "check.ts", checks: [{ id: "issuance" }] }],
+        },
       },
     ],
     rules: [
@@ -58,7 +73,7 @@ test("--dry-run overrides live configuration before requiring signing credential
     await writeFile(path, `export default ${JSON.stringify(config)}`)
     const live = runCli("--config", path)
     expect(live.exitCode).toBe(1)
-    expect(live.stderr.toString()).toContain("Signing configuration required")
+    expect(diagnostics(live.stderr.toString())).toMatchSnapshot()
 
     const modes: boolean[] = []
     const status = await runServiceCli(
@@ -78,21 +93,19 @@ test("the start script rejects unknown arguments", () => {
   const result = runCli("--unknown")
 
   expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toContain("Unknown argument: unknown")
+  expect(result.stderr.toString()).toMatchSnapshot()
 })
 
 test("live governance cannot be enabled by negating the dry-run flag", () => {
   const result = runCli("--no-dry-run")
   expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toContain(
-    "Set dryRun to false in the configuration to enable live governance",
-  )
+  expect(result.stderr.toString()).toMatchSnapshot()
 })
 
 test("a dry-run flag after the argument terminator fails instead of being ignored", () => {
   const result = runCli("--config", "absent-config.ts", "--", "--dry-run")
   expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toContain("Unexpected positional argument")
+  expect(result.stderr.toString()).toMatchSnapshot()
 })
 
 test("the start script resolves the config path from the caller's directory", async () => {
@@ -100,14 +113,12 @@ test("the start script resolves the config path from the caller's directory", as
   try {
     await writeFile(join(directory, "service.ts"), "export default {}")
     const result = Bun.spawnSync(
-      [execPath, "run", "start", "--config", "./service.ts"],
+      [execPath, "run", "--silent", "start", "--config", "./service.ts"],
       { cwd: directory },
     )
 
     expect(result.exitCode).toBe(1)
-    expect(result.stderr.toString()).toContain(
-      "Invalid configuration at chains",
-    )
+    expect(diagnostics(result.stderr.toString())).toMatchSnapshot()
   } finally {
     await rm(directory, { recursive: true })
   }
@@ -116,7 +127,7 @@ test("the start script resolves the config path from the caller's directory", as
 test("the default invocation shows help without loading a service", () => {
   const result = runCli()
   expect(result.exitCode).toBe(0)
-  expect(result.stdout.toString()).toContain("--config")
+  expect(result.stdout.toString()).toMatchSnapshot()
 })
 
 test("an absent or invalid configuration exits before trying to start the core", () => {
@@ -132,10 +143,7 @@ test("an absent or invalid configuration exits before trying to start the core",
     { cwd: projectRoot },
   )
   expect(missingFile.exitCode).toBe(1)
-  expect(missingFile.stderr.toString()).toContain(
-    "Could not load the configuration module",
-  )
-  expect(missingFile.stderr.toString()).not.toContain("absent-config.ts")
+  expect(diagnostics(missingFile.stderr.toString())).toMatchSnapshot()
 })
 
 const fixture = join(projectRoot, "tests", "fixtures", "cli-service.ts")
@@ -191,8 +199,7 @@ test.each([
         if (status === 0) {
           expect(log).toBe("")
         } else {
-          expect(log).toContain("Service startup or execution failed")
-          expect(log).not.toContain("private:fixture-shutdown-error")
+          expect(diagnostics(log)).toMatchSnapshot()
         }
       } finally {
         if (child.exitCode === null) child.kill("SIGKILL")
@@ -226,8 +233,7 @@ test("a partial startup failure closes the acquired resource and hides the raw e
     ])
     expect(status).toBe(1)
     expect(output.trim()).toBe("closed-first")
-    expect(log).toContain("Service startup or execution failed")
-    expect(log).not.toContain("private:fixture-error")
+    expect(diagnostics(log)).toMatchSnapshot()
   } finally {
     await rm(directory, { recursive: true })
   }

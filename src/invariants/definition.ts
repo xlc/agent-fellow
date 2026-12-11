@@ -11,6 +11,7 @@ import {
   idSchema,
   type JsonValue,
 } from "../types.ts"
+import type { Assertion } from "./expect.ts"
 
 type Reference = MonitorConfig["invariants"][number]
 
@@ -34,7 +35,7 @@ export type Selection = (
   | {
       kind: "run"
       key: string
-      build(context: CheckContext): Value<CheckOutcome>
+      build(context: CheckContext): Value<Assertion>
     }
 ) & { observation?: JsonValue }
 
@@ -55,8 +56,13 @@ export type Declaration = {
   select(context: SelectionContext): Selection
 }
 
-export type InvariantDefinition = {
+export type InvariantMetadata = {
   id: string
+  message: string
+  level: "warning" | "error"
+}
+
+export type InvariantDefinition = InvariantMetadata & {
   revision: string
   /** Restrict execution to these chains even when a module is configured elsewhere. */
   chains?: readonly [Hex, ...Hex[]]
@@ -72,12 +78,18 @@ export function defineInvariant(
 ): InvariantDefinition {
   idSchema.parse(definition.id)
   idSchema.parse(definition.revision)
+  if (typeof definition.message !== "string" || !definition.message.trim())
+    throw new Error("Missing invariant message")
+  if (definition.level !== "warning" && definition.level !== "error")
+    throw new Error("Invalid invariant level")
   if (typeof definition.declare !== "function")
     throw new Error("Missing invariant declaration")
   if (definition.chains === undefined) return definition
   const [first, ...rest] = definition.chains
   return {
     id: definition.id,
+    message: definition.message,
+    level: definition.level,
     revision: definition.revision,
     needsExecutionRuntime: definition.needsExecutionRuntime,
     chains: [
@@ -96,15 +108,28 @@ export type LoadedInvariant = {
 export async function loadInvariants(
   config: MonitorConfig,
 ): Promise<LoadedInvariant[]> {
-  return Promise.all(
-    config.invariants.map(async (reference) => {
-      const module = await import(pathToFileURL(reference.module).href)
-      const definition = defineInvariant(module.default)
-      if (definition.id !== reference.id)
-        throw new Error(
-          `Invariant ID differs from the configured ID: ${reference.id}`,
-        )
-      return { reference, definition }
-    }),
+  const paths = new Set(config.invariants.map(({ module }) => module))
+  const groups = new Map(
+    await Promise.all(
+      [...paths].map(async (path) => {
+        const { default: exported } = await import(pathToFileURL(path).href)
+        if (!Array.isArray(exported) || exported.length === 0)
+          throw new Error("Invariant module must export a nonempty group")
+        const group = new Map<string, InvariantDefinition>()
+        for (const item of exported) {
+          const definition = defineInvariant(item)
+          if (group.has(definition.id))
+            throw new Error(`Duplicate invariant ID ${definition.id} in module`)
+          group.set(definition.id, definition)
+        }
+        return [path, group] as const
+      }),
+    ),
   )
+  return config.invariants.map((reference) => {
+    const definition = groups.get(reference.module)?.get(reference.id)
+    if (!definition)
+      throw new Error(`Invariant ${reference.id} is missing from its module`)
+    return { reference, definition }
+  })
 }

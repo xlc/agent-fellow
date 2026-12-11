@@ -75,9 +75,9 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
     preimage = null
     expect(await view.preimage(identity, signal)).toBeNull()
     preimage = "0x080102"
-    await expect(view.preimage(identity, signal)).rejects.toThrow(
-      "hash or length",
-    )
+    await expect(
+      view.preimage(identity, signal),
+    ).rejects.toThrowErrorMatchingSnapshot()
     const pages = await Array.fromAsync(view.pages(signal))
     expect(pages).toEqual([
       {
@@ -120,11 +120,11 @@ test("complete pinned pages decode the deployed inline and lookup terms and reje
     mode = "partial"
     await expect(
       selectReferendum(proposal, view, view, true, signal),
-    ).rejects.toThrow("page")
+    ).rejects.toThrowErrorMatchingSnapshot()
     mode = "count"
-    await expect(Array.fromAsync(view.pages(signal))).rejects.toThrow(
-      "Invalid SCALE",
-    )
+    await expect(
+      Array.fromAsync(view.pages(signal)),
+    ).rejects.toThrowErrorMatchingSnapshot()
   } finally {
     client.destroy()
   }
@@ -220,11 +220,11 @@ test("the selected poll checks its terms, deposit, member rank and recorded vote
       await view.poll(703, { ...proposal, call: "0x0102" }, voter, signal),
     ).toEqual({ kind: "replaced" })
     runtime.code = collectivesGenesis
-    await expect(inspect()).rejects.toThrow("voting policy")
+    await expect(inspect()).rejects.toThrowErrorMatchingSnapshot()
     state.set(record, "0x0192a216000000")
     expect(await inspect()).toEqual({ kind: "closed" })
     state.delete(record)
-    await expect(inspect()).rejects.toThrow("absent")
+    await expect(inspect()).rejects.toThrowErrorMatchingSnapshot()
   } finally {
     client.destroy()
   }

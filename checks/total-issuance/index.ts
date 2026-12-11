@@ -1,25 +1,29 @@
-import { polkadotIssuanceCheck } from "../../src/runtime/polkadot.ts"
+import { expect } from "../../src/monitor/index.ts"
+import { polkadotCheck } from "../../src/runtime/polkadot.ts"
 
 const toleranceDot = 1000n
 const tolerancePlancks = toleranceDot * 10n ** 10n
 
 export function evaluateIssuance(reported: bigint, accounted: bigint) {
   const difference = reported - accounted
-  if (difference > -tolerancePlancks && difference < tolerancePlancks) return
-  return {
+  const absolute = difference < 0n ? -difference : difference
+  return expect(absolute).toBeLessThan(tolerancePlancks, () => ({
     condition: difference > 0n ? "issuance-excess" : "issuance-shortfall",
-    message: `Native DOT issuance minus account balances is ${difference} plancks (limit ${toleranceDot} DOT)`,
     details: {
       reportedPlancks: String(reported),
       accountedPlancks: String(accounted),
       signedDifferencePlancks: String(difference),
       tolerancePlancks: String(tolerancePlancks),
     },
-  }
+  }))
 }
 
-export default polkadotIssuanceCheck(
-  "total-issuance",
+export const totalIssuance = polkadotCheck(
+  {
+    id: "total-issuance",
+    message: `Native issuance and account balances differ by at least ${toleranceDot} DOT (values in plancks)`,
+    level: "error",
+  },
   ({ Balances, System }) => {
     const reported = Balances.TotalIssuance()
     const accounted = System.Account.sum(
@@ -29,3 +33,5 @@ export default polkadotIssuanceCheck(
   },
   { revision: "2" },
 )
+
+export default [totalIssuance]

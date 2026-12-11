@@ -70,8 +70,8 @@ test("a runtime fork replaces the layout, migration observation and raw coverage
             monitor: {
               invariants: [
                 {
-                  id: "layout-fixture",
                   module: join(root, "tests/fixtures/layout-invariant.ts"),
+                  checks: [{ id: "layout-fixture" }],
                 },
               ],
             },
@@ -142,7 +142,7 @@ test("a runtime fork replaces the layout, migration observation and raw coverage
           outcome: {
             kind: "evaluated",
             status: value > 65535 ? "error" : "ok",
-            message: String(value),
+            details: { value: String(value) },
           },
         })
       }

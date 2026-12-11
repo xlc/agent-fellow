@@ -1,10 +1,20 @@
 import { expect, test } from "bun:test"
+import { migrationProgressCheck } from "../../checks/migration-health.ts"
+import { assertionOutcome } from "../../src/invariants/expect.ts"
 import {
   type MigrationPhase,
-  migrationHealth,
+  type MigrationState,
+  migrationProgress,
   observeMigration,
 } from "../../src/runtime/migrations.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
+
+function progressOutcome(state: MigrationState, deadline?: number) {
+  const result = migrationProgress(state, deadline)
+  return "kind" in result
+    ? result
+    : assertionOutcome(migrationProgressCheck, result)
+}
 
 test("migration progress retains its deadline across duplicate heads and resets it after a gap", () => {
   const f = new RpcFixture()
@@ -20,7 +30,7 @@ test("migration progress retains its deadline across duplicate heads and resets 
   const first = observeMigration(phase, f.base, 100, null, false)
   const prior = observeMigration(phase, b, 109, first, true)
   const stalled = observeMigration(phase, c, 110, prior, true)
-  expect(migrationHealth(stalled, 10)).toMatchObject({
+  expect(progressOutcome(stalled, 10)).toMatchObject({
     status: "warning",
     details: { startedAt: null, elapsedMs: 10 },
   })
@@ -32,7 +42,7 @@ test("migration progress retains its deadline across duplicate heads and resets 
     prior,
     true,
   )
-  expect(migrationHealth(moved, 10)).toMatchObject({
+  expect(progressOutcome(moved, 10)).toMatchObject({
     status: "ok",
     details: { elapsedMs: 0 },
   })
@@ -72,16 +82,16 @@ test("missing progress, verified restarts, and explicit failure keep their own o
   )
   expect(running.phase).toEqual(phase)
   expect(running.progressSince).toBe(120)
-  expect(migrationHealth(next({ ...phase, progress: null }), 10).kind).toBe(
+  expect(progressOutcome(next({ ...phase, progress: null }), 10).kind).toBe(
     "unsupported",
   )
   expect(
-    migrationHealth(next({ kind: "unknown", reason: "Ambiguous cursor" })).kind,
+    progressOutcome(next({ kind: "unknown", reason: "Ambiguous cursor" })).kind,
   ).toBe("unsupported")
   expect(
-    migrationHealth(next({ kind: "stuck", id: "balances" })),
-  ).toMatchObject({ status: "error" })
+    progressOutcome(next({ kind: "stuck", id: "balances" })),
+  ).toMatchObject({ status: "ok" })
   expect(
-    migrationHealth(next({ kind: "complete", id: "balances" })),
+    progressOutcome(next({ kind: "complete", id: "balances" })),
   ).toMatchObject({ status: "ok" })
 })

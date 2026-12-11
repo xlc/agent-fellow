@@ -23,6 +23,7 @@ This project is currently a proof of concept (PoC). Breaking changes are encoura
 
 ## Verification
 
+- Prefer `toMatchSnapshot` for stable unit-test outputs and error snapshots for stable diagnostics. Keep direct assertions for values computed by independent checks, and avoid substring or regex matching of diagnostic text.
 - Follow the [V1 acceptance criteria](docs/v1-implementation-plan.md#verification-and-performance-acceptance) for the behavior being changed. Compare incremental output with an independent full calculation and exercise recovery around durable commits.
 - Verify RPC capabilities and runtime compatibility against the intended chain before documenting support. Measure capacity on representative workloads before publishing performance budgets.
 - Run `bun run check` for Biome and TypeScript checks and `bun run test` for tests. Run Chopsticks integration fixtures under Node.js while keeping the monitor on Bun.

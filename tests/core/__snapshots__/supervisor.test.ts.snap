@@ -1,0 +1,7 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`supervisor reaps a stalled child at the evaluation deadline 1`] = `"Monitor session deadline elapsed"`;
+
+exports[`supervisor reaps a heartbeats child at the evaluation deadline 1`] = `"Monitor session deadline elapsed"`;
+
+exports[`a new monitor process replays a committed result after losing the ACK and consumes the replay ACK 1`] = `"Lost ACK"`;

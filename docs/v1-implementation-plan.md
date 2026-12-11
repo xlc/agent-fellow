@@ -14,10 +14,6 @@ Run the bundled quickstart against the live Polkadot network in an isolated Comp
 
 Add the remaining checks and runtime coverage across the five runtimes, starting with exact reads and incremental counts. Then add keyed joins and measure the graph and hash checks. [Invariant check implementation plan](invariant-generation-plan.md)
 
-### Fellowship transaction fixtures
-
-Exercise transaction preparation through a test-only target for existing Fellowship retention tracks. [Governance implementation plan](implementation/08-governance.md#transaction-preparation-fixtures)
-
 ## Blocked
 
 ### Live Fellowship Pause adapter
@@ -27,4 +23,3 @@ Requires deployed and verified Collectives Pause tracks and a restricted proxy, 
 ## Verification and performance acceptance
 
 - **Invariant generation.** Compare incremental results with a full calculation and verify recovery and runtime coverage. [Catalog acceptance](invariant-generation-plan.md#storage-and-acceptance)
-- **Fellowship transaction fixtures.** Verify prepared calls against recorded Collectives evidence and keep the target confined to fixtures. [Governance fixture acceptance](implementation/08-governance.md#transaction-preparation-fixtures)

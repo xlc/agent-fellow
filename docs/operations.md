@@ -322,6 +322,8 @@ For an upgrade, start the new release on a copy of the backup so each process ca
 
 Live signing requires a verified Pause adapter. Before enabling signing, confirm that the deployed Collectives runtime supports the Pause track and its minimum voting rank. Verify the enactment origin, destination call, and restricted proxy permissions against both deployed runtimes. Use your own authorized delegate. [Live adapter prerequisites and acceptance](implementation/08-governance.md#blocked-live-pause-adapter)
 
+The offline retention fixture compares inline submissions and decision deposits on tracks 11 and 13, and a proxied vote on track 11, with finalized Collectives call bytes. It uses a stub signer and simulated broadcast. [Fixture](../tests/governance/retention-target.test.ts) · [Track 11 submission](https://collectives-polkadot.subscan.io/extrinsic/10290584-2) · [Track 13 proxy submission](https://collectives-polkadot.subscan.io/extrinsic/10255374-2) · [Track 11 proxy vote](https://collectives-polkadot.subscan.io/extrinsic/10303329-2)
+
 Run `bun scripts/inspect-fellowship-referenda.ts <collectives-ws> [finalized-height] --proxy <owner> <delegate>` to read the grants for that pair. The inspector checks the pinned `Proxy.Proxies` layout and reports every matching grant. It reports an exclusive immediate type only when the delegate has exactly one grant from that owner and its delay is zero. The runtime filter determines what calls that type permits.
 
 ### Inspect ongoing Fellowship referenda

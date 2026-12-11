@@ -88,26 +88,6 @@ Asset Hub. Psm.
 | Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
 | Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
 
-#### pallet-proxy
-
-All five. Proxy.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | All five | `Proxy.Proxies`, runtime ProxyType ordinal order | Each Proxies list is strictly ordered by (delegate raw AccountId32 bytes, ProxyType declaration order, delay). |
-| Keyed | All five | `Proxy.Proxies` | No Proxies definition delegates to its own owner account. |
-| Group | All five | `Proxy.Proxies`, `Proxy.Announcements`, `System.Account` | For a configured native-currency proxy pallet, an account’s reserved balance covers its recorded Proxies and Announcements deposits. Other reserve sources can contribute to the reserved balance. |
-
-#### pallet-multisig
-
-All five. Multisig.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | All five | `Multisig.Multisigs` | Each stored Multisigs approval list is strictly ordered by raw AccountId32 bytes. |
-| Count | All five | `Multisig.Multisigs` | Each Multisigs record includes its stored depositor in the approvals list. |
-| Group | All five | `Multisig.Multisigs`, `System.Account` | For each depositor, the sum of their stored Multisigs deposits is covered by the depositor’s reserved native balance. |
-
 #### pallet-revive
 
 Asset Hub. Revive.

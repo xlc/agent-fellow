@@ -58,6 +58,7 @@ import {
   preimageIntegrity,
   whitelistPreimageRequests,
 } from "../../checks/shared/preimage.ts"
+import * as proxyAndMultisig from "../../checks/shared/proxy-and-multisig.ts"
 import {
   ambassadorReferendaIntegrity,
   fellowshipReferendaIntegrity,
@@ -3587,6 +3588,92 @@ test.each([
         f.run([
           { ...poll(referenda), value: null },
           { ...vote, value: null },
+        ]),
+      ).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each(runtimes)(
+  "proxy and multisig verify runtime ordering and per-owner reserve coverage on $specName",
+  async ({ genesis, descriptor }) => {
+    const f = await fixture(genesis, proxyAndMultisig)
+    const { query } = await getTypedCodecs(descriptor)
+    const a = f.address(1)
+    const b = f.address(2)
+    const c = f.address(3)
+    const grant = (
+      delegate: string,
+      type: "NonTransfer" | "CancelProxy",
+      delay = 0,
+    ) => ({
+      delegate,
+      proxy_type: { type, value: undefined },
+      delay,
+    })
+    const proxies = (...grants: ReturnType<typeof grant>[]) =>
+      f.row(
+        f.key("Proxy", "Proxies", a),
+        query.Proxy.Proxies.value.enc([grants, 4n]),
+      )
+    const announcement = f.row(
+      f.key("Proxy", "Announcements", a),
+      query.Proxy.Announcements.value.enc([
+        [{ real: b, call_hash: relayGenesis, height: 7 }],
+        5n,
+      ]),
+    )
+    const multisig = (hash: Hex, approvals: string[]) =>
+      f.row(
+        f.key("Multisig", "Multisigs", c, hash),
+        query.Multisig.Multisigs.value.enc({
+          when: { height: 2, index: 1 },
+          deposit: 5n,
+          depositor: b,
+          approvals,
+        }),
+      )
+    const reserve = (id: number, reserved: bigint) =>
+      f.account(id, [1, 0, 0, { reserved }])
+    const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([
+          proxies(
+            grant(a, "CancelProxy"),
+            grant(b, "CancelProxy"),
+            grant(b, "NonTransfer"),
+          ),
+          announcement,
+          reserve(1, 8n),
+          multisig(relayGenesis, [c, c, a]),
+          multisig(assetHubGenesis, [a, b]),
+          reserve(2, 9n),
+        ]),
+      ).toMatchSnapshot(
+        "wrong ordering, missing approvals and combined deposits above reserves",
+      )
+      expect(
+        f.run([
+          proxies(
+            grant(b, "NonTransfer"),
+            grant(b, "NonTransfer", 1),
+            grant(b, "CancelProxy"),
+          ),
+          reserve(1, 9n),
+          multisig(relayGenesis, [a, b, c]),
+          reserve(2, 10n),
+        ]),
+      ).toEqual(ok)
+      expect(
+        f.run([
+          { ...announcement, value: null },
+          reserve(1, 4n),
+          { ...multisig(relayGenesis, []), value: null },
+          reserve(2, 5n),
         ]),
       ).toEqual(ok)
     } finally {

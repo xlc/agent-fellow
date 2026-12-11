@@ -104,6 +104,10 @@ The referendum checks reconcile the retained ID range, metadata and queue refere
 
 Collectives checks compare Alliance proposal tickets with each owner's proposal hold and require Fellowship and Ambassador vote rows to reference a referendum in the matching instance. All three checks passed at finalized Collectives block 10,309,172. [Alliance proposal holds](../checks/collectives/alliance.ts) · [Collective vote references](../checks/collectives/ranks.ts)
 
+Proxy and Multisig checks use raw account ordering and group deposits by their recorded owner. Proxy uses the deployed declaration order for proxy types and compares the combined proxy and announcement deposits with reserved native balance. Multisig also requires the depositor to appear among the approvals. Multisig passed its samples across all five runtimes, as did Proxy on Relay and Coretime. [Proxy and Multisig checks](../checks/shared/proxy-and-multisig.ts)
+
+Independent pinned reads reproduced the Proxy findings. Asset Hub block 24,253,094 had seven lists out of order, four lists with self-delegation and 681 accounts with recorded deposits above native reserves. Collectives block 10,309,188 had two accounts with reserve gaps, and People block 13,409,258 had five.
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

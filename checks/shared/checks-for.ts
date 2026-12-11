@@ -10,6 +10,7 @@ import * as parachainConsensus from "./parachain-consensus.ts"
 import * as parachainForwarding from "./parachain-forwarding.ts"
 import * as parachainMessaging from "./parachain-messaging.ts"
 import * as preimage from "./preimage.ts"
+import * as proxyAndMultisig from "./proxy-and-multisig.ts"
 import * as system from "./system.ts"
 import { totalIssuance } from "./total-issuance.ts"
 import {
@@ -31,6 +32,7 @@ export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
     { messageQueueIntegrity: parachainMessageQueue },
     { messageQueueIntegrity: relayMessageQueue },
     preimage,
+    proxyAndMultisig,
     parachainXcm,
     relayXcm,
     { xcmAuthorizedAliases, xcmBridgeFeeFactor },

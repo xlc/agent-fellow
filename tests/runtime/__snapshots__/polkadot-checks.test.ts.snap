@@ -1315,6 +1315,81 @@ exports[`votes in AmbassadorCollective resolve to the correct referendum instanc
 ]
 `;
 
+exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on statemint: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedApprovals: 0, missingDepositors: 0, uncoveredAccounts: 0 }, received { unorderedApprovals: 1, missingDepositors: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedDefinitions: 0, selfDelegations: 0, uncoveredAccounts: 0 }, received { unorderedDefinitions: 1, selfDelegations: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on polkadot: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedApprovals: 0, missingDepositors: 0, uncoveredAccounts: 0 }, received { unorderedApprovals: 1, missingDepositors: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedDefinitions: 0, selfDelegations: 0, uncoveredAccounts: 0 }, received { unorderedDefinitions: 1, selfDelegations: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on coretime-polkadot: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedApprovals: 0, missingDepositors: 0, uncoveredAccounts: 0 }, received { unorderedApprovals: 1, missingDepositors: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedDefinitions: 0, selfDelegations: 0, uncoveredAccounts: 0 }, received { unorderedDefinitions: 1, selfDelegations: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on people-polkadot: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedApprovals: 0, missingDepositors: 0, uncoveredAccounts: 0 }, received { unorderedApprovals: 1, missingDepositors: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedDefinitions: 0, selfDelegations: 0, uncoveredAccounts: 0 }, received { unorderedDefinitions: 1, selfDelegations: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on collectives: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedApprovals: 0, missingDepositors: 0, uncoveredAccounts: 0 }, received { unorderedApprovals: 1, missingDepositors: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unorderedDefinitions: 0, selfDelegations: 0, uncoveredAccounts: 0 }, received { unorderedDefinitions: 1, selfDelegations: 1, uncoveredAccounts: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

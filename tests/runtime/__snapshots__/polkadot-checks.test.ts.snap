@@ -1755,3 +1755,19 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
   },
 ]
 `;
+
+exports[`election hashes and signed scores follow phase changes and the current round: duplicate submitter and unranked metadata 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 2",
+  "status": "error",
+}
+`;
+
+exports[`election hashes and signed scores follow phase changes and the current round: stronger score before weaker score 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;

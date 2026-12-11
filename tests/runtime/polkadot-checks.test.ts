@@ -4756,13 +4756,14 @@ test("election hashes and signed scores follow phase changes and the current rou
     election.PagedTargetSnapshotHash.value.enc(targetHash),
   )
   const score = { minimal_stake: 1n, sum_stake: 2n, sum_stake_squared: 3n }
-  const ranking = f.row(
-    f.key("MultiBlockElectionSigned", "SortedScores", 7),
-    signed.SortedScores.value.enc([
-      [f.address(1), score],
-      [f.address(2), score],
-    ]),
-  )
+  const scores = (...items: [number, typeof score][]) =>
+    f.row(
+      f.key("MultiBlockElectionSigned", "SortedScores", 7),
+      signed.SortedScores.value.enc(
+        items.map(([id, value]) => [f.address(id), value]),
+      ),
+    )
+  const ranking = scores([1, score], [2, score])
   const submission = (id: number, claimed = score) =>
     f.row(
       f.key(
@@ -4821,6 +4822,14 @@ test("election hashes and signed scores follow phase changes and the current rou
         submission(2),
       ]),
     ).toEqual(ok)
+    expect(run([scores([1, score], [1, score])])[0]).toMatchSnapshot(
+      "duplicate submitter and unranked metadata",
+    )
+    const stronger = { ...score, sum_stake_squared: 2n }
+    expect(
+      run([submission(2, stronger), scores([2, stronger], [1, score])])[0],
+    ).toMatchSnapshot("stronger score before weaker score")
+    expect(run([scores([1, score], [2, stronger])])).toEqual(ok)
     expect(
       run([
         phase({ type: "SignedValidation", value: 51 }),

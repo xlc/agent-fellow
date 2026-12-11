@@ -102,6 +102,21 @@ export const electionSnapshotHashes = defineProfiledCheck(
   },
 )
 
+type Score = {
+  minimal_stake: bigint
+  sum_stake: bigint
+  sum_stake_squared: bigint
+}
+
+// The pallet ranks weakest first. A lower squared sum breaks ties in favor of the submitter.
+function strongerThan(left: Score, right: Score) {
+  if (left.minimal_stake !== right.minimal_stake)
+    return left.minimal_stake > right.minimal_stake
+  if (left.sum_stake !== right.sum_stake)
+    return left.sum_stake > right.sum_stake
+  return left.sum_stake_squared < right.sum_stake_squared
+}
+
 export const electionSignedScores = defineProfiledCheck(
   "error",
   profile,
@@ -127,7 +142,13 @@ export const electionSignedScores = defineProfiledCheck(
             return expect(true).toEqual(true)
           const round = activeRound.get() ?? 0
           let mismatches = 0
+          const ranked = new Set<string>()
+          let previous: Score | undefined
           for (const [account, score] of rankings.get([round]) ?? []) {
+            if (ranked.has(account)) mismatches++
+            if (previous && strongerThan(previous, score)) mismatches++
+            ranked.add(account)
+            previous = score
             if (
               !isDeepStrictEqual(
                 metadata.get([round, account])?.claimed_score,
@@ -136,6 +157,8 @@ export const electionSignedScores = defineProfiledCheck(
             )
               mismatches++
           }
+          for (const [submissionRound, account] of metadata.keys())
+            if (submissionRound === round && !ranked.has(account)) mismatches++
           return expect(mismatches).toEqual(0)
         })
       },

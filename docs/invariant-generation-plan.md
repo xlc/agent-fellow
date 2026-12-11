@@ -62,14 +62,14 @@ The catalog below defines 176 remaining work items. Keep the existing module and
 
 | Check | Module runtime scope | Profile notes |
 | --- | --- | --- |
-| [`account-existence-references`](../checks/system.ts) | All five | Check accounts with a nonzero free, reserved or frozen balance. |
-| [`account-consumer-references`](../checks/system.ts) | All five | Check every stored `System.Account` row. |
-| [`total-issuance`](../checks/total-issuance/index.ts) | All five | Use the native balance store and wait for stable FRAME accounting. |
-| [`disabled-validator-bounds`](../checks/disabled-validators.ts) | Relay, Asset Hub | Use the current session validator set. The catalog covers verification on the other three parachains. |
-| [`disabled-validator-order`](../checks/disabled-validators.ts) | Relay, Asset Hub | Compare indices in stored order. The catalog covers verification on the other three parachains. |
-| [`asset-sufficient-accounts`](../checks/asset-sufficient-accounts.ts) | Asset Hub | Check the recorded counter bound on the trust-backed Assets instance. |
-| [`migration-health`](../checks/migration-health.ts) | Asset Hub | Report a stuck FRAME cursor. The catalog covers extension to Relay and People. |
-| [`migration-progress`](../checks/migration-health.ts) | Asset Hub | Apply the configured deadline to a migration phase with a verified progress marker. |
+| [`account-existence-references`](../checks/shared/system.ts) | All five | Check accounts with a nonzero free, reserved or frozen balance. |
+| [`account-consumer-references`](../checks/shared/system.ts) | All five | Check every stored `System.Account` row. |
+| [`total-issuance`](../checks/shared/total-issuance.ts) | All five | Use the native balance store and wait for stable FRAME accounting. |
+| [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | Relay, Asset Hub | Use the current session validator set. The catalog covers verification on the other three parachains. |
+| [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | Relay, Asset Hub | Compare indices in stored order. The catalog covers verification on the other three parachains. |
+| [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | Check the recorded counter bound on the trust-backed Assets instance. |
+| [`migration-health`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a stuck FRAME cursor. The catalog covers extension to Relay and People. |
+| [`migration-progress`](../checks/asset-hub/migration-health.ts) | Asset Hub | Apply the configured deadline to a migration phase with a verified progress marker. |
 
 ### Storage and acceptance
 
@@ -77,7 +77,7 @@ The catalog below defines 176 remaining work items. Keep the existing module and
 - The catalog's work column describes the implementation. **Read** uses exact keys and a synchronous comparison. **Count** counts failing value-only rows. **Reduce** compares counts, totals or extrema using an incremental aggregate. **Keyed** checks a row and its decoded key. **Join** resolves associated rows or compares sets. **Group** maintains per-key totals, counts or bounds. **Graph** checks bounded traversal or derived node positions. **Hash** caches verification by input version. **Verify** exercises an existing check. **Extend** builds on one.
 - Evaluate inputs at one block hash. Use per-profile initialization, upgrade and migration gates. A valid empty map, absent optional row and metadata default can have different meanings. Report unsupported layouts, deferred migrations and execution errors through the existing outcomes. For a cross-pallet predicate that depends on another chain's receipt, use the local on-chain status only where it proves the stated relationship.
 - For every new check, compare the monitor result with an independent full calculation on a pinned fixture. Exercise a valid snapshot, a violation and the applicable insert, update, delete, missing/default and phase-boundary cases. For shared operators, exercise checkpoint recovery and a replacement best head. Verify the intended node's RPC coverage and measure bootstrap cost, memory and update fan-out before enabling alerts. Run `bun run check` and `bun run test`. Run Chopsticks fixtures under Node.js and keep the monitor on Bun. [Writing invariants](writing-invariants.md) · [V1 verification](v1-implementation-plan.md#verification-and-performance-acceptance)
-- Export related checks as an invariant group. Give each definition a message, a level and one assertion. Register shared groups under `sharedInvariants` with verified genesis hashes and local groups under `monitor.invariants`. Select the check IDs in each group and configure notification rules by check ID. Keep large checks in pinned verification until their live cost is measured.
+- Export related checks through the indexes for their supported networks. Give each definition a message, a level and one assertion. Register the network index under `monitor.invariants`, select the check IDs to run, and configure notification rules by check ID. Keep large checks in pinned verification until their live cost is measured.
 
 Review pallets without an implemented or planned predicate for additional state checks.
 

@@ -2,9 +2,14 @@ import { createInterface } from "node:readline"
 import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import type { Hex } from "../../src/chain/source.ts"
+import type {
+  PinnedBlockRequest,
+  PinnedRuntime,
+  Request,
+} from "./chopsticks-fixture.ts"
 import { RpcFixture } from "./rpc-fixture.ts"
 
-export function chopsticksFork() {
+export function chopsticksStorage() {
   const subprocess = Bun.spawn(
     [
       "node",
@@ -21,17 +26,8 @@ export function chopsticksFork() {
     crlfDelay: Infinity,
   })
   const responses = lines[Symbol.asyncIterator]()
-  const branches = new Map<Hex, string>()
-  async function call<T>(
-    block: Hex,
-    trie: Hex | null,
-    request: object,
-  ): Promise<T> {
-    if (trie !== null || !branches.has(block))
-      throw new Error("Unexpected fixture scope")
-    subprocess.stdin.write(
-      `${JSON.stringify({ branch: branches.get(block), ...request })}\n`,
-    )
+  async function call<T>(request: Request): Promise<T> {
+    subprocess.stdin.write(`${JSON.stringify(request)}\n`)
     const [{ value, done }] = await Promise.all([
       responses.next(),
       subprocess.stdin.flush(),
@@ -39,10 +35,56 @@ export function chopsticksFork() {
     if (done) throw new Error("Chopsticks fixture closed while serving a block")
     return JSON.parse(value)
   }
+  const values = (branch: string, keys: Hex[]) =>
+    call<(Hex | null)[]>({ branch, kind: "values", keys })
+  const page = (
+    branch: string,
+    prefix: Hex,
+    cursor: Hex | null,
+    size: number,
+  ) => call<Hex[]>({ branch, kind: "page", prefix, cursor, size })
+  return {
+    values,
+    page,
+    pin(request: PinnedBlockRequest) {
+      return call<PinnedRuntime>({ ...request, kind: "pin" })
+    },
+    overlay(branch: string, rows: RequestRows, parent?: string) {
+      return call<null>({ branch, kind: "overlay", rows, parent })
+    },
+    async readSmallPrefix(branch: string, prefix: Hex) {
+      const keys = await page(branch, prefix, null, 16)
+      if (keys.length >= 16) throw new Error("Fixture exceeds reference page")
+      const data = await values(branch, keys)
+      return keys.flatMap((key, index) => {
+        const value = data[index]
+        return value == null ? [] : [{ key, value }]
+      })
+    },
+    async close() {
+      await subprocess.stdin.end()
+      lines.close()
+      if ((await subprocess.exited) !== 0)
+        throw new Error("Chopsticks fixture failed")
+    },
+  }
+}
+
+type RequestRows = Extract<Request, { kind: "overlay" }>["rows"]
+
+export function chopsticksFork() {
+  const storage = chopsticksStorage()
+  const branches = new Map<Hex, string>()
+  function branchAt(block: Hex, trie: Hex | null = null) {
+    const branch = branches.get(block)
+    if (trie !== null || branch === undefined)
+      throw new Error("Unexpected fixture scope")
+    return branch
+  }
   const node = new RpcFixture({
-    values: (block, trie, keys) => call(block, trie, { kind: "values", keys }),
+    values: (block, trie, keys) => storage.values(branchAt(block, trie), keys),
     page: (block, trie, prefix, cursor, size) =>
-      call(block, trie, { kind: "page", prefix, cursor, size }),
+      storage.page(branchAt(block, trie), prefix, cursor, size),
   })
   const left = node.block(2, node.base)
   const right = node.block(3, node.base)
@@ -56,28 +98,7 @@ export function chopsticksFork() {
     left,
     right,
     tip,
-    async reference(hash: Hex) {
-      const keys = await call<Hex[]>(hash, null, {
-        kind: "page",
-        prefix: "0xaa",
-        cursor: null,
-        size: 16,
-      })
-      if (keys.length >= 16) throw new Error("Fixture exceeds reference page")
-      const values = await call<(Hex | null)[]>(hash, null, {
-        kind: "values",
-        keys,
-      })
-      return keys.flatMap((key, index) => {
-        const value = values[index]
-        return value == null ? [] : [{ key, value }]
-      })
-    },
-    async close() {
-      await subprocess.stdin.end()
-      lines.close()
-      if ((await subprocess.exited) !== 0)
-        throw new Error("Chopsticks fixture failed")
-    },
+    reference: (hash: Hex) => storage.readSmallPrefix(branchAt(hash), "0xaa"),
+    close: storage.close,
   }
 }

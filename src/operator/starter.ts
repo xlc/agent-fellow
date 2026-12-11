@@ -1,9 +1,5 @@
 import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
-import {
-  type ConfigInput,
-  defineConfig,
-  type InvariantGroupInput,
-} from "../config.ts"
+import { type ConfigInput, defineConfig } from "../config.ts"
 
 export type StarterChat =
   | { kind: "slack" | "telegram"; destination: string; tokenEnv: string }
@@ -19,23 +15,6 @@ export type StarterOptions = {
 export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
   const { rpcEnv, chat } = options
   const rpc = rpcEnv ? (process.env[rpcEnv] ?? "") : options.rpc
-  const groups: InvariantGroupInput[] = [
-    {
-      module: "./checks/total-issuance/index.ts",
-      checks: [{ id: "total-issuance", category: "accounting" }],
-    },
-    {
-      module: "./checks/migration-health.ts",
-      checks: [
-        { id: "migration-health", category: "migration-health" },
-        {
-          id: "migration-progress",
-          category: "migration-health",
-          migrationProgressMs: 600_000,
-        },
-      ],
-    },
-  ]
   const chatProviders: ConfigInput["chatProviders"] = chat
     ? [
         chat.kind === "matrix"
@@ -59,7 +38,20 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
         monitor: {
           trustStorageFeed: options.trustStorageFeed ?? rpc === undefined,
           limits: { evaluationTimeoutMs: 240_000, maxBufferedHeads: 128 },
-          invariants: groups,
+          invariants: [
+            {
+              module: "./checks/asset-hub/index.ts",
+              checks: [
+                { id: "total-issuance", category: "accounting" },
+                { id: "migration-health", category: "migration-health" },
+                {
+                  id: "migration-progress",
+                  category: "migration-health",
+                  migrationProgressMs: 600_000,
+                },
+              ],
+            },
+          ],
         },
       },
     ],

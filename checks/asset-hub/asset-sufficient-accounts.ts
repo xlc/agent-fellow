@@ -1,7 +1,8 @@
-import { expect } from "../src/monitor/index.ts"
-import { assetHubCheck } from "../src/runtime/polkadot.ts"
+import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { expect } from "../../src/monitor/index.ts"
+import { frameCheck } from "../shared/frame-check.ts"
 
-export const assetSufficientAccounts = assetHubCheck(
+export const assetSufficientAccounts = frameCheck(
   {
     id: "asset-sufficient-accounts",
     message:
@@ -15,6 +16,5 @@ export const assetSufficientAccounts = assetHubCheck(
     )
     return () => expect(excess()).toEqual(0n)
   },
+  { chains: [assetHubGenesis] },
 )
-
-export default [assetSufficientAccounts]

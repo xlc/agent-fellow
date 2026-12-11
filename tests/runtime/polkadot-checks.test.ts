@@ -8,13 +8,16 @@ import {
   people,
   relay,
 } from "../../.papi/descriptors/dist/index.js"
-import { assetSufficientAccounts } from "../../checks/asset-sufficient-accounts.ts"
-import disabledValidators from "../../checks/disabled-validators.ts"
+import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
+import {
+  disabledValidatorBounds,
+  disabledValidatorOrder,
+} from "../../checks/shared/disabled-validators.ts"
 import {
   accountConsumerReferences,
   accountExistenceReferences,
-} from "../../checks/system.ts"
-import { totalIssuance } from "../../checks/total-issuance/index.ts"
+} from "../../checks/shared/system.ts"
+import { totalIssuance } from "../../checks/shared/total-issuance.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -36,7 +39,8 @@ import type { JsonValue } from "../../src/types.ts"
 
 const definitions = [
   accountConsumerReferences,
-  ...disabledValidators,
+  disabledValidatorBounds,
+  disabledValidatorOrder,
   assetSufficientAccounts,
 ]
 
@@ -213,6 +217,33 @@ async function fixture(
     },
   }
 }
+
+test("compatible chains can run account checks alongside genesis-scoped checks", async () => {
+  const f = await fixture(assetHubGenesis, [
+    accountExistenceReferences,
+    accountConsumerReferences,
+    disabledValidatorBounds,
+    disabledValidatorOrder,
+    assetSufficientAccounts,
+    totalIssuance,
+  ])
+  try {
+    const outcomes = f.run([f.ready], {
+      ...f.runtime,
+      genesis: toHex(new Uint8Array(32)),
+    })
+    expect(outcomes.map(({ kind }) => kind)).toEqual([
+      "evaluated",
+      "evaluated",
+      "unsupported",
+      "unsupported",
+      "unsupported",
+      "unsupported",
+    ])
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test.each(runtimes.map(({ genesis }) => genesis))(
   "both account reference checks match a full state calculation on %s",

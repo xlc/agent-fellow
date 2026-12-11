@@ -1,19 +1,19 @@
-import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
+import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import {
   defineInvariant,
   type InvariantMetadata,
   type Unavailable,
-} from "../src/invariants/definition.ts"
+} from "../../src/invariants/definition.ts"
 import {
   type Assertion,
   assertionOutcome,
   expect,
-} from "../src/invariants/expect.ts"
-import { frameMigrationControls } from "../src/runtime/frame-migrations.ts"
+} from "../../src/invariants/expect.ts"
+import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
 import {
   type MigrationState,
   migrationProgress,
-} from "../src/runtime/migrations.ts"
+} from "../../src/runtime/migrations.ts"
 
 function migrationCheck(
   metadata: InvariantMetadata,
@@ -73,5 +73,3 @@ export const migrationProgressCheck = migrationCheck(
   },
   migrationProgress,
 )
-
-export default [migrationHealth, migrationProgressCheck]

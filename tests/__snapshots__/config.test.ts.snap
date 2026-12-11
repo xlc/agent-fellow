@@ -3,113 +3,145 @@
 exports[`the dry-run example validates and keeps signer settings out of monitor configuration: invariants by chain 1`] = `
 [
   {
+    "available": [
+      "account-existence-references",
+      "account-consumer-references",
+      "total-issuance",
+      "disabled-validator-bounds",
+      "disabled-validator-order",
+      "asset-sufficient-accounts",
+      "migration-health",
+      "migration-progress",
+    ],
     "chain": "Asset Hub",
     "invariants": [
       {
         "category": "migration-health",
         "id": "migration-health",
-        "module": "checks/migration-health.ts",
+        "module": "checks/asset-hub/index.ts",
       },
       {
         "category": "migration-health",
         "id": "migration-progress",
         "migrationProgressMs": 600000,
-        "module": "checks/migration-health.ts",
+        "module": "checks/asset-hub/index.ts",
       },
       {
         "category": "general",
         "id": "account-existence-references",
-        "module": "checks/system.ts",
+        "module": "checks/asset-hub/index.ts",
       },
       {
         "category": "general",
         "id": "account-consumer-references",
-        "module": "checks/system.ts",
+        "module": "checks/asset-hub/index.ts",
       },
       {
         "category": "accounting",
         "id": "total-issuance",
-        "module": "checks/total-issuance/index.ts",
+        "module": "checks/asset-hub/index.ts",
       },
     ],
   },
   {
+    "available": [
+      "account-existence-references",
+      "account-consumer-references",
+      "total-issuance",
+    ],
     "chain": "Polkadot Collectives",
     "invariants": [
       {
         "category": "general",
         "id": "account-existence-references",
-        "module": "checks/system.ts",
+        "module": "checks/collectives/index.ts",
       },
       {
         "category": "general",
         "id": "account-consumer-references",
-        "module": "checks/system.ts",
+        "module": "checks/collectives/index.ts",
       },
       {
         "category": "accounting",
         "id": "total-issuance",
-        "module": "checks/total-issuance/index.ts",
+        "module": "checks/collectives/index.ts",
       },
     ],
   },
   {
+    "available": [
+      "account-existence-references",
+      "account-consumer-references",
+      "total-issuance",
+      "disabled-validator-bounds",
+      "disabled-validator-order",
+    ],
     "chain": "Polkadot Relay",
     "invariants": [
       {
         "category": "general",
         "id": "account-existence-references",
-        "module": "checks/system.ts",
+        "module": "checks/relay/index.ts",
       },
       {
         "category": "general",
         "id": "account-consumer-references",
-        "module": "checks/system.ts",
+        "module": "checks/relay/index.ts",
       },
       {
         "category": "accounting",
         "id": "total-issuance",
-        "module": "checks/total-issuance/index.ts",
+        "module": "checks/relay/index.ts",
       },
     ],
   },
   {
+    "available": [
+      "account-existence-references",
+      "account-consumer-references",
+      "total-issuance",
+    ],
     "chain": "Polkadot People",
     "invariants": [
       {
         "category": "general",
         "id": "account-existence-references",
-        "module": "checks/system.ts",
+        "module": "checks/people/index.ts",
       },
       {
         "category": "general",
         "id": "account-consumer-references",
-        "module": "checks/system.ts",
+        "module": "checks/people/index.ts",
       },
       {
         "category": "accounting",
         "id": "total-issuance",
-        "module": "checks/total-issuance/index.ts",
+        "module": "checks/people/index.ts",
       },
     ],
   },
   {
+    "available": [
+      "account-existence-references",
+      "account-consumer-references",
+      "total-issuance",
+    ],
     "chain": "Polkadot Coretime",
     "invariants": [
       {
         "category": "general",
         "id": "account-existence-references",
-        "module": "checks/system.ts",
+        "module": "checks/coretime/index.ts",
       },
       {
         "category": "general",
         "id": "account-consumer-references",
-        "module": "checks/system.ts",
+        "module": "checks/coretime/index.ts",
       },
       {
         "category": "accounting",
         "id": "total-issuance",
-        "module": "checks/total-issuance/index.ts",
+        "module": "checks/coretime/index.ts",
       },
     ],
   },

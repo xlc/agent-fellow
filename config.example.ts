@@ -3,10 +3,15 @@ import {
   collectivesGenesis,
   coretimeGenesis,
   peopleGenesis,
-  polkadotChains,
   relayGenesis,
 } from "./src/chain/polkadot-genesis.ts"
-import { defineConfig } from "./src/config.ts"
+import { defineConfig, type InvariantGroupInput } from "./src/config.ts"
+
+const accountChecks = [
+  { id: "account-existence-references" },
+  { id: "account-consumer-references" },
+  { id: "total-issuance", category: "accounting" },
+] satisfies InvariantGroupInput["checks"]
 
 export default defineConfig({
   dryRun: true,
@@ -30,7 +35,7 @@ export default defineConfig({
         },
         invariants: [
           {
-            module: "./checks/migration-health.ts",
+            module: "./checks/asset-hub/index.ts",
             checks: [
               { id: "migration-health", category: "migration-health" },
               {
@@ -38,6 +43,7 @@ export default defineConfig({
                 category: "migration-health",
                 migrationProgressMs: 600_000,
               },
+              ...accountChecks,
             ],
           },
         ],
@@ -47,7 +53,12 @@ export default defineConfig({
       genesis: collectivesGenesis,
       label: "Polkadot Collectives",
       rpc: "ws://collectives-polkadot:9944",
-      monitor: { trustStorageFeed: true },
+      monitor: {
+        trustStorageFeed: true,
+        invariants: [
+          { module: "./checks/collectives/index.ts", checks: accountChecks },
+        ],
+      },
       // Select a verified Pause track before enabling either permission.
       governance: { track: 0, allowProposal: false, allowVote: false },
     },
@@ -58,34 +69,32 @@ export default defineConfig({
       monitor: {
         trustStorageFeed: true,
         limits: { maxBufferedHeads: 128, evaluationTimeoutMs: 240_000 },
+        invariants: [
+          { module: "./checks/relay/index.ts", checks: accountChecks },
+        ],
       },
     },
     {
       genesis: peopleGenesis,
       label: "Polkadot People",
       rpc: "ws://people-polkadot:9944",
-      monitor: { trustStorageFeed: true },
+      monitor: {
+        trustStorageFeed: true,
+        invariants: [
+          { module: "./checks/people/index.ts", checks: accountChecks },
+        ],
+      },
     },
     {
       genesis: coretimeGenesis,
       label: "Polkadot Coretime",
       rpc: "ws://coretime-polkadot:9944",
-      monitor: { trustStorageFeed: true },
-    },
-  ],
-  sharedInvariants: [
-    {
-      module: "./checks/system.ts",
-      checks: [
-        { id: "account-existence-references" },
-        { id: "account-consumer-references" },
-      ],
-      chains: [...polkadotChains],
-    },
-    {
-      module: "./checks/total-issuance/index.ts",
-      checks: [{ id: "total-issuance", category: "accounting" }],
-      chains: [...polkadotChains],
+      monitor: {
+        trustStorageFeed: true,
+        invariants: [
+          { module: "./checks/coretime/index.ts", checks: accountChecks },
+        ],
+      },
     },
   ],
   chatProviders: [

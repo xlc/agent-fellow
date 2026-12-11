@@ -1,5 +1,6 @@
+import { polkadotChains } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/monitor/index.ts"
-import { polkadotCheck } from "../../src/runtime/polkadot.ts"
+import { frameCheck } from "./frame-check.ts"
 
 const toleranceDot = 1000n
 const tolerancePlancks = toleranceDot * 10n ** 10n
@@ -17,7 +18,7 @@ export function evaluateIssuance(reported: bigint, accounted: bigint) {
   }))
 }
 
-export const totalIssuance = polkadotCheck(
+export const totalIssuance = frameCheck(
   {
     id: "total-issuance",
     message: `Native issuance and account balances differ by at least ${toleranceDot} DOT (values in plancks)`,
@@ -30,7 +31,5 @@ export const totalIssuance = polkadotCheck(
     )
     return () => evaluateIssuance(reported(), accounted())
   },
-  { revision: "2" },
+  { chains: polkadotChains, revision: "2" },
 )
-
-export default [totalIssuance]

@@ -1,7 +1,7 @@
-import { expect } from "../src/monitor/index.ts"
-import { polkadotCheck } from "../src/runtime/polkadot.ts"
+import { expect } from "../../src/monitor/index.ts"
+import { frameCheck } from "./frame-check.ts"
 
-export const accountExistenceReferences = polkadotCheck(
+export const accountExistenceReferences = frameCheck(
   {
     id: "account-existence-references",
     message:
@@ -22,7 +22,7 @@ export const accountExistenceReferences = polkadotCheck(
   },
 )
 
-export const accountConsumerReferences = polkadotCheck(
+export const accountConsumerReferences = frameCheck(
   {
     id: "account-consumer-references",
     message: "System accounts have consumers without a provider",
@@ -35,5 +35,3 @@ export const accountConsumerReferences = polkadotCheck(
     return () => expect(orphaned()).toEqual(0n)
   },
 )
-
-export default [accountExistenceReferences, accountConsumerReferences]

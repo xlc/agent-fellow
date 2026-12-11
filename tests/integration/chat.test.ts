@@ -7,7 +7,7 @@ import { createTelegramAdapter } from "@chat-adapter/telegram"
 import {
   evaluateIssuance,
   totalIssuance,
-} from "../../checks/total-issuance/index.ts"
+} from "../../checks/shared/total-issuance.ts"
 import { validateConfig } from "../../src/config.ts"
 import {
   claimNotification,

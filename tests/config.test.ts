@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
+import { checksByGenesis } from "../checks/index.ts"
 import {
   type ConfigInput,
   loadConfig,
@@ -10,6 +11,7 @@ import {
   notificationInvocation,
   validateConfig,
 } from "../src/config.ts"
+import { loadInvariants } from "../src/invariants/definition.ts"
 
 const source =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -71,17 +73,24 @@ test("the dry-run example validates and keeps signer settings out of monitor con
     join(config.dataDirectory, "chains", chain.genesis, "state.sqlite"),
   )
   expect(config.chains).toHaveLength(5)
+  expect(checksByGenesis.size).toBe(config.chains.length)
   const project = join(import.meta.dir, "..")
   expect(
-    config.chains.map((chain) => ({
-      chain: chain.label,
-      invariants: monitorConfig(config, chain).invariants.map(
-        ({ module, ...check }) => ({
-          ...check,
-          module: relative(project, module),
-        }),
-      ),
-    })),
+    await Promise.all(
+      config.chains.map(async (chain) => {
+        const available = checksByGenesis.get(chain.genesis)
+        if (!available) throw new Error(`Missing checks for ${chain.label}`)
+        const loaded = await loadInvariants(monitorConfig(config, chain))
+        return {
+          chain: chain.label,
+          available: available.map(({ id }) => id),
+          invariants: loaded.map(({ reference: { module, ...check } }) => ({
+            ...check,
+            module: relative(project, module),
+          })),
+        }
+      }),
+    ),
   ).toMatchSnapshot("invariants by chain")
   expect(Object.keys(projection).sort()).toEqual([
     "connectionTimeoutMs",

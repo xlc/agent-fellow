@@ -8,7 +8,7 @@ import { assetHub } from "../../.papi/descriptors/dist/index.js"
 import {
   accountConsumerReferences,
   accountExistenceReferences,
-} from "../../checks/system.ts"
+} from "../../checks/shared/system.ts"
 import { openStateSource } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { fromHex, toHex } from "../../src/chain/rpc.ts"

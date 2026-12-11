@@ -1,9 +1,7 @@
-import { assetHubGenesis, polkadotChains } from "../chain/polkadot-genesis.ts"
-import type { CheckProfile } from "../invariants/storage.ts"
-import { assetHubStorage } from "./asset-hub-storage.ts"
-import { frameMigrationControls } from "./frame-migrations.ts"
+import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
+import { frameMigrationControls } from "../../src/runtime/frame-migrations.ts"
 
-const profile: CheckProfile = {
+export const frameCheck = assetHubStorage.checks({
   needsExecutionRuntime: true,
   guard(runtime, codecs) {
     const { controls, observe } = frameMigrationControls(runtime, codecs)
@@ -25,13 +23,4 @@ const profile: CheckProfile = {
       },
     }
   },
-}
-
-export const polkadotCheck = assetHubStorage.checks({
-  ...profile,
-  chains: polkadotChains,
-})
-export const assetHubCheck = assetHubStorage.checks({
-  ...profile,
-  chains: [assetHubGenesis],
 })

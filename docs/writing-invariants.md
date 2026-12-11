@@ -4,45 +4,46 @@ The examples use the V1 invariant SDK. Checks share the raw watch cache and comp
 
 ## Define an invariant group
 
-Each invariant file exports a nonempty array of definitions. Each definition has an `id`, a failure `message`, a `level` of `warning` or `error`, and one assertion. Define a separate invariant for each additional assertion. Import shared computations and matcher helpers from ordinary TypeScript modules.
+Put network-specific checks in `checks/<network>/` and reusable checks and helpers in `checks/shared/`. Each network's `index.ts` default-exports the checks available for that network. The [root index](../checks/index.ts) lists those groups by genesis hash. Each check has an `id`, a failure `message`, a `level` of `warning` or `error`, and one assertion. Define a separate invariant for each additional assertion.
 
-A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message. [System checks](../checks/system.ts)
+A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message. [System checks](../checks/shared/system.ts)
 
 - `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
 - `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
-- Compute expensive diagnostic details lazily with a function and encode large amounts as strings in JSON. [Issuance check](../checks/total-issuance/index.ts)
-- The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/total-issuance/index.ts)
+- Compute expensive diagnostic details lazily with a function and encode large amounts as strings in JSON. [Issuance check](../checks/shared/total-issuance.ts)
+- The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/shared/total-issuance.ts)
 
 ### Assign checks to chains
 
-Register a group in a chain's `monitor.invariants` or in `sharedInvariants` for several chains. Each entry names the module and lists the check IDs to run. Place any settings or accounting category on the corresponding check entry. This entry runs both System checks on two chains.
+Register a network's index in its `monitor.invariants`. Each entry names the module and lists the check IDs to run. Place any settings or accounting category on the corresponding check entry. This entry runs both System checks on Polkadot Relay.
 
 ```ts
-sharedInvariants: [
+invariants: [
   {
-    module: "./checks/system.ts",
+    module: "./checks/relay/index.ts",
     checks: [
       { id: "account-existence-references" },
       { id: "account-consumer-references" },
     ],
-    chains: [firstGenesis, secondGenesis],
   },
 ],
 ```
 
-Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Set `chains: [verifiedGenesis]` in a chain-specific module to enforce its scope during runtime preparation.
+Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Configurations can also register an invariant group for multiple chains using `sharedInvariants`. Set `monitor: {}` on a chain that receives all its checks through `sharedInvariants`.
+
+`frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
 ### Optional Polkadot checks
 
 | Module and check ID | Chains | Predicate |
 | --- | --- | --- |
-| [`account-existence-references`](../checks/system.ts) | All five | Every `System.Account` with a nonzero free, reserved, or frozen balance has a provider or sufficient reference. Reports a warning for rows with neither reference. |
-| [`account-consumer-references`](../checks/system.ts) | All five | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
-| [`disabled-validator-bounds`](../checks/disabled-validators.ts) | Relay and Asset Hub | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
-| [`disabled-validator-order`](../checks/disabled-validators.ts) | Relay and Asset Hub | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
-| [`asset-sufficient-accounts`](../checks/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
+| [`account-existence-references`](../checks/shared/system.ts) | All five | Every `System.Account` with a nonzero free, reserved, or frozen balance has a provider or sufficient reference. Reports a warning for rows with neither reference. |
+| [`account-consumer-references`](../checks/shared/system.ts) | All five | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
+| [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
+| [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
 
-Register the account and session checks under `sharedInvariants` and the asset check under the Asset Hub monitor. The [example configuration](../config.example.ts) registers both account checks on all five runtimes. These modules wait for the FRAME migration controls to establish stable state. Both account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
+The [example configuration](../config.example.ts) registers both account checks on all five runtimes. To enable the session or asset checks, add their IDs under the corresponding network's monitor. These modules wait for the FRAME migration controls to establish stable state. Both account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
 
 FRAME can store a nonce without retaining a provider or sufficient reference. The existence check requires balance state. The consumer check applies to every stored account. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs)
 
@@ -145,7 +146,7 @@ Distinguish code installed in a block's post-state from the code that executed t
 
 Cache metadata/codecs by identity. At layout transitions, retain explicitly selected old/new codecs only where the invariant needs them. Do not decode mixed-schema storage with whichever metadata was most recently fetched.
 
-The storage binding compares the metadata for each declared dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Type IDs are local to each metadata version, so the binding compares type structure. The shared issuance check assumes that `System.Account` remains the native balance account store across upgrades. An incompatible storage layout produces `unsupported` while raw replication continues. [Issuance check](../checks/total-issuance/index.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
+The storage binding compares the metadata for each declared dependency across upgrades, including its storage prefix, key hashers, key and value types, and any default the check uses. Type IDs are local to each metadata version, so the binding compares type structure. The shared issuance check assumes that `System.Account` remains the native balance account store across upgrades. An incompatible storage layout produces `unsupported` while raw replication continues. [Issuance check](../checks/shared/total-issuance.ts) · [Planned runtime upgrade preflight](v1-implementation-plan.md#runtime-upgrade-preflight)
 
 ### Two-stage invariant definition
 

@@ -1,6 +1,9 @@
-import { assetHubGenesis, relayGenesis } from "../src/chain/polkadot-genesis.ts"
-import { expect } from "../src/monitor/index.ts"
-import { polkadotCheck } from "../src/runtime/polkadot.ts"
+import {
+  assetHubGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
+import { expect } from "../../src/monitor/index.ts"
+import { frameCheck } from "./frame-check.ts"
 
 const profile = { chains: [assetHubGenesis, relayGenesis] } as const
 
@@ -8,7 +11,7 @@ function indices(entries: readonly (readonly number[])[]) {
   return entries.flatMap((entry) => entry.slice(0, 1))
 }
 
-export const disabledValidatorBounds = polkadotCheck(
+export const disabledValidatorBounds = frameCheck(
   {
     id: "disabled-validator-bounds",
     message: "A disabled validator index is outside the active set",
@@ -28,7 +31,7 @@ export const disabledValidatorBounds = polkadotCheck(
   profile,
 )
 
-export const disabledValidatorOrder = polkadotCheck(
+export const disabledValidatorOrder = frameCheck(
   {
     id: "disabled-validator-order",
     message: "Disabled validator indices are out of strict order",
@@ -48,5 +51,3 @@ export const disabledValidatorOrder = polkadotCheck(
   },
   profile,
 )
-
-export default [disabledValidatorBounds, disabledValidatorOrder]

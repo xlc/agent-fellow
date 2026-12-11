@@ -241,7 +241,7 @@ test("snapshots page both tries at the target, preserve absences, and reflect co
   )
   const right = node.block(3, node.base, { "0xaa01": "0x02", "0xbbff": "0xf1" })
   node.best = left
-  const source = await open(node, { watch })
+  const source = await open(node, { probeWatch: () => watch })
   try {
     expect(await collect(source, left.hash, watch)).toEqual({
       "main:0x10": "0xee",

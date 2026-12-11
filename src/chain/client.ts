@@ -49,7 +49,7 @@ type Pin = {
 
 export type ChainSourceOptions = {
   expectedGenesisHash: Hex
-  watch?: WatchPlan | ((block: PinnedBlock) => Promise<WatchPlan>)
+  probeWatch?: (block: PinnedBlock) => WatchPlan | Promise<WatchPlan>
   trustStorageFeed?: boolean
   requestTimeoutMs?: number
   startupTimeoutMs?: number
@@ -121,7 +121,7 @@ export async function openStateSource(
       limits,
       options.trustStorageFeed ?? false,
     )
-    await source.start(options.watch ?? emptyWatch, startup)
+    await source.start(options.probeWatch, startup)
     return source
   } catch (error) {
     try {
@@ -170,7 +170,7 @@ class ChainSource implements StateSource {
   }
 
   async start(
-    watch: NonNullable<ChainSourceOptions["watch"]>,
+    probeWatch: ChainSourceOptions["probeWatch"],
     signal: AbortSignal,
   ): Promise<void> {
     await this.#subscribeStorage(signal)
@@ -204,11 +204,8 @@ class ChainSource implements StateSource {
     }
     const target = this.#best.block
     await this.withBlock(target.hash, combined, async (pinned) => {
-      await reader.probe(
-        target.hash,
-        typeof watch === "function" ? await watch(pinned) : watch,
-        pinned.signal,
-      )
+      const watch = (await probeWatch?.(pinned)) ?? emptyWatch
+      await reader.probe(target.hash, watch, pinned.signal)
       await pinned.runtime()
       const historical = await this.#legacyHeader(
         target.hash,

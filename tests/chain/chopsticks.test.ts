@@ -18,7 +18,7 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
       {
         expectedGenesisHash: node.base.hash,
         provider: node.provider,
-        watch,
+        probeWatch: () => watch,
         pageSize: 2,
         trustStorageFeed: true,
       },

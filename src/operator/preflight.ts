@@ -81,7 +81,7 @@ export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
         `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
       )
     })
-    monitors.push({ chain, registry: new InvariantRegistry(invariants) })
+    monitors.push({ chain, invariants })
   }
   return monitors
 }
@@ -90,7 +90,11 @@ export async function checkOperatorStartup(
   config: Config,
   signal: AbortSignal,
 ) {
-  for (const { chain, registry } of await checkOperatorFiles(config, signal)) {
+  for (const { chain, invariants } of await checkOperatorFiles(
+    config,
+    signal,
+  )) {
+    const registry = new InvariantRegistry(invariants)
     try {
       const source = await openStateSource(
         {
@@ -98,7 +102,7 @@ export async function checkOperatorStartup(
           endpoint: chain.rpc,
           requestTimeoutMs: chain.connectionTimeoutMs,
           startupTimeoutMs: chain.connectionTimeoutMs,
-          watch: async (block) =>
+          probeWatch: async (block) =>
             (await registry.prepareAt(chain.genesis, block)).watch,
         },
         signal,

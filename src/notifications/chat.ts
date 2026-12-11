@@ -61,17 +61,20 @@ function classify(error: unknown, posting: boolean): NotificationResult {
   return { status: posting ? "unknown" : "retryable" }
 }
 
-async function prepareSend(
+export async function deliverBotMessage(
   destination: string,
   text: string,
-  botToken: string,
+  botToken: string | undefined,
   deliveryId?: string,
-) {
-  const channel = slackChannel(destination)
-  if (channel) {
-    const client = slackClient(botToken)
-    const message = renderSlackMessage(text, deliveryId)
-    return async () => {
+): Promise<NotificationResult> {
+  if (!botToken) return { status: "permanent" }
+  let posting = false
+  try {
+    const channel = slackChannel(destination)
+    if (channel) {
+      const client = slackClient(botToken)
+      const message = renderSlackMessage(text, deliveryId)
+      posting = true
       const result = await client.chat.postMessage({
         channel,
         ...message,
@@ -81,35 +84,23 @@ async function prepareSend(
         unfurl_links: false,
         unfurl_media: false,
       })
-      return result.ts
+      return acceptedMessage(result.ts)
     }
-  }
-  if (telegramDestination(destination)) {
-    const { createTelegramAdapter } = await import("@chat-adapter/telegram")
-    const adapter = createTelegramAdapter({
-      botToken,
-      longMessages: "truncate",
-      logger,
-    })
-    const message = telegramAlert(text, deliveryId)
-    return async () =>
-      (await adapter.postChannelMessage(destination, message)).id
-  }
-}
-
-export async function deliverBotMessage(
-  destination: string,
-  text: string,
-  botToken: string | undefined,
-  deliveryId?: string,
-): Promise<NotificationResult> {
-  if (!botToken) return { status: "permanent" }
-  let send: Awaited<ReturnType<typeof prepareSend>>
-  try {
-    send = await prepareSend(destination, text, botToken, deliveryId)
-    return send ? acceptedMessage(await send()) : { status: "permanent" }
+    if (telegramDestination(destination)) {
+      const { createTelegramAdapter } = await import("@chat-adapter/telegram")
+      const adapter = createTelegramAdapter({
+        botToken,
+        longMessages: "truncate",
+        logger,
+      })
+      const message = telegramAlert(text, deliveryId)
+      posting = true
+      const result = await adapter.postChannelMessage(destination, message)
+      return acceptedMessage(result.id)
+    }
+    return { status: "permanent" }
   } catch (error) {
-    return classify(error, send !== undefined)
+    return classify(error, posting)
   }
 }
 

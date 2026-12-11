@@ -118,7 +118,10 @@ try {
   assert(evidence.some(({ path }) => path === "feed with watched writes"))
   source.close()
 
-  source = await openStateSource({ ...options, watch }, signal)
+  source = await openStateSource(
+    { ...options, probeWatch: () => watch },
+    signal,
+  )
   const reconnected = source.getBestHead()
   const reconnect = await compare(
     source,

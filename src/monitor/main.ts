@@ -121,7 +121,7 @@ function openMonitorSource(
     {
       expectedGenesisHash: repo.genesis,
       endpoint: config.rpc,
-      watch: async (pin) =>
+      probeWatch: async (pin) =>
         (await registry.prepareAt(repo.genesis, pin, previous)).watch,
       trustStorageFeed: config.trustStorageFeed,
       requestTimeoutMs: config.connectionTimeoutMs,

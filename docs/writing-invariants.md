@@ -88,6 +88,8 @@ Treasury checks require the spend counter to exceed every allocated spend ID, ve
 
 The four parachains share checks for the unincluded segment's UMP and per-channel HRMP bandwidth, XCMP queue thresholds, and exact outbound page coverage. The XCMP check combines a per-recipient page count with an index bound check, so a page outside the half-open range cannot hide a gap. Pinned samples passed on Asset Hub at 24,252,265, Collectives at 10,309,051, Coretime at 5,682,895, and People at 13,408,439. [Parachain messaging checks](../checks/shared/parachain-messaging.ts)
 
+`message-queue-integrity` checks that the service head reaches one reciprocal ring, that each book's ready range fits its page count, and that book message counts agree with all retained pages, including overweight pages. Pinned samples passed on Relay at 34,257,187, Asset Hub at 24,252,337, Collectives at 10,309,063, Coretime at 5,682,907, and People at 13,408,511. [Message queue check](../checks/shared/message-queue.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

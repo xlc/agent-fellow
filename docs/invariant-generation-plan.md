@@ -308,16 +308,6 @@ Collectives. Alliance proposal holds and collective vote references.
 
 ### Messaging and migrations
 
-#### pallet-message-queue
-
-All five. MessageQueue.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Graph | All five | `MessageQueue.BookStateFor`, `MessageQueue.ServiceHead` | BookStateFor records with ready_neighbours form one circular doubly linked ring. Every link is reciprocal, ServiceHead lies in that ring, and ServiceHead is absent if the ring is empty. Validate reciprocal links and bounded reachability from the head. An empty ring requires the head to be absent. |
-| Count | All five | `MessageQueue.BookStateFor` | Each BookStateFor record satisfies begin <= end and end - begin <= count. |
-| Group | All five | `MessageQueue.BookStateFor`, `MessageQueue.Pages` | For each queue origin, BookStateFor.message_count equals the sum of Pages.remaining across that origin's retained pages, including overweight pages outside the ready range. Treat a missing book or empty page range as zero for the corresponding total. Group remaining counts by origin, including pages outside the ready range. |
-
 #### pallet-xcm
 
 All five. XcmPallet on Relay and PolkadotXcm on the parachains.

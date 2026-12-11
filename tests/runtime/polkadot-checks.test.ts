@@ -40,6 +40,10 @@ import {
   disabledValidatorBounds,
   disabledValidatorOrder,
 } from "../../checks/shared/disabled-validators.ts"
+import {
+  parachainMessageQueue,
+  relayMessageQueue,
+} from "../../checks/shared/message-queue.ts"
 import { migrationHealth } from "../../checks/shared/migration-health.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
@@ -2645,6 +2649,112 @@ test.each([
           remove(tracker(11, 10)),
           remove(status()),
           remove(page(10, 8)),
+        ]),
+      ).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  [assetHubGenesis, parachainMessageQueue],
+  [relayGenesis, relayMessageQueue],
+] as const)(
+  "message queue reconciles ready rings and all retained messages on %s",
+  async (genesis, check) => {
+    const f = await fixture(genesis, { check })
+    const { query: hub } = await getTypedCodecs(assetHub)
+    const { query: relayQuery } = await getTypedCodecs(relay)
+    const relayOrigin = (id: number) =>
+      ({ type: "Ump", value: { type: "Para", value: id } }) as const
+    const paraOrigin = (id: number) => ({ type: "Sibling", value: id }) as const
+    const isRelay = genesis === relayGenesis
+    const origin = isRelay ? relayOrigin : paraOrigin
+    const head = f.row(
+      f.key("MessageQueue", "ServiceHead"),
+      isRelay
+        ? relayQuery.MessageQueue.ServiceHead.value.enc(relayOrigin(1))
+        : hub.MessageQueue.ServiceHead.value.enc(paraOrigin(1)),
+    )
+    const book = (
+      id: number,
+      messages: number,
+      next: number,
+      previous = next,
+      count = 1,
+    ) => {
+      const fields = {
+        begin: 4,
+        end: 5,
+        count,
+        message_count: BigInt(messages),
+        size: 0n,
+      }
+      const encoded = isRelay
+        ? relayQuery.MessageQueue.BookStateFor.value.enc({
+            ...fields,
+            ready_neighbours: {
+              prev: relayOrigin(previous),
+              next: relayOrigin(next),
+            },
+          })
+        : hub.MessageQueue.BookStateFor.value.enc({
+            ...fields,
+            ready_neighbours: {
+              prev: paraOrigin(previous),
+              next: paraOrigin(next),
+            },
+          })
+      return f.row(f.key("MessageQueue", "BookStateFor", origin(id)), encoded)
+    }
+    const page = (id: number, index: number, remaining: number) =>
+      f.row(
+        f.key("MessageQueue", "Pages", origin(id), index),
+        hub.MessageQueue.Pages.value.enc({
+          remaining,
+          remaining_size: 0,
+          first_index: 0,
+          first: 0,
+          last: 0,
+          heap: new Uint8Array(),
+        }),
+      )
+    const remove = (row: StorageChange): StorageChange => ({
+      ...row,
+      value: null,
+    })
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(f.run([head])).toMatchSnapshot("head without a ready book")
+      const first = book(1, 6, 2, 2, 2)
+      const second = book(2, 1, 1)
+      const overweight = page(1, 2, 4)
+      expect(
+        f.run([first, second, page(1, 4, 2), overweight, page(2, 4, 1)]),
+      ).toEqual(ok)
+      const disconnected = book(3, 0, 3)
+      expect(f.run([disconnected])).toMatchSnapshot(
+        "reciprocal cycle disconnected from head",
+      )
+      expect(
+        f.run([remove(disconnected), book(2, 1, 1, 2, 0), page(4, 100, 1)]),
+      ).toMatchSnapshot(
+        "broken reciprocal link, invalid book bounds and missing book",
+      )
+      expect(
+        f.run([second, remove(page(4, 100, 1)), page(1, 2, 3)]),
+      ).toMatchSnapshot("remaining overweight messages disagree with book")
+      expect(f.run([overweight])).toEqual(ok)
+      expect(
+        f.run([
+          remove(head),
+          remove(first),
+          remove(second),
+          remove(page(1, 4, 2)),
+          remove(overweight),
+          remove(page(2, 4, 1)),
         ]),
       ).toEqual(ok)
     } finally {

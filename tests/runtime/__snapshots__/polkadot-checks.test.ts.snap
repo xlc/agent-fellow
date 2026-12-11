@@ -956,6 +956,86 @@ exports[`parachain messaging checks track segment updates and exact page coverag
 }
 `;
 
+exports[`message queue reconciles ready rings and all retained messages on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: head without a ready book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 0, mismatchedMessageTotals: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: reciprocal cycle disconnected from head 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 0, mismatchedMessageTotals: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: broken reciprocal link, invalid book bounds and missing book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 1, mismatchedMessageTotals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: remaining overweight messages disagree with book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: head without a ready book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 0, mismatchedMessageTotals: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: reciprocal cycle disconnected from head 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 0, mismatchedMessageTotals: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: broken reciprocal link, invalid book bounds and missing book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: false, invalidBookBounds: 1, mismatchedMessageTotals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`message queue reconciles ready rings and all retained messages on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: remaining overweight messages disagree with book 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 0 }, received { validReadyRing: true, invalidBookBounds: 0, mismatchedMessageTotals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

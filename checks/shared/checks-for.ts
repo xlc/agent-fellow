@@ -4,6 +4,7 @@ import type {
   InvariantGroup,
 } from "../../src/invariants/definition.ts"
 import * as disabledValidators from "./disabled-validators.ts"
+import { parachainMessageQueue, relayMessageQueue } from "./message-queue.ts"
 import * as migrations from "./migration-health.ts"
 import * as parachainConsensus from "./parachain-consensus.ts"
 import * as parachainForwarding from "./parachain-forwarding.ts"
@@ -21,6 +22,8 @@ export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
     parachainConsensus,
     parachainForwarding,
     parachainMessaging,
+    { messageQueueIntegrity: parachainMessageQueue },
+    { messageQueueIntegrity: relayMessageQueue },
     preimage,
     ...local,
   ]

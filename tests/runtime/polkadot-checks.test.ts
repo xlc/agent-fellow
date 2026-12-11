@@ -56,6 +56,11 @@ import {
   accountExistenceReferences,
 } from "../../checks/shared/system.ts"
 import { totalIssuance } from "../../checks/shared/total-issuance.ts"
+import {
+  ambassadorTreasury,
+  assetHubTreasury,
+  fellowshipTreasury,
+} from "../../checks/shared/treasury.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -2456,6 +2461,79 @@ test("relay parachain validator indices use the full validator set of the matchi
     f.runner.dispose()
   }
 })
+
+test.each([
+  ["Treasury", assetHubGenesis, assetHubTreasury],
+  ["FellowshipTreasury", collectivesGenesis, fellowshipTreasury],
+  ["AmbassadorTreasury", collectivesGenesis, ambassadorTreasury],
+] as const)(
+  "treasury checks verify payout windows, allocated IDs and proposals in %s",
+  async (pallet, genesis, check) => {
+    const f = await fixture(genesis, { check })
+    const { query: hub } = await getTypedCodecs(assetHub)
+    const { query: councils } = await getTypedCodecs(collectives)
+    const treasury = hub.Treasury
+    const here = {
+      parents: 0,
+      interior: { type: "Here", value: undefined },
+    } as const
+    const counter = (next: number) =>
+      f.row(f.key(pallet, "SpendCount"), treasury.SpendCount.value.enc(next))
+    const proposal = f.row(
+      f.key(pallet, "Proposals", 6),
+      treasury.Proposals.value.enc({
+        proposer: f.address(1),
+        beneficiary: f.address(2),
+        value: 10n,
+        bond: 0n,
+      }),
+    )
+    const approved = f.row(
+      f.key(pallet, "Approvals"),
+      treasury.Approvals.value.enc([6]),
+    )
+    const spend = (id: number, expire_at: number) => {
+      const fields = {
+        asset_kind: { type: "V5", value: { location: here, asset_id: here } },
+        amount: 100n,
+        valid_from: 10,
+        expire_at,
+        status: { type: "Pending", value: undefined },
+      } as const
+      const encoded =
+        pallet === "Treasury"
+          ? treasury.Spends.value.enc({
+              ...fields,
+              beneficiary: {
+                type: "V5",
+                value: { location: here, account_id: here },
+              },
+            })
+          : councils[pallet].Spends.value.enc({
+              ...fields,
+              beneficiary: { type: "V5", value: here },
+            })
+      return f.row(f.key(pallet, "Spends", id), encoded)
+    }
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([counter(8), spend(4, 11), spend(8, 10), approved]),
+      ).toMatchSnapshot(
+        "unallocated spend ID without a payout window and orphaned approval",
+      )
+      expect(f.run([counter(9), spend(8, 11), proposal])).toEqual(ok)
+      expect(f.run([counter(7), { ...spend(8, 11), value: null }])).toEqual(ok)
+      expect(f.run([{ ...counter(7), value: null }])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

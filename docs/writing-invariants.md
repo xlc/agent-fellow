@@ -84,6 +84,8 @@ FellowshipCore and AmbassadorCore check that member evidence has a matching memb
 
 The People Identity checks reconcile parent and sub-account associations in both directions, verify username assignment, pending and unbinding relationships, and enforce registrar ordering within judgements. The sub-account check compares associations as sets because `set_subs` can store repeated entries for the same parent. All three checks passed at finalized People block 13,408,217. [People Identity checks](../checks/people/identity.ts)
 
+Treasury checks require the spend counter to exceed every allocated spend ID, verify each spend has a payout window, and resolve every local approval to its proposal. The checks passed at finalized Asset Hub block 24,252,193 and Collectives block 10,309,039. [Shared Treasury checks](../checks/shared/treasury.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

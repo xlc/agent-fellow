@@ -814,6 +814,36 @@ exports[`relay parachain validator indices use the full validator set of the mat
 ]
 `;
 
+exports[`treasury checks verify payout windows, allocated IDs and proposals in Treasury: unallocated spend ID without a payout window and orphaned approval 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { spendIdsAllocated: true, invalidWindows: 0, approvalsWithoutProposals: 0 }, received { spendIdsAllocated: false, invalidWindows: 1, approvalsWithoutProposals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`treasury checks verify payout windows, allocated IDs and proposals in FellowshipTreasury: unallocated spend ID without a payout window and orphaned approval 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { spendIdsAllocated: true, invalidWindows: 0, approvalsWithoutProposals: 0 }, received { spendIdsAllocated: false, invalidWindows: 1, approvalsWithoutProposals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`treasury checks verify payout windows, allocated IDs and proposals in AmbassadorTreasury: unallocated spend ID without a payout window and orphaned approval 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { spendIdsAllocated: true, invalidWindows: 0, approvalsWithoutProposals: 0 }, received { spendIdsAllocated: false, invalidWindows: 1, approvalsWithoutProposals: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

@@ -257,16 +257,6 @@ Asset Hub and Collectives. Referenda on Asset Hub, FellowshipReferenda and Ambas
 | Count | Asset Hub, Collectives | `ReferendumInfoFor` | In an ongoing ReferendumInfoFor entry with both blocks recorded, deciding begins before the confirming deadline. |
 | Count | Asset Hub, Collectives | `ReferendumInfoFor`, configured track IDs | An ongoing ReferendumInfoFor entry references a configured track for that pallet instance. Bind the track table per pallet instance and runtime profile. |
 
-#### pallet-treasury
-
-Asset Hub and Collectives. Treasury on Asset Hub, FellowshipTreasury and AmbassadorTreasury on Collectives.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub, Collectives | `Spends`, `SpendCount` | Every Spends index is below SpendCount. Track the maximum stored spend ID. |
-| Count | Asset Hub, Collectives | `Spends` | Each Spends record has a validity start before expiry. |
-| Join | Asset Hub, Collectives | `Approvals`, `Proposals` | Each Approvals entry points to an existing Proposals row. Apply while `spend_local` is callable in the instance. The pinned Asset Hub Treasury and both Collectives treasuries still configure a spend origin for it. |
-
 #### pallet-bounties
 
 Asset Hub. Bounties.

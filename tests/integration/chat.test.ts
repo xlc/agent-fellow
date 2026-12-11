@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { createTelegramAdapter } from "@chat-adapter/telegram"
 import {
   evaluateIssuance,
@@ -231,6 +232,8 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     username: "fixture_bot",
   }
   const user = { id: 10, is_bot: false, first_name: "Owner" }
+  const release = Promise.withResolvers<void>()
+  let stalled = false
   const posts: Array<{
     text: string
     message_thread_id?: number
@@ -245,8 +248,10 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
       const path = new URL(request.url).pathname
       if (path.endsWith("/getMe"))
         return Response.json({ ok: true, result: bot })
-      if (path.endsWith("/answerCallbackQuery"))
+      if (path.endsWith("/answerCallbackQuery")) {
+        if (stalled) await release.promise
         return Response.json({ ok: true, result: true })
+      }
       if (!path.endsWith("/sendMessage"))
         return new Response(null, { status: 404 })
       const data = (await request.json()) as (typeof posts)[number]
@@ -361,6 +366,12 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     expect((await deliver(click(41))).ok).toBe(true)
     expect(isAcknowledged(core, issue)).toBe(true)
     expect(core.db.select().from(chatCommands).all()).toHaveLength(2)
+    stalled = true
+    const response = await Promise.race([
+      deliver(click(41)),
+      sleep(3500, undefined, { ref: false }),
+    ])
+    expect(response?.status).toBe(200)
     await webhook.close()
     expect(
       posts.filter((post) => post.text.includes("Latest check result")),
@@ -374,6 +385,7 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
         .every((post) => post.message_thread_id === 41),
     ).toBe(true)
   } finally {
+    release.resolve()
     await webhook.close()
     for (const [name, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[name]

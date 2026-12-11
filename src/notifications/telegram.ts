@@ -1,5 +1,5 @@
 import { MemoryStateAdapter } from "@chat-adapter/state-memory"
-import { createTelegramAdapter } from "@chat-adapter/telegram"
+import { TelegramAdapter } from "@chat-adapter/telegram"
 import { Chat, ConsoleLogger } from "chat"
 import { z } from "zod"
 import type { Config, TelegramProvider } from "../config.ts"
@@ -22,6 +22,21 @@ const message = z.object({
 })
 const callback = z.object({ id: z.string() })
 
+class TelegramWebhookAdapter extends TelegramAdapter {
+  protected override telegramFetch<TResult>(
+    method: string,
+    payload?: Record<string, unknown> | FormData,
+    request?: { signal?: AbortSignal; timeoutMs?: number },
+  ) {
+    // Bound callback acknowledgments and replies before webhook shutdown drains them.
+    const timeoutMs = Math.min(request?.timeoutMs ?? Infinity, 2000)
+    return super.telegramFetch<TResult>(method, payload, {
+      ...request,
+      timeoutMs,
+    })
+  }
+}
+
 class TelegramCommandState extends MemoryStateAdapter {
   override async setIfNotExists(key: string, value: unknown, ttlMs?: number) {
     // Let SQLite deduplicate commands after committing their effects.
@@ -37,7 +52,7 @@ export function telegramWebhook(
   commands: NonNullable<TelegramProvider["commands"]>,
 ) {
   const id = provider.id
-  const adapter = createTelegramAdapter({
+  const adapter = new TelegramWebhookAdapter({
     botToken: credential(provider.botTokenEnv, id),
     secretToken: credential(commands.signingSecretEnv, id),
     allowedUserIds: commands.ownerUserIds,

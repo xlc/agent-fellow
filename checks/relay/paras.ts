@@ -29,18 +29,10 @@ export const parachainRegistrations = defineProfiledCheck(
     const lifecycles = keyedStorage(ParaLifecycles.resolve(runtime, codecs))
     const heads = keyedStorage(Heads.resolve(runtime, codecs))
     const hashes = keyedStorage(CurrentCodeHash.resolve(runtime, codecs))
-    const deposits = keyedStorage(
-      entries.Registrar.Paras.resolve(runtime, codecs),
-    )
     return {
       data: {
         keys: [registered.address],
-        mainTriePrefixes: [
-          lifecycles.prefix,
-          heads.prefix,
-          hashes.prefix,
-          deposits.prefix,
-        ],
+        mainTriePrefixes: [lifecycles.prefix, heads.prefix, hashes.prefix],
       },
       build({ storage, computed }) {
         const list = storage.value(registered)
@@ -51,14 +43,11 @@ export const parachainRegistrations = defineProfiledCheck(
         const lifecycle = storage.map(lifecycles)
         const head = storage.map(heads)
         const hash = storage.map(hashes)
-        const missingFromList = storage
-          .map(deposits)
-          .count(
-            "stable registered parachains outside the parachain list",
-            (_, [id]) =>
-              lifecycle.get([id])?.type === "Parachain" &&
-              !parachains.get().has(id),
-          )
+        const missingFromList = lifecycle.count(
+          "active parachain lifecycles outside the parachain list",
+          ({ type }, [id]) =>
+            parachainLifecycles.has(type) && !parachains.get().has(id),
+        )
         return computed("parachain registry integrity", () => {
           let incomplete = 0
           for (const id of parachains.get()) {
@@ -66,10 +55,18 @@ export const parachainRegistrations = defineProfiledCheck(
             const active = phase !== undefined && parachainLifecycles.has(phase)
             if (!active || !head.has([id]) || !hash.has([id])) incomplete++
           }
+          const ordered = (list.get() ?? []).every(
+            (id, index, ids) => id > (ids[index - 1] ?? -1),
+          )
           return expect({
             incompleteParachains: incomplete,
             missingFromList: missingFromList.get(),
-          }).toEqual({ incompleteParachains: 0, missingFromList: 0 })
+            ordered,
+          }).toEqual({
+            incompleteParachains: 0,
+            missingFromList: 0,
+            ordered: true,
+          })
         })
       },
     }

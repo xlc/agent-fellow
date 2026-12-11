@@ -2985,10 +2985,11 @@ test("relay parachain registration reconciles live rows, code references and man
     )
   const list = (...ids: number[]) =>
     f.row(f.key("Paras", "Parachains"), Paras.Parachains.value.enc(ids))
-  const lifecycle = f.row(
-    f.key("Paras", "ParaLifecycles", 1),
-    Paras.ParaLifecycles.value.enc({ type: "Parachain", value: undefined }),
-  )
+  const lifecycle = (id: number, type: "Parachain" | "OffboardingParachain") =>
+    f.row(
+      f.key("Paras", "ParaLifecycles", id),
+      Paras.ParaLifecycles.value.enc({ type, value: undefined }),
+    )
   const head = f.row(
     f.key("Paras", "Heads", 1),
     Paras.Heads.value.enc(new Uint8Array([1])),
@@ -3036,7 +3037,7 @@ test("relay parachain registration reconciles live rows, code references and man
     expect(
       run([
         list(2),
-        lifecycle,
+        lifecycle(1, "Parachain"),
         deposit(1, 5n),
         deposit(2, 3n),
         f.account(1, [1, 0, 0, { reserved: 7n }]),
@@ -3059,6 +3060,11 @@ test("relay parachain registration reconciles live rows, code references and man
         f.account(1, [1, 0, 0, { reserved: 8n }]),
       ]),
     ).toEqual(ok)
+    const offboarding = lifecycle(3, "OffboardingParachain")
+    expect(run([list(1, 1), offboarding])[1]).toMatchSnapshot(
+      "duplicate listed IDs and a missing offboarding parachain without a registrar deposit",
+    )
+    expect(run([list(1), remove(offboarding)])).toEqual(ok)
     expect(run([remove(wasm(assetHubGenesis))])[2]).toMatchSnapshot(
       "one deleted code row affects past and future references",
     )
@@ -3175,6 +3181,32 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         request(second),
         count(1, 2),
         remove(count(2, 1)),
+      ]),
+    ).toEqual(ok)
+    const orphanedContents = f.row(
+      f.key("Hrmp", "HrmpChannelContents", second),
+      messages.value,
+    )
+    const emptyContents = f.row(
+      messages.key,
+      Hrmp.HrmpChannelContents.value.enc([]),
+    )
+    expect(
+      f.run([
+        orphanedContents,
+        emptyContents,
+        open(0, 0),
+        requests(channel, channel, second),
+      ]),
+    ).toMatchSnapshot(
+      "contents without an open channel, a stored empty queue and duplicate requests",
+    )
+    expect(
+      f.run([
+        remove(orphanedContents),
+        messages,
+        open(2, 3),
+        requests(channel, second),
       ]),
     ).toEqual(ok)
     expect(f.run([meta(6n, 5n)])[0]).toMatchSnapshot(

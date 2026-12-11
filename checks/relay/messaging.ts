@@ -121,6 +121,10 @@ export const hrmpChannels = defineProfiledCheck(
               0,
             ),
           }))
+        const invalidContents = sizes.count(
+          "empty HRMP contents or contents without an open channel",
+          ({ count }, key) => count === 0 || !open.has(key),
+        )
         const wrongSizes = open.count(
           "HRMP channels with mismatched message statistics",
           ({ msg_count, total_size }, key) => {
@@ -137,11 +141,13 @@ export const hrmpChannels = defineProfiledCheck(
             invalidEgress: missingEgress.get(),
             unindexedChannels: unindexed.get(),
             channelsWithWrongTotals: wrongSizes.get(),
+            invalidChannelContents: invalidContents.get(),
           }).toEqual({
             invalidIngress: 0,
             invalidEgress: 0,
             unindexedChannels: 0,
             channelsWithWrongTotals: 0,
+            invalidChannelContents: 0,
           }),
         )
       },
@@ -206,15 +212,18 @@ export const hrmpOpenRequests = defineProfiledCheck(
             )
               mismatchedCounts++
           }
+          const list = queued.get() ?? []
           return expect({
             unlistedRequests: unlisted.get(),
-            unbackedListEntries: (queued.get() ?? []).filter(
+            unbackedListEntries: list.filter(
               (channel) => !pending.has([channel]),
             ).length,
+            duplicateListEntries: list.length - listed.get().size,
             sendersWithWrongCounts: mismatchedCounts,
           }).toEqual({
             unlistedRequests: 0,
             unbackedListEntries: 0,
+            duplicateListEntries: 0,
             sendersWithWrongCounts: 0,
           })
         })

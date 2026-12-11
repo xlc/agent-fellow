@@ -1100,7 +1100,7 @@ exports[`relay parachain registration reconciles live rows, code references and 
   },
   {
     "kind": "evaluated",
-    "message": "Expected { incompleteParachains: 0, missingFromList: 0 }, received { incompleteParachains: 1, missingFromList: 1 }",
+    "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 1, missingFromList: 1, ordered: true }",
     "status": "error",
   },
   {
@@ -1114,6 +1114,14 @@ exports[`relay parachain registration reconciles live rows, code references and 
     "status": "error",
   },
 ]
+`;
+
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: duplicate listed IDs and a missing offboarding parachain without a registrar deposit 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 0, missingFromList: 1, ordered: false }",
+  "status": "error",
+}
 `;
 
 exports[`relay parachain registration reconciles live rows, code references and manager reserves: one deleted code row affects past and future references 1`] = `
@@ -1133,12 +1141,31 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
   },
   {
     "kind": "evaluated",
-    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0 }, received { invalidIngress: 0, invalidEgress: 1, unindexedChannels: 1, channelsWithWrongTotals: 1 }",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 1, unindexedChannels: 1, channelsWithWrongTotals: 1, invalidChannelContents: 0 }",
     "status": "error",
   },
   {
     "kind": "evaluated",
-    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 1, unbackedListEntries: 1, sendersWithWrongCounts: 2 }",
+    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 1, unbackedListEntries: 1, duplicateListEntries: 0, sendersWithWrongCounts: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: contents without an open channel, a stored empty queue and duplicate requests 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 2 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 1, sendersWithWrongCounts: 0 }",
     "status": "error",
   },
 ]

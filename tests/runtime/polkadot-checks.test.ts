@@ -596,7 +596,11 @@ const poolReason = {
 test.each(runtimes)(
   "balances checks decode chain-local reason variants on $specName",
   async ({ genesis, descriptor }) => {
-    const checks = await balanceReasonChecks(descriptor, genesis)
+    const checks = Object.fromEntries(
+      Object.entries(await balanceReasonChecks(descriptor, genesis)).filter(
+        ([name]) => name.endsWith("Reasons"),
+      ),
+    )
     const f = await fixture(genesis, checks)
     const { query } = await getTypedCodecs(descriptor)
     const account = f.address(1)
@@ -649,6 +653,93 @@ test.each(runtimes)(
         }),
       )
       expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each(runtimes)(
+  "balance joins track changes to source and account rows on $specName",
+  async ({ genesis, descriptor }) => {
+    const checks = Object.fromEntries(
+      Object.entries(await balanceReasonChecks(descriptor, genesis)).filter(
+        ([name]) => name.endsWith("Covered"),
+      ),
+    )
+    const f = await fixture(genesis, checks)
+    const { query } = await getTypedCodecs(descriptor)
+    const account = f.address(1)
+    const hold = (amount: bigint) =>
+      f.row(
+        f.key("Balances", "Holds", account),
+        amount === 0n
+          ? null
+          : query.Balances.Holds.value.enc([{ id: sessionReason, amount }]),
+      )
+    const lock = (amount: bigint) =>
+      f.row(
+        f.key("Balances", "Locks", account),
+        amount === 0n
+          ? null
+          : query.Balances.Locks.value.enc([
+              {
+                id: "0x0000000000000000",
+                amount,
+                reasons: { type: "All", value: undefined },
+              },
+            ]),
+      )
+    const scenarios = [
+      { holds: 8n, locks: 10n, account: null },
+      { holds: 8n, locks: 10n, account: { reserved: 8n, frozen: 10n } },
+      { holds: 8n, locks: 11n, account: { reserved: 7n, frozen: 10n } },
+      { holds: 0n, locks: 0n, account: null },
+    ]
+    try {
+      for (const sample of scenarios) {
+        const outcomes = f.run([
+          f.ready,
+          hold(sample.holds),
+          lock(sample.locks),
+          f.account(1, sample.account ? [1, 0, 0, sample.account] : null),
+        ])
+        const expected = [
+          sample.holds > (sample.account?.reserved ?? 0n),
+          sample.locks > (sample.account?.frozen ?? 0n),
+        ]
+        expect(
+          outcomes.map(
+            (outcome) =>
+              outcome.kind === "evaluated" && outcome.status === "error",
+          ),
+        ).toEqual(expected)
+        expect(outcomes.map(({ kind }) => kind)).toEqual([
+          "evaluated",
+          "evaluated",
+        ])
+      }
+      f.run([hold(1n), lock(1n)])
+      const { projections } = f.runner.sdk.counters
+      f.run([f.account(2, [1, 0, 0, { reserved: 1n, frozen: 1n }])])
+      expect(f.runner.sdk.counters.projections).toBe(projections)
+
+      if (genesis === relayGenesis || genesis === assetHubGenesis) {
+        const freeze = f.row(
+          f.key("Balances", "Freezes", account),
+          query.Balances.Freezes.value.enc([{ id: poolReason, amount: 2n }]),
+        )
+        const balance = (frozen: bigint) =>
+          f.account(1, [1, 0, 0, { reserved: 1n, frozen }])
+        expect(f.run([freeze, balance(1n)])[1]).toMatchObject({
+          kind: "evaluated",
+          status: "error",
+        })
+        expect(f.run([balance(2n)])[1]).toEqual({
+          kind: "evaluated",
+          status: "ok",
+        })
+      }
     } finally {
       f.runner.dispose()
     }

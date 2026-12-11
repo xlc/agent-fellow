@@ -5,6 +5,7 @@ import type { Value } from "../reactive/computed.ts"
 import type { BranchStorage, ValueDescriptor } from "../reactive/storage.ts"
 import type { JsonValue } from "../types.ts"
 import {
+  type CheckContext,
   defineInvariant,
   type InvariantDefinition,
   type InvariantLevel,
@@ -103,16 +104,42 @@ export function defineStorageCheck(
     codecs: StorageCodecs,
   ) => Evaluate,
 ): InvariantDefinition {
+  return defineProfiledCheck(level, profile, (runtime, codecs) => {
+    const reads = planReads((reads) => setup(reads, runtime, codecs))
+    return {
+      data: reads.data,
+      build({ storage, computed }, settings) {
+        const evaluate = reads.bind(storage)
+        return computed("assertion", () => evaluate(settings))
+      },
+    }
+  })
+}
+
+export function defineProfiledCheck(
+  level: InvariantLevel,
+  profile: CheckProfile,
+  declare: (
+    runtime: RuntimeContext,
+    codecs: StorageCodecs,
+  ) => {
+    data: WatchPlan
+    build(
+      context: CheckContext,
+      settings: () => JsonValue | undefined,
+    ): Value<Assertion>
+  },
+): InvariantDefinition {
   return defineInvariant(level, {
     revision: profile.revision ?? "1",
     chains: profile.chains,
     needsExecutionRuntime: profile.needsExecutionRuntime,
     declare(runtime, codecs) {
       const guard = profile.guard?.(runtime, codecs)
-      const reads = planReads((reads) => setup(reads, runtime, codecs))
+      const { data, build } = declare(runtime, codecs)
       return {
         controls: guard?.controls ?? { keys: [], mainTriePrefixes: [] },
-        data: reads.data,
+        data,
         select(context) {
           const decision = guard?.select(context)
           if (decision && decision.kind !== "ready") return decision
@@ -120,10 +147,8 @@ export function defineStorageCheck(
             kind: "run",
             observation: decision?.observation,
             key: runtimeIdentity(runtime.installed),
-            build({ storage, computed }) {
-              const evaluate = reads.bind(storage)
-              const settings = () => context.settings.get().settings
-              return computed("assertion", () => evaluate(settings))
+            build(scope) {
+              return build(scope, () => context.settings.get().settings)
             },
           }
         },

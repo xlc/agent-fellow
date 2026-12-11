@@ -78,15 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Accounts, assets and Coretime
 
-#### pallet-balances
-
-Balances and its native `System.Account` store.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | All five | `Balances.Holds`, `System.Account` | For each owner in Balances.Holds, sum its hold amounts. The sum must be no greater than System.Account.data.reserved for the owner. A missing System.Account contributes zero. |
-| Join | All five | `Balances.Locks`, `Balances.Freezes`, `System.Account` | For each owner in Balances.Locks or Balances.Freezes, the largest stored lock or freeze amount is at most System.Account.data.frozen for that owner. A missing System.Account contributes zero. |
-
 #### pallet-assets
 
 Asset Hub uses Assets, PoolAssets and ForeignAssets. People uses Assets and PoolAssets. Apply each predicate independently in each instance. Only Assets uses AssetsHolder on either chain.

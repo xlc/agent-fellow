@@ -58,6 +58,8 @@ The optional consensus checks cover the v2.7.0 reference layouts. The [relay mod
 
 The optional accounting checks cover Asset Hub staking, delegated staking, vesting, indices, DAP, and asset freeze reasons. Balance holds use chain-specific reason layouts on all five references. Relay and Asset Hub also expose balance freeze reasons. The asset holder checks cover amounts and reason uniqueness on Asset Hub and People. [Asset Hub accounting](../checks/asset-hub/accounting.ts) · [Balance reasons](../checks/shared/balance-reasons.ts) · [Asset holder checks](../checks/shared/asset-holder.ts)
 
+On all five reference layouts, `balance-holds-covered` checks each account’s reserved balance against the sum of its holds. `balance-restrictions-covered` checks its frozen balance against every lock and freeze. A missing account contributes zero. Both checks track account changes only for owners with a relevant hold, lock, or freeze row. [Balance checks](../checks/shared/balance-reasons.ts)
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

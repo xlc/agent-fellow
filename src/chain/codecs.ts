@@ -21,6 +21,7 @@ export type StorageCodec = {
   readonly layout: Hex
   readonly identity: string
   readonly fallback: unknown
+  readonly keyDecodable: boolean
   key(...args: readonly unknown[]): Hex
   prefix(...args: unknown[]): Hex
   decodeKey(key: Hex): readonly unknown[] | null
@@ -111,6 +112,7 @@ function buildMetadataCodecs(raw: Uint8Array) {
       identity: JSON.stringify([identity, pallet, entry]),
       layout: storageLayout(metadata.lookup, storage, item),
       fallback: codec.fallback,
+      keyDecodable: invertible,
       prefix,
       key(...args) {
         if (args.length !== codec.len)

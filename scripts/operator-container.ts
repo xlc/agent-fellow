@@ -14,10 +14,8 @@ async function run(args: string[]) {
   const [command, ...options] = args
   if (command === "start" && options.length === 0) {
     return runCli(["--config", configPath], async (context) => {
-      await checkOperatorStartup(context.config, context.signal)
-      console.error(
-        "Startup checks passed. Starting monitors and loading their snapshots.",
-      )
+      await checkOperatorFiles(context.config, context.signal)
+      console.error("Configuration checks passed. Starting chain workers.")
       await startService(context)
     })
   }

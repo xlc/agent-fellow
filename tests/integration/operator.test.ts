@@ -198,7 +198,12 @@ test("operator startup probes declared storage, reports first results, and reope
   const node = new RpcFixture()
   let probed = false
   const server = loopback(node, ({ method, params }) => {
-    if (method === "state_getKeysPaged" && params?.[0] === "0xaa") probed = true
+    if (
+      method === "state_getKeysPaged" &&
+      params?.[0] === "0xaa" &&
+      params[1] === 1
+    )
+      probed = true
     return false
   })
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-operator-"))
@@ -260,6 +265,7 @@ test("operator startup probes declared storage, reports first results, and reope
     const next = node.block(2, node.base, { "0xaa01": "0x01" })
     let sequence = 0
     for (const expected of [node.base, next]) {
+      probed = false
       node.select(expected)
       const log = Bun.file(join(directory, `service-${expected.number}.log`))
       process = launchCli(path, log)
@@ -278,6 +284,7 @@ test("operator startup probes declared storage, reports first results, and reope
         status.chains[0]?.checkpoint?.sequence ?? 0,
       ).toBeGreaterThanOrEqual(sequence)
       expect(status.chains[0]?.checks[0]?.checkpointState).toBe("aligned")
+      expect(probed).toBe(true)
       expect(formatOperatorStatus(status)).toContain(
         "fixture-accounting (1) — ok",
       )

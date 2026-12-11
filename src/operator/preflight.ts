@@ -99,12 +99,7 @@ export async function checkOperatorStartup(
           requestTimeoutMs: chain.connectionTimeoutMs,
           startupTimeoutMs: chain.connectionTimeoutMs,
           watch: async (block) =>
-            (
-              await registry.prepareAt(chain.genesis, block, {
-                keys: [],
-                mainTriePrefixes: [],
-              })
-            ).watch,
+            (await registry.prepareAt(chain.genesis, block)).watch,
         },
         signal,
       )

@@ -55,7 +55,11 @@ function declare(
 export class InvariantRegistry {
   readonly #codecs = new StorageCodecs()
   constructor(readonly checks: readonly LoadedInvariant[]) {}
-  async prepareAt(genesis: Hex, pin: PinnedBlock, previous: WatchPlan) {
+  async prepareAt(
+    genesis: Hex,
+    pin: PinnedBlock,
+    previous: WatchPlan = { keys: [], mainTriePrefixes: [] },
+  ) {
     const installed = await pin.runtime()
     let execution: RuntimeContext["execution"] = null
     if (

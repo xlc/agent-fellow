@@ -112,16 +112,17 @@ export async function followSelectedHeads(
   }
 }
 
-function openMonitorSource({
-  config,
-  repo,
-  signal,
-}: Parameters<MonitorWork>[0]) {
+function openMonitorSource(
+  { config, repo, signal }: Parameters<MonitorWork>[0],
+  registry: InvariantRegistry,
+) {
+  const previous = repo.readCheckpoint().active?.best.watch
   return openStateSource(
     {
       expectedGenesisHash: repo.genesis,
       endpoint: config.rpc,
-      watch: repo.readCheckpoint().active?.best.watch,
+      watch: async (pin) =>
+        (await registry.prepareAt(repo.genesis, pin, previous)).watch,
       trustStorageFeed: config.trustStorageFeed,
       requestTimeoutMs: config.connectionTimeoutMs,
       startupTimeoutMs: config.connectionTimeoutMs,
@@ -143,7 +144,7 @@ function openMonitorSource({
 
 export const startMonitor: MonitorWork = async (session) => {
   const registry = new InvariantRegistry(await loadInvariants(session.config))
-  const source = await openMonitorSource(session)
+  const source = await openMonitorSource(session, registry)
   try {
     await followSelectedHeads(source, registry, session)
   } finally {

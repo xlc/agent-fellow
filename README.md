@@ -4,6 +4,17 @@
 
 V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. The Polkadot Asset Hub issuance check requires the absolute difference between reported native DOT issuance and summed account balances to be below 1,000 DOT.
 
+## Quickstart
+
+With Docker and Compose 2.30 or newer, copy the starter config from a fresh checkout and start Asset Hub monitoring.
+
+```sh
+cp -n config.compose.example.ts config.ts
+docker compose up -d
+```
+
+Compose starts the Polkadot relay and Asset Hub nodes and waits for them to synchronize before starting the monitor. Chat is optional and the starter configuration leaves governance signing disabled. With Bun installed, `bun run operator setup` guides you through bundled or existing nodes and optional chat delivery. [Setup and status commands](docs/operations.md#operator-quickstart)
+
 ## Documentation
 
 | Document | Covers |
@@ -11,7 +22,7 @@ V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incrementa
 | [Architecture](docs/architecture.md) | Process boundaries, state replication, atomic commits, result delivery, and governance |
 | [Writing invariants](docs/writing-invariants.md) | The reactive SDK, incremental operators, runtime profiles, and migration handling |
 | [Operations](docs/operations.md) | Startup, recovery, configuration, and deployment requirements |
-| [V1 implementation plan](docs/v1-implementation-plan.md) | Operator status, runtime preflight, and remaining Fellowship governance work |
+| [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining operator verification, runtime preflight, chat log forwarding, and Fellowship governance |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
 
 ## Development

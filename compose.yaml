@@ -1,0 +1,35 @@
+name: agent-fellow
+
+services:
+  agent-fellow:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    entrypoint: [bun, --no-env-file, scripts/operator-container.ts]
+    command: [start]
+    init: true
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 1m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    networks: [rpc]
+    env_file:
+      - path: ${AGENT_FELLOW_ENV_FILE:-./.env.agent-fellow}
+        required: false
+        format: raw
+    volumes:
+      - agent-data:/var/lib/agent-fellow
+      - type: bind
+        source: ${AGENT_FELLOW_CONFIG:-./config.ts}
+        target: /opt/agent-fellow/config.ts
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  rpc:
+
+volumes:
+  agent-data:

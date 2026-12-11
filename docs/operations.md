@@ -2,6 +2,35 @@
 
 This document describes the stock full-node setup and the planned V1 operating model for `agent-fellow`.
 
+## Operator quickstart
+
+From the repository root, use Docker with Compose 2.30 or newer and a readable `config.ts`. On a fresh checkout, start with the bundled Polkadot relay and Asset Hub nodes.
+
+```sh
+cp -n config.compose.example.ts config.ts
+docker compose up -d
+```
+
+The nodes use named volumes and wait for their readiness checks before the monitor starts. During cold synchronization, `docker compose ps -a` shows node health, and `docker compose logs -f polkadot asset-hub-polkadot` shows progress. Rerunning `docker compose up -d` reuses those volumes. `AGENT_FELLOW_NODE_START_PERIOD` sets the bundled node health-check grace period, which defaults to two hours. After the nodes are healthy, the service checks config mounts, state-directory access, network identity, and the RPC capabilities for the declared watches before beginning its first snapshot. [Historical startup measurements](#running-the-full-nodes)
+
+For an existing Asset Hub full node, pass its WebSocket URL to `assetHubStarter({ rpc: "wss://..." })` in `config.ts`, then run `docker compose -f compose.yaml up -d` to start the service alone. For an authenticated endpoint, use `assetHubStarter({ rpcEnv: "ASSET_HUB_RPC" })` and put the URL in the deployment environment. The endpoint must be reachable inside the service container. Supply a private endpoint with the required RPC methods and enable `trustStorageFeed` only after verifying its wildcard storage feed. [Verify the chain adapter](#verify-the-chain-adapter)
+
+### Guided setup and day-to-day commands
+
+From the checkout, run `bun run operator setup`. For a standalone host helper, `bun run build:operator` builds `dist/agent-fellow`. Run `./dist/agent-fellow setup` from the checkout or use `agent-fellow setup` when the executable is installed on your path. Setup asks about the node and optional chat routes, writes the starter configuration, and checks the config and credentials in a one-off Compose container before starting the stack. Enter a credential variable name for an authenticated RPC endpoint and set it in the same environment file used for chat credentials. Rerun setup to reuse the existing configuration and volumes. Pass `--external` when using a hand-written config for an existing node. The helper remembers the mode for configurations it generates.
+
+For chat, put the configured provider's named credential in `.env.agent-fellow`, such as `SLACK_BOT_TOKEN=…`. Compose passes that file's values to the service. Use `AGENT_FELLOW_ENV_FILE` to select another credential file or `AGENT_FELLOW_CONFIG` to select another config. Use the provider destination format in the chat configuration guide. [Chat provider setup](#configure-chat-providers)
+
+```sh
+bun run operator status
+bun run operator status --json
+bun run operator test-chat ops
+bun run operator logs
+bun run operator stop
+```
+
+`status` shows container state during sync and persisted results once the monitor is running. JSON output includes both snapshots and sets `monitor` to `null` while the service is unavailable. `test-chat` sends one explicitly requested test message from a one-off container. For a Matrix account with an active command session, stop the service before testing so the one-off process can take the device lock. `stop` keeps volumes for the next start. With just Docker, run `docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status` after the service starts. Add `--json` to this in-container command for the persisted results alone. For the direct external-node deployment, use `docker compose -f compose.yaml` for subsequent Compose commands.
+
 ## Running the full nodes
 
 Run from the repository root.
@@ -324,7 +353,7 @@ Both entries ran the shipped migration-health check against the private Asset Hu
 
 A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the retry and backoff. `Session restart limit reached` means that chain role has stopped and needs operator attention.
 
-Inspect the core and monitor databases separately to compare subsequent committed results with the monitor checkpoint. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Inspect persisted state](#inspect-persisted-state) · [Planned operator status command](v1-implementation-plan.md#operator-status)
+Use the operator status command to compare the monitor checkpoint with results received by the core. Its database reads show committed progress, and the Compose table or service logs show process state. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Operator commands](#guided-setup-and-day-to-day-commands) · [Inspect persisted state](#inspect-persisted-state)
 
 ### Back up and restore a release
 
@@ -410,5 +439,7 @@ Run the inspection command against the core database or a single chain’s monit
 bun scripts/inspect-state.ts --database data/agent.sqlite --limit 20
 bun scripts/inspect-state.ts --database "$MONITOR_DB" --prefix 0x --limit 10
 ```
+
+For a service summary, run `bun scripts/inspect-state.ts --config ./config.ts`. Add `--genesis <hash>` to select a chain or `--json` for structured output. The summary reads a snapshot of each database and compares the per-check result sequence with the captured checkpoint. It shows stale results, monitor results awaiting core ingestion, synchronization gaps, and pending or uncertain deliveries.
 
 Core observations include their source block, sequence, outcome and orphan status. The governance list shows each Pause action’s evidence, target, selected referendum, status and latest decision. The separate governance-attempt list keeps the original evidence, target, extrinsic hash, unresolved reason and finalized block visible after an action is superseded or a target is removed. A finalized dispatch failure records the attempt ID and whether the outer call or proxy failed. Later observations for the same incident and owner intent preserve that failure. A live decision with reason `no-verified-runtime-adapter` means the core recognized an eligible violation and blocked signing for that target. Monitor output identifies the active generation, applied best block, finalized boundary, sequence and pending outbox frames. Use `--key` for an exact raw value or `--prefix` for ordered cached rows. Add `--child` with a hex trie ID to inspect a child trie. The default row limit is 50 and the maximum is 1,000. An empty result means the selected key or prefix has no cached rows at the displayed checkpoint. Pending frames carry their own source block and sequence.

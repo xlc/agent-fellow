@@ -1,0 +1,25 @@
+services:
+  agent-fellow:
+    depends_on:
+      polkadot:
+        condition: service_healthy
+      asset-hub-polkadot:
+        condition: service_healthy
+
+  polkadot:
+    extends:
+      file: deploy/compose.yaml
+      service: polkadot
+    healthcheck:
+      start_period: ${AGENT_FELLOW_NODE_START_PERIOD:-2h}
+
+  asset-hub-polkadot:
+    extends:
+      file: deploy/compose.yaml
+      service: asset-hub-polkadot
+    healthcheck:
+      start_period: ${AGENT_FELLOW_NODE_START_PERIOD:-2h}
+
+volumes:
+  polkadot-data:
+  asset-hub-data:

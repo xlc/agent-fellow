@@ -3,8 +3,10 @@ import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import { bytes, toHex } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
+import { loadConfig } from "../src/config.ts"
 import { encodeAddress } from "../src/db/bytes.ts"
 import type { HeadContext } from "../src/db/state-types.ts"
+import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
 
 type Selection = {
   key?: string
@@ -152,9 +154,23 @@ if (import.meta.main) {
     .scriptName("inspect-state")
     .option("database", {
       type: "string",
-      demandOption: true,
       description: "Path to an existing monitor or core SQLite database",
     })
+    .option("config", {
+      type: "string",
+      description: "Configuration for a read-only service status summary",
+    })
+    .option("genesis", {
+      type: "string",
+      description: "Limit the service summary to one chain",
+    })
+    .option("json", {
+      type: "boolean",
+      description: "Print the service summary as JSON",
+    })
+    .conflicts("config", ["database", "key", "prefix", "child"])
+    .implies("genesis", "config")
+    .implies("json", "config")
     .option("key", {
       type: "string",
       description: "Exact cached storage key in hex",
@@ -176,9 +192,23 @@ if (import.meta.main) {
     .help()
     .parseAsync()
   try {
-    console.log(
-      JSON.stringify(inspectState(options.database, options), null, 2),
-    )
+    if (options.config) {
+      const status = await operatorStatus(
+        await loadConfig(options.config),
+        options.genesis,
+      )
+      console.log(
+        options.json
+          ? JSON.stringify(status, null, 2)
+          : formatOperatorStatus(status),
+      )
+    } else if (options.database) {
+      console.log(
+        JSON.stringify(inspectState(options.database, options), null, 2),
+      )
+    } else {
+      throw new Error("Select --database or --config")
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Inspection failed")
     process.exitCode = 1

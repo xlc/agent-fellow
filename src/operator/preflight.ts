@@ -1,0 +1,128 @@
+import { constants } from "node:fs"
+import { access, mkdir, mkdtemp, rmdir, stat } from "node:fs/promises"
+import { join } from "node:path"
+import { openStateSource } from "../chain/client.ts"
+import { ChainError } from "../chain/source.ts"
+import {
+  type Command,
+  type Config,
+  ConfigurationError,
+  monitorConfig,
+  providerCredentialKeys,
+} from "../config.ts"
+import { loadInvariants } from "../invariants/definition.ts"
+import { InvariantRegistry } from "../runtime/registry.ts"
+
+async function checkCommand(command: Command, field: string) {
+  try {
+    const [cwd, entry] = await Promise.all([
+      stat(command.cwd),
+      stat(command.entry),
+    ])
+    if (!cwd.isDirectory() || !entry.isFile())
+      throw new Error("Invalid command paths")
+    await access(command.cwd, constants.X_OK)
+    await access(
+      command.entry,
+      command.runtime === "bun" ? constants.R_OK : constants.X_OK,
+    )
+  } catch {
+    throw new ConfigurationError(
+      `${field} is unavailable. Check its entry and working directory mounts.`,
+    )
+  }
+}
+
+async function checkWritableDirectory(path: string, field: string) {
+  try {
+    await mkdir(path, { recursive: true })
+    const probe = await mkdtemp(join(path, ".startup-"))
+    await rmdir(probe)
+  } catch {
+    throw new ConfigurationError(
+      `${field} is not writable. Mount a volume writable by the service user.`,
+    )
+  }
+}
+
+export async function checkOperatorFiles(config: Config, signal: AbortSignal) {
+  signal.throwIfAborted()
+  await checkWritableDirectory(config.dataDirectory, "dataDirectory")
+  for (const provider of config.chatProviders) {
+    const field = `Chat provider ${provider.id}`
+    if (provider.kind === "script") {
+      await checkCommand(provider.command, field)
+      continue
+    }
+    for (const key of providerCredentialKeys(provider)) {
+      if (!process.env[key]?.trim())
+        throw new ConfigurationError(
+          `${field} requires ${key} in the service environment.`,
+        )
+    }
+    if (provider.kind === "matrix" && provider.stateDirectory)
+      await checkWritableDirectory(
+        provider.stateDirectory,
+        `${field} stateDirectory`,
+      )
+  }
+  const monitors = []
+  for (const chain of config.chains) {
+    signal.throwIfAborted()
+    for (const check of chain.checks)
+      await checkCommand(
+        check.command,
+        `Chain ${chain.label}, check ${check.id}`,
+      )
+    if (!chain.monitor) continue
+    const projected = monitorConfig(config, chain)
+    const invariants = await loadInvariants(projected).catch(() => {
+      throw new ConfigurationError(
+        `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
+      )
+    })
+    monitors.push({ chain, registry: new InvariantRegistry(invariants) })
+  }
+  return monitors
+}
+
+export async function checkOperatorStartup(
+  config: Config,
+  signal: AbortSignal,
+) {
+  for (const { chain, registry } of await checkOperatorFiles(config, signal)) {
+    try {
+      const source = await openStateSource(
+        {
+          expectedGenesisHash: chain.genesis,
+          endpoint: chain.rpc,
+          requestTimeoutMs: chain.connectionTimeoutMs,
+          startupTimeoutMs: chain.connectionTimeoutMs,
+          watch: async (block) =>
+            (
+              await registry.prepareAt(chain.genesis, block, {
+                keys: [],
+                mainTriePrefixes: [],
+              })
+            ).watch,
+        },
+        signal,
+      )
+      source.close()
+    } catch (error) {
+      signal.throwIfAborted()
+      const kind = error instanceof ChainError ? error.kind : undefined
+      if (kind === "genesis-mismatch")
+        throw new ConfigurationError(
+          `Chain ${chain.label} has the wrong RPC genesis. Use an endpoint for ${chain.genesis}.`,
+        )
+      if (kind === "unsupported" || kind === "incomplete")
+        throw new ConfigurationError(
+          `Chain ${chain.label} failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node.`,
+        )
+      throw new ConfigurationError(
+        `Chain ${chain.label} could not initialize RPC. Check that its WebSocket endpoint is reachable from the service and the node is synchronized.`,
+      )
+    }
+  }
+}

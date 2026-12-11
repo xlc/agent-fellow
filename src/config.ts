@@ -499,7 +499,7 @@ export function commandInvocation(
   }
 }
 
-function providerCredentialKeys(provider: ChatProvider): string[] {
+export function providerCredentialKeys(provider: ChatProvider): string[] {
   switch (provider.kind) {
     case "script":
       return provider.credentialEnv

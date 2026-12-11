@@ -2,6 +2,56 @@
 
 The examples use the V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
+## Define and register a check
+
+Use `defineStorageInvariant` for checks built from exact main-trie keys and sums over storage maps. Name the inputs and supply a synchronous evaluation function. The SDK derives the watches, binds the inputs after runtime selection, and settles aggregates before evaluating the result.
+
+```ts
+import { defineStorageInvariant, storageValue } from "../src/monitor/index.ts"
+
+export default defineStorageInvariant(
+  {
+    id: "issuance-present",
+    storage: {
+      issuance: storageValue({
+        pallet: "Balances",
+        entry: "TotalIssuance",
+        layouts: ["0x20436400d24b6bb41eccae3f031804ff086d2fa322c86ed2ac6ea9f39440ed56"],
+        parse(value) {
+          if (typeof value !== "bigint") throw new Error("Invalid issuance")
+          return value
+        },
+      }),
+    },
+  },
+  ({ issuance }) =>
+    issuance === undefined
+      ? { status: "warning", message: "Total issuance is missing" }
+      : { status: "ok", message: `Total issuance is ${issuance}` },
+)
+```
+
+- TypeScript infers `issuance` as `bigint | undefined` from the parser. An explicit `{ fallback: 0n }` handles absence and narrows the input to `bigint`. Use `{ args: [...] }` for an exact map entry. The selected metadata codec checks the key arguments at runtime.
+- `storageSum(entry, project)` types the projection parameter from the parser and exposes a `bigint` total. It processes changed rows incrementally after the initial scan. Keep the parser and projection deterministic and use string values when putting amounts in JSON result details.
+- Record layout hashes from `StorageCodecs.get(verifiedRuntime, pallet, entry).layout` after reviewing metadata and storage semantics for each target runtime. An unrecognized layout produces `unsupported`. A malformed value or parser failure produces `execution-error`.
+- Revision defaults to `"1"`. Bump it when changing a predicate should require a new finding acknowledgment. A `guard` can read declared migration controls and return `ready`, `deferred`, or `unsupported` before the SDK decodes affected data. Use `defineInvariant` for custom branch selection or other operators such as reactive maps and child-trie storage. [Asset Hub issuance check](../checks/total-issuance/index.ts)
+
+### Assign checks to chains
+
+Register a single-chain check in that chain’s `monitor.invariants`. To reuse one check on selected chains, declare its module once in the top-level `sharedInvariants`. For example, a config with two monitored chains can include this entry:
+
+```ts
+sharedInvariants: [
+  {
+    id: "issuance-present",
+    module: "./checks/issuance-present.ts",
+    chains: [firstGenesis, secondGenesis],
+  },
+],
+```
+
+Set `monitor: {}` on a chain that runs only shared invariants. Each chain runs the module against its own pinned state and records its own outcomes. Rules and known issues still refer to the chain genesis and check ID. Each check ID must be unique within its chain. Set `chains: [verifiedGenesis]` in a chain-specific module to enforce its scope during runtime preparation.
+
 ## Reactive SDK and incremental computations
 
 ### Raw state and storage atoms
@@ -216,7 +266,7 @@ Unaffected invariants continue normally. An unknown migration affecting a check 
 
 `deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork orphans the source block, the core preserves the observed violation with its block hash and records the replacement branch’s outcome separately.
 
-Set an optional `condition` on evaluated warnings and errors that owners may acknowledge in chat. Use a stable identifier such as `issuance-shortfall` that identifies the finding across observations. Keep amounts, block numbers, and other changing values in the message or details. Assign separate identifiers to findings that require separate acknowledgment. Executable checks return the same optional field. [Configuring known issues](operations.md#acknowledge-known-issues-in-slack)
+Set an optional `condition` on evaluated warnings and errors that owners may acknowledge in chat. Use a stable identifier such as `issuance-shortfall` that identifies the finding across observations. Keep amounts, block numbers, and other changing values in the message or details. Assign separate identifiers to findings that require separate acknowledgment. Executable checks return the same optional field. [Configuring known issues](operations.md#acknowledge-known-issues-in-chat)
 
 ### Resume and monitor progress
 

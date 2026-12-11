@@ -8,6 +8,8 @@
   },
   "scripts": {
     "start": "AGENT_FELLOW_CONFIG_CWD=\"$npm_config_local_prefix\" bun src/main.ts",
+    "operator": "bun --no-env-file scripts/agent-fellow.ts",
+    "build:operator": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig scripts/agent-fellow.ts --outfile dist/agent-fellow",
     "typecheck": "tsc --noEmit",
     "check": "biome check . && bun run typecheck",
     "format": "biome check --write .",

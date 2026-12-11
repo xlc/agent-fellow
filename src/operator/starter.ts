@@ -1,0 +1,83 @@
+import { type ConfigInput, defineConfig } from "../config.ts"
+import { assetHubGenesis } from "../runtime/frame-migrations.ts"
+
+export type StarterChat =
+  | { kind: "slack" | "telegram"; destination: string; tokenEnv: string }
+  | { kind: "matrix"; destination: string; tokenEnv: string; baseUrl: string }
+
+export type StarterOptions = {
+  rpc?: string
+  rpcEnv?: string
+  trustStorageFeed?: boolean
+  chat?: StarterChat
+}
+
+export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
+  const { rpcEnv, chat } = options
+  const rpc = rpcEnv ? (process.env[rpcEnv] ?? "") : options.rpc
+  const checks = [
+    {
+      id: "total-issuance",
+      module: "./checks/total-issuance/index.ts",
+      category: "accounting",
+    },
+    {
+      id: "migration-health",
+      module: "./checks/migration-health.ts",
+      category: "migration-health",
+      migrationProgressMs: 600_000,
+    },
+  ] as const
+  const chatProviders: ConfigInput["chatProviders"] = chat
+    ? [
+        chat.kind === "matrix"
+          ? {
+              id: "ops",
+              kind: "matrix",
+              baseUrl: chat.baseUrl,
+              accessTokenEnv: chat.tokenEnv,
+            }
+          : { id: "ops", kind: chat.kind, botTokenEnv: chat.tokenEnv },
+      ]
+    : []
+  return defineConfig({
+    dryRun: true,
+    dataDirectory: "/var/lib/agent-fellow",
+    chains: [
+      {
+        genesis: assetHubGenesis,
+        label: "Polkadot Asset Hub",
+        rpc: rpc ?? "ws://asset-hub-polkadot:9944",
+        monitor: {
+          trustStorageFeed: options.trustStorageFeed ?? rpc === undefined,
+          limits: { evaluationTimeoutMs: 240_000, maxBufferedHeads: 128 },
+          invariants: [...checks],
+        },
+      },
+    ],
+    chatProviders,
+    notifications: chat
+      ? [{ id: "ops", providerId: "ops", destination: chat.destination }]
+      : [],
+    rules: chat
+      ? [
+          ...checks.map(
+            ({ id }): NonNullable<ConfigInput["rules"]>[number] => ({
+              id: `${id}-error`,
+              sourceGenesis: assetHubGenesis,
+              checkId: id,
+              status: "error",
+              actions: [{ kind: "notify", notificationId: "ops" }],
+            }),
+          ),
+          {
+            id: "migration-health-warning",
+            sourceGenesis: assetHubGenesis,
+            checkId: "migration-health",
+            status: "warning",
+            actions: [{ kind: "notify", notificationId: "ops" }],
+          },
+        ]
+      : [],
+  })
+}

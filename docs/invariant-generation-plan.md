@@ -86,7 +86,6 @@ Balances and its native `System.Account` store.
 | --- | --- | --- | --- |
 | Join | All five | `Balances.Holds`, `System.Account` | For each owner in Balances.Holds, sum its hold amounts. The sum must be no greater than System.Account.data.reserved for the owner. A missing System.Account contributes zero. |
 | Join | All five | `Balances.Locks`, `Balances.Freezes`, `System.Account` | For each owner in Balances.Locks or Balances.Freezes, the largest stored lock or freeze amount is at most System.Account.data.frozen for that owner. A missing System.Account contributes zero. |
-| Count | All five | `Balances.Holds`, `Balances.Freezes` | Within each Balances.Holds or Balances.Freezes record, no two entries have the same reason variant. |
 
 #### pallet-assets
 
@@ -107,8 +106,6 @@ Asset Hub and People. AssetsHolder.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Asset Hub, People | `AssetsHolder.BalancesOnHold`, `AssetsHolder.Holds` | For each asset and account in either map, BalancesOnHold equals the sum of Holds.amount. If that sum is zero, BalancesOnHold must be absent. |
-| Count | Asset Hub, People | `AssetsHolder.Holds` | Every stored Holds amount is nonzero. |
-| Count | Asset Hub, People | `AssetsHolder.Holds` | A Holds entry contains no duplicate hold reason for an asset and account. |
 
 #### pallet-assets-freezer
 
@@ -117,7 +114,6 @@ Asset Hub. AssetsFreezer.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Asset Hub | `AssetsFreezer.FrozenBalances`, `AssetsFreezer.Freezes` | For each asset and account in either map, FrozenBalances equals the optional maximum amount in Freezes. An absent or empty Freezes list requires FrozenBalances to be absent. |
-| Count | Asset Hub | `AssetsFreezer.Freezes` | A Freezes entry contains no duplicate freeze reason for an asset and account. |
 
 #### pallet-assets-precompiles
 
@@ -161,14 +157,6 @@ Coretime. Broker.
 | Keyed | Coretime | `Broker.Regions` | Every Regions entry has an end timeslice greater than the begin timeslice in its key. |
 | Keyed | Coretime | `Broker.Regions` | Each Regions key has a nonempty core mask. Reject an all-zero decoded mask. |
 
-#### pallet-indices
-
-Asset Hub. Indices.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | Asset Hub | `Indices.Accounts` | Every permanent Accounts index has a recorded deposit of zero. |
-
 #### pallet-nfts
 
 Asset Hub. Nfts.
@@ -198,7 +186,6 @@ Asset Hub. Vesting.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Count | Asset Hub | `Vesting.Vesting`, configured schedule limit | Each Vesting entry contains at most the configured maximum number of schedules. |
-| Count | Asset Hub | `Vesting.Vesting` | Each persisted Vesting schedule has a nonzero locked amount and release rate. |
 | Join | Asset Hub | `Vesting.Vesting`, `Balances.Locks`, `ParachainSystem.ValidationData`, `ParachainSystem.LastRelayChainBlockNumber` | For the native vesting profile, the Balances.Locks entry with ID vesting followed by one ASCII space covers the sum of remaining locked amounts in Vesting.Vesting at the relay height stored in ParachainSystem.ValidationData.relay_parent_number, or LastRelayChainBlockNumber when validation data is absent. Compute remaining amounts with saturating block and amount arithmetic. A stale lock may be larger. Recompute schedule requirements with the on-chain relay clock. Measure fan-out on clock changes before enabling live. |
 
 #### pallet-proxy
@@ -308,25 +295,15 @@ Relay. StakingAhClient.
 | Read | Relay | `StakingAhClient.ValidatorSet` | When StakingAhClient.ValidatorSet contains a complete buffered validator report, its validator IDs are strictly ordered by raw AccountId32 bytes. |
 | Group | Relay | `StakingAhClient.OffenceSendQueueOffences`, `StakingAhClient.OffenceSendQueueCursor` | When OffenceSendQueueOffences is nonempty, its page keys are contiguous from zero through OffenceSendQueueCursor inclusive. When empty, OffenceSendQueueCursor is zero. Track page count and bounds without constructing a synthetic range. |
 
-#### pallet-staking-async-rc-client
-
-Asset Hub. StakingRcClient.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Asset Hub | `StakingRcClient.IncompleteSessionReport` | IncompleteSessionReport, when set, records a report with the leftover flag. |
-
 #### pallet-staking-async
 
 Asset Hub. Staking.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Count | Asset Hub | `Staking.Ledger` | For each Ledger, total equals active stake plus the sum of unlocking chunk values. |
 | Join | Asset Hub | `Staking.Bonded`, `Staking.Ledger`, `Staking.Payee` | In stable Asset Hub staking state, each Staking.Bonded[stash] value identifies a Ledger row whose stash equals the key and whose stash has a Payee row. Each Ledger and Payee row must be referenced by the corresponding bonded stash. |
 | Join | Asset Hub | `Staking.Bonded`, `Staking.Ledger`, `Staking.VirtualStakers`, `Balances.Holds`, staking hold reason | For a bonded stash outside VirtualStakers, its staking hold equals the corresponding Ledger.total. |
 | Reduce | Asset Hub | `Staking.Validators`, `Staking.Nominators`, `Staking.VirtualStakers`, `Staking.CounterForValidators`, `Staking.CounterForNominators`, `Staking.CounterForVirtualStakers` | CounterForValidators, CounterForNominators and CounterForVirtualStakers each equal the size of the corresponding map. |
-| Read | Asset Hub | `Staking.ActiveEra`, `Staking.CurrentEra` | When both are present, the ActiveEra index does not exceed CurrentEra. |
 
 #### pallet-delegated-staking
 
@@ -336,8 +313,6 @@ Asset Hub. DelegatedStaking.
 | --- | --- | --- | --- |
 | Group | Asset Hub | `DelegatedStaking.Agents`, `DelegatedStaking.Delegators` | For each agent, total_delegated equals the sum of Delegators amounts that reference that agent. |
 | Join | Asset Hub | `DelegatedStaking.Agents`, `DelegatedStaking.Delegators` | No account has both an Agents and a Delegators entry. |
-| Count | Asset Hub | `DelegatedStaking.Agents` | In each Agents entry, pending_slash does not exceed total_delegated. |
-| Count | Asset Hub | `DelegatedStaking.Agents` | In each Agents entry, unclaimed_withdrawals do not exceed total_delegated. |
 | Join | Asset Hub | `DelegatedStaking.Delegators`, `DelegatedStaking.Agents` | Every Delegators entry points to an existing Agents entry and records a nonzero delegation. |
 
 #### pallet-nomination-pools
@@ -376,9 +351,7 @@ Asset Hub. Dap.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Read | Asset Hub | `Dap.BudgetAllocation` | A configured BudgetAllocation sums to 100 percent using the stored Perbill parts. |
 | Read | Asset Hub | `Dap.BudgetAllocation`, configured budget recipient keys | Every BudgetAllocation key is a registered recipient under the deployed configuration. |
-| Read | Asset Hub | `Dap.LastIssuanceTimestamp`, `Timestamp.Now` | Dap.LastIssuanceTimestamp is at most Timestamp.Now. Asset Hub wires Dap's time provider to pallet-timestamp, so both values are in milliseconds. |
 
 #### polkadot-runtime-common
 

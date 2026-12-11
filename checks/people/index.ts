@@ -1,4 +1,11 @@
+import { people } from "../../.papi/descriptors/dist/index.js"
 import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { assetHolderChecks } from "../shared/asset-holder.ts"
+import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 
-export default checksFor(peopleGenesis)
+export default checksFor(
+  peopleGenesis,
+  await balanceReasonChecks(people, peopleGenesis),
+  await assetHolderChecks(people, peopleGenesis),
+)

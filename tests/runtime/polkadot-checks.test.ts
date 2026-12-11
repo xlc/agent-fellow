@@ -8,8 +8,11 @@ import {
   people,
   relay,
 } from "../../.papi/descriptors/dist/index.js"
+import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
+import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
+import { balanceReasonChecks } from "../../checks/shared/balance-reasons.ts"
 import {
   disabledValidatorBounds,
   disabledValidatorOrder,
@@ -580,6 +583,239 @@ test.each([collectivesGenesis, coretimeGenesis, peopleGenesis] as const)(
     }
   },
 )
+
+const sessionReason = {
+  type: "Session",
+  value: { type: "Keys", value: undefined },
+} as const
+const poolReason = {
+  type: "NominationPools",
+  value: { type: "PoolMinBalance", value: undefined },
+} as const
+
+test.each(runtimes)(
+  "balances checks decode chain-local reason variants on $specName",
+  async ({ genesis, descriptor }) => {
+    const checks = await balanceReasonChecks(descriptor, genesis)
+    const f = await fixture(genesis, checks)
+    const { query } = await getTypedCodecs(descriptor)
+    const account = f.address(1)
+    const holds = f.key("Balances", "Holds", account)
+    const entries = [
+      { id: sessionReason, amount: 1n },
+      { id: sessionReason, amount: 2n },
+    ]
+    const freezes =
+      genesis === relayGenesis || genesis === assetHubGenesis
+        ? [
+            f.row(
+              f.key("Balances", "Freezes", account),
+              query.Balances.Freezes.value.enc([
+                { id: poolReason, amount: 1n },
+                { id: poolReason, amount: 2n },
+              ]),
+            ),
+          ]
+        : []
+    try {
+      expect(f.run([f.ready])).toEqual(
+        Array(Object.keys(checks).length).fill({
+          kind: "evaluated",
+          status: "ok",
+        }),
+      )
+      expect(
+        f.run([
+          f.row(holds, query.Balances.Holds.value.enc(entries)),
+          ...freezes,
+        ]),
+      ).toEqual(
+        Array(Object.keys(checks).length).fill({
+          kind: "evaluated",
+          status: "error",
+          message: "Expected 0n, received 1n",
+        }),
+      )
+      const scans = f.runner.sdk.counters.prefixScans
+      expect(
+        f.run([
+          f.row(holds, null),
+          ...freezes.map((row) => ({ ...row, value: null })),
+        ]),
+      ).toEqual(
+        Array(Object.keys(checks).length).fill({
+          kind: "evaluated",
+          status: "ok",
+        }),
+      )
+      expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test("People asset holds distinguish nested reason variants", async () => {
+  const f = await fixture(
+    peopleGenesis,
+    await assetHolderChecks(people, peopleGenesis),
+  )
+  const { query } = await getTypedCodecs(people)
+  const key = f.key(
+    "AssetsHolder",
+    "Holds",
+    { parents: 0, interior: { type: "Here", value: undefined } },
+    f.address(1),
+  )
+  const wrapped = {
+    type: "Coinage",
+    value: { type: "Wrapped", value: undefined },
+  } as const
+  const load = {
+    type: "Coinage",
+    value: { type: "LoadDeposit", value: undefined },
+  } as const
+  try {
+    expect(
+      f.run([
+        f.ready,
+        f.row(
+          key,
+          query.AssetsHolder.Holds.value.enc([
+            { id: wrapped, amount: 1n },
+            { id: load, amount: 2n },
+          ]),
+        ),
+      ]),
+    ).toEqual(Array(2).fill({ kind: "evaluated", status: "ok" }))
+    expect(
+      f.run([
+        f.row(
+          key,
+          query.AssetsHolder.Holds.value.enc([
+            { id: wrapped, amount: 1n },
+            { id: wrapped, amount: 0n },
+          ]),
+        ),
+      ]),
+    ).toEqual(
+      Array(2).fill({
+        kind: "evaluated",
+        status: "error",
+        message: "Expected 0n, received 1n",
+      }),
+    )
+    expect(f.run([f.row(key, null)])).toEqual(
+      Array(2).fill({ kind: "evaluated", status: "ok" }),
+    )
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("Asset Hub accounting checks update their findings from exact and incremental state", async () => {
+  const group = {
+    ...assetAccounting,
+    ...(await assetHolderChecks(assetHub, assetHubGenesis)),
+  }
+  const f = await fixture(assetHubGenesis, group)
+  const { query } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const holderRows = (valid: boolean) => [
+    { id: sessionReason, amount: valid ? 1n : 0n },
+    ...(valid ? [] : [{ id: sessionReason, amount: 2n }]),
+  ]
+  const freezerRows = (valid: boolean) =>
+    Array(valid ? 1 : 2).fill({ id: poolReason, amount: 2n })
+  const steps = (valid: boolean) => [
+    f.row(
+      f.key("Indices", "Accounts", 1),
+      query.Indices.Accounts.value.enc([account, valid ? 0n : 1n, true]),
+    ),
+    f.row(
+      f.key("Vesting", "Vesting", account),
+      query.Vesting.Vesting.value.enc([
+        { locked: 100n, per_block: valid ? 2n : 0n, starting_block: 1 },
+      ]),
+    ),
+    f.row(
+      f.key("Staking", "Ledger", account),
+      query.Staking.Ledger.value.enc({
+        stash: account,
+        total: valid ? 100n : 99n,
+        active: 80n,
+        unlocking: [{ value: 20n, era: 2 }],
+      }),
+    ),
+    f.row(
+      f.key("Staking", "ActiveEra"),
+      query.Staking.ActiveEra.value.enc({ index: 3, start: undefined }),
+    ),
+    f.row(
+      f.key("Staking", "CurrentEra"),
+      query.Staking.CurrentEra.value.enc(valid ? 3 : 2),
+    ),
+    f.row(
+      f.key("DelegatedStaking", "Agents", account),
+      query.DelegatedStaking.Agents.value.enc({
+        payee: account,
+        total_delegated: 100n,
+        pending_slash: valid ? 100n : 101n,
+        unclaimed_withdrawals: valid ? 100n : 101n,
+      }),
+    ),
+    f.row(
+      f.key("Dap", "LastIssuanceTimestamp"),
+      query.Dap.LastIssuanceTimestamp.value.enc(100n),
+    ),
+    f.row(
+      f.key("Timestamp", "Now"),
+      query.Timestamp.Now.value.enc(valid ? 100n : 99n),
+    ),
+    f.row(
+      f.key("Dap", "BudgetAllocation"),
+      query.Dap.BudgetAllocation.value.enc([
+        [new Uint8Array([1]), valid ? 1_000_000_000 : 999_999_999],
+      ]),
+    ),
+    f.row(
+      f.key("StakingRcClient", "IncompleteSessionReport"),
+      query.StakingRcClient.IncompleteSessionReport.value.enc({
+        end_index: 1,
+        validator_points: [],
+        activation_timestamp: undefined,
+        leftover: valid,
+      }),
+    ),
+    f.row(
+      f.key("AssetsHolder", "Holds", 1, account),
+      query.AssetsHolder.Holds.value.enc(holderRows(valid)),
+    ),
+    f.row(
+      f.key("AssetsFreezer", "Freezes", 1, account),
+      query.AssetsFreezer.Freezes.value.enc(freezerRows(valid)),
+    ),
+  ]
+  try {
+    const count = Object.keys(group).length
+    expect(f.run([f.ready])).toEqual(
+      Array(count).fill({ kind: "evaluated", status: "ok" }),
+    )
+    const invalid = f.run(steps(false))
+    expect(
+      invalid.filter(
+        (outcome) => outcome.kind === "evaluated" && outcome.status === "error",
+      ),
+    ).toHaveLength(count)
+    const scans = f.runner.sdk.counters.prefixScans
+    expect(f.run(steps(true))).toEqual(
+      Array(count).fill({ kind: "evaluated", status: "ok" }),
+    )
+    expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

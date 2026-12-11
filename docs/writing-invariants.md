@@ -56,6 +56,8 @@ FRAME can store a nonce without retaining a provider or sufficient reference. Th
 
 The optional consensus checks cover the v2.7.0 reference layouts. The [relay module](../checks/relay/consensus.ts) covers authority lists, BABE epochs and slots, queued validator IDs, and the accumulation forwarding clock. The [parachain module](../checks/shared/parachain-consensus.ts) covers queued validator IDs, Aura initialization, and collator lists. The [forwarding module](../checks/shared/parachain-forwarding.ts) checks the relay clock on Collectives, Coretime, and People. [Collator selection storage rules](https://github.com/paritytech/polkadot-sdk/blob/master/cumulus/pallets/collator-selection/src/lib.rs) · [Pinned monitor fixtures](../tests/runtime/polkadot-checks.test.ts)
 
+The optional accounting checks cover Asset Hub staking, delegated staking, vesting, indices, DAP, and asset freeze reasons. Balance holds use chain-specific reason layouts on all five references. Relay and Asset Hub also expose balance freeze reasons. The asset holder checks cover amounts and reason uniqueness on Asset Hub and People. [Asset Hub accounting](../checks/asset-hub/accounting.ts) · [Balance reasons](../checks/shared/balance-reasons.ts) · [Asset holder checks](../checks/shared/asset-holder.ts)
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

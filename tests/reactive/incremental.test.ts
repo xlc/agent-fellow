@@ -198,6 +198,65 @@ test("changed rows update only their projections and contributions", () => {
   sdk.dispose()
 })
 
+test("grouped sums update affected groups and replay the same totals after undo", () => {
+  const sdk = setup([row(1, 3), row(2, 5), row(3, 3)])
+  try {
+    const initial = settled(
+      sdk.settle(
+        coverage,
+        () => {},
+        () =>
+          mount(sdk, "groups", (ctx) => {
+            const groups = ctx.storage.groupSums(
+              "balances by bucket",
+              accounts,
+              (value, id) => [
+                value > 3 ? "0x02" : "0x01",
+                [BigInt(value), BigInt(id)],
+              ],
+            )
+            return ctx.computed("totals", () =>
+              result(
+                [...groups.keys()]
+                  .sort()
+                  .map((group) => groups.get(group).join(","))
+                  .join("/"),
+              ),
+            )
+          }),
+      ),
+    )
+    expect(initial.outcomes.get("groups")).toEqual(result("6,4/5,2"))
+    const before = sdk.counters
+    const changed = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition([row(3, 9)])),
+    )
+    expect(changed.outcomes.get("groups")).toEqual(result("3,1/14,5"))
+    expect(sdk.counters.projections - before.projections).toBe(2)
+    expect(sdk.counters.slots).toBe(0)
+    expect(sdk.counters.aggregateUpdates - before.aggregateUpdates).toBe(2)
+    const undone = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition(changed.value.undo)),
+    )
+    expect(undone.outcomes.get("groups")).toEqual(
+      initial.outcomes.get("groups"),
+    )
+    expect(sdk.counters.prefixScans).toBe(before.prefixScans)
+
+    const corrupt = { ...row(2, 5), value: new Uint8Array() }
+    const bad = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition([corrupt])),
+    )
+    expect(bad.outcomes.get("groups")?.kind).toBe("execution-error")
+    const removed = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition([row(2, null)])),
+    )
+    expect(removed.outcomes.get("groups")).toEqual(result("6,4"))
+  } finally {
+    sdk.dispose()
+  }
+})
+
 test("rejects undeclared reads and treats missing coverage as a failed transition", () => {
   const sdk = setup()
   const watch = { keys: [], mainTriePrefixes: ["0xaa"] } as const

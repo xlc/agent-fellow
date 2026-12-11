@@ -14,6 +14,10 @@ import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
+import {
+  assetHubLedgers,
+  peopleLedgers,
+} from "../../checks/shared/asset-ledger.ts"
 import { balanceReasonChecks } from "../../checks/shared/balance-reasons.ts"
 import {
   disabledValidatorBounds,
@@ -1194,6 +1198,124 @@ test.each([assetHubGenesis, peopleGenesis] as const)(
       expect(f.runner.sdk.counters.projections).toBe(projections)
       expect(f.run([pool(0, 1, null), next(4)])).toEqual(ok)
       expect(f.run([pool(0, 2, null), next(null)])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+const localAsset = { parents: 0, interior: { type: "Here", value: undefined } }
+
+test.each([
+  [assetHubGenesis, "Assets", 1, assetHubLedgers.assetLedger],
+  [assetHubGenesis, "PoolAssets", 1, assetHubLedgers.poolAssetLedger],
+  [
+    assetHubGenesis,
+    "ForeignAssets",
+    localAsset,
+    assetHubLedgers.foreignAssetLedger,
+  ],
+  [peopleGenesis, "Assets", localAsset, peopleLedgers.assetLedger],
+  [peopleGenesis, "PoolAssets", 1, peopleLedgers.poolAssetLedger],
+] as const)(
+  "asset ledgers reconcile counters, supply and references on %s %s",
+  async (genesis, pallet, id, assetLedger) => {
+    const f = await fixture(genesis, { assetLedger })
+    const { query } = await getTypedCodecs(assetHub)
+    const owner = f.address(1)
+    const spender = f.address(2)
+    const asset = (
+      supply: bigint,
+      accounts: number,
+      sufficients: number,
+      approvals: number,
+      destroying = false,
+    ) =>
+      f.row(
+        f.key(pallet, "Asset", id),
+        query.Assets.Asset.value.enc({
+          owner,
+          issuer: owner,
+          admin: owner,
+          freezer: owner,
+          supply,
+          accounts,
+          sufficients,
+          approvals,
+          deposit: 0n,
+          min_balance: 1n,
+          is_sufficient: true,
+          status: {
+            type: destroying ? "Destroying" : "Live",
+            value: undefined,
+          },
+        }),
+      )
+    const child = (
+      entry: string,
+      value: Uint8Array | null,
+      ...args: unknown[]
+    ) => f.row(f.key(pallet, entry, id, ...args), value)
+    const account = child(
+      "Account",
+      query.Assets.Account.value.enc({
+        balance: 4n,
+        status: { type: "Liquid", value: undefined },
+        reason: { type: "Sufficient", value: undefined },
+      }),
+      owner,
+    )
+    const approval = child(
+      "Approvals",
+      query.Assets.Approvals.value.enc({ amount: 1n, deposit: 0n }),
+      owner,
+      spender,
+    )
+    const metadata = child(
+      "Metadata",
+      query.Assets.Metadata.value.enc({
+        deposit: 0n,
+        name: new Uint8Array(),
+        symbol: new Uint8Array(),
+        decimals: 1,
+        is_frozen: false,
+      }),
+    )
+    const reserves = child("Reserves", query.Assets.Reserves.value.enc([]))
+    const held = pallet === "Assets" ? 2n : 0n
+    const heldRows =
+      held === 0n
+        ? []
+        : [
+            f.row(
+              f.key("AssetsHolder", "BalancesOnHold", id, owner),
+              query.AssetsHolder.BalancesOnHold.value.enc(held),
+            ),
+          ]
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      const children = [account, approval, metadata, reserves, ...heldRows]
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(f.run(children)).toMatchSnapshot(
+        "orphan account, approval, metadata, and reserves",
+      )
+      expect(f.run([asset(4n + held, 1, 1, 1)])).toEqual(ok)
+      for (const invalid of [
+        asset(3n + held, 1, 1, 1),
+        asset(4n + held, 2, 1, 1),
+        asset(4n + held, 1, 0, 1),
+        asset(4n + held, 1, 1, 0),
+      ]) {
+        expect(f.run([invalid])[0]).toMatchObject({
+          kind: "evaluated",
+          status: "error",
+        })
+      }
+      expect(f.run([asset(0n, 0, 0, 0, true)])).toEqual(ok)
+      expect(f.run(children.map((row) => ({ ...row, value: null })))).toEqual(
+        ok,
+      )
+      expect(f.run([asset(0n, 0, 0, 0)])).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

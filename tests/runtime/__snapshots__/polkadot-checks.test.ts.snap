@@ -262,6 +262,56 @@ exports[`asset conversion checks maintain LP membership and bounds on 0x67fa177a
 ]
 `;
 
+exports[`asset ledgers reconcile counters, supply and references on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f Assets: orphan account, approval, metadata, and reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset ledgers reconcile counters, supply and references on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f PoolAssets: orphan account, approval, metadata, and reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset ledgers reconcile counters, supply and references on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f ForeignAssets: orphan account, approval, metadata, and reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset ledgers reconcile counters, supply and references on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008 Assets: orphan account, approval, metadata, and reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset ledgers reconcile counters, supply and references on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008 PoolAssets: orphan account, approval, metadata, and reserves 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

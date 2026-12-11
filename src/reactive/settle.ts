@@ -120,6 +120,8 @@ export class ReactiveSdk {
     let current = initial
     return {
       get: () => {
+        if (this.#work.phase === "raw-projection")
+          throw new Error("Raw storage projections cannot read reactive inputs")
         if (kind === "block" && this.#work.phase !== "idle")
           throw new Error("Selectors cannot read block inputs")
         this.#work.trace.read(node)

@@ -44,7 +44,7 @@ export class WorkQueue {
   #releaseObserver: (() => void) | undefined
   #actionReleased = false
   #rawBatchClaimed = false
-  phase: "idle" | "installing" | "preflight" = "idle"
+  phase: "idle" | "installing" | "preflight" | "raw-projection" = "idle"
 
   constructor(private readonly maxRunsPerJob = 128) {
     if (!Number.isSafeInteger(maxRunsPerJob) || maxRunsPerJob < 1)
@@ -78,6 +78,15 @@ export class WorkQueue {
   assertInstalling(): void {
     if (this.phase !== "installing")
       throw new Error("Install state inside a reactive transition")
+  }
+
+  projectRaw(project: () => void): void {
+    this.phase = "raw-projection"
+    try {
+      project()
+    } finally {
+      this.phase = "idle"
+    }
   }
 
   claimRawBatch(): void {
@@ -197,6 +206,7 @@ export class Scope {
     const { phase } = this.work
     if (
       phase === "installing" ||
+      phase === "raw-projection" ||
       (phase === "preflight" && this.kind === "branch")
     ) {
       throw new Error("Reactive reads must wait for their settlement phase")

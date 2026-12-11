@@ -2,6 +2,7 @@ import { assetHub } from "../../.papi/descriptors/dist/index.js"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { assetConversionPools } from "../shared/asset-conversion.ts"
 import { assetHolderChecks } from "../shared/asset-holder.ts"
+import { assetHubLedgers } from "../shared/asset-ledger.ts"
 import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 import * as accounting from "./accounting.ts"
@@ -12,6 +13,7 @@ export default checksFor(
   await balanceReasonChecks(assetHub, assetHubGenesis),
   assetHolderChecks(assetHubGenesis),
   { assetConversionPools },
+  assetHubLedgers,
   assets,
   accounting,
 )

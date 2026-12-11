@@ -78,18 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Accounts, assets and Coretime
 
-#### pallet-assets
-
-Asset Hub uses Assets, PoolAssets and ForeignAssets. People uses Assets and PoolAssets. Apply each predicate independently in each instance. Only Assets uses AssetsHolder on either chain.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Asset Hub, People | `Asset`, `Account`, configured AssetsHolder.BalancesOnHold | For every Asset outside Destroying status, its supply is at least the sum of its Account balances and the holds of its configured holder. Group by asset ID and use the instance profile to include a holder only where configured. |
-| Group | Asset Hub, People | `Asset`, `Account` | For each non-Destroying Asset entry on the reviewed Polkadot profiles, Asset.accounts equals the count of Account keys for that asset in the same pallet instance. |
-| Extend | Asset Hub, People | `Asset`, `Account` | For each non-Destroying Asset entry, Asset.sufficients equals the count of Account rows whose reason is Sufficient in the same pallet instance. Group only accounts whose reason is Sufficient. Reuse the decoded account index from the total-account comparison. |
-| Group | Asset Hub, People | `Asset`, `Approvals` | For each non-Destroying Asset entry, Asset.approvals equals the count of Approvals keys for the asset in the same pallet instance. |
-| Join | Asset Hub, People | `Asset`, `Account`, `Approvals`, `Metadata`, `Reserves` | Every Account, Approvals, Metadata and Reserves record references an existing Asset entry. Extract the leading asset ID from every child row. |
-
 #### pallet-assets-precompiles
 
 Asset Hub. AssetsPrecompiles.

@@ -21,6 +21,16 @@ function evaluate(sdk: ReturnType<typeof setup>) {
     const sum = ctx.storage.map(accounts).sum("balances", BigInt)
     return ctx.computed("sum", () => result(sum.get()))
   })
+  mount(sdk, "grouped-sum", (ctx) => {
+    const groups = ctx.storage.groupSums(
+      "grouped balances",
+      accounts,
+      (balance) => ["0x01", [BigInt(balance)]],
+    )
+    return ctx.computed("grouped sum", () =>
+      result(groups.get("0x01")[0] ?? 0n),
+    )
+  })
 }
 
 test("rebuilds a settled graph from SQLite after the outcome and checkpoint commit fails", () => {
@@ -67,6 +77,7 @@ test("rebuilds a settled graph from SQLite after the outcome and checkpoint comm
         const outcome = tentative.outcomes.get("sum")
         if (!outcome) throw new Error("Missing result")
         expect(outcome).toEqual(result(8n))
+        expect(tentative.outcomes.get("grouped-sum")).toEqual(outcome)
         expect(() =>
           repo.commitTransition({
             expected: initial,
@@ -118,6 +129,7 @@ test("rebuilds a settled graph from SQLite after the outcome and checkpoint comm
           ),
         )
         expect(restored.outcomes.get("sum")).toEqual(result(3n))
+        expect(restored.outcomes.get("grouped-sum")).toEqual(result(3n))
       } finally {
         rebuilt.dispose()
       }

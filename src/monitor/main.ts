@@ -8,6 +8,7 @@ import { MonitorTransitions } from "./checkpoint.ts"
 import { BestHeadBuffer } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
 import { type MonitorWork, serveMonitor } from "./monitor.ts"
+import { reclaimInactiveGenerations } from "./snapshot.ts"
 
 /** Receive head changes while the single writer awaits RPC or the next pipe write. */
 export async function followSelectedHeads(
@@ -104,17 +105,24 @@ export async function followSelectedHeads(
   }
 }
 
-function openMonitorSource(
+async function openMonitorSource(
   { config, repo, signal }: Parameters<MonitorWork>[0],
   registry: InvariantRegistry,
 ) {
-  const previous = repo.readCheckpoint().active?.best.watch
+  const { active } = repo.readCheckpoint()
+  // Drain previous cold imports before pinning a head and starting its evaluation deadline.
+  if (!active)
+    await reclaimInactiveGenerations(
+      repo,
+      monitorLimits.snapshotBatchSize,
+      signal,
+    )
   return openStateSource(
     {
       expectedGenesisHash: repo.genesis,
       endpoint: config.rpc,
       probeWatch: async (pin) =>
-        (await registry.prepareAt(repo.genesis, pin, previous)).watch,
+        (await registry.prepareAt(repo.genesis, pin, active?.best.watch)).watch,
       requestTimeoutMs: config.connectionTimeoutMs,
       startupTimeoutMs: config.connectionTimeoutMs,
       // Keep room for the selected queue alongside the node's normal fork and finality window.

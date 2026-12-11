@@ -28,6 +28,7 @@ import {
   type StagedRollback,
 } from "../../src/db/state-types.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
+import { downloadGeneration } from "../../src/monitor/snapshot.ts"
 import { planRollback, TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import {
   migrationProgress,
@@ -291,7 +292,10 @@ test("activation and transition failures preserve the prior durable state, inclu
   const fixture = openFixture()
   const initial = coldStart(fixture.repo, [row("0xaa", [1])])
   const best = next(base, 2)
-  const generation = load(fixture.repo, best, [row("0xaa", [2])])
+  const generation = load(fixture.repo, best, [
+    row("0xaa", [2]),
+    row("0xbb", [3]),
+  ])
   const invalid = { ...result, checkId: "invalid check ID" }
   const path = [edge(head(base), best, [row("0xaa", [1])])]
   expect(() =>
@@ -350,6 +354,31 @@ test("activation and transition failures preserve the prior durable state, inclu
     }),
   ).toThrowErrorMatchingSnapshot()
   repo = fixture.reopen()
+
+  // The failed activation left a complete, unowned generation beside the active checkpoint.
+  const stop = new AbortController()
+  const unexpectedRead = () => {
+    throw new Error("Cancelled retry requested chain state")
+  }
+  const retry = downloadGeneration(
+    repo,
+    {
+      block: successor,
+      signal: stop.signal,
+      snapshot: unexpectedRead,
+      runtime: unexpectedRead,
+      executionRuntime: unexpectedRead,
+    },
+    watches,
+    1,
+  )
+  stop.abort()
+  await expect(retry).rejects.toMatchObject({ kind: "cancelled" })
+  repo = fixture.reopen()
+  expect([...repo.iterateState(generation)]).toHaveLength(1)
+  expect(repo.cleanupInactiveGeneration(1)).toBe(1)
+  expect(repo.cleanupInactiveGeneration(1)).toBe(1)
+  expect(repo.cleanupInactiveGeneration(1)).toBe(0)
   expect(repo.readCheckpoint()).toEqual(committed)
   expect(snapshot(repo)).toEqual([row("0xaa", [2])])
   expect(repo.readObservations()).toEqual([observation(null)])

@@ -108,6 +108,8 @@ The check resumes once the FRAME controls indicate stable state. It watches the 
 
 ### Cold start
 
+On startup with no active checkpoint, the monitor clears abandoned snapshot generations before connecting to the node. Before each new snapshot import, it also clears any generations abandoned during the current session. Cleanup commits one batch at a time so a restart can resume it. SQLite can reuse the freed pages even if the database file keeps its previous size.
+
 1. Connect, verify genesis hash and required capabilities, and follow best heads and finality. Start the storage-change feed before selecting the snapshot block.
 2. Select a best block B, record its finalized ancestor, and pin B for the complete download.
 3. Resolve the runtime and the storage declarations needed for runtime selection, migration detection, and active invariants. Fetch exact keys and enumerate the declared prefixes into an inactive database generation in bounded batches.

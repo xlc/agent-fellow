@@ -388,7 +388,7 @@ test("a chain that never verifies its identity exhausts its restart budget witho
   }
 }, 10000)
 
-test("losing RPC between snapshot pages leaves the partial generation unpublished and recovers at the new head", async () => {
+test("repeated RPC loss reclaims each partial snapshot before the next import", async () => {
   const directory = await mkdtemp(join(tmpdir(), "fellow-import-"))
   const node = new RpcFixture()
   // Fill one group of parallel value pages, with another row still to fetch.
@@ -407,27 +407,31 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
   const next = node.block(3, node.base, { "0xaa02": "0xff", "0xaa03": "0x02" })
   node.select(original)
   const path = join(directory, "chains", node.base.hash, "state.sqlite")
-  let interrupted: unknown
+  const observations: unknown[] = []
+  let disconnects = 0
   const server = loopback(node, (request) => {
-    if (interrupted || request.method !== "state_getKeysPaged") return false
-    if (
-      request.params?.[2] !== idKey(stagedRows - 1) ||
-      request.params[3] !== original.hash
-    )
-      return false
+    if (request.method !== "state_getKeysPaged") return false
+    const [, , cursor, hash] = request.params ?? []
+    if (hash !== node.best.hash) return false
+    const disconnect =
+      hash === original.hash && cursor === idKey(stagedRows - 1)
+    if (cursor !== null && !disconnect) return false
     const db = new Database(path, { readonly: true })
     try {
-      interrupted = db
-        .query(`SELECT c.best,c.sequence,g.status,
-        (SELECT count(*) FROM raw_storage r WHERE r.generation=g.id) AS staged
-        FROM monitor_checkpoint c CROSS JOIN state_generations g WHERE g.status='loading'`)
-        .get()
+      observations.push(
+        ...db
+          .query(`
+        SELECT c.best, c.sequence, g.status, (SELECT count(*) FROM raw_storage) AS staged
+        FROM monitor_checkpoint c LEFT JOIN state_generations g ON TRUE
+      `)
+          .all(),
+      )
     } finally {
       db.close()
     }
-    if (!interrupted) return false
-    // The disconnected client misses the sibling best-head event.
-    node.best = next
+    if (!disconnect) return false
+    disconnects++
+    if (disconnects === 2) node.best = next
     return true
   })
   const config = join(directory, "config.ts")
@@ -464,12 +468,19 @@ test("losing RPC between snapshot pages leaves the partial generation unpublishe
           row.msg === "Chain session ready" && row.block.hash === next.hash,
       ),
     )
-    expect(interrupted).toEqual({
-      best: null,
-      sequence: 0,
-      status: "loading",
-      staged: stagedRows,
-    })
+    const probe = { best: null, sequence: 0, status: null, staged: 0 }
+    const firstPage = { ...probe, status: "loading" }
+    const partial = { ...firstPage, staged: stagedRows }
+    expect(observations).toEqual([
+      probe,
+      firstPage,
+      partial,
+      probe,
+      firstPage,
+      partial,
+      probe,
+      firstPage,
+    ])
     const core = new Database(join(directory, "agent.sqlite"), {
       readonly: true,
     })

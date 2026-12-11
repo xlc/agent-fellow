@@ -130,13 +130,14 @@ test("cold import stages batches until coverage completes and releases an interr
       downloadGeneration(repo, pinned([rows]), watch, 1),
     ).rejects.toMatchObject({ kind: "incomplete" })
     expect(repo.readCheckpoint().active).toBeNull()
-    expect(repo.cleanup(10, 0)).toBeGreaterThan(0)
     const generation = await downloadGeneration(
       repo,
       pinned([rows, complete]),
       watch,
       1,
     )
+    // The replacement is still owned by this writer. Any reclaimable row is from the failed attempt.
+    expect(repo.cleanupInactiveGeneration(1)).toBe(0)
     expect(repo.readCheckpoint().active).toBeNull()
     expect<readonly StorageChange[]>([
       ...repo.iterateState(generation),
@@ -153,6 +154,47 @@ test("cold import stages batches until coverage completes and releases an interr
     })
     expect(repo.readCheckpoint().active?.generation).toBe(generation)
   } finally {
+    repo.close()
+  }
+})
+
+test("a superseded import releases its rows while the last RPC read is still pending", async () => {
+  const repo = openStateRepository(":memory:", node.base.hash)
+  const stop = new AbortController()
+  const reading = Promise.withResolvers<void>()
+  const finishRead = Promise.withResolvers<void>()
+  const original = downloadGeneration(
+    repo,
+    {
+      ...pinned([]),
+      signal: stop.signal,
+      async *snapshot() {
+        yield { kind: "rows", rows: [change("0xaa01", 1)] }
+        reading.resolve()
+        await finishRead.promise
+        yield complete
+      },
+    },
+    watch,
+    1,
+  )
+  try {
+    await reading.promise
+    stop.abort()
+    const rows = [change("0xaa02", 2)]
+    const replacement = await downloadGeneration(
+      repo,
+      pinned([{ kind: "rows", rows }, complete]),
+      watch,
+      1,
+    )
+    finishRead.resolve()
+    await expect(original).rejects.toMatchObject({ kind: "cancelled" })
+    expect(repo.cleanupInactiveGeneration(1)).toBe(0)
+    expect<StorageChange[]>([...repo.iterateState(replacement)]).toEqual(rows)
+  } finally {
+    finishRead.resolve()
+    await original.catch(() => {})
     repo.close()
   }
 })

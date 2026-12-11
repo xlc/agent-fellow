@@ -84,6 +84,18 @@ export async function reconcileSnapshot(
   return changes
 }
 
+export async function reclaimInactiveGenerations(
+  repo: StateRepository,
+  batchSize: number,
+  signal: AbortSignal,
+) {
+  for (;;) {
+    checkSignal(signal)
+    if (repo.cleanupInactiveGeneration(batchSize) === 0) return
+    await Bun.sleep(0)
+  }
+}
+
 /** Leave the complete generation inactive until evaluation and rollback preparation finish. */
 export async function downloadGeneration(
   repo: StateRepository,
@@ -93,10 +105,15 @@ export async function downloadGeneration(
 ) {
   if (!Number.isSafeInteger(batchSize) || batchSize < 1)
     throw new RangeError("Invalid snapshot batch size")
+  await reclaimInactiveGenerations(repo, batchSize, block.signal)
   checkSignal(block.signal)
   const generation = repo.beginGeneration(block.block)
+  // A replacement can start before the cancelled snapshot iterator unwinds.
+  const abandon = () => repo.abandonGeneration(generation)
+  block.signal.addEventListener("abort", abandon, { once: true })
   try {
     for await (const rows of readSnapshot(block, new WatchCoverage(watch))) {
+      checkSignal(block.signal)
       for (let i = 0; i < rows.length; i += batchSize) {
         repo.writeSnapshotBatch(generation, rows.slice(i, i + batchSize))
       }
@@ -105,7 +122,9 @@ export async function downloadGeneration(
     repo.completeGeneration(generation, block.block.hash)
     return generation
   } catch (error) {
-    repo.abandonGeneration(generation)
+    abandon()
     throw error
+  } finally {
+    block.signal.removeEventListener("abort", abandon)
   }
 }

@@ -712,22 +712,19 @@ export class StateRepository {
     return row
   }
 
+  cleanupInactiveGeneration(limit: number): number {
+    return this.transaction(() => this.deleteInactiveBatch(limit))
+  }
+
   /** Reclaim at most one batch per call. Never delete outbox rows here. */
   cleanup(limit: number, syncEventsToKeep: number): number {
-    if (!Number.isSafeInteger(limit) || limit < 1)
-      throw new Error("Invalid cleanup batch size")
     if (!Number.isSafeInteger(syncEventsToKeep) || syncEventsToKeep < 0)
       throw new Error("Invalid sync event retention")
     return this.transaction(() => {
-      const active = this.readCheckpoint().active
-      const inactive = this.native
-        .query<{ id: string }, [string | null, string]>(
-          "SELECT id FROM state_generations WHERE id IS NOT ?1 " +
-            "AND id NOT IN (SELECT value FROM json_each(?2)) ORDER BY created_at LIMIT 1",
-        )
-        .get(active?.generation ?? null, JSON.stringify([...this.imports]))
-      if (inactive) return this.cleanupGeneration(inactive.id, limit)
+      const deleted = this.deleteInactiveBatch(limit)
+      if (deleted) return deleted
 
+      const active = this.readCheckpoint().active
       if (active) {
         const params = [active.generation, active.finalized.number, limit]
         const undo = this.native.run(
@@ -776,7 +773,17 @@ export class StateRepository {
     })
   }
 
-  private cleanupGeneration(generation: string, limit: number): number {
+  private deleteInactiveBatch(limit: number): number {
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new Error("Invalid cleanup batch size")
+    const inactive = this.native
+      .query<{ id: string }, [string]>(
+        `SELECT g.id FROM state_generations g JOIN monitor_checkpoint c ON c.singleton = 1
+         WHERE g.id IS NOT c.generation AND g.id NOT IN (SELECT value FROM json_each(?1))
+         ORDER BY g.created_at LIMIT 1`,
+      )
+      .get(JSON.stringify([...this.imports]))
+    if (!inactive) return 0
     // Delete dependents before parents without an unbounded cascading write.
     for (const table of [
       "raw_storage",
@@ -787,12 +794,12 @@ export class StateRepository {
         `DELETE FROM ${table} WHERE rowid IN (
         SELECT rowid FROM ${table} WHERE generation = ?1 LIMIT ?2
       )`,
-        [generation, limit],
+        [inactive.id, limit],
       ).changes
       if (deleted) return deleted
     }
     return this.native.run("DELETE FROM state_generations WHERE id = ?1", [
-      generation,
+      inactive.id,
     ]).changes
   }
 

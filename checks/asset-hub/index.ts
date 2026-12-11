@@ -16,6 +16,7 @@ import * as convictionVoting from "./conviction-voting.ts"
 import { delegatedStakingIntegrity } from "./delegated-staking.ts"
 import * as nftChecks from "./nft-ownership.ts"
 import { nominationPoolsIntegrity } from "./nomination-pools.ts"
+import { psmIntegrity } from "./psm.ts"
 import * as staking from "./staking.ts"
 import * as vesting from "./vesting.ts"
 
@@ -33,6 +34,6 @@ export default checksFor(
   vesting,
   convictionVoting,
   staking,
-  { delegatedStakingIntegrity, nominationPoolsIntegrity },
+  { delegatedStakingIntegrity, nominationPoolsIntegrity, psmIntegrity },
   { schedulerIntegrity, treasuryIntegrity, referendaIntegrity },
 )

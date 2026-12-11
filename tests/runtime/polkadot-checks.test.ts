@@ -7,6 +7,7 @@ import {
   coretime,
   people,
   relay,
+  type XcmV5Junctions,
 } from "../../.papi/descriptors/dist/index.js"
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
@@ -19,6 +20,7 @@ import {
   uniquesOwnership,
 } from "../../checks/asset-hub/nft-ownership.ts"
 import { nominationPoolsIntegrity } from "../../checks/asset-hub/nomination-pools.ts"
+import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
@@ -4126,6 +4128,127 @@ test("nomination pools reconcile derived accounts, membership and active plus un
         remove(bond),
       ]),
     ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("PSM reconciles approved pairs with the correct reserve route and decimal scaling", async () => {
+  const f = await fixture(assetHubGenesis, { psmIntegrity })
+  const { query } = await getTypedCodecs(assetHub)
+  const { Psm, Assets, ForeignAssets } = query
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  type Location = { parents: number; interior: XcmV5Junctions }
+  const prefix = { type: "PalletInstance", value: 50 } as const
+  const index = (value: bigint) => ({ type: "GeneralIndex", value }) as const
+  const internal: Location = {
+    parents: 0,
+    interior: { type: "X2", value: [prefix, index(1n)] },
+  }
+  const trustBacked: Location = {
+    parents: 0,
+    interior: {
+      type: "X3",
+      value: [prefix, index(2n), { type: "OnlyChild", value: undefined }],
+    },
+  }
+  const foreign: Location = {
+    parents: 1,
+    interior: { type: "X1", value: { type: "Parachain", value: 2034 } },
+  }
+  const unapproved: Location = {
+    parents: 1,
+    interior: { type: "Here", value: undefined },
+  }
+  // SCALE bytes for the internal asset location are 0 parents, then X2(Assets, GeneralIndex(1)).
+  const reserve = AccountId(0).dec(
+    Blake2256(
+      Buffer.concat([
+        Buffer.from("modlpy/pegsm"),
+        Uint8Array.fromHex("000204320504"),
+      ]),
+    ),
+  )
+  const instance = (external_count: number) =>
+    f.row(
+      f.key("Psm", "Psm", internal),
+      Psm.Psm.value.enc({
+        fee_destination: f.address(1),
+        max_debt: 10_000n,
+        min_swap_amount: 1n,
+        internal_decimals: 4,
+        external_count,
+      }),
+    )
+  const market = (location: Location, decimals: number) =>
+    f.row(
+      f.key("Psm", "ExternalAssets", internal, location),
+      Psm.ExternalAssets.value.enc({
+        status: { type: "AllEnabled", value: undefined },
+        decimals,
+      }),
+    )
+  const debt = (location: Location, amount: bigint) =>
+    f.row(
+      f.key("Psm", "PsmDebt", internal, location),
+      Psm.PsmDebt.value.enc(amount),
+    )
+  const fields = {
+    reason: { type: "Sufficient", value: undefined },
+    status: { type: "Liquid", value: undefined },
+  } as const
+  const localReserve = (balance: bigint) =>
+    f.row(
+      f.key("Assets", "Account", 2, reserve),
+      Assets.Account.value.enc({ ...fields, balance }),
+    )
+  const foreignReserve = (balance: bigint) =>
+    f.row(
+      f.key("ForeignAssets", "Account", foreign, reserve),
+      ForeignAssets.Account.value.enc({ ...fields, balance }),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(f.run([f.ready])[0]).toMatchObject({ kind: "unsupported" })
+    expect(
+      run([
+        instance(1),
+        market(trustBacked, 2),
+        market(foreign, 6),
+        debt(trustBacked, 1_099n),
+        debt(foreign, 2n),
+        debt(unapproved, 1n),
+        localReserve(9n),
+        foreignReserve(199n),
+      ]),
+    ).toMatchSnapshot(
+      "uncovered local and foreign reserves with an unapproved pair",
+    )
+    expect(
+      run([
+        instance(2),
+        localReserve(10n),
+        foreignReserve(200n),
+        remove(debt(unapproved, 1n)),
+      ]),
+    ).toEqual(ok)
+    expect(run([remove(localReserve(10n)), debt(trustBacked, 99n)])).toEqual(ok)
+    expect(run([debt(foreign, (1n << 128n) - 1n)])[0]).toMatchObject({
+      kind: "execution-error",
+    })
+    expect(run([debt(foreign, 2n)])).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

@@ -78,16 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Accounts, assets and Coretime
 
-#### pallet-psm
-
-Asset Hub. Psm.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `Psm.ExternalAssets`, `Psm.Psm`, `Psm.PsmDebt`, `Assets.Account`, `ForeignAssets.Account`, reserve account and Fungibles configuration | For each (internal, external) in Psm.ExternalAssets, the external-asset balance of the derived PSM reserve account covers floor(PsmDebt[internal, external] * 10^(external.decimals - Psm[internal].internal_decimals)). Use stored decimals and the runtime's configured Fungibles adapter. Use checked bigint scaling for the decimal conversion. Mirror the configured native-trust-backed and foreign asset routes and reject unreviewed asset routes. |
-| Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
-| Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
-
 #### pallet-revive
 
 Asset Hub. Revive.

@@ -51,6 +51,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "pool-asset-ledger",
       "preimage-integrity",
       "proxy-integrity",
+      "psm-integrity",
       "queued-validator-ids",
       "referenda-integrity",
       "scheduler-integrity",

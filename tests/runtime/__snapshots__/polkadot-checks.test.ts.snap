@@ -1593,6 +1593,16 @@ exports[`nomination pools reconcile derived accounts, membership and active plus
 ]
 `;
 
+exports[`PSM reconciles approved pairs with the correct reserve route and decimal scaling: uncovered local and foreign reserves with an unapproved pair 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedExternalCounts: 0, unapprovedDebtEntries: 0, uncoveredReserves: 0 }, received { mismatchedExternalCounts: 1, unapprovedDebtEntries: 1, uncoveredReserves: 2 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

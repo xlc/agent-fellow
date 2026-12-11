@@ -47,8 +47,8 @@ Each chain runs the module against its own pinned state and records its own outc
 | [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | All five | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | All five | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
-| [`migration-health`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a stuck FRAME migration cursor. |
-| [`migration-progress`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a verified migration phase that has stopped progressing past its configured deadline. |
+| [`migration-health`](../checks/shared/migration-health.ts) | Relay, Asset Hub, People reference layouts | Report a stuck FRAME migration cursor. |
+| [`migration-progress`](../checks/shared/migration-health.ts) | Asset Hub | Report a verified migration phase that has stopped progressing past its configured deadline. |
 
 The [example configuration](../config.example.ts) registers both account checks and issuance on all five runtimes and the two migration checks on Asset Hub. To enable the session or asset checks, add their IDs under the corresponding network's monitor. The account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
 

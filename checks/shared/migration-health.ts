@@ -1,4 +1,9 @@
-import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import {
+  assetHubGenesis,
+  peopleGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
+import type { Hex } from "../../src/chain/source.ts"
 import {
   defineInvariant,
   type InvariantLevel,
@@ -17,6 +22,7 @@ import {
 
 function migrationCheck(
   level: InvariantLevel,
+  chains: readonly [Hex, ...Hex[]],
   measure: (
     state: MigrationState,
     deadline?: number,
@@ -24,7 +30,7 @@ function migrationCheck(
 ) {
   return defineInvariant(level, {
     revision: "1",
-    chains: [assetHubGenesis],
+    chains,
     needsExecutionRuntime: true,
     declare(runtime, codecs) {
       const { controls, observe } = frameMigrationControls(runtime, codecs)
@@ -53,11 +59,15 @@ function migrationCheck(
   })
 }
 
-export const migrationHealth = migrationCheck("error", ({ phase }) =>
-  expect(phase.kind === "stuck" ? phase.id : undefined).toEqual(undefined),
+export const migrationHealth = migrationCheck(
+  "error",
+  [relayGenesis, assetHubGenesis, peopleGenesis],
+  ({ phase }) =>
+    expect(phase.kind === "stuck" ? phase.id : undefined).toEqual(undefined),
 )
 
 export const migrationProgress = migrationCheck(
   "warning",
+  [assetHubGenesis],
   measureMigrationProgress,
 )

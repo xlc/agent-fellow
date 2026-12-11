@@ -135,6 +135,63 @@ exports[`shared checks evaluate, update, and clear findings on 0x46ee89aa2eedd13
 }
 `;
 
+exports[`migration health observes a stuck FRAME cursor on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: stuck cursor 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected undefined, received 'frame-migrations'",
+    "status": "error",
+  },
+]
+`;
+
+exports[`migration health observes a stuck FRAME cursor on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: unconfirmed completion 1`] = `
+[
+  {
+    "kind": "unsupported",
+    "reason": "The migration has no verified completion evidence",
+  },
+]
+`;
+
+exports[`migration health observes a stuck FRAME cursor on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: stuck cursor 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected undefined, received 'frame-migrations'",
+    "status": "error",
+  },
+]
+`;
+
+exports[`migration health observes a stuck FRAME cursor on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: unconfirmed completion 1`] = `
+[
+  {
+    "kind": "unsupported",
+    "reason": "The migration has no verified completion evidence",
+  },
+]
+`;
+
+exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: stuck cursor 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected undefined, received 'frame-migrations'",
+    "status": "error",
+  },
+]
+`;
+
+exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: unconfirmed completion 1`] = `
+[
+  {
+    "kind": "unsupported",
+    "reason": "The migration has no verified completion evidence",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

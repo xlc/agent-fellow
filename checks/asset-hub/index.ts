@@ -5,7 +5,6 @@ import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 import * as accounting from "./accounting.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
-import * as migrations from "./migration-health.ts"
 
 export default checksFor(
   assetHubGenesis,
@@ -13,5 +12,4 @@ export default checksFor(
   await assetHolderChecks(assetHub, assetHubGenesis),
   assets,
   accounting,
-  migrations,
 )

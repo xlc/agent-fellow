@@ -600,11 +600,3 @@ Asset Hub. ToKusamaXcmRouter.
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Read | Asset Hub | `ToKusamaXcmRouter.Bridge`, minimum delivery fee factor | Bridge.delivery_fee_factor is at least the minimum delivery fee factor. |
-
-#### pallet-migrations
-
-Relay, Asset Hub and People. MultiBlockMigrations.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Extend | Relay, People | `MultiBlockMigrations.Cursor`, existing FRAME migration controls | Extend the Asset Hub migration-health check to report a stored cursor in the Stuck variant. Relay and People wire nonempty migration tuples in v2.7.0. |

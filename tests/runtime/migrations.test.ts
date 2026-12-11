@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { migrationProgress as migrationProgressCheck } from "../../checks/asset-hub/migration-health.ts"
+import { migrationProgress as migrationProgressCheck } from "../../checks/shared/migration-health.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
 import {
   type MigrationPhase,

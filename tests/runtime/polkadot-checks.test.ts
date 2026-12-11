@@ -17,6 +17,7 @@ import {
   disabledValidatorBounds,
   disabledValidatorOrder,
 } from "../../checks/shared/disabled-validators.ts"
+import { migrationHealth } from "../../checks/shared/migration-health.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
 import {
@@ -740,6 +741,22 @@ test.each(runtimes)(
           status: "ok",
         })
       }
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([relayGenesis, assetHubGenesis, peopleGenesis] as const)(
+  "migration health observes a stuck FRAME cursor on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, { migrationHealth })
+    try {
+      expect(f.run([f.ready])).toEqual([{ kind: "evaluated", status: "ok" }])
+      expect(f.run([f.cursor()])).toMatchSnapshot("stuck cursor")
+      expect(f.run([{ ...f.cursor(), value: null }])).toMatchSnapshot(
+        "unconfirmed completion",
+      )
     } finally {
       f.runner.dispose()
     }

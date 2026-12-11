@@ -6,6 +6,7 @@ import { peopleLedgers } from "../shared/asset-ledger.ts"
 import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 import * as identity from "./identity.ts"
+import * as individuality from "./individuality.ts"
 
 export default checksFor(
   peopleGenesis,
@@ -14,4 +15,5 @@ export default checksFor(
   { assetConversionPools },
   peopleLedgers,
   identity,
+  individuality,
 )

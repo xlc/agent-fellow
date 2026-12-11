@@ -264,16 +264,6 @@ Asset Hub. MultiAssetBounties.
 | Join | Asset Hub | `MultiAssetBounties.Bounties`, `MultiAssetBounties.BountyCount` | Each Bounties key is below BountyCount. |
 | Join | Asset Hub | `MultiAssetBounties.ChildBounties`, `MultiAssetBounties.Bounties` | Each MultiAssetBounties.ChildBounties key (parent, child) has a MultiAssetBounties.Bounties[parent] record after block execution. |
 
-#### people-polkadot-runtime
-
-People. Coinage, People and ChunksManager.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | People | `Coinage.AssetToInstance`, `Coinage.Instances` | Each Coinage.AssetToInstance key points to an Instances record with the same asset ID, and each instance appears under its recorded asset ID. |
-| Reduce | People | `People.Keys`, `People.CounterForKeys` | People.CounterForKeys equals the number of People.Keys entries. |
-| Join | People | `ChunksManager.Chunks`, `ChunksManager.ChunkPageHashes`, migration completion | For each existing ChunksManager.Chunks page (ring exponent, index), ChunkPageHashes has a commitment for that key once the hash initialization migration is complete. A commitment can exist before its page is uploaded. Verify every uploaded page has a commitment. Accept commitments for future uploads. |
-
 #### collectives-polkadot-runtime
 
 Collectives. Alliance proposal holds and collective vote references.

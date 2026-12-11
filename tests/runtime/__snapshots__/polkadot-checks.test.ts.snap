@@ -1152,6 +1152,46 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
 }
 `;
 
+exports[`People checks reconcile Coinage assets, counted keys and uploaded chunk pages: mismatched Coinage asset, uncounted key and uncommitted page 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingInstances: 0, mismatchedIndex: 0 }, received { missingInstances: 1, mismatchedIndex: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+]
+`;
+
+exports[`People checks reconcile Coinage assets, counted keys and uploaded chunk pages: orphaned asset index, stale key counter and missing page commitment 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingInstances: 0, mismatchedIndex: 0 }, received { missingInstances: 0, mismatchedIndex: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 1n, received 0n",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

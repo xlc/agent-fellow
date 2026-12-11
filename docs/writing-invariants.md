@@ -96,6 +96,8 @@ The Relay parachain checks reconcile the registry and lifecycles, require retain
 
 The Relay messaging checks reconcile active downward message pages, HRMP channel indexes and payload totals, and the HRMP open request list and sender counters. DMP page coverage and HRMP channel checks passed at finalized Relay block 34,257,309. The request list matched its map, but four sender counters exceeded their live request totals by one each. An independent read of 52 requests and 10 counters confirmed the mismatch. [Relay messaging checks](../checks/relay/messaging.ts)
 
+The People Individuality checks reconcile the compound Coinage asset index, compare the key counter with stored keys, and require an existing commitment for each uploaded chunk page after the initialization migration. Commitments for future uploads are valid. All three checks passed at finalized People block 13,408,936. [People Individuality checks](../checks/people/individuality.ts) · [People initialization migration](https://github.com/polkadot-fellows/runtimes/blob/v2.5.1/system-parachains/people/people-polkadot/src/lib.rs#L177-L189)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

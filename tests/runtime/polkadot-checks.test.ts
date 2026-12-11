@@ -26,6 +26,7 @@ import {
 } from "../../checks/collectives/ranks.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as identity from "../../checks/people/identity.ts"
+import * as individuality from "../../checks/people/individuality.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMessaging from "../../checks/relay/messaging.ts"
@@ -3162,6 +3163,82 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         count(1, 1),
       ]),
     ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("People checks reconcile Coinage assets, counted keys and uploaded chunk pages", async () => {
+  const f = await fixture(peopleGenesis, individuality)
+  const { query } = await getTypedCodecs(people)
+  const { Coinage, People, ChunksManager } = query
+  const ring = { type: "R2e9", value: undefined } as const
+  const asset = (parents: number) => ({
+    parents,
+    interior: { type: "Here", value: undefined } as const,
+  })
+  const definition = (id: number, parents: number) =>
+    f.row(
+      f.key("Coinage", "Instances", id),
+      Coinage.Instances.value.enc({
+        asset_id: asset(parents),
+        asset_unit: 1n,
+        mode: { type: "Sufficient", value: undefined },
+        current_load_deposit: undefined,
+        old_load_deposit: undefined,
+        creator: undefined,
+      }),
+    )
+  const link = (id: number, parents: number) =>
+    f.row(
+      f.key("Coinage", "AssetToInstance", asset(parents), id),
+      Coinage.AssetToInstance.value.enc(null),
+    )
+  const keyRow = f.row(
+    f.key("People", "Keys", peopleGenesis),
+    People.Keys.value.enc(2n),
+  )
+  const count = (number: number) =>
+    f.row(
+      f.key("People", "CounterForKeys"),
+      People.CounterForKeys.value.enc(number),
+    )
+  const page = f.row(
+    f.key("ChunksManager", "Chunks", ring, 0),
+    ChunksManager.Chunks.value.enc([`0x${"11".repeat(96)}`]),
+  )
+  const commitment = (index: number) =>
+    f.row(
+      f.key("ChunksManager", "ChunkPageHashes", ring, index),
+      ChunksManager.ChunkPageHashes.value.enc(relayGenesis),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+  try {
+    const beforeInitialization = {
+      ...f.runtime,
+      installed: { ...f.runtime.installed, specVersion: 2_005_000 },
+    }
+    expect(f.run([], beforeInitialization)[0]).toMatchObject({
+      kind: "unsupported",
+    })
+    expect(f.run([f.ready, commitment(1)])).toEqual(ok)
+    expect(f.run([definition(1, 0), link(1, 1), keyRow, page])).toMatchSnapshot(
+      "mismatched Coinage asset, uncounted key and uncommitted page",
+    )
+    expect(
+      f.run([remove(link(1, 1)), link(1, 0), count(1), commitment(0)]),
+    ).toEqual(ok)
+    expect(f.run([definition(2, 0), link(2, 0)])).toEqual(ok)
+    expect(
+      f.run([remove(definition(2, 0)), remove(keyRow), remove(commitment(0))]),
+    ).toMatchSnapshot(
+      "orphaned asset index, stale key counter and missing page commitment",
+    )
+    expect(f.run([remove(link(2, 0)), count(0), remove(page)])).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

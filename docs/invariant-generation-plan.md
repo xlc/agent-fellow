@@ -51,30 +51,17 @@ Review any remaining relay lease or crowdloan obligations as finite cleanup work
 
 ## Implementation order
 
-The catalog below defines 176 remaining work items. Keep the existing module and check IDs for checks that already have callers.
+The catalog tracks remaining checks and runtime extensions. Keep the existing module and check IDs when extending coverage. [Available Polkadot checks](writing-invariants.md#polkadot-checks)
 
-1. **Verify existing checks and prepare runtime profiles.** Use the descriptors for all five runtimes and the scope on each catalog row. Match genesis, installed runtime and required layouts, and reuse the FRAME migration controls where the runtime exposes them. For each check, verify the configured semantics even when its layout matches another chain. [Descriptor workflow](writing-invariants.md#generate-descriptors)
+1. **Prepare profiles for new coverage.** Use the descriptors and the scope on each catalog row. Match genesis, installed runtime and required layouts, and reuse the FRAME migration controls where the runtime exposes them. Verify each runtime's semantics even when its layout matches another chain. [Descriptor workflow](writing-invariants.md#generate-descriptors)
 2. **Implement exact reads and value-only aggregates.** Start with balances, migration status and authority lists. Then add bounded reads, row-local predicates and whole-map counts. Reuse the typed storage factory and its existing incremental sums and counts.
 3. **Implement key-aware checks and joins.** Start with Asset Hub asset counts, deposits and holds, then cover staking, governance, relay registration, Coretime regions and People indices. Use the existing reactive map API for key-aware evaluation. Share decoded maps and per-key group totals between checks on the same chain.
 4. **Implement traversals and hashes.** Cover queue and bag links, BEEFY and MMR commitments, election snapshots and Revive code. Cache hashes per changed row or aggregate input. Start with a pinned full calculation, then measure bootstrap and best-head costs before enabling continuous evaluation.
 
-### Implemented checks
-
-| Check | Module runtime scope | Profile notes |
-| --- | --- | --- |
-| [`account-existence-references`](../checks/shared/system.ts) | All five | Check accounts with a nonzero free, reserved or frozen balance. |
-| [`account-consumer-references`](../checks/shared/system.ts) | All five | Check every stored `System.Account` row. |
-| [`total-issuance`](../checks/shared/total-issuance.ts) | All five | Use the native balance store and wait for stable FRAME accounting. |
-| [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | Relay, Asset Hub | Use the current session validator set. The catalog covers verification on the other three parachains. |
-| [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | Relay, Asset Hub | Compare indices in stored order. The catalog covers verification on the other three parachains. |
-| [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | Check the recorded counter bound on the trust-backed Assets instance. |
-| [`migration-health`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a stuck FRAME cursor. The catalog covers extension to Relay and People. |
-| [`migration-progress`](../checks/asset-hub/migration-health.ts) | Asset Hub | Apply the configured deadline to a migration phase with a verified progress marker. |
-
 ### Storage and acceptance
 
 - Bind watches before evaluating. Use an exact key for a named value or fixed map key, and the instance prefix for maps with dynamic keys. For a map join, declare every participating prefix or fixed key up front. Resolve pallet aliases, storage hashers, metadata defaults and runtime constants in the profile. Compare decoded AccountId32 bytes for ordering.
-- The catalog's work column describes the implementation. **Read** uses exact keys and a synchronous comparison. **Count** counts failing value-only rows. **Reduce** compares counts, totals or extrema using an incremental aggregate. **Keyed** checks a row and its decoded key. **Join** resolves associated rows or compares sets. **Group** maintains per-key totals, counts or bounds. **Graph** checks bounded traversal or derived node positions. **Hash** caches verification by input version. **Verify** exercises an existing check. **Extend** builds on one.
+- The catalog's work column describes the implementation. **Read** uses exact keys and a synchronous comparison. **Count** counts failing value-only rows. **Reduce** compares counts, totals or extrema using an incremental aggregate. **Keyed** checks a row and its decoded key. **Join** resolves associated rows or compares sets. **Group** maintains per-key totals, counts or bounds. **Graph** checks bounded traversal or derived node positions. **Hash** caches verification by input version. **Extend** builds on an existing check.
 - Evaluate inputs at one block hash. Use per-profile initialization, upgrade and migration gates. A valid empty map, absent optional row and metadata default can have different meanings. Report unsupported layouts, deferred migrations and execution errors through the existing outcomes. For a cross-pallet predicate that depends on another chain's receipt, use the local on-chain status only where it proves the stated relationship.
 - For every new check, compare the monitor result with an independent full calculation on a pinned fixture. Exercise a valid snapshot, a violation and the applicable insert, update, delete, missing/default and phase-boundary cases. For shared operators, exercise checkpoint recovery and a replacement best head. Verify the intended node's RPC coverage and measure bootstrap cost, memory and update fan-out before enabling alerts. Run `bun run check` and `bun run test`. Run Chopsticks fixtures under Node.js and keep the monitor on Bun. [Writing invariants](writing-invariants.md) · [V1 verification](v1-implementation-plan.md#verification-and-performance-acceptance)
 - Export related checks through the indexes for their supported networks. Give each check a level and one assertion. Register the network index under `monitor.invariants`, select the check IDs to run, and configure notification rules by check ID. Keep large checks in pinned verification until their live cost is measured.
@@ -97,7 +84,6 @@ Balances and its native `System.Account` store.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Verify | All five | `Balances.TotalIssuance`, `System.Account` | When native accounting is stable, the absolute difference between `Balances.TotalIssuance` and the sum of free plus reserved `System.Account` balances is at most the configured `settings.toleranceDot`. All five profiles use System as the native balance account store. |
 | Join | All five | `Balances.Holds`, `System.Account` | For each owner in Balances.Holds, sum its hold amounts. The sum must be no greater than System.Account.data.reserved for the owner. A missing System.Account contributes zero. |
 | Join | All five | `Balances.Locks`, `Balances.Freezes`, `System.Account` | For each owner in Balances.Locks or Balances.Freezes, the largest stored lock or freeze amount is at most System.Account.data.frozen for that owner. A missing System.Account contributes zero. |
 | Count | All five | `Balances.Holds`, `Balances.Freezes` | Within each Balances.Holds or Balances.Freezes record, no two entries have the same reason variant. |
@@ -271,7 +257,7 @@ All five. Session.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Verify | All five | `Session.DisabledValidators`, `Session.Validators` | Session.DisabledValidators indices are strictly increasing and each is below the length of Session.Validators. The two checks share the same storage layouts on all five. The four parachains use the unit disabling strategy, so their lists are normally empty. The existing modules currently run on Relay and Asset Hub. |
+| Extend | Coretime, People, Collectives | `Session.DisabledValidators`, `Session.Validators` | Verify the storage layouts and extend the existing bounds and order checks to these chains. Disabled indices must be strictly increasing and below the validator count. The unit disabling strategy normally leaves the list empty on these chains. |
 | Join | All five | `Session.NextKeys`, `Session.KeyOwner`, runtime session key types | For every (validator, session keys) entry in Session.NextKeys, decode the runtime's session key bundle. For each key type, Session.KeyOwner[(key type, raw key bytes)] equals that validator. Conversely, every KeyOwner row is present in the corresponding NextKeys bundle. Flatten each session bundle into typed key references. Compare type ID and raw bytes, not the display encoding. |
 | Read | All five | `Session.QueuedKeys` | QueuedKeys contains at most one tuple per queued validator ID. |
 
@@ -691,4 +677,4 @@ Relay, Asset Hub and People. MultiBlockMigrations.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Extend | Relay, Asset Hub, People | `MultiBlockMigrations.Cursor`, existing FRAME migration controls | A stored MultiBlockMigrations.Cursor in the Stuck variant is a migration-health violation. Relay and People wire nonempty migration tuples in v2.7.0. Asset Hub exposes the cursor and uses an empty tuple in that release. Extend the existing Asset Hub result to Relay and People. |
+| Extend | Relay, People | `MultiBlockMigrations.Cursor`, existing FRAME migration controls | Extend the Asset Hub migration-health check to report a stored cursor in the Stuck variant. Relay and People wire nonempty migration tuples in v2.7.0. |

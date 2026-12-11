@@ -1,6 +1,6 @@
 # agent-fellow
 
-`agent-fellow` is a self-hosted proof of concept for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners can check status and acknowledge known issues in Slack, Telegram, and encrypted Matrix rooms. Custom scripts can also deliver alerts and corrections. Fellowship Pause-track proposals and votes through a restricted proxy are planned.
+`agent-fellow` is a self-hosted proof of concept for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners can check status and acknowledge known issues in Slack, Telegram, and encrypted Matrix rooms. Custom scripts can also deliver alerts and corrections. Live Fellowship Pause proposals and votes depend on deployed Pause tracks, a restricted proxy, and a verified adapter. [Pause prerequisites](docs/implementation/08-governance.md#blocked-live-pause-adapter)
 
 V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. The shared total-issuance check compares reported native DOT issuance with summed account balances using a configured tolerance on the relay chain, Asset Hub, People, Coretime, and Collectives.
 
@@ -22,7 +22,8 @@ Compose starts the Polkadot relay and Asset Hub nodes and waits for them to sync
 | [Architecture](docs/architecture.md) | Process boundaries, state replication, atomic commits, result delivery, and governance |
 | [Writing invariants](docs/writing-invariants.md) | The reactive SDK, incremental operators, runtime profiles, and migration handling |
 | [Operations](docs/operations.md) | Startup, recovery, configuration, and deployment requirements |
-| [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining operator verification, runtime preflight, chat log forwarding, and Fellowship governance |
+| [V1 implementation plan](docs/v1-implementation-plan.md) | Remaining work, blockers, and acceptance criteria |
+| [Invariant check implementation plan](docs/invariant-generation-plan.md) | Remaining Polkadot check coverage by pallet and runtime |
 | [Contributor instructions](AGENTS.md) | Design constraints and verification expectations for contributors |
 
 ## Development

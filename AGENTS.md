@@ -9,7 +9,7 @@ This project is currently a proof of concept (PoC). Breaking changes are encoura
 - Use the [architecture](docs/architecture.md) for process ownership, state transitions, persistence, and governance.
 - Use [Writing invariants](docs/writing-invariants.md) for storage dependencies, incremental operators, runtime profiles, and migrations.
 - Use [Operations](docs/operations.md) for synchronization, configuration, and recovery behavior.
-- Use the [V1 implementation plan](docs/v1-implementation-plan.md) for planned module boundaries, implementation order, and acceptance criteria. Its interfaces and file paths describe the intended implementation.
+- Use the [V1 implementation plan](docs/v1-implementation-plan.md) for remaining work, blockers, and acceptance criteria.
 
 ## Implementation constraints
 

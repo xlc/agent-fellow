@@ -44,7 +44,7 @@ Compose starts the shared Polkadot relay node with Asset Hub. To run every confi
 
 The stock nodes supply best-head events, main-trie writes, and reads for recovery. Attach the monitor to `agent-fellow-rpc` and connect to `ws://<service-name>:9944`. All five services enable `--rpc-methods=unsafe` for wildcard `state_subscribeStorage`. RPC access is controlled by membership in the trusted Docker network, and no RPC ports are published to the host.
 
-The [five-chain configuration example](../config.example.ts) registers `total-issuance` once for every bundled node. The example routes only Asset Hub issuance findings to its configured notification and Pause rules.
+The [five-chain configuration example](../config.example.ts) registers the two System account checks and `total-issuance` on every bundled chain. It also enables migration checks on Asset Hub.
 
 All nodes use warp sync and ParityDB. State and block pruning use the same block count for each chain, targeting about 12 hours at its usual cadence. The relay and Asset Hub use 256 MiB trie caches. Coretime, People, and Collectives use 128 MiB.
 
@@ -73,6 +73,8 @@ The example tolerances round the absolute differences from these December 11, 20
 | Coretime | 5,682,307 | 1.0995756975 | 2 |
 
 Holds are already counted in reserved balances. Freezes restrict spending, and inactive issuance is included in total issuance. After a runtime upgrade, verify that `System.Account` is still the balances account store.
+
+Use the Asset Hub issuance comparison for diagnostics while the discrepancy is being reconciled. Keep signing disabled for issuance-triggered Pause rules.
 
 The check resumes once the FRAME controls indicate stable state. It watches the applied runtime upgrade marker and the migration cursor when the runtime exposes it. `migration-health` reports a stuck cursor as an error. `migration-progress` warns when a verified progress deadline expires. Clearing an unresolved cursor leaves its completion unknown.
 
@@ -119,7 +121,7 @@ passed to `--config` start from the directory you run the command in. Relative
 paths inside the file, including the data directory, invariant modules, and
 command entries and working directories, start from the config file's directory.
 
-The [example configuration](../config.example.ts) uses the Polkadot Asset Hub and Collectives genesis hashes and their Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example routes issuance errors, migration stalls (warning), and a stuck cursor (error) to notifications. Governance permissions are disabled.
+The [example configuration](../config.example.ts) uses the five bundled genesis hashes and Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example sends notifications for Asset Hub issuance and migration findings. It sets dry-run and disables governance proposal and vote permissions.
 
 Configure:
 
@@ -153,8 +155,6 @@ The first alert at each severity can send immediately. After delivery succeeds o
 
 The first line identifies a reminder or fork correction. Retries keep the delivery ID.
 
-Use a fresh core database when upgrading from the PoC format that stored alerts without `isRepeated`.
-
 ### Configure chat providers
 
 Declare each account or executable in `chatProviders`. Set `providerId` and `destination` on each `notifications` entry. Rules can target multiple routes through separate `notify` actions. Multiple routes may share one provider.
@@ -168,8 +168,6 @@ Declare each account or executable in `chatProviders`. Set `providerId` and `des
 
 Keep a provider ID bound to the same account or executable. A route change affects new deliveries. The core retains the recorded provider ID and destination for previous deliveries and their corrections.
 
-The one-time migration to named providers preserves existing deliveries and fork corrections. When upgrading a core database from the immediately preceding notification configuration, back it up and rewrite the configuration to use `chatProviders` and `notifications[].providerId`. For each old route with delivery history, use its route ID as the provider ID and bind it to the original account or executable. The migration copies that route ID onto existing notification and correction actions. [Backup procedure](#back-up-and-restore-a-release) · [Core migration](../drizzle/core/0005_chat.sql)
-
 Alerts include the original block, result, incident, and delivery IDs. Corrections also include the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors an explicit rate-limit delay. An uncertain built-in send stays available for operator review with its original request. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
 
 ### Custom notification scripts
@@ -181,13 +179,11 @@ notify send <destination> <delivery-id> <message>
 notify reconcile <destination> <delivery-id>
 ```
 
-Update existing custom scripts to read the argument list. For bundled Slack, Telegram, or Matrix notifications, select the corresponding built-in provider kind.
-
 Use the delivery ID to look up an uncertain send. Return one JSON result on stdout. A successful delivery can return `{"status":"delivered"}` and optionally include `"receipt":{"messageId":"provider-id"}`. Return `{"status":"retryable"}` when the provider definitively did not accept the message and another send is safe. An optional `retryAfterMs` sets a minimum wait. Use `{"status":"permanent"}` for a definitive rejection and `{"status":"unknown"}` when acceptance remains uncertain.
 
 ### Send alerts to encrypted Matrix rooms
 
-Use an HTTPS homeserver URL and a private state directory. The state directory defaults to `matrix` under the service data directory. When moving an existing device to a named Matrix provider, set `stateDirectory` to its current storage path. The notifier accepts HTTP on loopback for local fixtures. Give the bot a device-bound access token and join it to the encrypted room before starting the service.
+Use an HTTPS homeserver URL and a private state directory. The state directory defaults to `matrix` under the service data directory. The notifier accepts HTTP on loopback for local fixtures. Give the bot a device-bound access token and join it to the encrypted room before starting the service.
 
 Every route using that device must point to the same state directory and homeserver URL. The notifier looks up the token's account and device, takes the exclusive device lock, restores sync and encryption state, then waits for a server sync. A second invocation finding the device busy returns a retryable rejection. An unencrypted or unjoined room returns a permanent rejection. Preserve the latest device state during a move. When restoring an older backup after the device has sent more messages, provision a fresh device and token before resuming delivery.
 
@@ -293,7 +289,7 @@ For an upgrade, start the new release on a copy of the backup so each process ca
 
 ## Fellowship Pause support
 
-Live signing requires a verified Pause adapter. Before enabling signing, confirm that the deployed Collectives runtime supports the Pause track and its minimum voting rank. Verify the enactment origin, destination call, and restricted proxy permissions against both deployed runtimes. Use your own authorized delegate. [Governance acceptance](implementation/08-governance.md#acceptance)
+Live signing requires a verified Pause adapter. Before enabling signing, confirm that the deployed Collectives runtime supports the Pause track and its minimum voting rank. Verify the enactment origin, destination call, and restricted proxy permissions against both deployed runtimes. Use your own authorized delegate. [Live adapter prerequisites and acceptance](implementation/08-governance.md#blocked-live-pause-adapter)
 
 Run `bun scripts/inspect-fellowship-referenda.ts <collectives-ws> [finalized-height] --proxy <owner> <delegate>` to read the grants for that pair. The inspector checks the pinned `Proxy.Proxies` layout and reports every matching grant. It reports an exclusive immediate type only when the delegate has exactly one grant from that owner and its delay is zero. The runtime filter determines what calls that type permits.
 

@@ -37,17 +37,20 @@ Each chain runs the module against its own pinned state and records its own outc
 
 `frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
-### Optional Polkadot checks
+### Polkadot checks
 
 | Module and check ID | Chains | Predicate |
 | --- | --- | --- |
 | [`account-existence-references`](../checks/shared/system.ts) | All five | Every `System.Account` with a nonzero free, reserved, or frozen balance has a provider or sufficient reference. Reports a warning for rows with neither reference. |
 | [`account-consumer-references`](../checks/shared/system.ts) | All five | An account with a consumer reference has a provider. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs) |
+| [`total-issuance`](../checks/shared/total-issuance.ts) | All five | Reported native DOT issuance is within the configured tolerance of the sum of free and reserved account balances. [Issuance settings](operations.md#issuance-and-migration-checks) |
 | [`disabled-validator-bounds`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Every disabled validator index is within the active validator set. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`disabled-validator-order`](../checks/shared/disabled-validators.ts) | Relay and Asset Hub | Disabled validator indices are strictly increasing. [FRAME Session 51.0.0](https://docs.rs/crate/pallet-session/51.0.0/source/src/lib.rs) |
 | [`asset-sufficient-accounts`](../checks/asset-hub/asset-sufficient-accounts.ts) | Asset Hub | For a trust-backed asset outside destruction, the recorded sufficient-account count is at most the recorded total account count. [FRAME Assets 55.0.0](https://docs.rs/crate/pallet-assets/55.0.0/source/src/lib.rs) |
+| [`migration-health`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a stuck FRAME migration cursor. |
+| [`migration-progress`](../checks/asset-hub/migration-health.ts) | Asset Hub | Report a verified migration phase that has stopped progressing past its configured deadline. |
 
-The [example configuration](../config.example.ts) registers both account checks on all five runtimes. To enable the session or asset checks, add their IDs under the corresponding network's monitor. These modules wait for the FRAME migration controls to establish stable state. Both account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
+The [example configuration](../config.example.ts) registers both account checks and issuance on all five runtimes and the two migration checks on Asset Hub. To enable the session or asset checks, add their IDs under the corresponding network's monitor. The account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
 
 FRAME can store a nonce without retaining a provider or sufficient reference. The existence check requires balance state. The consumer check applies to every stored account. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs)
 

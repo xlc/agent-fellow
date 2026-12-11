@@ -74,12 +74,21 @@ export function credential(key: string, providerId: string) {
   return value
 }
 
-export function commandReplies(providerId: string) {
-  const log = createLogger().child({ provider: providerId })
+export function webhookCommands(
+  providerId: string,
+  execute: ReturnType<typeof commandHandler>,
+  sendReply: (event: CommandEvent, text: string) => Promise<unknown>,
+) {
   const pending = new Set<Promise<unknown>>()
   return {
-    track(task: Promise<unknown>) {
-      const reply = task.catch(() => log.warn("Chat command reply failed"))
+    handle(...args: Parameters<typeof commandEvent>) {
+      const event = commandEvent(...args)
+      if (!event) return
+      const text = execute(event)
+      if (!text) return
+      const reply = sendReply(event, text).catch(() =>
+        log.warn({ provider: providerId }, "Chat command reply failed"),
+      )
       pending.add(reply)
       void reply.then(() => pending.delete(reply))
     },

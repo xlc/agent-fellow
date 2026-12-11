@@ -1,15 +1,13 @@
 import { once } from "node:events"
-import type { Author } from "chat"
 import { z } from "zod"
 import type { Config, SlackProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
-  commandEvent,
   commandHandler,
-  commandReplies,
   credential,
   runWebhook,
+  webhookCommands,
 } from "./commands.ts"
 import { slackChannel } from "./destinations.ts"
 import { ackActionId } from "./message.ts"
@@ -57,29 +55,20 @@ export function slackWebhook(
     credential(provider.botTokenEnv, id),
     credential(commands.signingSecretEnv, id),
   )
-  const replies = commandReplies(id)
-  const execute = commandHandler(core, config, provider, commands)
-
-  function handle(
-    channelId: string,
-    author: Author,
-    eventId: string | undefined,
-    command: ReturnType<typeof parseChatCommand>,
-  ) {
-    const channel = slackChannel(channelId)
-    if (!channel) return
-    const event = commandEvent(channelId, author, eventId, command)
-    const text = event && execute(event)
-    if (text)
-      replies.track(
-        adapter.webClient.chat.postEphemeral({
-          channel,
-          user: author.userId,
-          text,
-          blocks: [{ type: "section", text: { type: "plain_text", text } }],
-        }),
-      )
-  }
+  const { handle, drain } = webhookCommands(
+    id,
+    commandHandler(core, config, provider, commands),
+    async ({ destination, ownerUserId }, text) => {
+      const channel = slackChannel(destination)
+      if (!channel) return
+      await adapter.webClient.chat.postEphemeral({
+        channel,
+        user: ownerUserId,
+        text,
+        blocks: [{ type: "section", text: { type: "plain_text", text } }],
+      })
+    },
+  )
 
   chat.onSlashCommand("/fellow", (event) => {
     handle(
@@ -123,7 +112,7 @@ export function slackWebhook(
       return runWebhook(request, chat.webhooks.slack, id)
     },
     async close() {
-      await replies.drain()
+      await drain()
       await chat.shutdown()
     },
   }

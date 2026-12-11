@@ -6,11 +6,10 @@ import type { Config, TelegramProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
-  commandEvent,
   commandHandler,
-  commandReplies,
   credential,
   runWebhook,
+  webhookCommands,
 } from "./commands.ts"
 import { telegramDestination } from "./destinations.ts"
 import { ackActionId } from "./message.ts"
@@ -67,16 +66,12 @@ export function telegramWebhook(
     concurrency: "concurrent",
     logger,
   })
-  const execute = commandHandler(core, config, provider, commands)
-  const replies = commandReplies(id)
-  const handle = (...args: Parameters<typeof commandEvent>) => {
-    const event = commandEvent(...args)
-    const text = event && execute(event)
-    if (text && event)
-      replies.track(
-        adapter.postChannelMessage(event.destination, { raw: text }),
-      )
-  }
+  const { handle, drain } = webhookCommands(
+    id,
+    commandHandler(core, config, provider, commands),
+    ({ destination }, text) =>
+      adapter.postChannelMessage(destination, { raw: text }),
+  )
   chat.onSlashCommand("/fellow", (event) => {
     const raw = message.safeParse(event.raw)
     if (raw.success)
@@ -114,7 +109,7 @@ export function telegramWebhook(
     fetch: (request: Request) =>
       runWebhook(request, chat.webhooks.telegram, id),
     async close() {
-      await replies.drain()
+      await drain()
       await chat.shutdown()
     },
   }

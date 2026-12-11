@@ -3,7 +3,6 @@ import {
   Actions,
   type AdapterPostableMessage,
   Button,
-  type CardElement,
   CardText,
   ConsoleLogger,
 } from "chat"
@@ -27,24 +26,6 @@ class TelegramDeliveryAdapter extends TelegramAdapter {
   }
 }
 
-function telegramAlert(
-  text: string,
-  deliveryId?: string,
-): AdapterPostableMessage {
-  if (!deliveryId) return { raw: text }
-  return {
-    card: {
-      type: "card",
-      children: [
-        CardText(text),
-        Actions([
-          Button({ id: ackActionId, label: ackLabel, value: deliveryId }),
-        ]),
-      ],
-    } satisfies CardElement,
-  }
-}
-
 export function sendTelegram(
   botToken: string,
   destination: string,
@@ -56,8 +37,18 @@ export function sendTelegram(
     longMessages: "truncate",
     logger,
   })
-  return adapter.postChannelMessage(
-    destination,
-    telegramAlert(text, deliveryId),
-  )
+  const message: AdapterPostableMessage = deliveryId
+    ? {
+        card: {
+          type: "card",
+          children: [
+            CardText(text),
+            Actions([
+              Button({ id: ackActionId, label: ackLabel, value: deliveryId }),
+            ]),
+          ],
+        },
+      }
+    : { raw: text }
+  return adapter.postChannelMessage(destination, message)
 }

@@ -27,25 +27,34 @@ import {
 const entry = fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url))
 const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
 
-function builtInEnvironment(
+function bundledInvocation(
   provider: Exclude<ChatProvider, { kind: "script" }>,
   config: Config,
-): Record<string, string> | undefined {
-  if (provider.kind === "matrix") {
-    const token = process.env[provider.accessTokenEnv]
-    if (token)
-      return {
-        MATRIX_ACCESS_TOKEN: token,
-        MATRIX_BASE_URL: provider.baseUrl,
-        MATRIX_STATE_DIR: matrixStateDirectory(config, provider),
-      }
-  } else {
-    const token = process.env[provider.botTokenEnv]
-    if (token)
-      return provider.kind === "slack"
-        ? { SLACK_BOT_TOKEN: token }
-        : { TELEGRAM_BOT_TOKEN: token }
-  }
+  flag?: "--plain" | "--ack-button",
+) {
+  const token =
+    process.env[
+      provider.kind === "matrix"
+        ? provider.accessTokenEnv
+        : provider.botTokenEnv
+    ]
+  if (!token) return
+
+  const env: Record<string, string> =
+    provider.kind === "matrix"
+      ? {
+          MATRIX_ACCESS_TOKEN: token,
+          MATRIX_BASE_URL: provider.baseUrl,
+          MATRIX_STATE_DIR: matrixStateDirectory(config, provider),
+        }
+      : {
+          [provider.kind === "slack"
+            ? "SLACK_BOT_TOKEN"
+            : "TELEGRAM_BOT_TOKEN"]: token,
+        }
+  const argv = [process.execPath, "--no-env-file", entry]
+  if (flag) argv.push(flag)
+  return { argv, cwd: config.dataDirectory, env }
 }
 
 /** One notification worker. The receipt path wakes it only after a successful commit. */
@@ -95,11 +104,10 @@ export class NotificationDispatcher {
           )
         ).status === "delivered"
       )
-    const env = builtInEnvironment(provider, this.config)
-    if (!env) return false
-    const argv = [process.execPath, "--no-env-file", entry, "--plain"]
+    const invocation = bundledInvocation(provider, this.config, "--plain")
+    if (!invocation) return false
     const result = await runPlainNotification(
-      { argv, cwd: this.config.dataDirectory, env },
+      invocation,
       { ...limits, timeoutMs: 5000 },
       destination,
       text,
@@ -145,43 +153,31 @@ export class NotificationDispatcher {
     request: NotificationRequest,
     signal: AbortSignal,
   ): Promise<NotificationResult> {
-    const unavailable = {
-      status: request.operation === "send" ? "permanent" : "unknown",
-    } as const
-    if (!provider) return unavailable
+    if (!provider)
+      return { status: request.operation === "send" ? "permanent" : "unknown" }
     if (provider.kind === "script")
       return runScriptNotification(provider, request, signal)
     if (request.operation === "reconcile") return { status: "unknown" }
     // A provider ID is bound to its original account and kind.
-    if (!request.destination.startsWith(`${provider.kind}:`)) return unavailable
-    const { notice } = request
-    const commands = provider.commands
-    let includeAck = false
-    if (
-      commands &&
+    const prefix = `${provider.kind}:`
+    const { destination, genesis, notice } = request
+    if (!destination.startsWith(prefix)) return { status: "permanent" }
+    const channel = destination.slice(prefix.length)
+    const includeAck =
       notice.kind === "alert" &&
-      notice.branch.kind === "provisional"
-    ) {
-      const channel = request.destination.slice(provider.kind.length + 1)
-      if (
-        channel &&
-        commands.channelIds.includes(channel) &&
-        issueForResult(this.core, this.config, request.genesis, notice.resultId)
-      )
-        includeAck = true
-    }
+      notice.branch.kind === "provisional" &&
+      provider.commands?.channelIds.includes(channel) === true &&
+      issueForResult(this.core, this.config, genesis, notice.resultId) !==
+        undefined
     const matrix = this.matrix.get(provider.id)
     if (matrix) return matrix.deliver(request, includeAck, signal)
-    const env = builtInEnvironment(provider, this.config)
-    if (!env) return unavailable
-    const argv = [process.execPath, "--no-env-file", entry]
-    if (includeAck) argv.push("--ack-button")
-    return runBundledNotification(
-      { argv, cwd: this.config.dataDirectory, env },
-      limits,
-      request,
-      signal,
+    const invocation = bundledInvocation(
+      provider,
+      this.config,
+      includeAck ? "--ack-button" : undefined,
     )
+    if (!invocation) return { status: "permanent" }
+    return runBundledNotification(invocation, limits, request, signal)
   }
 
   #wait(signal: AbortSignal): Promise<void> {

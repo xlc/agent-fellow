@@ -32,6 +32,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "dap-allocation-total",
       "dap-budget-recipients",
       "dap-issuance-clock",
+      "delegated-staking-integrity",
       "delegated-staking-pending-slash",
       "delegated-staking-unclaimed",
       "disabled-validator-bounds",

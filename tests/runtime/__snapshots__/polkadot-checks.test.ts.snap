@@ -1573,6 +1573,16 @@ exports[`Asset Hub staking checks resolve bonds, native holds, registry counters
 }
 `;
 
+exports[`Delegated Staking reconciles each agent's assigned delegations: overlapping role, zero delegation, missing agent and incorrect agent total 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAgentTotals: 0, overlappingAccounts: 0, invalidDelegations: 0 }, received { mismatchedAgentTotals: 1, overlappingAccounts: 1, invalidDelegations: 2 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

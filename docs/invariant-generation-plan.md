@@ -101,16 +101,6 @@ Asset Hub. Revive.
 
 ### Consensus, staking and relay state
 
-#### pallet-delegated-staking
-
-Asset Hub. DelegatedStaking.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Asset Hub | `DelegatedStaking.Agents`, `DelegatedStaking.Delegators` | For each agent, total_delegated equals the sum of Delegators amounts that reference that agent. |
-| Join | Asset Hub | `DelegatedStaking.Agents`, `DelegatedStaking.Delegators` | No account has both an Agents and a Delegators entry. |
-| Join | Asset Hub | `DelegatedStaking.Delegators`, `DelegatedStaking.Agents` | Every Delegators entry points to an existing Agents entry and records a nonzero delegation. |
-
 #### pallet-nomination-pools
 
 Asset Hub. NominationPools.

@@ -13,6 +13,7 @@ import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import * as bounties from "../../checks/asset-hub/bounties.ts"
 import * as convictionVoting from "../../checks/asset-hub/conviction-voting.ts"
+import { delegatedStakingIntegrity } from "../../checks/asset-hub/delegated-staking.ts"
 import {
   nftOwnership,
   uniquesOwnership,
@@ -3965,6 +3966,56 @@ test("Asset Hub staking checks resolve bonds, native holds, registry counters an
     expect(
       run([remove(virtual), counter("CounterForVirtualStakers", 0), hold(12n)]),
     ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("Delegated Staking reconciles each agent's assigned delegations", async () => {
+  const f = await fixture(assetHubGenesis, { delegatedStakingIntegrity })
+  const { query } = await getTypedCodecs(assetHub)
+  const { Agents, Delegators } = query.DelegatedStaking
+  const agent = (who: number, total_delegated: bigint) =>
+    f.row(
+      f.key("DelegatedStaking", "Agents", f.address(who)),
+      Agents.value.enc({
+        payee: f.address(who),
+        total_delegated,
+        unclaimed_withdrawals: 0n,
+        pending_slash: 0n,
+      }),
+    )
+  const delegated = (who: number, to: number, amount: bigint) =>
+    f.row(
+      f.key("DelegatedStaking", "Delegators", f.address(who)),
+      Delegators.value.enc({ agent: f.address(to), amount }),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(
+      f.run([f.ready, agent(1, 6n), delegated(2, 1, 2n), delegated(3, 1, 4n)]),
+    ).toEqual(ok)
+    expect(
+      f.run([agent(2, 0n), delegated(2, 1, 0n), delegated(3, 4, 4n)]),
+    ).toMatchSnapshot(
+      "overlapping role, zero delegation, missing agent and incorrect agent total",
+    )
+    expect(
+      f.run([
+        remove(agent(2, 0n)),
+        remove(delegated(2, 1, 0n)),
+        agent(1, 0n),
+        agent(4, 4n),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([delegated(3, 4, 3n), agent(4, 3n)])).toEqual(ok)
+    expect(f.run([remove(delegated(3, 4, 3n)), remove(agent(4, 3n))])).toEqual(
+      ok,
+    )
   } finally {
     f.runner.dispose()
   }

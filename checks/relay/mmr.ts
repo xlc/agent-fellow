@@ -46,7 +46,7 @@ export const mmrPeakPositions = defineProfiledCheck(
         const size = storage.value(leaves)
         const peaks = storage.map(nodes)
         const positions = computed("stored MMR positions", () =>
-          Array.from(peaks.entries(), ([[position]]) => position).sort(
+          Array.from(peaks.keys(), ([position]) => position).sort(
             (left, right) => (left < right ? -1 : left > right ? 1 : 0),
           ),
         )

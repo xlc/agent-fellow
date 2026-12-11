@@ -1737,3 +1737,21 @@ exports[`BEEFY authority roots follow activation and ordered current and queued 
   },
 ]
 `;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: duplicate ingress and unsorted egress indexes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 1, invalidEgress: 1, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;

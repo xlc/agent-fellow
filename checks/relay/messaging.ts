@@ -12,6 +12,15 @@ import { frameProfile } from "../shared/frame-check.ts"
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
 const { entries } = await storageFor(relay)
 
+function validChannelIndex(
+  peers: readonly number[],
+  hasChannel: (peer: number) => boolean,
+) {
+  return peers.every(
+    (peer, index) => peer > (peers[index - 1] ?? -1) && hasChannel(peer),
+  )
+}
+
 export const downwardMessagePages = defineProfiledCheck(
   "error",
   profile,
@@ -96,15 +105,19 @@ export const hrmpChannels = defineProfiledCheck(
           "HRMP recipients per sender",
           (recipients) => new Set(recipients),
         )
-        const missingIngress = incoming.count(
-          "HRMP ingress records without an open channel",
+        const invalidIngress = incoming.count(
+          "invalid HRMP ingress indexes",
           (senders, [recipient]) =>
-            senders.some((sender) => !open.has([{ sender, recipient }])),
+            !validChannelIndex(senders, (sender) =>
+              open.has([{ sender, recipient }]),
+            ),
         )
-        const missingEgress = outgoing.count(
-          "HRMP egress records without an open channel",
+        const invalidEgress = outgoing.count(
+          "invalid HRMP egress indexes",
           (recipients, [sender]) =>
-            recipients.some((recipient) => !open.has([{ sender, recipient }])),
+            !validChannelIndex(recipients, (recipient) =>
+              open.has([{ sender, recipient }]),
+            ),
         )
         const unindexed = open.count(
           "open HRMP channels without both indexes",
@@ -137,8 +150,8 @@ export const hrmpChannels = defineProfiledCheck(
         )
         return computed("HRMP channel integrity", () =>
           expect({
-            invalidIngress: missingIngress.get(),
-            invalidEgress: missingEgress.get(),
+            invalidIngress: invalidIngress.get(),
+            invalidEgress: invalidEgress.get(),
             unindexedChannels: unindexed.get(),
             channelsWithWrongTotals: wrongSizes.get(),
             invalidChannelContents: invalidContents.get(),

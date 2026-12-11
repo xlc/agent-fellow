@@ -3140,9 +3140,9 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         msg: new Uint8Array(),
       }),
     )
-  const open = (msg_count: number, total_size: number) =>
+  const open = (msg_count: number, total_size: number, id = channel) =>
     f.row(
-      f.key("Hrmp", "HrmpChannels", channel),
+      f.key("Hrmp", "HrmpChannels", id),
       Hrmp.HrmpChannels.value.enc({
         msg_count,
         total_size,
@@ -3154,10 +3154,11 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         recipient_deposit: 0n,
       }),
     )
-  const ingress = f.row(
-    f.key("Hrmp", "HrmpIngressChannelsIndex", 2),
-    Hrmp.HrmpIngressChannelsIndex.value.enc([1]),
-  )
+  const ingress = (recipient: number, ...senders: number[]) =>
+    f.row(
+      f.key("Hrmp", "HrmpIngressChannelsIndex", recipient),
+      Hrmp.HrmpIngressChannelsIndex.value.enc(senders),
+    )
   const egress = (...recipients: number[]) =>
     f.row(
       f.key("Hrmp", "HrmpEgressChannelsIndex", 1),
@@ -3220,7 +3221,7 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         page(6n),
         remove(page(7n)),
         open(2, 3),
-        ingress,
+        ingress(2, 1),
         egress(2),
         requests(channel, second),
         request(second),
@@ -3258,6 +3259,15 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       "stale zero counter for a sender without requests",
     )
     expect(f.run([remove(count(2, 0))])).toEqual(ok)
+    expect(
+      f.run([
+        open(0, 0, second),
+        ingress(2, 1, 1),
+        ingress(3, 1),
+        egress(3, 2),
+      ]),
+    ).toMatchSnapshot("duplicate ingress and unsorted egress indexes")
+    expect(f.run([ingress(2, 1), egress(2, 3)])).toEqual(ok)
     expect(f.run([meta(6n, 5n)])[0]).toMatchSnapshot(
       "reversed downward message range",
     )

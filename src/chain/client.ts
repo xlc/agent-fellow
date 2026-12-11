@@ -34,11 +34,10 @@ import { StorageReader } from "./storage-source.ts"
 const emptyWatch: WatchPlan = { keys: [], mainTriePrefixes: [] }
 const storageSubscriptionNamespace = crypto.randomUUID()
 
-function storageSubscriptionKey(id: string | number) {
-  // PAPI's notification router ignores falsy IDs. Keep the original ID for RPC calls.
-  return id === 0 || id === ""
-    ? `${storageSubscriptionNamespace}:${JSON.stringify(id)}`
-    : id
+function storageSubscriptionKey(id: unknown) {
+  // PAPI ignores falsy IDs. Encode storage IDs in a separate namespace from chain-head IDs.
+  if (typeof id === "string" || typeof id === "number")
+    return `${storageSubscriptionNamespace}:${JSON.stringify(id)}`
 }
 
 type Pin = {
@@ -109,19 +108,15 @@ export async function openStateSource(
         })
   const client = createClient((receive) =>
     provider((message) => {
-      if (
-        "method" in message &&
-        message.method === "state_storage" &&
-        (message.params?.subscription === 0 ||
-          message.params?.subscription === "")
-      ) {
-        return receive({
-          ...message,
-          params: {
-            ...message.params,
-            subscription: storageSubscriptionKey(message.params.subscription),
-          },
-        })
+      if ("method" in message && message.method === "state_storage") {
+        const subscription = storageSubscriptionKey(
+          message.params?.subscription,
+        )
+        if (subscription !== undefined)
+          return receive({
+            ...message,
+            params: { ...message.params, subscription },
+          })
       }
       receive(message)
     }),
@@ -415,45 +410,40 @@ class ChainSource implements StateSource {
 
   #subscribeStorage(signal: AbortSignal): Promise<void> {
     const subscribed = new Promise<void>((resolve, reject) => {
-      this.client._request<string | number, unknown>(
-        "state_subscribeStorage",
-        [],
-        {
-          onSuccess: (id, subscribe) => {
-            if (typeof id !== "string" && typeof id !== "number") {
-              reject(
+      this.client._request<unknown, unknown>("state_subscribeStorage", [], {
+        onSuccess: (id, subscribe) => {
+          const key = storageSubscriptionKey(id)
+          if (key === undefined) {
+            reject(
+              new ChainError(
+                "unsupported",
+                "Failed to subscribe to wildcard storage changes",
+              ),
+            )
+            return
+          }
+          const unsubscribe = subscribe(key, {
+            next: (event) => {
+              if (!this.#session.signal.aborted) this.#feed.accept(event)
+            },
+            error: (cause) => {
+              this.close(
                 new ChainError(
-                  "unsupported",
-                  "Failed to subscribe to wildcard storage changes",
+                  "session-lost",
+                  "The wildcard storage subscription stopped",
+                  { cause },
                 ),
               )
-              return
-            }
-            // PAPI also routes truthy numeric IDs despite its string-only type.
-            const key = storageSubscriptionKey(id) as string
-            const unsubscribe = subscribe(key, {
-              next: (event) => {
-                if (!this.#session.signal.aborted) this.#feed.accept(event)
-              },
-              error: (cause) => {
-                this.close(
-                  new ChainError(
-                    "session-lost",
-                    "The wildcard storage subscription stopped",
-                    { cause },
-                  ),
-                )
-              },
-            })
-            this.#stopFeed = () => {
-              unsubscribe()
-              this.client._request("state_unsubscribeStorage", [id])
-            }
-            resolve()
-          },
-          onError: reject,
+            },
+          })
+          this.#stopFeed = () => {
+            unsubscribe()
+            this.client._request("state_unsubscribeStorage", [id])
+          }
+          resolve()
         },
-      )
+        onError: reject,
+      })
     })
     return abortable(subscribed, signal)
   }

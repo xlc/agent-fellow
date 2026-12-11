@@ -452,12 +452,12 @@ export class MonitorTransitions {
     const raw =
       this.#runner?.sdk.raw ??
       new StateStore(repo.iterateState(active.generation))
-    const undone: StorageChange[] = []
-    if (reverse.length) {
+    const rewrites = reverse.length ? new Map<string, StorageChange>() : null
+    if (rewrites) {
       this.dispose()
       for (const edge of reverse) {
         const { changes } = raw.applyTransition(edge.undo)
-        for (const change of changes) undone.push(change)
+        for (const change of changes) rewrites.set(addressId(change), change)
       }
     }
     this.#runner ??= new InvariantRunner(raw, registry)
@@ -516,11 +516,8 @@ export class MonitorTransitions {
                     observations: observationDiff(next, atAnchor),
                   },
                 ]
-          let writes = delta.changes
-          if (undone.length) {
-            const net = new Map(undone.map((row) => [addressId(row), row]))
-            for (const row of delta.changes) net.set(addressId(row), row)
-            writes = [...net.values()]
+          if (rewrites) {
+            for (const row of delta.changes) rewrites.set(addressId(row), row)
           }
           const skipped =
             best.hash !== active.best.block.hash &&
@@ -536,7 +533,7 @@ export class MonitorTransitions {
             finalized: active.finalized,
             anchor: from.block,
             path,
-            changes: writes,
+            changes: rewrites ? [...rewrites.values()] : delta.changes,
             metadata,
             observations: changedObservations,
             results,

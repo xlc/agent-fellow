@@ -22,9 +22,8 @@ export async function followSelectedHeads(
   const buffer = new BestHeadBuffer(source)
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
-  let epoch = 0
   let finalityDirty = true
-  let last: { checkpoint: MonitorCheckpoint; epoch: number } | undefined
+  let candidate: MonitorCheckpoint | undefined
   const notify = () => wake.resolve()
   const fail = (error: unknown) => stop.abort(error)
   const revoke = () => {
@@ -32,14 +31,11 @@ export async function followSelectedHeads(
   }
   async function receive() {
     for await (const event of source.heads(signal)) {
-      if (event.kind === "finalized" || event.kind === "head-gap") {
+      if (event.kind === "finalized" || event.kind === "head-gap")
         finalityDirty = true
-        revoke()
-      }
-      if (event.kind !== "finalized" && buffer.observe(event)) {
-        epoch++
-        revoke()
-      }
+      const superseded = event.kind !== "finalized" && buffer.observe(event)
+      if (superseded) candidate = undefined
+      if (event.kind === "finalized" || superseded) revoke()
       notify()
     }
     throw new ChainError("session-lost", "Monitor head subscription closed")
@@ -74,7 +70,7 @@ export async function followSelectedHeads(
             const commit = await writer.prepare(run)
             return () => {
               const checkpoint = commit()
-              last = { checkpoint, epoch }
+              candidate = checkpoint
               void output.publish(checkpoint.sequence, null).catch(fail)
             }
           })
@@ -86,15 +82,10 @@ export async function followSelectedHeads(
       } finally {
         await output.evaluation("finished")
       }
-      if (last) {
-        const { checkpoint } = last
-        const committed = checkpoint.active?.best.block
-        const selected =
-          committed?.hash === source.getBestHead().hash ? committed : null
-        const ready = aligned && !finalityDirty && last.epoch === epoch
-        void output
-          .publish(checkpoint.sequence, ready ? selected : null)
-          .catch(fail)
+      if (candidate && aligned && !finalityDirty) {
+        const committed = candidate.active?.best.block
+        if (committed?.hash === source.getBestHead().hash)
+          void output.publish(candidate.sequence, committed).catch(fail)
       }
     }
   }

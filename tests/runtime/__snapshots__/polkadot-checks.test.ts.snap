@@ -312,6 +312,46 @@ exports[`asset ledgers reconcile counters, supply and references on 0x67fa177a09
 ]
 `;
 
+exports[`NFT ownership follows collection, item, and index changes in Nfts: item without a collection or ownership index 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Nfts: wrong counters and owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Uniques: item without a collection or ownership index 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Uniques: wrong counters and owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

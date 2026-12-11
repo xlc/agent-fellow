@@ -97,28 +97,6 @@ Asset Hub. Psm.
 | Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
 | Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
 
-#### pallet-nfts
-
-Asset Hub. Nfts.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Asset Hub | `Nfts.Collection`, `Nfts.Item` | For each Collection, its item counter equals the number of Item records in that collection. |
-| Join | Asset Hub | `Nfts.Account`, `Nfts.Item` | Nfts.Account entries match Item ownership in both directions. |
-| Join | Asset Hub | `Nfts.CollectionAccount`, `Nfts.Collection` | Nfts.CollectionAccount entries match Collection ownership in both directions. |
-| Join | Asset Hub | `Nfts.Item`, `Nfts.CollectionMetadataOf`, `Nfts.CollectionConfigOf`, `Nfts.Collection` | Every Nfts Item, CollectionMetadataOf or CollectionConfigOf record references a stored Collection. |
-
-#### pallet-uniques
-
-Asset Hub. Uniques.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Asset Hub | `Uniques.Class`, `Uniques.Asset` | For each Class, its item count equals the number of Asset entries belonging to that class. |
-| Join | Asset Hub | `Uniques.Account`, `Uniques.Asset` | Uniques.Account and Asset agree on item ownership in both directions. |
-| Join | Asset Hub | `Uniques.ClassAccount`, `Uniques.Class` | Uniques.ClassAccount and Class agree on class ownership in both directions. |
-| Join | Asset Hub | `Uniques.Asset`, `Uniques.Class` | Each Uniques.Asset entry references a stored Class. |
-
 #### pallet-vesting
 
 Asset Hub. Vesting.

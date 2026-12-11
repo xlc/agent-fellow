@@ -10,6 +10,10 @@ import {
 } from "../../.papi/descriptors/dist/index.js"
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
+import {
+  nftOwnership,
+  uniquesOwnership,
+} from "../../checks/asset-hub/nft-ownership.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
@@ -1316,6 +1320,139 @@ test.each([
         ok,
       )
       expect(f.run([asset(0n, 0, 0, 0)])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  {
+    pallet: "Nfts",
+    collection: "Collection",
+    item: "Item",
+    index: "CollectionAccount",
+    check: nftOwnership,
+  },
+  {
+    pallet: "Uniques",
+    collection: "Class",
+    item: "Asset",
+    index: "ClassAccount",
+    check: uniquesOwnership,
+  },
+] as const)(
+  "NFT ownership follows collection, item, and index changes in $pallet",
+  async (layout) => {
+    const f = await fixture(assetHubGenesis, { ownership: layout.check })
+    const { query } = await getTypedCodecs(assetHub)
+    const first = f.address(1)
+    const second = f.address(2)
+    const row = (entry: string, value: Uint8Array | null, ...args: unknown[]) =>
+      f.row(f.key(layout.pallet, entry, ...args), value)
+    const collection = (items: number) =>
+      row(
+        layout.collection,
+        layout.pallet === "Nfts"
+          ? query.Nfts.Collection.value.enc({
+              owner: first,
+              owner_deposit: 0n,
+              items,
+              item_configs: 0,
+              item_metadatas: 0,
+              attributes: 0,
+            })
+          : query.Uniques.Class.value.enc({
+              owner: first,
+              issuer: first,
+              admin: first,
+              freezer: first,
+              total_deposit: 0n,
+              free_holding: false,
+              items,
+              item_metadatas: 0,
+              attributes: 0,
+              is_frozen: false,
+            }),
+        1,
+      )
+    const item = (owner: string) =>
+      row(
+        layout.item,
+        layout.pallet === "Nfts"
+          ? query.Nfts.Item.value.enc({
+              owner,
+              approvals: [],
+              deposit: { account: first, amount: 0n },
+            })
+          : query.Uniques.Asset.value.enc({
+              owner,
+              approved: undefined,
+              is_frozen: false,
+              deposit: 0n,
+            }),
+        1,
+        3,
+      )
+    const itemIndex = (owner: string, present: boolean) =>
+      row("Account", present ? new Uint8Array() : null, owner, 1, 3)
+    const collectionIndex = (owner: string, present: boolean) =>
+      row(layout.index, present ? new Uint8Array() : null, owner, 1)
+    const nftDetails =
+      layout.pallet === "Nfts"
+        ? [
+            row(
+              "CollectionMetadataOf",
+              query.Nfts.CollectionMetadataOf.value.enc({
+                deposit: 0n,
+                data: new Uint8Array(),
+              }),
+              1,
+            ),
+            row(
+              "CollectionConfigOf",
+              query.Nfts.CollectionConfigOf.value.enc({
+                settings: 0n,
+                max_supply: undefined,
+                mint_settings: {
+                  mint_type: { type: "Issuer", value: undefined },
+                  price: undefined,
+                  start_block: undefined,
+                  end_block: undefined,
+                  default_item_settings: 0n,
+                },
+              }),
+              1,
+            ),
+          ]
+        : []
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready, item(first), ...nftDetails])).toMatchSnapshot(
+        "item without a collection or ownership index",
+      )
+      expect(
+        f.run([
+          collection(0),
+          collectionIndex(second, true),
+          itemIndex(second, true),
+        ]),
+      ).toMatchSnapshot("wrong counters and owners")
+      expect(
+        f.run([
+          collection(1),
+          collectionIndex(second, false),
+          collectionIndex(first, true),
+          item(second),
+        ]),
+      ).toEqual(ok)
+      expect(
+        f.run([
+          row(layout.item, null, 1, 3),
+          itemIndex(second, false),
+          collection(0),
+        ]),
+      ).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

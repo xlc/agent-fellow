@@ -54,6 +54,8 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "psm-integrity",
       "queued-validator-ids",
       "referenda-integrity",
+      "revive-account-mappings",
+      "revive-code-integrity",
       "scheduler-integrity",
       "session-key-ownership",
       "staking-bonds",

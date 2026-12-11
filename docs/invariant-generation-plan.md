@@ -74,20 +74,7 @@ Each row names its target runtimes for the pinned v2.7.0 profiles. **All five** 
 
 Storage names without a pallet prefix refer to the named instance in the section. Apply instance-level checks independently in each named instance. Cross-pallet checks use the dependencies and configured adapters of the runtime in the row. Constants, reason types and runtime configuration are profile inputs.
 
-[Accounts, assets and Coretime](#accounts-assets-and-coretime) · [Consensus, staking and relay state](#consensus-staking-and-relay-state)
-
-### Accounts, assets and Coretime
-
-#### pallet-revive
-
-Asset Hub. Revive.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `Revive.PristineCode`, `Revive.CodeInfoOf` | Each PristineCode hash has a CodeInfoOf record and vice versa. |
-| Group | Asset Hub | `Revive.CodeInfoOf`, `Revive.AccountInfoOf` | For each nonzero code hash, CodeInfoOf.refcount equals the count of AccountInfoOf.Contract code references plus AccountInfoOf.DelegatedEOA snapshot code references under the v2.7.0 Revive profile. Reject a nonzero reference with no CodeInfoOf entry. Project contract and delegated EOA snapshot references by hash. Ignore the zero hash and check both the counted references and the stored metadata. |
-| Hash | Asset Hub | `Revive.PristineCode` | For each PristineCode entry, Keccak-256 of the stored bytecode equals the key. Hash the decoded byte vector without its SCALE length prefix. Cache Keccak-256 per changed bytecode row. Measure bootstrap cost separately from per-block updates. |
-| Hash | Asset Hub | `Revive.OriginalAccount` | Each Revive.OriginalAccount key equals the final 20 bytes of Keccak-256 of its stored AccountId32, or the first 20 bytes for an Ethereum-derived AccountId32 with twelve trailing 0xee bytes. |
+[Consensus, staking and relay state](#consensus-staking-and-relay-state)
 
 ### Consensus, staking and relay state
 

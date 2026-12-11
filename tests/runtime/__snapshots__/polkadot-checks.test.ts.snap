@@ -1610,3 +1610,32 @@ exports[`the asset bound skips destruction and defers during a migration: asset 
   "status": "error",
 }
 `;
+
+exports[`Revive checks bytecode, both reference types and both account mappings: mismatched bytecode, mapping, metadata and refcount 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 1, codeWithoutMetadata: 0, metadataWithoutCode: 1, incorrectRefcounts: 1, referencedHashesWithoutMetadata: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Revive checks bytecode, both reference types and both account mappings: missing metadata and referenced hash 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 0, codeWithoutMetadata: 1, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 1 }",
+    "status": "error",
+  },
+]
+`;

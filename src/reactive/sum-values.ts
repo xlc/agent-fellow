@@ -1,16 +1,17 @@
 import { createAtom } from "mobx"
+import type { Hex } from "../chain/source.ts"
 import type { StoragePrefix } from "../monitor/prefix-index.ts"
 import type { StateStore } from "../monitor/state-store.ts"
 import { TracedValue } from "./computed.ts"
 import { type RawRowListener, watchRawRows } from "./raw-rows.ts"
 import type { Scope } from "./scope.ts"
 
-/** A pure, value-only contribution needs the two raw versions for each change and one scalar accumulator. */
+/** A pure row contribution needs the two raw versions for each change and one scalar accumulator. */
 export function sumValues(
   scope: Scope,
   name: string,
   prefix: StoragePrefix,
-  decode: (bytes: Uint8Array) => bigint,
+  decode: (bytes: Uint8Array, key: Hex) => bigint,
   raw: StateStore,
   listeners: Set<RawRowListener>,
 ) {
@@ -21,11 +22,11 @@ export function sumValues(
   watchRawRows(scope, prefix, raw, listeners, (visitRows) => {
     const prior = total
     const errors = invalid
-    visitRows((_, bytes, adding) => {
+    visitRows((key, bytes, adding) => {
       work.counters.decodes++
       work.counters.projections++
       try {
-        const amount = decode(bytes)
+        const amount = decode(bytes, key)
         total = adding ? total + amount : total - amount
       } catch {
         invalid += adding ? 1 : -1

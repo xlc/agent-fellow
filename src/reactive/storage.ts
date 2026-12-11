@@ -45,7 +45,7 @@ export interface BranchStorage extends ControlStorage {
   sumValues(
     name: string,
     prefix: StoragePrefix,
-    decode: (bytes: Uint8Array) => bigint,
+    decode: (bytes: Uint8Array, key: Hex) => bigint,
   ): Value<bigint>
   groupSums<K, V>(
     name: string,

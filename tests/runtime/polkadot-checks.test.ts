@@ -21,6 +21,7 @@ import {
 } from "../../checks/asset-hub/nft-ownership.ts"
 import { nominationPoolsIntegrity } from "../../checks/asset-hub/nomination-pools.ts"
 import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
+import * as reviveChecks from "../../checks/asset-hub/revive.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
@@ -4368,5 +4369,135 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
     )
   } finally {
     runner.dispose()
+  }
+})
+
+test("Revive checks bytecode, both reference types and both account mappings", async () => {
+  const f = await fixture(assetHubGenesis, reviveChecks)
+  const {
+    query: { Revive },
+  } = await getTypedCodecs(assetHub)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  const abc =
+    "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+  const missing = toHex(new Uint8Array(32).fill(1))
+  const zero = toHex(new Uint8Array(32))
+  const ethAddress = toHex(new Uint8Array(20).fill(0x14))
+  const ethDerived = new Uint8Array(32).fill(0xee)
+  ethDerived.fill(0x14, 0, 20)
+  const fromZero = "0x88386fc84ba6bc95484008f6362f93160ef3e563"
+  const key = (id: number) => toHex(new Uint8Array(20).fill(id))
+  const pristine = (value: Uint8Array) =>
+    f.row(
+      f.key("Revive", "PristineCode", abc),
+      Revive.PristineCode.value.enc(value),
+    )
+  const info = (hash: Hex, refcount: bigint) =>
+    f.row(
+      f.key("Revive", "CodeInfoOf", hash),
+      Revive.CodeInfoOf.value.enc({
+        owner: f.address(1),
+        deposit: 0n,
+        refcount,
+        code_len: 3,
+        code_type: { type: "Evm", value: undefined },
+        behaviour_version: 0,
+      }),
+    )
+  const contractInfo = {
+    trie_id: new Uint8Array(),
+    code_hash: abc,
+    storage_bytes: 0,
+    storage_items: 0,
+    storage_byte_deposit: 0n,
+    storage_item_deposit: 0n,
+    storage_base_deposit: 0n,
+    immutable_data_len: 0,
+  }
+  const account = (
+    id: number,
+    account_type: Parameters<
+      typeof Revive.AccountInfoOf.value.enc
+    >[0]["account_type"],
+  ) =>
+    f.row(
+      f.key("Revive", "AccountInfoOf", key(id)),
+      Revive.AccountInfoOf.value.enc({ account_type, dust: 0 }),
+    )
+  const original = (address: Hex, owner: string) =>
+    f.row(
+      f.key("Revive", "OriginalAccount", address),
+      Revive.OriginalAccount.value.enc(owner),
+    )
+  const content = pristine(Buffer.from("abc"))
+  const goodInfo = info(abc, 2n)
+  const contract = account(1, { type: "Contract", value: contractInfo })
+  const delegated = account(2, {
+    type: "DelegatedEOA",
+    value: {
+      delegate_target: key(1),
+      contract_info: contractInfo,
+    },
+  })
+  const badOriginal = original(ethAddress, f.address(0))
+  const remove = (row: StorageChange) => ({ ...row, value: null })
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+
+  try {
+    expect(
+      run([
+        f.ready,
+        content,
+        goodInfo,
+        contract,
+        delegated,
+        account(3, {
+          type: "DelegatedEOA",
+          value: { contract_info: { ...contractInfo, code_hash: zero } },
+        }),
+        account(4, { type: "EOA", value: undefined }),
+        original(fromZero, f.address(0)),
+        original(ethAddress, AccountId(0).dec(ethDerived)),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        pristine(Buffer.from("abd")),
+        badOriginal,
+        info(abc, 1n),
+        info(missing, 0n),
+      ]),
+    ).toMatchSnapshot("mismatched bytecode, mapping, metadata and refcount")
+    expect(
+      run([
+        content,
+        original(ethAddress, AccountId(0).dec(ethDerived)),
+        remove(goodInfo),
+        remove(info(missing, 0n)),
+      ]),
+    ).toMatchSnapshot("missing metadata and referenced hash")
+    expect(run([goodInfo])).toEqual(ok)
+    const scans = f.runner.sdk.counters.prefixScans
+    const projections = f.runner.sdk.counters.projections
+    expect(
+      run([
+        original(
+          key(6),
+          AccountId(0).dec(new Uint8Array(32).fill(0xee).fill(6, 0, 20)),
+        ),
+      ]),
+    ).toEqual(ok)
+    expect(f.runner.sdk.counters.projections - projections).toBe(1)
+    expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  } finally {
+    f.runner.dispose()
   }
 })

@@ -5,6 +5,7 @@ import { checksFor } from "../shared/checks-for.ts"
 import * as consensus from "./consensus.ts"
 import * as history from "./history.ts"
 import * as mmr from "./mmr.ts"
+import * as paras from "./paras.ts"
 
 export default checksFor(
   relayGenesis,
@@ -12,4 +13,5 @@ export default checksFor(
   consensus,
   history,
   mmr,
+  paras,
 )

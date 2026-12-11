@@ -212,23 +212,12 @@ Asset Hub. Dap.
 | --- | --- | --- | --- |
 | Read | Asset Hub | `Dap.BudgetAllocation`, configured budget recipient keys | Every BudgetAllocation key is a registered recipient under the deployed configuration. |
 
-#### polkadot-runtime-common
-
-Relay. Registrar deposit accounting.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Relay | `Registrar.Paras`, `System.Account` | Group Registrar.Paras deposits by manager. For each manager, their sum must be at most System.Account.data.reserved. Use the relay registrar's Balances adapter and treat a missing account as zero. |
-
 #### polkadot-runtime-parachains
 
-Relay. Paras, Dmp and Hrmp.
+Relay. Dmp and Hrmp.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Join | Relay | `Paras.Parachains`, `Paras.ParaLifecycles`, `Paras.Heads`, `Paras.CurrentCodeHash` | Every live parachain in Paras.Parachains has a registered lifecycle, an active head and a current validation code hash. |
-| Join | Relay | `Paras.CurrentCodeHash`, `Paras.PastCodeHash`, `Paras.FutureCodeHash`, `Paras.CodeByHash` | Every retained current, past or future validation-code hash that the deployed runtime still references resolves to CodeByHash. Join retained references to stored code using the deployed lifecycle. Prefer a key-presence projection so unchanged Wasm blobs are not repeatedly decoded. |
-| Join | Relay | `Paras.PvfActiveVoteList`, `Paras.PvfActiveVoteMap` | PvfActiveVoteList agrees with the keys in PvfActiveVoteMap. |
 | Group | Relay | `Dmp.DownwardMessageQueueMeta`, `Dmp.DownwardMessageQueuePages` | For each para, Dmp.DownwardMessageQueueMeta has first_full <= first_free, and the active indices in that range resolve to DownwardMessageQueuePages. Ignore pages awaiting lazy deletion. Compare active page counts and bounds without allocating the entire range. Ignore pages below first_full pending cleanup. |
 | Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpIngressChannelsIndex`, `Hrmp.HrmpEgressChannelsIndex` | Each HrmpChannels entry appears in the matching sender egress and recipient ingress indices, and each index entry resolves to a channel. |
 | Join | Relay | `Hrmp.HrmpChannels`, `Hrmp.HrmpChannelContents` | For each HrmpChannels entry, msg_count equals the number of messages in HrmpChannelContents and total_size equals the sum of the lengths of their decoded data vectors. An absent contents row represents an empty queue. Cache the message count and sum of decoded payload sizes per channel. |
@@ -236,11 +225,10 @@ Relay. Paras, Dmp and Hrmp.
 
 #### polkadot-runtime
 
-Relay. Registration and authority commitments.
+Relay. Authority commitments.
 
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
-| Join | Relay | `Registrar.Paras`, `Paras.ParaLifecycles`, `Paras.Parachains` | For each Registrar.Paras ID whose Paras.ParaLifecycles value is Parachain, Paras.Parachains contains that ID. |
 | Hash | Relay | `Beefy.Authorities`, `Beefy.NextAuthorities`, `BeefyMmrLeaf.BeefyAuthorities`, `BeefyMmrLeaf.BeefyNextAuthorities`, session activation controls | At the configured BEEFY activation phase, recomputing the key-set Merkle roots from Beefy.Authorities and Beefy.NextAuthorities yields the corresponding current and next BeefyMmrLeaf commitments. Use the deployed key conversion and Merkle algorithm. Hash the authority lists only when they change and compare sets in the matching activation phase. |
 
 ### Governance, identity and collectives

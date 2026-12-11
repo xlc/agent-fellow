@@ -29,6 +29,7 @@ import * as identity from "../../checks/people/identity.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
+import * as relayParas from "../../checks/relay/paras.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import {
@@ -2925,6 +2926,116 @@ test("XCM aliases and bridge fees enforce the reviewed parachain runtime bounds"
       "above the alias bound and below the bridge fee minimum",
     )
     expect(f.run([aliases(10), fee(minimum)], runtime)).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("relay parachain registration reconciles live rows, code references and manager reserves", async () => {
+  const f = await fixture(relayGenesis, relayParas)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  const { query } = await getTypedCodecs(relay)
+  const { Paras, Registrar } = query
+  const manager = f.address(1)
+  const deposit = (id: number, amount: bigint) =>
+    f.row(
+      f.key("Registrar", "Paras", id),
+      Registrar.Paras.value.enc({
+        manager,
+        deposit: amount,
+        locked: undefined,
+      }),
+    )
+  const list = (...ids: number[]) =>
+    f.row(f.key("Paras", "Parachains"), Paras.Parachains.value.enc(ids))
+  const lifecycle = f.row(
+    f.key("Paras", "ParaLifecycles", 1),
+    Paras.ParaLifecycles.value.enc({ type: "Parachain", value: undefined }),
+  )
+  const head = f.row(
+    f.key("Paras", "Heads", 1),
+    Paras.Heads.value.enc(new Uint8Array([1])),
+  )
+  const current = f.row(
+    f.key("Paras", "CurrentCodeHash", 1),
+    Paras.CurrentCodeHash.value.enc(relayGenesis),
+  )
+  const old = f.row(
+    f.key("Paras", "PastCodeHash", [2, 5]),
+    Paras.PastCodeHash.value.enc(assetHubGenesis),
+  )
+  const future = f.row(
+    f.key("Paras", "FutureCodeHash", 1),
+    Paras.FutureCodeHash.value.enc(assetHubGenesis),
+  )
+  const wasm = (hash: Hex) =>
+    f.row(
+      f.key("Paras", "CodeByHash", hash),
+      Paras.CodeByHash.value.enc(new Uint8Array([0])),
+    )
+  const votes = (...hashes: Hex[]) =>
+    f.row(
+      f.key("Paras", "PvfActiveVoteList"),
+      Paras.PvfActiveVoteList.value.enc(hashes),
+    )
+  const vote = f.row(
+    f.key("Paras", "PvfActiveVoteMap", assetHubGenesis),
+    Paras.PvfActiveVoteMap.value.enc({
+      votes_accept: [],
+      votes_reject: [],
+      age: 0,
+      created_at: 0,
+      causes: [],
+    }),
+  )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(4).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])[3]).toMatchObject({ kind: "unsupported" })
+    expect(run([])).toEqual(ok)
+    expect(
+      run([
+        list(2),
+        lifecycle,
+        deposit(1, 5n),
+        deposit(2, 3n),
+        f.account(1, [1, 0, 0, { reserved: 7n }]),
+        current,
+        old,
+        future,
+        votes(relayGenesis, relayGenesis),
+        vote,
+      ]),
+    ).toMatchSnapshot(
+      "missing registration rows, validation code and mismatched vote indexes",
+    )
+    expect(
+      run([
+        list(1),
+        head,
+        wasm(relayGenesis),
+        wasm(assetHubGenesis),
+        votes(assetHubGenesis),
+        f.account(1, [1, 0, 0, { reserved: 8n }]),
+      ]),
+    ).toEqual(ok)
+    expect(run([remove(wasm(assetHubGenesis))])[2]).toMatchSnapshot(
+      "one deleted code row affects past and future references",
+    )
+    expect(run([remove(old), remove(future), remove(deposit(2, 3n))])).toEqual(
+      ok,
+    )
   } finally {
     f.runner.dispose()
   }

@@ -1091,6 +1091,39 @@ exports[`XCM aliases and bridge fees enforce the reviewed parachain runtime boun
 ]
 `;
 
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: missing registration rows, validation code and mismatched vote indexes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingVotes: 0, unlistedVotes: 0, uniqueVoteHashes: true }, received { missingVotes: 1, unlistedVotes: 1, uniqueVoteHashes: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { incompleteParachains: 0, missingFromList: 0 }, received { incompleteParachains: 1, missingFromList: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 1, past: 1, future: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: one deleted code row affects past and future references 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 0, past: 1, future: 1 }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

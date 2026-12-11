@@ -90,22 +90,6 @@ Asset Hub uses Assets, PoolAssets and ForeignAssets. People uses Assets and Pool
 | Group | Asset Hub, People | `Asset`, `Approvals` | For each non-Destroying Asset entry, Asset.approvals equals the count of Approvals keys for the asset in the same pallet instance. |
 | Join | Asset Hub, People | `Asset`, `Account`, `Approvals`, `Metadata`, `Reserves` | Every Account, Approvals, Metadata and Reserves record references an existing Asset entry. Extract the leading asset ID from every child row. |
 
-#### pallet-assets-holder
-
-Asset Hub and People. AssetsHolder.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub, People | `AssetsHolder.BalancesOnHold`, `AssetsHolder.Holds` | For each asset and account in either map, BalancesOnHold equals the sum of Holds.amount. If that sum is zero, BalancesOnHold must be absent. |
-
-#### pallet-assets-freezer
-
-Asset Hub. AssetsFreezer.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `AssetsFreezer.FrozenBalances`, `AssetsFreezer.Freezes` | For each asset and account in either map, FrozenBalances equals the optional maximum amount in Freezes. An absent or empty Freezes list requires FrozenBalances to be absent. |
-
 #### pallet-assets-precompiles
 
 Asset Hub. AssetsPrecompiles.
@@ -205,7 +189,6 @@ Asset Hub and People wire AssetConversion to PoolAssets and the trust-backed Ass
 | Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
 | --- | --- | --- | --- |
 | Join | Asset Hub, People | `AssetConversion.Pools`, `PoolAssets.Asset` | Each AssetConversion.Pools record resolves to an existing PoolAssets.Asset entry for its configured LP asset ID. |
-| Join | Asset Hub, People | `AssetsHolder.BalancesOnHold`, `Assets.Account` | For every nonzero AssetsHolder.BalancesOnHold entry, Assets.Account exists for the same asset ID and AccountId. Use the trust-backed Assets instance wired to AssetsHolder. |
 
 ### Consensus, staking and relay state
 

@@ -844,10 +844,12 @@ test("Coretime Broker checks track bounds, ordering, and keyed region validity",
 })
 
 test("People asset holds distinguish nested reason variants", async () => {
-  const f = await fixture(
-    peopleGenesis,
-    await assetHolderChecks(people, peopleGenesis),
-  )
+  const { assetHolderAmounts, assetHolderReasons } =
+    assetHolderChecks(peopleGenesis)
+  const f = await fixture(peopleGenesis, {
+    assetHolderAmounts,
+    assetHolderReasons,
+  })
   const { query } = await getTypedCodecs(people)
   const key = f.key(
     "AssetsHolder",
@@ -902,9 +904,13 @@ test("People asset holds distinguish nested reason variants", async () => {
 })
 
 test("Asset Hub accounting checks update their findings from exact and incremental state", async () => {
+  const { assetFreezerTotals: _, ...accounting } = assetAccounting
+  const { assetHolderAmounts, assetHolderReasons } =
+    assetHolderChecks(assetHubGenesis)
   const group = {
-    ...assetAccounting,
-    ...(await assetHolderChecks(assetHub, assetHubGenesis)),
+    ...accounting,
+    assetHolderAmounts,
+    assetHolderReasons,
   }
   const f = await fixture(assetHubGenesis, group)
   const { query } = await getTypedCodecs(assetHub)
@@ -1000,6 +1006,128 @@ test("Asset Hub accounting checks update their findings from exact and increment
       Array(count).fill({ kind: "evaluated", status: "ok" }),
     )
     expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test.each([assetHubGenesis, peopleGenesis] as const)(
+  "asset holder totals and accounts agree with a full comparison on %s",
+  async (genesis) => {
+    const { assetHolderTotals, assetHolderAccounts } =
+      assetHolderChecks(genesis)
+    const f = await fixture(genesis, { assetHolderTotals, assetHolderAccounts })
+    const hub = genesis === assetHubGenesis
+    const { query: hubQuery } = await getTypedCodecs(assetHub)
+    const { query: peopleQuery } = await getTypedCodecs(people)
+    const query = hub ? hubQuery : peopleQuery
+    const asset = hub
+      ? 1
+      : { parents: 0, interior: { type: "Here", value: undefined } }
+    const owner = f.address(1)
+    const holds = f.key("AssetsHolder", "Holds", asset, owner)
+    const total = f.key("AssetsHolder", "BalancesOnHold", asset, owner)
+    const account = f.key("Assets", "Account", asset, owner)
+    const coinage = {
+      type: "Coinage",
+      value: { type: "Wrapped", value: undefined },
+    } as const
+    const encodedHolds = (amounts: readonly bigint[]) =>
+      hub
+        ? hubQuery.AssetsHolder.Holds.value.enc(
+            amounts.map((amount) => ({ id: sessionReason, amount })),
+          )
+        : peopleQuery.AssetsHolder.Holds.value.enc(
+            amounts.map((amount) => ({ id: coinage, amount })),
+          )
+    const accountValue = query.Assets.Account.value.enc({
+      balance: 1n,
+      reason: { type: "Sufficient", value: undefined },
+      status: { type: "Liquid", value: undefined },
+    })
+    try {
+      for (const [records, stored, hasAccount] of [
+        [null, null, false],
+        [[2n, 3n], null, false],
+        [[2n, 3n], 5n, false],
+        [[2n, 3n], 5n, true],
+        [null, 5n, true],
+        [[0n], 0n, false],
+        [[0n], null, false],
+      ] as const) {
+        const rows = [
+          f.ready,
+          f.row(holds, records === null ? null : encodedHolds(records)),
+          f.row(
+            total,
+            stored === null
+              ? null
+              : query.AssetsHolder.BalancesOnHold.value.enc(stored),
+          ),
+          f.row(account, hasAccount ? accountValue : null),
+        ]
+        const sum =
+          records?.reduce((acc: bigint, amount) => acc + amount, 0n) ?? 0n
+        const expected = [
+          stored !== (sum === 0n ? null : sum),
+          stored !== null && stored > 0n && !hasAccount,
+        ]
+        expect(
+          f
+            .run(rows)
+            .map((outcome) =>
+              outcome.kind === "evaluated" ? outcome.status : outcome.kind,
+            ),
+        ).toEqual(expected.map((failure) => (failure ? "error" : "ok")))
+      }
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test("Asset Hub freezer totals equal the maximum and clear with their records", async () => {
+  const { assetFreezerTotals } = assetAccounting
+  const f = await fixture(assetHubGenesis, { assetFreezerTotals })
+  const { query } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const freezes = f.key("AssetsFreezer", "Freezes", 1, account)
+  const total = f.key("AssetsFreezer", "FrozenBalances", 1, account)
+  try {
+    for (const [records, stored] of [
+      [[2n, 5n], 7n],
+      [[2n, 5n], 5n],
+      [[0n], 0n],
+      [[], 0n],
+      [[], null],
+      [null, 2n],
+      [null, null],
+    ] as const) {
+      const rows = [
+        f.ready,
+        f.row(
+          freezes,
+          records === null
+            ? null
+            : query.AssetsFreezer.Freezes.value.enc(
+                records.map((amount) => ({ id: poolReason, amount })),
+              ),
+        ),
+        f.row(
+          total,
+          stored === null
+            ? null
+            : query.AssetsFreezer.FrozenBalances.value.enc(stored),
+        ),
+      ]
+      const expected = records?.length
+        ? BigInt(Math.max(...records.map(Number)))
+        : null
+      const [outcome] = f.run(rows)
+      expect(
+        outcome?.kind === "evaluated" ? outcome.status : outcome?.kind,
+      ).toEqual(expected === stored ? "ok" : "error")
+    }
   } finally {
     f.runner.dispose()
   }

@@ -1,6 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
+import { assetBalanceCheck } from "../shared/asset-balance.ts"
 import { hasRepeatedReasons } from "../shared/balance-reasons.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -93,3 +94,16 @@ export const assetFreezerReasons = check("error", ({ AssetsFreezer }) => {
   const failures = AssetsFreezer.Freezes.count(hasRepeatedReasons)
   return () => expect(failures()).toEqual(0n)
 })
+
+export const assetFreezerTotals = assetBalanceCheck(
+  assetHubGenesis,
+  assetHubStorage.entries.AssetsFreezer.Freezes,
+  assetHubStorage.entries.AssetsFreezer.FrozenBalances,
+  (records) => {
+    let maximum: bigint | undefined
+    for (const { amount } of records) {
+      if (maximum === undefined || amount > maximum) maximum = amount
+    }
+    return maximum
+  },
+)

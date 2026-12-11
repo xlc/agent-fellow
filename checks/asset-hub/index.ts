@@ -9,7 +9,7 @@ import * as assets from "./asset-sufficient-accounts.ts"
 export default checksFor(
   assetHubGenesis,
   await balanceReasonChecks(assetHub, assetHubGenesis),
-  await assetHolderChecks(assetHub, assetHubGenesis),
+  assetHolderChecks(assetHubGenesis),
   assets,
   accounting,
 )

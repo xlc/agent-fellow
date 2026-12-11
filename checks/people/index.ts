@@ -7,5 +7,5 @@ import { checksFor } from "../shared/checks-for.ts"
 export default checksFor(
   peopleGenesis,
   await balanceReasonChecks(people, peopleGenesis),
-  await assetHolderChecks(people, peopleGenesis),
+  assetHolderChecks(peopleGenesis),
 )

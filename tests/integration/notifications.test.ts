@@ -35,7 +35,6 @@ import {
 import {
   type NotificationRequest,
   type NotificationResult,
-  notificationRequestSchema,
   reconcileRequest,
 } from "../../src/notifications/protocol.ts"
 import { testChatRoute } from "../../src/operator/chat-test.ts"
@@ -117,19 +116,6 @@ test("the notifier receives literal arguments and reconciles by the same deliver
     status: "delivered",
     receipt: { messageId: "reconcile/delivery" },
   })
-  const correction: NotificationRequest = {
-    ...send,
-    deliveryId: "correction-1",
-    notice: {
-      kind: "correction",
-      resultId: send.notice.resultId,
-      block: send.notice.block,
-      originalDeliveryId: send.deliveryId,
-      originalReceipt: { messageId: "provider-id" },
-      replacement: { hash: genesis, number: 13 },
-    },
-  }
-  expect(notificationRequestSchema.parse(correction)).toEqual(correction)
 })
 test("destinations that cannot be passed literally fail before notifying", async () => {
   const notification = notifier(

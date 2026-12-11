@@ -1,0 +1,239 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`relay MMR peaks match a straightforward postorder append simulation: unexpected non-peak node 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected [ 30n, 45n ], received [ 1n, 30n, 45n ]",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay BEEFY checks start at the configured genesis block: missing active session, future session, and invalid commitments 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetHasSession: true, futureSetSessions: 0 }, received { currentSetHasSession: false, futureSetSessions: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { consecutiveIds: true, populatedSets: true }, received { consecutiveIds: false, populatedSets: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay history checks follow report and session index changes: missing report and range with inconsistent GRANDPA sessions 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay history checks follow report and session index changes: exclusive upper endpoint 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`relay history checks follow report and session index changes: referenced rows removed 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay parachain validator indices use the full validator set of the matching session: duplicate and out of bounds 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { unique: true, withinSession: true }, received { unique: false, withinSession: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: missing registration rows, validation code and mismatched vote indexes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingVotes: 0, unlistedVotes: 0, uniqueVoteHashes: true }, received { missingVotes: 1, unlistedVotes: 1, uniqueVoteHashes: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 1, missingFromList: 1, ordered: true }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 1, past: 1, future: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: duplicate listed IDs and a missing offboarding parachain without a registrar deposit 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 0, missingFromList: 1, ordered: false }",
+  "status": "error",
+}
+`;
+
+exports[`relay parachain registration reconciles live rows, code references and manager reserves: one deleted code row affects past and future references 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 0, past: 1, future: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: missing active page, invalid channel references and mismatched open requests 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { reversedRanges: 0, activePages: 2n }, received { reversedRanges: 0, activePages: 1n }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 1, unindexedChannels: 1, channelsWithWrongTotals: 1, invalidChannelContents: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 1, unbackedListEntries: 1, duplicateListEntries: 0, sendersWithWrongCounts: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: contents without an open channel, a stored empty queue and duplicate requests 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 2 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 1, sendersWithWrongCounts: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: stale zero counter for a sender without requests 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: duplicate ingress and unsorted egress indexes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 1, invalidEgress: 1, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed downward message range 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { reversedRanges: 0, activePages: 0n }, received { reversedRanges: 1, activePages: 0n }",
+  "status": "error",
+}
+`;
+
+exports[`Relay staking forwarding validates complete validators and dense offence pages: unordered validator set and missing offence page 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { cursor: 2, contiguousPages: true }, received { cursor: 2, contiguousPages: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Relay staking forwarding validates complete validators and dense offence pages: cursor points beyond the last page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { cursor: 1, contiguousPages: true }, received { cursor: 2, contiguousPages: true }",
+  "status": "error",
+}
+`;
+
+exports[`BEEFY authority roots follow activation and ordered current and queued sets: reordered active keys and a mismatched queued set ID 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { active: { id: 7n, len: 3, keyset_commitment: '0xe8b300e9214c024fbad9a445ead9502a17a7daa51635f79bf6a3bdb73fbadaf3' }, queued: { id: 8n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }, received { active: { id: 7n, len: 3, keyset_commitment: '0xdadf1e633fc0af0bf0c4d4fb85e92dfc8aebae696c7b1e1befb8878bb3c9df25' }, queued: { id: 9n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }",
+    "status": "error",
+  },
+]
+`;

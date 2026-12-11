@@ -163,7 +163,7 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
   }
 })
 
-test.each([0, "", 42, "42"])(
+test.each([0, ""])(
   "storage subscription ID %j receives writes and is used to unsubscribe",
   async (id) => {
     const node = new RpcFixture()

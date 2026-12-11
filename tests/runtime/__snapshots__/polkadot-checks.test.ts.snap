@@ -1,12 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: consumer and bounds failures 1`] = `
+exports[`disabled validator indices stay ordered and within the active set: out of bounds and out of order 1`] = `
 [
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 2n",
-    "status": "error",
-  },
   {
     "kind": "evaluated",
     "message": "Expected less than 2, received 2",
@@ -14,125 +9,10 @@ exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d313
   },
   {
     "kind": "evaluated",
-    "status": "ok",
+    "message": "Expected undefined, received [ 2, 0 ]",
+    "status": "error",
   },
 ]
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: out-of-order validators 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected undefined, received [ 2, 0 ]",
-  "status": "error",
-}
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: consumer and bounds failures 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 2n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected less than 2, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: out-of-order validators 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected undefined, received [ 2, 0 ]",
-  "status": "error",
-}
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: consumer and bounds failures 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 2n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected less than 2, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: out-of-order validators 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected undefined, received [ 2, 0 ]",
-  "status": "error",
-}
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: consumer and bounds failures 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 2n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected less than 2, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: out-of-order validators 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected undefined, received [ 2, 0 ]",
-  "status": "error",
-}
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: consumer and bounds failures 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 2n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected less than 2, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`shared checks evaluate, update, and clear findings on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: out-of-order validators 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected undefined, received [ 2, 0 ]",
-  "status": "error",
-}
 `;
 
 exports[`migration health observes a stuck FRAME cursor on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: stuck cursor 1`] = `
@@ -188,56 +68,6 @@ exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77
   {
     "kind": "unsupported",
     "reason": "The migration has no verified completion evidence",
-  },
-]
-`;
-
-exports[`Coretime Broker checks track bounds, ordering, and keyed region validity: out-of-bounds reservations, renewals, sale and regions 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected at most 100, received 101",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected at most 50, received 51",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected at most 10, received 11",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Coretime Broker checks track bounds, ordering, and keyed region validity: misordered renewals 1`] = `
-[
-  {
-    "details": {
-      "field": "core",
-    },
-    "kind": "evaluated",
-    "message": "Expected at most 1, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
   },
 ]
 `;
@@ -307,76 +137,6 @@ exports[`asset ledgers reconcile counters, supply and references on 0x67fa177a09
   {
     "kind": "evaluated",
     "message": "Expected { mismatchedAssets: 0, orphanAssetIds: 0, orphanMetadata: 0, orphanReserves: 0 }, received { mismatchedAssets: 0, orphanAssetIds: 1, orphanMetadata: 1, orphanReserves: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`NFT ownership follows collection, item, and index changes in Nfts: item without a collection or ownership index 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`NFT ownership follows collection, item, and index changes in Nfts: wrong counters and owners 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`NFT ownership follows collection, item, and index changes in Uniques: item without a collection or ownership index 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`NFT ownership follows collection, item, and index changes in Uniques: wrong counters and owners 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`asset precompile indexes retain bidirectional matches below the allocator: mismatched indexes with a missing allocator 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { wrongIndexes: 0, wrongAssets: 0, nextIndexCoversAllocations: true }, received { wrongIndexes: 1, wrongAssets: 1, nextIndexCoversAllocations: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Alliance checks reconcile roles, retirement notices, active proposals and votes: invalid membership, proposals and votes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { uniqueMembership: true, orderedRoles: true, orphanDeposits: 0, retiringMatch: true }, received { uniqueMembership: false, orderedRoles: false, orphanDeposits: 1, retiringMatch: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { ordered: true, primeInRoster: true }, received { ordered: false, primeInRoster: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { completeProposalSet: true, voteConflicts: 0 }, received { completeProposalSet: false, voteConflicts: 1 }",
     "status": "error",
   },
 ]
@@ -477,338 +237,6 @@ exports[`whitelist checks positive migrated and unmigrated preimage requests on 
   {
     "kind": "evaluated",
     "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay MMR peaks match a straightforward postorder append simulation: unexpected non-peak node 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected [ 30n, 45n ], received [ 1n, 30n, 45n ]",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay BEEFY checks start at the configured genesis block: missing active session, future session, and invalid commitments 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { currentSetHasSession: true, futureSetSessions: 0 }, received { currentSetHasSession: false, futureSetSessions: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { consecutiveIds: true, populatedSets: true }, received { consecutiveIds: false, populatedSets: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for FellowshipCollective: unindexed member and absent cumulative rank counts 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for FellowshipCollective: incorrect count and index above member rank 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for AmbassadorCollective: unindexed member and absent cumulative rank counts 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for AmbassadorCollective: incorrect count and index above member rank 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for SecretaryCollective: unindexed member and absent cumulative rank counts 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for SecretaryCollective: incorrect count and index above member rank 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`conviction voting checks reject misordered votes, self-delegation and repeated locks: duplicate and unordered votes, self-delegation, and duplicate classes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 1n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { misordered: 0n, selfDelegations: 0n }, received { misordered: 1n, selfDelegations: 1n }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in FellowshipCore: evidence without a member 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in FellowshipCore: promotion after the current block 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in AmbassadorCore: evidence without a member 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in AmbassadorCore: promotion after the current block 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: registered claimant without cycle 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: registered claimant without cycle 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: registered claimant without cycle 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`identity checks reconcile sub-accounts and username owners through changes: missing reverse sub-account and username assignments 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 1, wrongParents: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 0 }, received { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 1, wrongPrimaryOwners: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`identity checks reconcile sub-accounts and username owners through changes: wrong sub-account parent and pending username with wrong primary owner 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 0, wrongParents: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { duplicatePendingUsernames: 0, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 0 }, received { duplicatePendingUsernames: 1, unownedUnbindingUsernames: 0, wrongPrimaryOwners: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`identity checks reconcile sub-accounts and username owners through changes: missing sub-account parent 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 0, wrongParents: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`identity judgements require strictly increasing registrar indices: unsorted judgements 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 1n",
-    "status": "error",
-  },
-]
-`;
-
-exports[`identity judgements require strictly increasing registrar indices: duplicate registrar 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 1n",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay history checks follow report and session index changes: missing report and range with inconsistent GRANDPA sessions 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`relay history checks follow report and session index changes: exclusive upper endpoint 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected 0, received 1",
-  "status": "error",
-}
-`;
-
-exports[`relay history checks follow report and session index changes: referenced rows removed 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { currentSetRecorded: true, futureSets: 0 }, received { currentSetRecorded: false, futureSets: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`relay parachain validator indices use the full validator set of the matching session: duplicate and out of bounds 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { unique: true, withinSession: true }, received { unique: false, withinSession: false }",
     "status": "error",
   },
 ]
@@ -1091,199 +519,6 @@ exports[`XCM aliases and bridge fees enforce the reviewed parachain runtime boun
 ]
 `;
 
-exports[`relay parachain registration reconciles live rows, code references and manager reserves: missing registration rows, validation code and mismatched vote indexes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingVotes: 0, unlistedVotes: 0, uniqueVoteHashes: true }, received { missingVotes: 1, unlistedVotes: 1, uniqueVoteHashes: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 1, missingFromList: 1, ordered: true }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 1, past: 1, future: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay parachain registration reconciles live rows, code references and manager reserves: duplicate listed IDs and a missing offboarding parachain without a registrar deposit 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { incompleteParachains: 0, missingFromList: 0, ordered: true }, received { incompleteParachains: 0, missingFromList: 1, ordered: false }",
-  "status": "error",
-}
-`;
-
-exports[`relay parachain registration reconciles live rows, code references and manager reserves: one deleted code row affects past and future references 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { current: 0, past: 0, future: 0 }, received { current: 0, past: 1, future: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: missing active page, invalid channel references and mismatched open requests 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { reversedRanges: 0, activePages: 2n }, received { reversedRanges: 0, activePages: 1n }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 1, unindexedChannels: 1, channelsWithWrongTotals: 1, invalidChannelContents: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 1, unbackedListEntries: 1, duplicateListEntries: 0, sendersWithWrongCounts: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: contents without an open channel, a stored empty queue and duplicate requests 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 2 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 1, sendersWithWrongCounts: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: stale zero counter for a sender without requests 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed downward message range 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { reversedRanges: 0, activePages: 0n }, received { reversedRanges: 1, activePages: 0n }",
-  "status": "error",
-}
-`;
-
-exports[`People checks reconcile Coinage assets, counted keys and uploaded chunk pages: mismatched Coinage asset, uncounted key and uncommitted page 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingInstances: 0, mismatchedIndex: 0 }, received { missingInstances: 1, mismatchedIndex: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 1n",
-    "status": "error",
-  },
-]
-`;
-
-exports[`People checks reconcile Coinage assets, counted keys and uploaded chunk pages: orphaned asset index, stale key counter and missing page commitment 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingInstances: 0, mismatchedIndex: 0 }, received { missingInstances: 0, mismatchedIndex: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 1n, received 0n",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: bounty fees, missing references and invalid child totals 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { allocatedBountyIds: true, invalidFees: 0, missingDescriptions: 0, orphanedDescriptions: 0, orphanedApprovals: 0 }, received { allocatedBountyIds: false, invalidFees: 1, missingDescriptions: 1, orphanedDescriptions: 1, orphanedApprovals: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 1, wrongParentCounts: 1, parentsAboveBound: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: true, parentsWithExcessValue: 1, parentsAboveBound: 1, childrenWithoutParents: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: equal overall counts with two wrong parent counters 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 2, parentsAboveBound: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: matched child count above bound and unallocated multi-asset ID 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: false, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }",
-    "status": "error",
-  },
-]
-`;
-
 exports[`referenda on Referenda reconcile retained IDs, queued polls and tracks: out of range ID, unknown track, invalid deadline and missing referenced poll 1`] = `
 [
   {
@@ -1336,36 +571,6 @@ exports[`referenda on AmbassadorReferenda reconcile retained IDs, queued polls a
   "message": "Expected { retainedReferenda: 2, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 2, retainedIdsAllocated: false, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
   "status": "error",
 }
-`;
-
-exports[`Alliance proposal holds reconcile tickets by owner and hold reason: amount held by the wrong owner 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 2",
-    "status": "error",
-  },
-]
-`;
-
-exports[`votes in FellowshipCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`votes in AmbassadorCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
 `;
 
 exports[`proxy and multisig verify runtime ordering and per-owner reserve coverage on statemint: wrong ordering, missing approvals and combined deposits above reserves 1`] = `
@@ -1575,199 +780,72 @@ exports[`session key index matches exact key types and bytes on 0x68d56f15f85d31
 ]
 `;
 
-exports[`Relay staking forwarding validates complete validators and dense offence pages: unordered validator set and missing offence page 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected true, received false",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { cursor: 2, contiguousPages: true }, received { cursor: 2, contiguousPages: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Relay staking forwarding validates complete validators and dense offence pages: cursor points beyond the last page 1`] = `
+exports[`reference runtimes select the expected shared checks: statemint 1`] = `
 {
-  "kind": "evaluated",
-  "message": "Expected { cursor: 1, contiguousPages: true }, received { cursor: 2, contiguousPages: true }",
-  "status": "error",
+  "codeHash": "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+  "outcomes": [
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+  ],
 }
 `;
 
-exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: mismatched ledger, payee, counters and budget recipient 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected true, received false",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 1, orphanedLedgers: 1, orphanedPayees: 1, mismatchedHolds: 1 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { validators: 0n, nominators: 0n, virtualStakers: 0n }, received { validators: 1n, nominators: 1n, virtualStakers: 0n }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: hold above the ledger total 1`] = `
+exports[`reference runtimes select the expected shared checks: polkadot 1`] = `
 {
-  "kind": "evaluated",
-  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 1 }",
-  "status": "error",
+  "codeHash": "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+  "outcomes": [
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "unsupported",
+    "evaluated",
+  ],
 }
 `;
 
-exports[`Delegated Staking reconciles each agent's assigned delegations: overlapping role, zero delegation, missing agent and incorrect agent total 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { mismatchedAgentTotals: 0, overlappingAccounts: 0, invalidDelegations: 0 }, received { mismatchedAgentTotals: 1, overlappingAccounts: 1, invalidDelegations: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`nomination pools reconcile derived accounts, membership and active plus unlocking stake: wrong total and membership with an incorrect reverse lookup 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { totalLocked: 20n, wrongMemberCounts: 0, orphanedMembers: 0, missingReverseLookup: 0, wrongReverseLookup: 0 }, received { totalLocked: 12n, wrongMemberCounts: 1, orphanedMembers: 1, missingReverseLookup: 1, wrongReverseLookup: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`PSM reconciles approved pairs with the correct reserve route and decimal scaling: uncovered local and foreign reserves with an unapproved pair 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { mismatchedExternalCounts: 0, unapprovedDebtEntries: 0, uncoveredReserves: 0 }, received { mismatchedExternalCounts: 1, unapprovedDebtEntries: 1, uncoveredReserves: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
+exports[`reference runtimes select the expected shared checks: coretime-polkadot 1`] = `
 {
-  "kind": "evaluated",
-  "message": "Expected 0n, received 1n",
-  "status": "error",
+  "codeHash": "0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1",
+  "outcomes": [
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "unsupported",
+    "evaluated",
+  ],
 }
 `;
 
-exports[`Revive checks bytecode, both reference types and both account mappings: mismatched bytecode, mapping, metadata and refcount 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0n, received 1n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 1, codeWithoutMetadata: 0, metadataWithoutCode: 1, incorrectRefcounts: 1, referencedHashesWithoutMetadata: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Revive checks bytecode, both reference types and both account mappings: missing metadata and referenced hash 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 0, codeWithoutMetadata: 1, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong score, nonreciprocal cycle, shared head and three unreachable nodes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 1, brokenBags: 2, unreachableNodes: 3n, counterMatches: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong tail and stored empty bag 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 0, brokenBags: 2, unreachableNodes: 1n, counterMatches: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`election hashes and signed scores follow phase changes and the current round: wrong digest, orphan hash, missing hash and incorrect signed scores 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 2",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { voterPageMismatches: 0, targetPageMismatches: 0 }, received { voterPageMismatches: 2, targetPageMismatches: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`BEEFY authority roots follow activation and ordered current and queued sets: reordered active keys and a mismatched queued set ID 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { active: { id: 7n, len: 3, keyset_commitment: '0xe8b300e9214c024fbad9a445ead9502a17a7daa51635f79bf6a3bdb73fbadaf3' }, queued: { id: 8n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }, received { active: { id: 7n, len: 3, keyset_commitment: '0xdadf1e633fc0af0bf0c4d4fb85e92dfc8aebae696c7b1e1befb8878bb3c9df25' }, queued: { id: 9n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: duplicate ingress and unsorted egress indexes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidIngress: 0, invalidEgress: 0, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }, received { invalidIngress: 1, invalidEgress: 1, unindexedChannels: 0, channelsWithWrongTotals: 0, invalidChannelContents: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`election hashes and signed scores follow phase changes and the current round: duplicate submitter and unranked metadata 1`] = `
+exports[`reference runtimes select the expected shared checks: people-polkadot 1`] = `
 {
-  "kind": "evaluated",
-  "message": "Expected 0, received 2",
-  "status": "error",
+  "codeHash": "0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3",
+  "outcomes": [
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "unsupported",
+    "evaluated",
+  ],
 }
 `;
 
-exports[`election hashes and signed scores follow phase changes and the current round: stronger score before weaker score 1`] = `
+exports[`reference runtimes select the expected shared checks: collectives 1`] = `
 {
-  "kind": "evaluated",
-  "message": "Expected 0, received 1",
-  "status": "error",
+  "codeHash": "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+  "outcomes": [
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "evaluated",
+    "unsupported",
+    "evaluated",
+  ],
 }
 `;

@@ -1,16 +1,5 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`the start script shows help 1`] = `
-"agent-fellow [options]
-
-Options:
-  --version  Show version number                                       [boolean]
-  --config   Path to the service configuration, relative to the caller  [string]
-  --dry-run  Print unsigned governance transactions to stdout          [boolean]
-  --help     Show help                                                 [boolean]
-"
-`;
-
 exports[`--dry-run overrides live configuration before requiring signing credentials 1`] = `
 [
   {

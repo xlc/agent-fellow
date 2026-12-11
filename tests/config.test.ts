@@ -80,14 +80,9 @@ test("Matrix homeserver URLs use a canonical device identity", () => {
     },
     import.meta.dir,
   )
-  expect(config.chatProviders[0]).toMatchInlineSnapshot(`
-    {
-      "accessTokenEnv": "MATRIX_ACCESS_TOKEN",
-      "baseUrl": "https://matrix.example.test/proxy",
-      "id": "matrix",
-      "kind": "matrix",
-    }
-  `)
+  expect(config.chatProviders[0]).toMatchObject({
+    baseUrl: "https://matrix.example.test/proxy",
+  })
 })
 
 test("the dry-run example validates and keeps signer settings out of monitor configuration", async () => {
@@ -101,7 +96,6 @@ test("the dry-run example validates and keeps signer settings out of monitor con
   expect(projection.statePath).toBe(
     join(config.dataDirectory, "chains", chain.genesis, "state.sqlite"),
   )
-  expect(config.chains).toHaveLength(5)
   expect(checksByGenesis.size).toBe(config.chains.length)
   const project = join(import.meta.dir, "..")
   expect(

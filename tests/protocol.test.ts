@@ -45,7 +45,15 @@ async function collect<T>(frames: AsyncIterable<T>) {
 
 test("monitor frames round-trip all outcomes across split UTF-8 and combined input", async () => {
   const frames: MonitorFrame[] = [
-    result,
+    {
+      ...result,
+      outcome: {
+        kind: "evaluated",
+        status: "error",
+        message: "Mismatch Δ",
+        details: { balances: [{ actual: "1", expected: "2" }], total: 1 },
+      },
+    },
     {
       ...result,
       branch: null,
@@ -73,22 +81,6 @@ test("monitor frames round-trip all outcomes across split UTF-8 and combined inp
       ),
     ),
   ).toEqual(frames)
-})
-
-test("evaluated details round-trip nested JSON", async () => {
-  const details = { balances: [{ actual: "1", expected: "2" }], total: 1 }
-  const frame: MonitorFrame = {
-    ...result,
-    outcome: {
-      kind: "evaluated",
-      status: "error",
-      message: "Mismatch",
-      details,
-    },
-  }
-  expect(
-    await collect(readMonitorFrames(chunks(encodeFrame(frame)), genesis)),
-  ).toEqual([frame])
 })
 
 test("core frames require init first and bind ACKs and shutdown to its genesis", async () => {

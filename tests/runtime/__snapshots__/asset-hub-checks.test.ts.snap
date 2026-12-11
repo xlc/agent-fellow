@@ -1,0 +1,269 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`NFT ownership follows collection, item, and index changes in Nfts: item without a collection or ownership index 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Nfts: wrong counters and owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Uniques: item without a collection or ownership index 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 1, wrongItemOwners: 0, missingItemCollections: 1, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`NFT ownership follows collection, item, and index changes in Uniques: wrong counters and owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { badItemCounts: 0, unindexedCollections: 0, wrongCollectionOwners: 0, unindexedItems: 0, wrongItemOwners: 0, missingItemCollections: 0, orphanCollectionDetails: 0 }, received { badItemCounts: 1, unindexedCollections: 1, wrongCollectionOwners: 1, unindexedItems: 1, wrongItemOwners: 1, missingItemCollections: 0, orphanCollectionDetails: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`asset precompile indexes retain bidirectional matches below the allocator: mismatched indexes with a missing allocator 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongIndexes: 0, wrongAssets: 0, nextIndexCoversAllocations: true }, received { wrongIndexes: 1, wrongAssets: 1, nextIndexCoversAllocations: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`conviction voting checks reject misordered votes, self-delegation and repeated locks: duplicate and unordered votes, self-delegation, and duplicate classes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { misordered: 0n, selfDelegations: 0n }, received { misordered: 1n, selfDelegations: 1n }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: bounty fees, missing references and invalid child totals 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, invalidFees: 0, missingDescriptions: 0, orphanedDescriptions: 0, orphanedApprovals: 0 }, received { allocatedBountyIds: false, invalidFees: 1, missingDescriptions: 1, orphanedDescriptions: 1, orphanedApprovals: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 1, wrongParentCounts: 1, parentsAboveBound: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: true, parentsWithExcessValue: 1, parentsAboveBound: 1, childrenWithoutParents: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: equal overall counts with two wrong parent counters 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 2, parentsAboveBound: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: matched child count above bound and unallocated multi-asset ID 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: false, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: mismatched ledger, payee, counters and budget recipient 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 1, orphanedLedgers: 1, orphanedPayees: 1, mismatchedHolds: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { validators: 0n, nominators: 0n, virtualStakers: 0n }, received { validators: 1n, nominators: 1n, virtualStakers: 0n }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: hold above the ledger total 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`Delegated Staking reconciles each agent's assigned delegations: overlapping role, zero delegation, missing agent and incorrect agent total 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedAgentTotals: 0, overlappingAccounts: 0, invalidDelegations: 0 }, received { mismatchedAgentTotals: 1, overlappingAccounts: 1, invalidDelegations: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`nomination pools reconcile derived accounts, membership and active plus unlocking stake: wrong total and membership with an incorrect reverse lookup 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { totalLocked: 20n, wrongMemberCounts: 0, orphanedMembers: 0, missingReverseLookup: 0, wrongReverseLookup: 0 }, received { totalLocked: 12n, wrongMemberCounts: 1, orphanedMembers: 1, missingReverseLookup: 1, wrongReverseLookup: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`PSM reconciles approved pairs with the correct reserve route and decimal scaling: uncovered local and foreign reserves with an unapproved pair 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { mismatchedExternalCounts: 0, unapprovedDebtEntries: 0, uncoveredReserves: 0 }, received { mismatchedExternalCounts: 1, unapprovedDebtEntries: 1, uncoveredReserves: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0n, received 1n",
+  "status": "error",
+}
+`;
+
+exports[`Revive checks bytecode, both reference types and both account mappings: mismatched bytecode, mapping, metadata and refcount 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 1, codeWithoutMetadata: 0, metadataWithoutCode: 1, incorrectRefcounts: 1, referencedHashesWithoutMetadata: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Revive checks bytecode, both reference types and both account mappings: missing metadata and referenced hash 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { badHashes: 0, codeWithoutMetadata: 0, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 0 }, received { badHashes: 0, codeWithoutMetadata: 1, metadataWithoutCode: 0, incorrectRefcounts: 0, referencedHashesWithoutMetadata: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong score, nonreciprocal cycle, shared head and three unreachable nodes 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 1, brokenBags: 2, unreachableNodes: 3n, counterMatches: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong tail and stored empty bag 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 0, brokenBags: 2, unreachableNodes: 1n, counterMatches: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`election hashes and signed scores follow phase changes and the current round: wrong digest, orphan hash, missing hash and incorrect signed scores 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { voterPageMismatches: 0, targetPageMismatches: 0 }, received { voterPageMismatches: 2, targetPageMismatches: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`election hashes and signed scores follow phase changes and the current round: duplicate submitter and unranked metadata 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 2",
+  "status": "error",
+}
+`;
+
+exports[`election hashes and signed scores follow phase changes and the current round: stronger score before weaker score 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;

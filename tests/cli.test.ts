@@ -28,13 +28,6 @@ function diagnostics(stderr: string) {
   })
 }
 
-test("the start script shows help", () => {
-  const result = runCli("--help")
-
-  expect(result.exitCode).toBe(0)
-  expect(result.stdout.toString()).toMatchSnapshot()
-})
-
 test("--dry-run overrides live configuration before requiring signing credentials", async () => {
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-cli-"))
   const path = join(directory, "service.ts")

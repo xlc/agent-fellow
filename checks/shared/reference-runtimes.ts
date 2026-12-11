@@ -31,10 +31,14 @@ const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
   ],
 ])
 
+export function polkadotV270CodeHash(genesis: Hex) {
+  return polkadotV270CodeHashes.get(genesis)
+}
+
 export function requirePolkadotV270(
   { genesis, installed }: RuntimeContext,
   unsupportedReason: string,
 ) {
-  if (installed.codeHash !== polkadotV270CodeHashes.get(genesis))
+  if (installed.codeHash !== polkadotV270CodeHash(genesis))
     throw new ChainError("unsupported", unsupportedReason)
 }

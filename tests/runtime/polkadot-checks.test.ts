@@ -2910,6 +2910,51 @@ test.each([
   },
 )
 
+test.each([
+  [
+    assetHubGenesis,
+    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+  ],
+  [
+    collectivesGenesis,
+    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+  ],
+  [
+    coretimeGenesis,
+    "0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1",
+  ],
+  [
+    peopleGenesis,
+    "0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3",
+  ],
+  [
+    relayGenesis,
+    "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+  ],
+] as const)(
+  "XCM pins the reviewed code hash for %s",
+  async (genesis, codeHash) => {
+    const xcm = genesis === relayGenesis ? relayXcm : parachainXcm
+    const f = await fixture(genesis, { xcmVersionKeys: xcm.xcmVersionKeys })
+    const current = (codeHash: Hex): RuntimeContext => ({
+      ...f.runtime,
+      installed: { ...f.runtime.installed, codeHash },
+    })
+    const foreignHash =
+      genesis === relayGenesis
+        ? "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136"
+        : "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b"
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready], current(codeHash))).toEqual(ok)
+      expect(f.run([], current(foreignHash))[0]?.kind).toBe("unsupported")
+      expect(f.run([], current(codeHash))).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
 test("XCM aliases and bridge fees enforce the reviewed parachain runtime bounds", async () => {
   const f = await fixture(assetHubGenesis, {
     xcmAuthorizedAliases,
@@ -3358,9 +3403,9 @@ test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocati
         status: { type: "Active", value: { curator } },
       }),
     )
-  const childCount = (count: number) =>
+  const childCount = (count: number, parent = 1) =>
     f.row(
-      f.key("ChildBounties", "ParentChildBounties", 1),
+      f.key("ChildBounties", "ParentChildBounties", parent),
       ChildBounties.ParentChildBounties.value.enc(count),
     )
   const here = {
@@ -3432,6 +3477,10 @@ test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocati
         multiAmount(30n),
       ]),
     ).toEqual(ok)
+    expect(f.run([remove(childCount(1)), childCount(1, 2)])).toMatchSnapshot(
+      "equal overall counts with two wrong parent counters",
+    )
+    expect(f.run([childCount(1), childCount(0, 2)])).toEqual(ok)
     expect(
       f.run([
         ...Array.from({ length: childLimit }, (_, i) => child(i + 2)),

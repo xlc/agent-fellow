@@ -1247,6 +1247,24 @@ exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and alloc
 ]
 `;
 
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: equal overall counts with two wrong parent counters 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 2, parentsAboveBound: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
 exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: matched child count above bound and unallocated multi-asset ID 1`] = `
 [
   {

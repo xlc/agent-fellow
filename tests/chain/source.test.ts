@@ -637,3 +637,50 @@ test("oversized RPC pages split at the same block and preserve coverage and key 
     source.close()
   }
 })
+
+test("a failed split RPC page publishes no coverage and can be retried at the same block", async () => {
+  const keys = ["0xaa01", "0xaa02"] as const
+  const plan: WatchPlan = { keys: [], mainTriePrefixes: ["0xaa"] }
+  let omitSecond = true
+  let cancelSecond: AbortController | undefined
+  const node = new RpcFixture({
+    async page(_block, _trie, prefix, cursor, size) {
+      return keys
+        .filter(
+          (key) => key.startsWith(prefix) && (cursor === null || key > cursor),
+        )
+        .slice(0, size)
+    },
+    async values(_block, _trie, requested) {
+      return requested.map((key) => {
+        if (key === keys[0]) return "0x01"
+        if (key !== keys[1]) return null
+        cancelSecond?.abort()
+        return omitSecond ? null : "0x02"
+      })
+    },
+  })
+  node.maximumValueKeys = 1
+  const source = await open(node, { pageSize: 2 })
+  try {
+    for (const kind of ["incomplete", "cancelled"] as const) {
+      const stop = new AbortController()
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])
+      omitSecond = kind === "incomplete"
+      cancelSecond = kind === "cancelled" ? stop : undefined
+      const events: string[] = []
+      const snapshot = source.withBlock(node.base.hash, signal, async (pin) => {
+        for await (const event of pin.snapshot(plan)) events.push(event.kind)
+      })
+      await expect(snapshot).rejects.toMatchObject({ kind })
+      expect(events).toEqual([])
+    }
+    cancelSecond = undefined
+    expect(await collect(source, node.base.hash, plan)).toEqual({
+      "main:0xaa01": "0x01",
+      "main:0xaa02": "0x02",
+    })
+  } finally {
+    source.close()
+  }
+})

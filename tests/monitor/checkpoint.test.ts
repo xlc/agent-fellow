@@ -5,13 +5,14 @@ import { join } from "node:path"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub } from "../../.papi/descriptors/dist/index.js"
+import { parachainMessageQueue } from "../../checks/shared/message-queue.ts"
 import {
   accountConsumerReferences,
   accountExistenceReferences,
 } from "../../checks/shared/system.ts"
 import { openStateSource } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
-import { fromHex, toHex } from "../../src/chain/rpc.ts"
+import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StateSource, StorageChange } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
@@ -96,7 +97,7 @@ function configuration(node: RpcFixture) {
   return monitorConfig(cfg, chain)
 }
 
-test("typed account checks follow a replacement best head after reopening SQLite", async () => {
+test("typed account and queue checks follow a replacement best head after reopening SQLite", async () => {
   const node = new RpcFixture()
   const metadata = await assetHub.getMetadata()
   const reference = { metadata, metadataHash: toHex(Blake2256(metadata)) }
@@ -128,12 +129,63 @@ test("typed account checks follow a replacement best head after reopening SQLite
         data: { free, reserved: 1n, frozen: 0n, flags: 0n },
       }),
     )
-  node.base.tries.get(null)?.set(key(1), account(2n, 1, 1, 0))
+  const books = codecs.get(reference, "MessageQueue", "BookStateFor")
+  const pages = codecs.get(reference, "MessageQueue", "Pages")
+  const head = codecs.get(reference, "MessageQueue", "ServiceHead").key()
+  const queue = (
+    id: number,
+    messages: bigint,
+    remaining: readonly number[],
+  ) => {
+    const origin = { type: "Sibling", value: id } as const
+    return {
+      [head]: toHex(query.MessageQueue.ServiceHead.value.enc(origin)),
+      [books.key(origin)]: toHex(
+        query.MessageQueue.BookStateFor.value.enc({
+          begin: 0,
+          end: remaining.length,
+          count: remaining.length,
+          ready_neighbours: { prev: origin, next: origin },
+          message_count: messages,
+          size: 0n,
+        }),
+      ),
+      ...Object.fromEntries(
+        remaining.map(
+          (count, index) =>
+            [
+              pages.key(origin, index),
+              toHex(
+                query.MessageQueue.Pages.value.enc({
+                  remaining: count,
+                  remaining_size: 0,
+                  first_index: 0,
+                  first: 0,
+                  last: 0,
+                  heap: new Uint8Array(),
+                }),
+              ),
+            ] as const,
+        ),
+      ),
+    }
+  }
+  const baseQueue = queue(1, 3n, [3])
+  const rightQueue = queue(2, 4n, [1, 3])
+  const baseState = node.base.tries.get(null)
+  if (!baseState) throw new Error("Missing fixture state")
+  baseState.set(key(1), account(2n, 1, 1, 0))
+  for (const [key, value] of Object.entries(baseQueue))
+    baseState.set(bytes(key), value)
   const left = node.block(2, node.base, {
     [key(1)]: account(8n, 0, 1, 1),
     [key(2)]: account(5n, 0, 0, 0),
+    ...queue(1, 3n, [3, 2]),
   })
-  const right = node.block(3, node.base, { [key(2)]: account(3n, 0, 0, 1) })
+  const right = node.block(3, node.base, {
+    [key(2)]: account(3n, 0, 0, 1),
+    ...rightQueue,
+  })
   for (const block of [node.base, left, right]) {
     block.metadata = toHex(metadata)
     block.tries.get(null)?.set(upgradeKey, applied)
@@ -152,6 +204,7 @@ test("typed account checks follow a replacement best head after reopening SQLite
       accountSum,
       accountExistenceReferences,
       accountConsumerReferences,
+      messageQueueIntegrity: parachainMessageQueue,
     }).map(([name, definition]) => ({
       definition: { ...definition, chains: [node.base.hash] },
       reference: {
@@ -206,6 +259,24 @@ test("typed account checks follow a replacement best head after reopening SQLite
       )
     const outcome = (id: string) =>
       results.find((frame) => frame.checkId === id)?.outcome
+    const decodedBook = [...rows].find(([key]) =>
+      key.startsWith(books.prefix()),
+    )
+    if (!decodedBook) throw new Error("Missing fixture queue book")
+    const recorded = query.MessageQueue.BookStateFor.value.dec(
+      fromHex(decodedBook[1]),
+    ).message_count
+    let remaining = 0n
+    for (const [key, value] of rows) {
+      if (!key.startsWith(pages.prefix())) continue
+      remaining += BigInt(
+        query.MessageQueue.Pages.value.dec(fromHex(value)).remaining,
+      )
+    }
+    expect(outcome("message-queue-integrity")).toMatchObject({
+      kind: "evaluated",
+      status: remaining === recorded ? "ok" : "error",
+    })
     expect(outcome("account-sum")).toMatchObject({
       kind: "evaluated",
       details: { total: String(fullTotal) },
@@ -258,11 +329,23 @@ test("typed account checks follow a replacement best head after reopening SQLite
     await apply(right, "startup")
     const active = repo.readCheckpoint().active
     if (!active) throw new Error("Missing replacement checkpoint")
+    const persisted = [...repo.iterateState(active.generation)]
     expect(
-      [...repo.iterateState(active.generation)]
+      persisted
         .map(({ key }) => key)
         .filter((key) => key.startsWith(keys.prefix())),
     ).toEqual([key(2)])
+    const persistedQueue = Object.fromEntries(
+      persisted
+        .filter(
+          ({ key }) =>
+            key === head ||
+            key.startsWith(books.prefix()) ||
+            key.startsWith(pages.prefix()),
+        )
+        .map(({ key, value }) => [key, value === null ? null : toHex(value)]),
+    )
+    expect(persistedQueue).toEqual(rightQueue)
   } finally {
     writer.dispose()
     repo.close()

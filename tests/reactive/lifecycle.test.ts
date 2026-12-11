@@ -93,6 +93,43 @@ test("reports failed values, contributions and unknown membership to dependent c
   sdk.dispose()
 })
 
+test("key iteration tracks raw membership without decoding values", () => {
+  const invalid = { ...row(2, 0), value: new Uint8Array() }
+  const sdk = setup([row(1, 2), invalid])
+  try {
+    const initial = settled(
+      sdk.settle(
+        coverage,
+        () => {},
+        () => {
+          mount(sdk, "keys", (ctx) => {
+            const rows = ctx.storage.map(accounts)
+            return ctx.computed("stored keys", () =>
+              result(
+                [...rows.keys()].sort((left, right) => left - right).join(","),
+              ),
+            )
+          })
+        },
+      ),
+    )
+    expect(initial.outcomes.get("keys")).toEqual(result("1,2"))
+    const repaired = settled(
+      sdk.settle(coverage, () => sdk.raw.applyTransition([row(2, 3)])),
+    )
+    expect(repaired.outcomes.get("keys")).toEqual(result("1,2"))
+    const replaced = settled(
+      sdk.settle(coverage, () =>
+        sdk.raw.applyTransition([row(1, null), row(3, 4)]),
+      ),
+    )
+    expect(replaced.outcomes.get("keys")).toEqual(result("2,3"))
+    expect(sdk.counters.decodes).toBe(0)
+  } finally {
+    sdk.dispose()
+  }
+})
+
 test("shares compatible decodes and releases observations when the final branch leaves", () => {
   const sdk = setup([row(1, 4)])
   let dropFirst: (() => void) | undefined

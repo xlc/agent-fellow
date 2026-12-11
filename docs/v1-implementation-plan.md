@@ -2,7 +2,7 @@
 
 This plan tracks the remaining V1 work. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
 
-Provisioning chat accounts, administering live deployments, setting host-specific budgets, and investigating the known Asset Hub issuance discrepancy are outside this plan’s scope.
+Provisioning chat accounts, administering live deployments, and setting host-specific budgets are outside this plan’s scope.
 
 ## Remaining work
 

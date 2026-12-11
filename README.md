@@ -1,8 +1,10 @@
 # agent-fellow
 
-`agent-fellow` is a self-hosted proof of concept for monitoring the latest best block and responding to invariant violations. It sends alerts as soon as a check completes and records when a fork orphans the block where a violation was observed. Owners can check status and acknowledge known issues in Slack, Telegram, and encrypted Matrix rooms. Custom scripts can also deliver alerts and corrections. Live Fellowship Pause proposals and votes depend on deployed Pause tracks, a restricted proxy, and a verified adapter. [Pause prerequisites](docs/implementation/08-governance.md#blocked-live-pause-adapter)
+`agent-fellow` is a self-hosted proof of concept that evaluates invariants at the latest best block. It can deliver configured alerts before finality and sends corrections when a fork orphans a block that triggered an alert. Owners can check status and acknowledge known issues in Slack, Telegram, and encrypted Matrix rooms. Custom scripts can also deliver alerts and corrections. Live Fellowship Pause proposals and votes are blocked pending deployed Pause tracks, a restricted proxy, and a verified adapter. [Pause prerequisites](docs/implementation/08-governance.md#blocked-live-pause-adapter)
 
-V1 uses Bun and TypeScript, PAPI for full-node chain access, MobX for incremental computation, and SQLite through Drizzle for persistence. The live monitor follows best-head updates and consumes a storage-change feed for large maps. It caches the keys and prefixes declared by its invariants and keeps undo history back to the finalized block. Checks use runtime-specific layouts and can defer during migrations. The core records incidents and delivery attempts in its own SQLite database. The shared total-issuance check compares reported native DOT issuance with summed account balances using a configured tolerance on the relay chain, Asset Hub, People, Coretime, and Collectives.
+The service runs on Bun and TypeScript. Each monitored chain gets a subprocess that uses PAPI for full-node access, MobX for incremental checks, and SQLite through Drizzle for its checkpoint and undo history. The monitor follows best-head updates, uses the storage-change feed for large maps, and reconciles watched values at a pinned block after gaps. Checks verify runtime layouts and can defer during migrations. The core records incidents and delivery attempts in a separate database.
+
+The check catalog covers Polkadot Relay, Asset Hub, People, Coretime, and Collectives. Choose which checks run in the configuration for each chain. Use Asset Hub's total-issuance comparison for diagnostics while its accounting discrepancy is being reconciled. [Check catalog](docs/writing-invariants.md#polkadot-checks) · [Issuance and migration checks](docs/operations.md#issuance-and-migration-checks)
 
 ## Quickstart
 
@@ -11,9 +13,12 @@ With Docker and Compose 2.30 or newer, copy the starter config from a fresh chec
 ```sh
 cp -n config.compose.example.ts config.ts
 docker compose up -d
+docker compose ps -a
 ```
 
-Compose starts the Polkadot relay and Asset Hub nodes and waits for them to synchronize before starting the monitor. Chat is optional and the starter configuration leaves governance signing disabled. With Bun installed, `bun run operator setup` guides you through bundled or existing nodes and optional chat delivery. [Setup and status commands](docs/operations.md#operator-quickstart)
+Compose uses the checked-in `compose.override.yaml` to start the bundled Polkadot relay and Asset Hub nodes. The monitor waits for both nodes to become healthy. The starter runs `total-issuance`, `migration-health`, and `migration-progress` on Asset Hub with governance signing disabled. Verification of the bundled stack from empty node volumes is pending after Asset Hub ran out of memory during its initial import. [Deployment verification](docs/operations.md#deployment-verification)
+
+With Bun installed, `bun run operator setup` guides you through bundled or existing nodes and optional chat delivery. After setup, `bun run operator status` reports container state and committed monitor results. [Setup and status commands](docs/operations.md#operator-quickstart)
 
 ## Documentation
 
@@ -27,18 +32,20 @@ Compose starts the Polkadot relay and Asset Hub nodes and waits for them to sync
 
 ## Development
 
+CI uses Bun 1.4.4 and Node.js 26.12.1. Bun runs the service and test runner, and Node.js runs the Chopsticks fixture subprocesses. Generate the PAPI descriptors from the checked-in metadata before running the checks and tests. [CI workflow](.github/workflows/ci.yml)
+
 ```sh
 bun install --frozen-lockfile
 bun run generate:storage
-bun run start --help
 bun run check
 bun run test
-bun run format
 ```
+
+Run `bun run format` to apply Biome fixes. Keep the root `config.ts`, `.env.agent-fellow`, and `data/` local. The checked-in examples show how to configure a Compose deployment or a multi-chain monitor. [Compose starter](config.compose.example.ts) · [Multi-chain example](config.example.ts) · [Ignore rules](.gitignore)
 
 ### Monitoring dry run
 
-With Bun 1.4.4 and Node.js 26.12.1 installed, run the fork scenario locally.
+Run the fork scenarios locally.
 
 ```sh
 bun test tests/integration/chain.test.ts

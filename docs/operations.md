@@ -19,6 +19,10 @@ For an existing Asset Hub full node, pass its WebSocket URL to `assetHubStarter(
 
 On December 11, 2026, an isolated Compose project started the bundled nodes with empty volumes. The relay became healthy first. Asset Hub downloaded 1,610.52 MiB of warp state and reached the import phase, where Docker reported an out-of-memory event and exit code 137. Compose kept the monitor stopped.
 
+The OrbStack kernel log identifies a VM-wide OOM at 17:26:39 NZDT. The guest had a 16 GiB memory limit and no free swap at the time. Asset Hub had no container memory cap and used about 5.8 GiB of resident memory and 8.8 GiB of swap when it was killed. The other three Polkadot node processes used about 7.9 GiB of resident memory and swap combined.
+
+An earlier import completed on the same 16 GiB guest with the same Asset Hub image and flags, before the second pair of nodes was started. That container's lifetime memory peak was 13.2 GiB when inspected after the run. The minimum memory for a repeatable empty-volume deployment is still unmeasured.
+
 A second isolated Compose project used a fresh monitor volume and the existing healthy nodes over their private RPC network. The first monitor transaction committed sequence 1 at Asset Hub block 24,251,431, hash `0xd7cd420d9fe664825f165426e97e0cdfb75d21c53d34d2b32fbc3cf90af39852`. The recorded runtime was `statemint` spec version 2007000. The core recorded `ok` for `total-issuance`, `migration-health`, and `migration-progress` at that checkpoint. [Asset Hub runtime identity](writing-invariants.md#generate-descriptors)
 
 The monitor stopped at sequence 34, block 24,251,464. After restart with the same volume, it retained its state generation, reported readiness at sequence 74, block 24,251,508, and advanced to sequence 99, block 24,251,533. The test projects were stopped with their volumes retained.

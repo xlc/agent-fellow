@@ -844,6 +844,118 @@ exports[`treasury checks verify payout windows, allocated IDs and proposals in A
 ]
 `;
 
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: invalid counters, thresholds and recipient ranges 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: matching page count with a gap and an out-of-range page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: invalid counters, thresholds and recipient ranges 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: matching page count with a gap and an out-of-range page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: invalid counters, thresholds and recipient ranges 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: matching page count with a gap and an out-of-range page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: invalid counters, thresholds and recipient ranges 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`parachain messaging checks track segment updates and exact page coverage on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: matching page count with a gap and an out-of-range page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

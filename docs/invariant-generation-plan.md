@@ -308,25 +308,6 @@ Collectives. Alliance proposal holds and collective vote references.
 
 ### Messaging and migrations
 
-#### cumulus-pallet-parachain-system
-
-All four parachains. ParachainSystem.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | All four parachains | `ParachainSystem.UnincludedSegment`, `ParachainSystem.AggregatedUnincludedSegment` | Sum ump_msg_count and ump_total_bytes over ParachainSystem.UnincludedSegment, and sum hrmp_outgoing message counts and bytes by recipient. Match those sums to AggregatedUnincludedSegment.used_bandwidth, treating an absent tracker and missing recipient totals as zero. Reuse the deployed bandwidth arithmetic. Compare the bandwidth counters independently of the tracker watermark and go-ahead fields. |
-
-#### cumulus-pallet-xcmp-queue
-
-All four parachains. XcmpQueue.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | All four parachains | `XcmpQueue.QueueConfig` | QueueConfig satisfies 0 < resume_threshold < suspend_threshold <= drop_threshold. |
-| Read | All four parachains | `XcmpQueue.OutboundXcmpStatus` | Para IDs in OutboundXcmpStatus are unique. |
-| Read | All four parachains | `XcmpQueue.OutboundXcmpStatus` | Each OutboundXcmpStatus entry has first_index <= last_index. |
-| Group | All four parachains | `XcmpQueue.OutboundXcmpStatus`, `XcmpQueue.OutboundXcmpMessages` | For each OutboundXcmpStatus recipient, the stored OutboundXcmpMessages page indices are exactly the half-open range [first_index, last_index). Every stored page belongs to a listed recipient. SignalMessages are separate. Index pages by recipient. Compare count and bounds instead of expanding the range into hypothetical page keys. |
-
 #### pallet-message-queue
 
 All five. MessageQueue.

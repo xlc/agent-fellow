@@ -7,6 +7,7 @@ import * as disabledValidators from "./disabled-validators.ts"
 import * as migrations from "./migration-health.ts"
 import * as parachainConsensus from "./parachain-consensus.ts"
 import * as parachainForwarding from "./parachain-forwarding.ts"
+import * as parachainMessaging from "./parachain-messaging.ts"
 import * as preimage from "./preimage.ts"
 import * as system from "./system.ts"
 import { totalIssuance } from "./total-issuance.ts"
@@ -19,6 +20,7 @@ export function checksFor(genesis: Hex, ...local: InvariantGroup[]) {
     migrations,
     parachainConsensus,
     parachainForwarding,
+    parachainMessaging,
     preimage,
     ...local,
   ]

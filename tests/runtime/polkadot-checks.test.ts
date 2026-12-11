@@ -43,6 +43,7 @@ import {
 import { migrationHealth } from "../../checks/shared/migration-health.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
+import * as parachainMessaging from "../../checks/shared/parachain-messaging.ts"
 import {
   preimageIntegrity,
   whitelistPreimageRequests,
@@ -2529,6 +2530,123 @@ test.each([
         kind: "evaluated",
         status: "error",
       })
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  [assetHubGenesis, assetHub],
+  [collectivesGenesis, collectives],
+  [coretimeGenesis, coretime],
+  [peopleGenesis, people],
+] as const)(
+  "parachain messaging checks track segment updates and exact page coverage on %s",
+  async (genesis, descriptor) => {
+    const f = await fixture(genesis, parachainMessaging)
+    const { query } = await getTypedCodecs(descriptor)
+    const { ParachainSystem, XcmpQueue } = query
+    type UsedBandwidth = Parameters<
+      typeof ParachainSystem.AggregatedUnincludedSegment.value.enc
+    >[0]["used_bandwidth"]
+    const useBandwidth = (
+      count: number,
+      bytes: number,
+      para: number,
+    ): UsedBandwidth => ({
+      ump_msg_count: count,
+      ump_total_bytes: bytes,
+      hrmp_outgoing: [[para, { msg_count: count, total_bytes: bytes }]],
+    })
+    const segment = f.row(
+      f.key("ParachainSystem", "UnincludedSegment"),
+      ParachainSystem.UnincludedSegment.value.enc([
+        { used_bandwidth: useBandwidth(3, 9, 10) },
+        { used_bandwidth: useBandwidth(1, 2, 10) },
+      ]),
+    )
+    const tracker = (bytes: number, para: number) =>
+      f.row(
+        f.key("ParachainSystem", "AggregatedUnincludedSegment"),
+        ParachainSystem.AggregatedUnincludedSegment.value.enc({
+          used_bandwidth: useBandwidth(4, bytes, para),
+          hrmp_watermark: 5,
+          consumed_go_ahead_signal: undefined,
+        }),
+      )
+    const thresholds = (resume_threshold: number) =>
+      f.row(
+        f.key("XcmpQueue", "QueueConfig"),
+        XcmpQueue.QueueConfig.value.enc({
+          resume_threshold,
+          suspend_threshold: 8,
+          drop_threshold: 10,
+        }),
+      )
+    const channel = (
+      recipient: number,
+      first_index: number,
+      last_index: number,
+    ) => ({
+      recipient,
+      first_index,
+      last_index,
+      state: { type: "Ok", value: undefined } as const,
+      signals_exist: true,
+      flags: 0,
+      queued_bytes: 8,
+    })
+    const status = (...channels: ReturnType<typeof channel>[]) =>
+      f.row(
+        f.key("XcmpQueue", "OutboundXcmpStatus"),
+        XcmpQueue.OutboundXcmpStatus.value.enc(channels),
+      )
+    const page = (recipient: number, index: number) =>
+      f.row(
+        f.key("XcmpQueue", "OutboundXcmpMessages", recipient, index),
+        XcmpQueue.OutboundXcmpMessages.value.enc(new Uint8Array([0])),
+      )
+    const remove = (row: StorageChange): StorageChange => ({
+      ...row,
+      value: null,
+    })
+    const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([
+          segment,
+          tracker(10, 20),
+          thresholds(8),
+          status(channel(10, 7, 9), channel(10, 9, 7)),
+          page(10, 7),
+          page(10, 9),
+          page(20, 8),
+        ]),
+      ).toMatchSnapshot("invalid counters, thresholds and recipient ranges")
+      const channels = status(channel(10, 7, 9), channel(20, 8, 9))
+      expect(
+        f.run([tracker(11, 10), thresholds(7), channels])[1],
+      ).toMatchSnapshot(
+        "matching page count with a gap and an out-of-range page",
+      )
+      expect(f.run([page(10, 8), remove(page(10, 9))])).toEqual(ok)
+      expect(
+        f.run([
+          status(channel(10, 8, 9)),
+          remove(page(10, 7)),
+          remove(page(20, 8)),
+        ]),
+      ).toEqual(ok)
+      expect(
+        f.run([
+          remove(segment),
+          remove(tracker(11, 10)),
+          remove(status()),
+          remove(page(10, 8)),
+        ]),
+      ).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

@@ -8,7 +8,7 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 ### Bundled deployment with fresh node volumes
 
-The isolated relay reached readiness. Docker killed Asset Hub during warp-state import, and Compose exited with a failed dependency while the monitor was still in the `created` state. The remaining verification needs an environment that can complete the fresh-node import. Repeat the quickstart there, confirm both nodes become healthy before the monitor starts, and verify checkpoint advancement after restarting the bundled stack with the same volumes. [Deployment verification record](operations.md#deployment-verification)
+Requires a host where Asset Hub can complete its warp-state import. Run the bundled quickstart with empty node volumes and confirm both nodes become healthy before the monitor starts. Restart the stack with the same volumes and verify that the monitor resumes from its checkpoint and advances. [Deployment verification record](operations.md#deployment-verification)
 
 ### Live Fellowship Pause adapter
 

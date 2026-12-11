@@ -16,6 +16,10 @@ Verify the bundled quickstart on fresh relay and Asset Hub volumes against the l
 
 Add a read-only command that checks whether configured invariant modules can run against representative state at a pinned block carrying the candidate runtime. Accept state from a chain endpoint or a Chopsticks fixture. Reuse the monitor's declaration and branch selection to report whether each check is runnable, deferred, unsupported, or encountered an execution error during preparation. Include the block hash, installed runtime identity, and execution runtime identity when required. Explain any layout, code-hash, or migration condition that prevents a check from running. [Runtime-aware invariant design](writing-invariants.md#runtime-aware-invariants)
 
+### Invariant generation
+
+Define and validate pallet and cross-pallet invariants for the five runtimes in scope. [Invariant generation plan](invariant-generation-plan.md)
+
 ### Chat log forwarding
 
 Forward selected structured logs from the core and chain monitors to chat. Make forwarding opt-in. Each `logForwarding` entry references an existing `notifications` route by `notificationId`, so owners can reuse a provider account and send logs to a dedicated destination. Configure the minimum severity, included sources, batching interval, maximum messages per minute, and buffer size. An optional `chainGenesis` limits an entry to records tagged with that chain. Validate route references and limits at startup. [Chat provider configuration](operations.md#configure-chat-providers)

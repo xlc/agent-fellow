@@ -9,6 +9,7 @@ import * as accounting from "./accounting.ts"
 import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
 import * as nftChecks from "./nft-ownership.ts"
+import * as vesting from "./vesting.ts"
 
 export default checksFor(
   assetHubGenesis,
@@ -20,4 +21,5 @@ export default checksFor(
   assets,
   accounting,
   nftChecks,
+  vesting,
 )

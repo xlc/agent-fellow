@@ -15,6 +15,7 @@ import {
   nftOwnership,
   uniquesOwnership,
 } from "../../checks/asset-hub/nft-ownership.ts"
+import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as broker from "../../checks/coretime/broker.ts"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
@@ -1505,6 +1506,86 @@ test("asset precompile indexes retain bidirectional matches below the allocator"
     expect(f.runner.sdk.counters.projections).toBe(projections)
     expect(f.run([forward(4, null), reverse(1, null), next(1)])).toEqual(ok)
     expect(f.run([forward(0, null), reverse(0, null), next(null)])).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("vesting joins schedules to locks at the pinned relay clock", async () => {
+  const f = await fixture(assetHubGenesis, vesting)
+  const { query } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const key = f.key("Vesting", "Vesting", account)
+  const max = (1n << 128n) - 1n
+  const schedule = { locked: 12n, per_block: 2n, starting_block: 10 }
+  const schedules = (records: (typeof schedule)[]) =>
+    f.row(key, query.Vesting.Vesting.value.enc(records))
+  const lock = (amount: bigint) =>
+    f.row(
+      f.key("Balances", "Locks", account),
+      query.Balances.Locks.value.enc([
+        {
+          id: "0x76657374696e6720",
+          amount,
+          reasons: { type: "All", value: undefined },
+        },
+      ]),
+    )
+  const lastRelay = (height: number) =>
+    f.row(
+      f.key("ParachainSystem", "LastRelayChainBlockNumber"),
+      query.ParachainSystem.LastRelayChainBlockNumber.value.enc(height),
+    )
+  const validation = (height: number) =>
+    f.row(
+      f.key("ParachainSystem", "ValidationData"),
+      query.ParachainSystem.ValidationData.value.enc({
+        parent_head: new Uint8Array(),
+        relay_parent_number: height,
+        relay_parent_storage_root: assetHubGenesis,
+        max_pov_size: 0,
+      }),
+    )
+  const statuses = (rows: StorageChange[], at = runtime) =>
+    f
+      .run(rows, at)
+      .map((outcome) =>
+        outcome.kind === "evaluated" ? outcome.status : outcome.kind,
+      )
+  try {
+    expect(statuses([f.ready], f.runtime)).toEqual(["unsupported", "ok"])
+    expect(statuses([schedules([schedule]), lastRelay(9), lock(11n)])).toEqual([
+      "error",
+      "ok",
+    ])
+    expect(statuses([lock(12n)])).toEqual(["ok", "ok"])
+    expect(statuses([validation(13), lock(6n)])).toEqual(["ok", "ok"])
+    expect(statuses([lastRelay(16), validation(12)])).toEqual(["error", "ok"])
+    expect(statuses([{ ...validation(12), value: null }, lock(0n)])).toEqual([
+      "ok",
+      "ok",
+    ])
+    expect(
+      statuses([
+        schedules([
+          { locked: max, per_block: 0n, starting_block: 10 },
+          { locked: max, per_block: 1n, starting_block: 10 },
+        ]),
+        lock(max),
+      ]),
+    ).toEqual(["ok", "ok"])
+    expect(
+      statuses([schedules(Array.from({ length: 29 }, () => schedule))]),
+    ).toEqual(["ok", "error"])
+    expect(statuses([f.row(key, null)])).toEqual(["ok", "ok"])
   } finally {
     f.runner.dispose()
   }

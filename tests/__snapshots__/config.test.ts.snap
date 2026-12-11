@@ -42,7 +42,9 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "staking-ledger-total",
       "total-issuance",
       "uniques-ownership",
+      "vesting-lock-coverage",
       "vesting-schedule-amounts",
+      "vesting-schedule-bound",
     ],
     "chain": "Asset Hub",
     "invariants": [

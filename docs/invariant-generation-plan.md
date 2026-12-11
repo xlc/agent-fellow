@@ -88,15 +88,6 @@ Asset Hub. Psm.
 | Join | Asset Hub | `Psm.PsmDebt`, `Psm.Psm`, `Psm.ExternalAssets` | Every PsmDebt entry identifies a configured Psm and an asset in that PSM’s ExternalAssets. |
 | Group | Asset Hub | `Psm.Psm`, `Psm.ExternalAssets` | Each Psm record’s external_count equals the number of ExternalAssets records in that instance. |
 
-#### pallet-vesting
-
-Asset Hub. Vesting.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | Asset Hub | `Vesting.Vesting`, configured schedule limit | Each Vesting entry contains at most the configured maximum number of schedules. |
-| Join | Asset Hub | `Vesting.Vesting`, `Balances.Locks`, `ParachainSystem.ValidationData`, `ParachainSystem.LastRelayChainBlockNumber` | For the native vesting profile, the Balances.Locks entry with ID vesting followed by one ASCII space covers the sum of remaining locked amounts in Vesting.Vesting at the relay height stored in ParachainSystem.ValidationData.relay_parent_number, or LastRelayChainBlockNumber when validation data is absent. Compute remaining amounts with saturating block and amount arithmetic. A stale lock may be larger. Recompute schedule requirements with the on-chain relay clock. Measure fan-out on clock changes before enabling live. |
-
 #### pallet-proxy
 
 All five. Proxy.

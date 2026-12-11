@@ -402,6 +402,86 @@ exports[`scheduler tracks named tasks and live retry slots on 0x46ee89aa2eedd13e
 ]
 `;
 
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: requested bytes are absent 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 0, missingBytes: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: wrong content hash and length 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 2, missingBytes: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: requested bytes are absent 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 0, missingBytes: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong content hash and length 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 2, missingBytes: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: requested bytes are absent 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 0, missingBytes: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: wrong content hash and length 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 2, missingBytes: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`whitelist checks positive migrated and unmigrated preimage requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: whitelisted hash with no request 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`whitelist checks positive migrated and unmigrated preimage requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: whitelisted hash with no request 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

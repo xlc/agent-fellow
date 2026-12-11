@@ -80,6 +80,10 @@ The Alliance checks verify role membership and order, retirement notices, deposi
 
 At finalized Collectives block 10,308,924, the check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed.
 
+`preimage-integrity` checks each stored preimage’s Blake2-256 digest and decoded byte length. It requires stored bytes when the current request status names a length. A request-only update reuses the check result for unchanged preimage bytes. `whitelist-preimage-requests` accepts a positive pending request before the bytes arrive. [Shared preimage checks](../checks/shared/preimage.ts)
+
+At finalized Relay block 34,256,938, all six whitelist entries had no row in either preimage request-status map. An independent pinned read of both maps at those six keys confirmed the result. The preimage integrity check passed on Relay, Asset Hub, and Collectives.
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

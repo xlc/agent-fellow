@@ -371,23 +371,6 @@ Asset Hub. MultiAssetBounties.
 | Join | Asset Hub | `MultiAssetBounties.Bounties`, `MultiAssetBounties.BountyCount` | Each Bounties key is below BountyCount. |
 | Join | Asset Hub | `MultiAssetBounties.ChildBounties`, `MultiAssetBounties.Bounties` | Each MultiAssetBounties.ChildBounties key (parent, child) has a MultiAssetBounties.Bounties[parent] record after block execution. |
 
-#### pallet-preimage
-
-Relay, Asset Hub and Collectives. Preimage.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Hash | Relay, Asset Hub, Collectives | `Preimage.PreimageFor` | For every PreimageFor[(hash, len)] entry, the decoded byte vector has len bytes and its Blake2-256 equals hash. Exclude the SCALE vector length prefix from the bytes being hashed. Cache the raw byte-vector hash by row version and check the decoded vector length. |
-| Join | Relay, Asset Hub, Collectives | `Preimage.RequestStatusFor`, `Preimage.PreimageFor` | For each Preimage.RequestStatusFor entry, Unrequested.len or Requested.maybe_len=Some(len) requires PreimageFor[(hash, len)] to exist. Requested.maybe_len=None is a pending request. This check covers RequestStatusFor and does not assume all legacy StatusFor rows have migrated. Select only the current request-status map for this check. Pending requests do not require a byte row. |
-
-#### pallet-whitelist
-
-Relay and Asset Hub. Whitelist.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Relay, Asset Hub | `Whitelist.WhitelistedCall`, `Preimage.RequestStatusFor`, `Preimage.StatusFor` | Each WhitelistedCall has a live preimage request in the configured preimage provider. The bytes may still be unavailable while requested. Use the runtime's current and legacy request adapters when supported. A request count must be positive, and the preimage bytes may still be missing. |
-
 #### pallet-identity
 
 People. Identity.

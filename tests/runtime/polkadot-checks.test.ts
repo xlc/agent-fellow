@@ -34,6 +34,10 @@ import { migrationHealth } from "../../checks/shared/migration-health.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
 import {
+  preimageIntegrity,
+  whitelistPreimageRequests,
+} from "../../checks/shared/preimage.ts"
+import {
   assetHubScheduler,
   collectivesScheduler,
 } from "../../checks/shared/scheduler.ts"
@@ -1764,6 +1768,94 @@ test.each([
         status: "error",
       })
       expect(f.run([{ ...retry(1, 2), value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+const abcHash =
+  "0xbddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
+
+test.each([relayGenesis, assetHubGenesis, collectivesGenesis] as const)(
+  "preimage verification hashes the decoded bytes and resolves known-length requests on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, { preimageIntegrity })
+    const {
+      query: { Preimage },
+    } = await getTypedCodecs(assetHub)
+    const bytes = (value: string | null, length = 3) =>
+      f.row(
+        f.key("Preimage", "PreimageFor", [abcHash, length]),
+        value === null
+          ? null
+          : Preimage.PreimageFor.value.enc(new TextEncoder().encode(value)),
+      )
+    const request = (maybe_len: number | undefined) =>
+      f.row(
+        f.key("Preimage", "RequestStatusFor", abcHash),
+        Preimage.RequestStatusFor.value.enc({
+          type: "Requested",
+          value: { maybe_len, count: 1, maybe_ticket: undefined },
+        }),
+      )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready, request(undefined)])).toEqual(ok)
+      expect(f.run([request(3)])).toMatchSnapshot("requested bytes are absent")
+      expect(f.run([bytes("xyz"), bytes("abc", 4)])).toMatchSnapshot(
+        "wrong content hash and length",
+      )
+      expect(f.run([bytes("abc"), bytes(null, 4)])).toEqual(ok)
+      const before = f.runner.sdk.counters
+      expect(f.run([request(undefined)])).toEqual(ok)
+      expect(f.runner.sdk.counters.projections - before.projections).toBe(1)
+      expect(f.run([bytes(null)])).toEqual(ok)
+      expect(f.runner.sdk.counters.prefixScans).toBe(before.prefixScans)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([relayGenesis, assetHubGenesis] as const)(
+  "whitelist checks positive migrated and unmigrated preimage requests on %s",
+  async (genesis) => {
+    const f = await fixture(genesis, { whitelistPreimageRequests })
+    const {
+      query: { Preimage },
+    } = await getTypedCodecs(assetHub)
+    const call = f.row(
+      f.key("Whitelist", "WhitelistedCall", abcHash),
+      new Uint8Array(),
+    )
+    const current = (count: number) =>
+      f.row(
+        f.key("Preimage", "RequestStatusFor", abcHash),
+        Preimage.RequestStatusFor.value.enc({
+          type: "Requested",
+          value: { maybe_len: undefined, count, maybe_ticket: undefined },
+        }),
+      )
+    const unmigrated = f.row(
+      f.key("Preimage", "StatusFor", abcHash),
+      Preimage.StatusFor.value.enc({
+        type: "Requested",
+        value: { len: undefined, count: 1, deposit: undefined },
+      }),
+    )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready, call])).toMatchSnapshot(
+        "whitelisted hash with no request",
+      )
+      expect(f.run([unmigrated])).toEqual(ok)
+      expect(f.run([{ ...unmigrated, value: null }, current(1)])).toEqual(ok)
+      expect(f.run([current(0)])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(f.run([{ ...call, value: null }])).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

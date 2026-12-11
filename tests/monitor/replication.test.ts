@@ -11,10 +11,7 @@ import {
   reconcileSnapshot,
 } from "../../src/monitor/snapshot.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
-import {
-  prepareStorage,
-  prepareWatchRefresh,
-} from "../../src/monitor/transition.ts"
+import { prepareStorage } from "../../src/monitor/transition.ts"
 import { WatchCoverage } from "../../src/monitor/watch-coverage.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { change } from "../reactive/fixture.ts"
@@ -236,7 +233,10 @@ test("direct writes update retained scopes and pinned reads supply new and child
       }
     },
   }
-  const staged = await prepareStorage(feed, target, parent, nextWatch, raw, 10)
+  const staged = await prepareStorage(target, parent, nextWatch, raw, {
+    feed,
+    waitMs: 10,
+  })
   expect(requests).toEqual([
     {
       keys: [],
@@ -284,7 +284,11 @@ test("same-block coverage changes retain covered keys and read widened ranges in
       yield { kind: "complete", blockHash: block.hash, covered: request }
     },
   }
-  raw.applyTransition(await prepareWatchRefresh(target, previous, watch, raw))
+  raw.applyTransition(
+    await prepareStorage(target, { block, watch: previous }, watch, raw, {
+      checkpointHash: block.hash,
+    }),
+  )
   expect(requests).toEqual([
     {
       keys: [{ key: child.key, childTrie: child.childTrie }],
@@ -322,9 +326,9 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
     changes: [],
   }
   const feed = { writesAt: async () => batch }
-  expect(await prepareStorage(feed, target, previous, watch, raw, 0)).toEqual(
-    [],
-  )
+  expect(
+    await prepareStorage(target, previous, watch, raw, { feed, waitMs: 0 }),
+  ).toEqual([])
   expect(requests).toEqual([])
   expect(raw.prefixScans).toBe(0)
   for (const invalid of [
@@ -332,14 +336,10 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
     { ...batch, covered: { keys: [], mainTriePrefixes: ["0xaa" as const] } },
   ]) {
     expect(
-      await prepareStorage(
-        { writesAt: async () => invalid },
-        target,
-        previous,
-        watch,
-        raw,
-        0,
-      ),
+      await prepareStorage(target, previous, watch, raw, {
+        feed: { writesAt: async () => invalid },
+        waitMs: 0,
+      }),
     ).toEqual([change("0xaa01", null)])
   }
   const unused = {
@@ -347,8 +347,11 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
       throw new Error("unexpected feed read")
     },
   }
-  await prepareStorage(unused, target, previous, watch, raw, null)
-  await prepareStorage(unused, target, { ...previous, block }, watch, raw, 0)
+  await prepareStorage(target, previous, watch, raw)
+  await prepareStorage(target, { ...previous, block }, watch, raw, {
+    feed: unused,
+    waitMs: 0,
+  })
   expect(requests).toEqual([watch, watch, watch, watch])
 })
 
@@ -361,16 +364,18 @@ test("removing the last declaration can finish while the feed is silent", async 
     },
   }
   const changes = await prepareStorage(
-    {
-      writesAt: async () => {
-        throw new Error("Unexpected feed wait")
-      },
-    },
     target,
-    { block: node.base, watch, runtimes: [] },
+    { block: node.base, watch },
     { keys: [], mainTriePrefixes: [] },
     raw,
-    100,
+    {
+      feed: {
+        writesAt: async () => {
+          throw new Error("Unexpected feed wait")
+        },
+      },
+      waitMs: 100,
+    },
   )
   expect(raw.applyTransition(changes).undo).toEqual([change("0xaa01", 1)])
 })

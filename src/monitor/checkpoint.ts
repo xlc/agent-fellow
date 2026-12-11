@@ -36,7 +36,7 @@ import {
   TargetAncestry,
   UnusableRollback,
 } from "./synchronizer.ts"
-import { prepareStorage, prepareWatchRefresh } from "./transition.ts"
+import { prepareStorage, type StorageUpdates } from "./transition.ts"
 
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
 
@@ -176,14 +176,7 @@ async function preparePinnedGeneration(
       finalized = best
     } else if (best.hash !== finalized.hash) {
       const prior = await registry.prepareAt(repo.genesis, base, previousWatch)
-      const undo = await prepareStorage(
-        source,
-        base,
-        head,
-        prior.watch,
-        raw,
-        null,
-      )
+      const undo = await prepareStorage(base, head, prior.watch, raw)
       metadata.push(...descriptors(prior))
       edge = {
         from: context(base.block, prior),
@@ -364,12 +357,10 @@ export class MonitorTransitions {
               edge.from.watch,
             )
             const undo = await prepareStorage(
-              source,
               pin,
               endpoint,
               prepared.watch,
               raw,
-              null,
             )
             pin.signal.throwIfAborted()
             repo.advanceFinality(
@@ -453,7 +444,6 @@ export class MonitorTransitions {
         .map(({ id, observation }) => [id, observation.state]),
     )
     const previous = reverse.length ? new Map(durable) : durable
-    for (const edge of reverse) applyObservations(previous, edge.observations)
     const incoming =
       anchor.block.hash === best.hash && best.number > active.finalized.number
         ? rollbackFrom(repo, best, active.finalized)
@@ -465,6 +455,7 @@ export class MonitorTransitions {
     if (rewrites) {
       this.dispose()
       for (const edge of reverse) {
+        applyObservations(previous, edge.observations)
         const delta = raw.applyTransition(edge.undo)
         for (const change of delta.changes)
           rewrites.set(addressId(change), change)
@@ -480,21 +471,22 @@ export class MonitorTransitions {
       run.check()
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
-      const feedWaitMs =
-        run.recovery === null
-          ? Math.min(250, this.config.connectionTimeoutMs)
-          : null
-      const changes =
-        run.recovery === "startup" && active.best.block.hash === best.hash
-          ? await prepareWatchRefresh(pin, anchor.watch, prepared.watch, raw)
-          : await prepareStorage(
-              source,
-              pin,
-              anchor,
-              prepared.watch,
-              raw,
-              feedWaitMs,
-            )
+      let updates: StorageUpdates | undefined
+      if (run.recovery === "startup") {
+        updates = { checkpointHash: active.best.block.hash }
+      } else if (run.recovery === null) {
+        updates = {
+          feed: source,
+          waitMs: Math.min(250, this.config.connectionTimeoutMs),
+        }
+      }
+      const changes = await prepareStorage(
+        pin,
+        anchor,
+        head.watch,
+        raw,
+        updates,
+      )
       const check = await confirmFinality(
         source,
         run,
@@ -547,7 +539,7 @@ export class MonitorTransitions {
           }
           const skipped =
             best.hash !== active.best.block.hash &&
-            (!direct || reverse.length > 0)
+            best.parentHash !== active.best.block.hash
           const metadata = descriptors(prepared).filter(
             (runtime) => !anchor.runtimes.includes(runtimeIdentity(runtime)),
           )

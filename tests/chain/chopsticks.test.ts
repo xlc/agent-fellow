@@ -112,12 +112,11 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
         await buffer.runNext(signal, async (run) => {
           expect(run.pin.block.hash).toBe(next.hash)
           const changes = await prepareStorage(
-            source,
             run.pin,
-            { block: previous, watch, runtimes: [] },
+            { block: previous, watch },
             watch,
             store,
-            0,
+            { feed: source, waitMs: 0 },
           )
           return () => {
             store.applyTransition(changes)

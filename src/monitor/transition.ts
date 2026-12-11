@@ -60,29 +60,17 @@ function droppedRows(
   return [...removed.values()]
 }
 
-/** The cache already contains the previous watch at this exact block. */
-export async function prepareWatchRefresh(
-  block: PinnedStorage,
-  previous: WatchPlan,
-  watch: WatchPlan,
-  raw: StateStore,
-) {
-  checkSignal(block.signal)
-  const parent = new WatchCoverage(previous)
-  const target = new WatchCoverage(watch)
-  const read = pinnedReads(target, parent)
-  const added = read.empty ? [] : await reconcileSnapshot(block, read, raw)
-  return added.concat(droppedRows(parent, target, raw))
-}
+export type StorageUpdates =
+  | { checkpointHash: Hex }
+  | { feed: Pick<StateSource, "writesAt">; waitMs: number }
 
-/** Stage against the previous checkpoint. A null feed wait requests pinned reads only. */
+/** Reconcile at the pin. A matching checkpoint or direct-child feed can narrow the snapshot. */
 export async function prepareStorage(
-  source: Pick<StateSource, "writesAt">,
   block: PinnedStorage,
-  previous: HeadContext,
+  previous: Pick<HeadContext, "block" | "watch">,
   watch: WatchPlan,
   raw: StateStore,
-  feedWaitMs: number | null,
+  updates?: StorageUpdates,
 ): Promise<StorageChange[]> {
   checkSignal(block.signal)
   const parent = new WatchCoverage(previous.watch)
@@ -93,11 +81,17 @@ export async function prepareStorage(
   const directChild =
     block.block.parentHash === previous.block.hash &&
     block.block.number === previous.block.number + 1
-  if (directChild && feedWaitMs !== null) {
-    const writes = await source.writesAt(
+  if (updates && "checkpointHash" in updates) {
+    if (
+      updates.checkpointHash === block.block.hash &&
+      previous.block.hash === block.block.hash
+    )
+      read = pinnedReads(target, parent)
+  } else if (updates && directChild) {
+    const writes = await updates.feed.writesAt(
       block.block.hash,
       watch,
-      feedWaitMs,
+      updates.waitMs,
       block.signal,
     )
     checkSignal(block.signal)
@@ -110,10 +104,7 @@ export async function prepareStorage(
       }
     }
   }
-  if (!read.empty) {
-    for (const row of await reconcileSnapshot(block, read, raw))
-      changes.push(row)
-  }
+  const snapshot = read.empty ? [] : await reconcileSnapshot(block, read, raw)
   checkSignal(block.signal)
-  return changes.concat(droppedRows(parent, target, raw))
+  return changes.concat(snapshot, droppedRows(parent, target, raw))
 }

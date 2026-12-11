@@ -64,6 +64,8 @@ On the Asset Hub and People reference layouts, the asset holder checks reconcile
 
 `asset-conversion-pools` checks that each pool pairs distinct assets, uses a unique registered LP asset ID below the next allocation, and that every fee row refers to a pool. It tracks the largest allocated ID independently of changes to the next ID. [Asset conversion check](../checks/shared/asset-conversion.ts)
 
+`asset-precompile-indexes` verifies Asset Hub’s foreign-asset mappings are inverse in both directions and that the next index exceeds every allocated index. The missing allocator uses the zero default. [Precompile index check](../checks/asset-hub/asset-precompiles.ts)
+
 The asset ledger checks verify references from accounts, approvals, metadata and reserves to their asset. For assets outside destruction they reconcile recorded account, sufficient-account and approval counters and require supply to cover account balances and any holds from the instance’s configured holder. Asset Hub has three ledger checks and People has two, one per pallet instance. [Asset ledger checks](../checks/shared/asset-ledger.ts)
 
 `nft-ownership` and `uniques-ownership` reconcile Asset Hub collection and item ownership with their reverse indexes in both directions. They compare each recorded item count with a grouped count of the stored items and report items whose collection is missing. The NFT check also verifies references from collection metadata and configurations. [Ownership checks](../checks/asset-hub/nft-ownership.ts)

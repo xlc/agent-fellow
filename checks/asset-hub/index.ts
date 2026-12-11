@@ -6,6 +6,7 @@ import { assetHubLedgers } from "../shared/asset-ledger.ts"
 import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
 import * as accounting from "./accounting.ts"
+import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
 import * as nftChecks from "./nft-ownership.ts"
 
@@ -14,6 +15,7 @@ export default checksFor(
   await balanceReasonChecks(assetHub, assetHubGenesis),
   assetHolderChecks(assetHubGenesis),
   { assetConversionPools },
+  { assetPrecompileIndexes },
   assetHubLedgers,
   assets,
   accounting,

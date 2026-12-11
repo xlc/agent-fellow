@@ -78,15 +78,6 @@ Storage names without a pallet prefix refer to the named instance in the section
 
 ### Accounts, assets and Coretime
 
-#### pallet-assets-precompiles
-
-Asset Hub. AssetsPrecompiles.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `AssetsPrecompiles.AssetIndexToForeignAssetId`, `AssetsPrecompiles.ForeignAssetIdToAssetIndex` | AssetIndexToForeignAssetId and ForeignAssetIdToAssetIndex are inverse mappings. |
-| Join | Asset Hub | `AssetsPrecompiles.AssetIndexToForeignAssetId`, `AssetsPrecompiles.NextAssetIndex` | Every key in AssetIndexToForeignAssetId is strictly below NextAssetIndex. If NextAssetIndex is absent, use its zero default. Maintain the highest stored index. Apply the metadata default if the next-index key is absent. |
-
 #### pallet-psm
 
 Asset Hub. Psm.

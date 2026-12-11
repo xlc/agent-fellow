@@ -352,6 +352,16 @@ exports[`NFT ownership follows collection, item, and index changes in Uniques: w
 ]
 `;
 
+exports[`asset precompile indexes retain bidirectional matches below the allocator: mismatched indexes with a missing allocator 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { wrongIndexes: 0, wrongAssets: 0, nextIndexCoversAllocations: true }, received { wrongIndexes: 1, wrongAssets: 1, nextIndexCoversAllocations: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

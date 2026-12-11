@@ -9,6 +9,7 @@ import {
   relay,
 } from "../../.papi/descriptors/dist/index.js"
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
+import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import {
   nftOwnership,
@@ -1458,6 +1459,56 @@ test.each([
     }
   },
 )
+
+test("asset precompile indexes retain bidirectional matches below the allocator", async () => {
+  const f = await fixture(assetHubGenesis, { assetPrecompileIndexes })
+  const { query } = await getTypedCodecs(assetHub)
+  const { AssetsPrecompiles } = query
+  const asset = (parents: number) => ({
+    parents,
+    interior: { type: "Here", value: undefined } as const,
+  })
+  const forward = (index: number, parents: number | null) =>
+    f.row(
+      f.key("AssetsPrecompiles", "AssetIndexToForeignAssetId", index),
+      parents === null
+        ? null
+        : AssetsPrecompiles.AssetIndexToForeignAssetId.value.enc(
+            asset(parents),
+          ),
+    )
+  const reverse = (parents: number, index: number | null) =>
+    f.row(
+      f.key("AssetsPrecompiles", "ForeignAssetIdToAssetIndex", asset(parents)),
+      index === null
+        ? null
+        : AssetsPrecompiles.ForeignAssetIdToAssetIndex.value.enc(index),
+    )
+  const next = (index: number | null) =>
+    f.row(
+      f.key("AssetsPrecompiles", "NextAssetIndex"),
+      index === null ? null : AssetsPrecompiles.NextAssetIndex.value.enc(index),
+    )
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(f.run([forward(0, 0), reverse(1, 0)])).toMatchSnapshot(
+      "mismatched indexes with a missing allocator",
+    )
+    expect(f.run([reverse(1, null), reverse(0, 0), next(1)])).toEqual(ok)
+    expect(f.run([forward(4, 1), reverse(1, 4), next(5)])).toEqual(ok)
+    const { projections } = f.runner.sdk.counters
+    expect(f.run([next(4)])[0]).toMatchObject({
+      kind: "evaluated",
+      status: "error",
+    })
+    expect(f.runner.sdk.counters.projections).toBe(projections)
+    expect(f.run([forward(4, null), reverse(1, null), next(1)])).toEqual(ok)
+    expect(f.run([forward(0, null), reverse(0, null), next(null)])).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

@@ -76,6 +76,10 @@ Coretime’s Broker checks compare reservations and auto-renewals with the limit
 
 The Alliance checks verify role membership and order, retirement notices, deposit owners, the motion roster and prime member, and agreement between active proposals and their vote records. The voting check treats duplicate votes and accounts recorded on both sides as findings. [Collectives Alliance checks](../checks/collectives/alliance.ts)
 
+`scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)
+
+At finalized Collectives block 10,308,924, the check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed.
+
 At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 ### Generate descriptors

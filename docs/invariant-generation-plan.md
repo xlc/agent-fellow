@@ -380,16 +380,6 @@ Relay, Asset Hub and Collectives. Preimage.
 | Hash | Relay, Asset Hub, Collectives | `Preimage.PreimageFor` | For every PreimageFor[(hash, len)] entry, the decoded byte vector has len bytes and its Blake2-256 equals hash. Exclude the SCALE vector length prefix from the bytes being hashed. Cache the raw byte-vector hash by row version and check the decoded vector length. |
 | Join | Relay, Asset Hub, Collectives | `Preimage.RequestStatusFor`, `Preimage.PreimageFor` | For each Preimage.RequestStatusFor entry, Unrequested.len or Requested.maybe_len=Some(len) requires PreimageFor[(hash, len)] to exist. Requested.maybe_len=None is a pending request. This check covers RequestStatusFor and does not assume all legacy StatusFor rows have migrated. Select only the current request-status map for this check. Pending requests do not require a byte row. |
 
-#### pallet-scheduler
-
-Asset Hub and Collectives. Scheduler.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub, Collectives | `Scheduler.Lookup`, `Scheduler.Agenda` | Every Lookup address resolves to an Agenda task with the same name, and each stored named task points back through Lookup. Join by block and slot. Skip empty slots and compare names in both directions. |
-| Count | Asset Hub, Collectives | `Scheduler.Retries` | For each Retries entry, remaining is at most total_retries. |
-| Join | Asset Hub, Collectives | `Scheduler.Retries`, `Scheduler.Agenda` | Each stored Retries task address resolves to an occupied Agenda slot after the scheduler has completed its per-block processing. |
-
 #### pallet-whitelist
 
 Relay and Asset Hub. Whitelist.

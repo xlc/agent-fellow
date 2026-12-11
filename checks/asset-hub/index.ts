@@ -5,6 +5,7 @@ import { assetHolderChecks } from "../shared/asset-holder.ts"
 import { assetHubLedgers } from "../shared/asset-ledger.ts"
 import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
+import { assetHubScheduler as schedulerIntegrity } from "../shared/scheduler.ts"
 import * as accounting from "./accounting.ts"
 import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
@@ -22,4 +23,5 @@ export default checksFor(
   accounting,
   nftChecks,
   vesting,
+  { schedulerIntegrity },
 )

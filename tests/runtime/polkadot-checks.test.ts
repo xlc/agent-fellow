@@ -34,6 +34,10 @@ import { migrationHealth } from "../../checks/shared/migration-health.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
 import {
+  assetHubScheduler,
+  collectivesScheduler,
+} from "../../checks/shared/scheduler.ts"
+import {
   accountConsumerReferences,
   accountExistenceReferences,
 } from "../../checks/shared/system.ts"
@@ -1700,6 +1704,71 @@ test("Alliance checks reconcile roles, retirement notices, active proposals and 
     f.runner.dispose()
   }
 })
+
+test.each([
+  [assetHubGenesis, assetHub, assetHubScheduler],
+  [collectivesGenesis, collectives, collectivesScheduler],
+] as const)(
+  "scheduler tracks named tasks and live retry slots on %s",
+  async (genesis, descriptor, scheduler) => {
+    const f = await fixture(genesis, { scheduler })
+    const {
+      query: { Scheduler },
+    } = await getTypedCodecs(descriptor)
+    const name = `0x${"5a".repeat(32)}` as const
+    const agenda = (maybe_id: typeof name | undefined) =>
+      f.row(
+        f.key("Scheduler", "Agenda", 12),
+        Scheduler.Agenda.value.enc([
+          undefined,
+          {
+            maybe_id,
+            priority: 0,
+            call: { type: "Inline", value: new Uint8Array() },
+            maybe_periodic: undefined,
+            origin: {
+              type: "system",
+              value: { type: "Root", value: undefined },
+            },
+          },
+        ]),
+      )
+    const lookup = (slot: number) =>
+      f.row(
+        f.key("Scheduler", "Lookup", name),
+        Scheduler.Lookup.value.enc([12, slot]),
+      )
+    const retry = (slot: number, remaining: number) =>
+      f.row(
+        f.key("Scheduler", "Retries", [12, slot]),
+        Scheduler.Retries.value.enc({
+          total_retries: 2,
+          remaining,
+          period: 1,
+        }),
+      )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])).toEqual(ok)
+      expect(
+        f.run([agenda(name), lookup(0), retry(1, 3), retry(0, 1)]),
+      ).toMatchSnapshot("stale name and invalid retry rows")
+      expect(
+        f.run([lookup(1), retry(1, 2), { ...retry(0, 1), value: null }]),
+      ).toEqual(ok)
+      expect(f.run([agenda(undefined), { ...lookup(1), value: null }])).toEqual(
+        ok,
+      )
+      expect(f.run([{ ...agenda(undefined), value: null }])[0]).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+      })
+      expect(f.run([{ ...retry(1, 2), value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

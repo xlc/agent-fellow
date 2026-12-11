@@ -382,6 +382,26 @@ exports[`Alliance checks reconcile roles, retirement notices, active proposals a
 ]
 `;
 
+exports[`scheduler tracks named tasks and live retry slots on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: stale name and invalid retry rows 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 }, received { staleNames: 1, unindexedAgendas: 1, invalidRetries: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`scheduler tracks named tasks and live retry slots on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: stale name and invalid retry rows 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 }, received { staleNames: 1, unindexedAgendas: 1, invalidRetries: 2 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

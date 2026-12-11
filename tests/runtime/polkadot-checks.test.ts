@@ -250,7 +250,6 @@ test.each(runtimes.map(({ genesis }) => genesis))(
           : {
               kind: "evaluated",
               status: "warning",
-              condition: "missing-existence-reference",
               message: `${accountExistenceReferences.message}. Expected 0n, received ${unreferenced}n`,
             },
         orphaned === 0
@@ -431,7 +430,6 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
     expect(result.results[0]?.outcome).toMatchObject({
       kind: "evaluated",
       status: "error",
-      condition: "issuance-excess",
     })
 
     const metadataWithCursor = await assetHub.getMetadata()

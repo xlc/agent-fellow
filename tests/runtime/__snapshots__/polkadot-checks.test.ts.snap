@@ -8,7 +8,6 @@ exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d313
     "status": "error",
   },
   {
-    "condition": "disabled-index-out-of-range",
     "kind": "evaluated",
     "message": "A disabled validator index is outside the active set. Expected less than 2, received 2",
     "status": "error",
@@ -22,7 +21,6 @@ exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d313
 
 exports[`shared checks evaluate, update, and clear findings on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: out-of-order validators 1`] = `
 {
-  "condition": "disabled-index-order",
   "kind": "evaluated",
   "message": "Disabled validator indices are out of strict order. Expected undefined, received [ 2, 0 ]",
   "status": "error",
@@ -37,7 +35,6 @@ exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3
     "status": "error",
   },
   {
-    "condition": "disabled-index-out-of-range",
     "kind": "evaluated",
     "message": "A disabled validator index is outside the active set. Expected less than 2, received 2",
     "status": "error",
@@ -51,7 +48,6 @@ exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3
 
 exports[`shared checks evaluate, update, and clear findings on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: out-of-order validators 1`] = `
 {
-  "condition": "disabled-index-order",
   "kind": "evaluated",
   "message": "Disabled validator indices are out of strict order. Expected undefined, received [ 2, 0 ]",
   "status": "error",

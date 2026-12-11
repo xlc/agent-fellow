@@ -35,12 +35,12 @@ test("issuance requires an absolute difference below 1,000 DOT", () => {
     assertionOutcome(
       totalIssuance,
       evaluateIssuance(accounted + difference, accounted),
-    ).condition
+    ).status
 
-  expect(statusFor(1n - threshold)).toBeUndefined()
-  expect(statusFor(threshold - 1n)).toBeUndefined()
-  expect(statusFor(-threshold)).toBe("issuance-shortfall")
-  expect(statusFor(threshold)).toBe("issuance-excess")
+  expect(statusFor(1n - threshold)).toBe("ok")
+  expect(statusFor(threshold - 1n)).toBe("ok")
+  expect(statusFor(-threshold)).toBe("error")
+  expect(statusFor(threshold)).toBe("error")
 })
 
 test("issuance resumes after upgrade hooks and retains unresolved migration evidence", async () => {

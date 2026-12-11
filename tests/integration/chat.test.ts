@@ -4,6 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTelegramAdapter } from "@chat-adapter/telegram"
+import {
+  evaluateIssuance,
+  totalIssuance,
+} from "../../checks/total-issuance/index.ts"
 import { validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
@@ -21,6 +25,7 @@ import {
   chatCommands,
   observations,
 } from "../../src/db/core-schema.ts"
+import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { telegramAlert } from "../../src/notifications/chat.ts"
 import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
 import { ackActionId } from "../../src/notifications/message.ts"
@@ -35,7 +40,6 @@ const issue = {
   checkId: result.checkId,
   revision: result.revision,
   status: "error",
-  condition: "issuance-shortfall",
 } as const
 const slack = {
   id: "ops",
@@ -52,7 +56,6 @@ const violation = {
   kind: "evaluated",
   status: "error",
   message: "Issuance changed",
-  condition: issue.condition,
 } as const
 
 function fixtureConfig(provider: unknown = slack, destination = "slack:C10") {
@@ -104,6 +107,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     id: string,
     sequence: number,
     outcome: ResultFrame["outcome"] = violation,
+    revision = result.revision,
   ) =>
     handleResult(
       core,
@@ -112,6 +116,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
         ...result,
         id,
         sequence,
+        revision,
         block: { hash: result.block.hash, number: sequence },
         outcome,
       },
@@ -130,20 +135,23 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
       43,
     )
   const countAlerts = () => core.db.select().from(actions).all().length
+  const accounted = 10_000_000_000_000n
+  const issuanceOutcome = (reported: bigint) =>
+    assertionOutcome(totalIssuance, evaluateIssuance(reported, accounted))
   try {
     const reply = executeChatCommand(core, config, owner, ack)
     expect(reply).toContain("Acknowledgment recorded")
     core.close()
     core = openCoreDatabase(path)
-    observe("first", 1)
+    observe("shortfall", 1, issuanceOutcome(0n))
     observe("unsupported", 2, { kind: "unsupported", reason: "fixture" })
     observe("deferred", 3, {
       kind: "deferred",
       reason: "fixture",
       migrationId: "test",
     })
-    fork("first", 4)
-    observe("replacement", 5)
+    fork("shortfall", 4)
+    observe("replacement", 5, issuanceOutcome(2n * accounted))
     expect(countAlerts()).toBe(0)
     expect(core.db.select().from(observations).all()).toHaveLength(5)
     expect(isAcknowledged(core, issue)).toBe(true)
@@ -154,10 +162,10 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
       }),
     ).toContain("result replacement")
 
-    observe("different", 6, { ...violation, condition: "issuance-excess" })
+    observe("other-revision", 6, violation, "3")
     const send = claimNotification(core, 42)?.request
-    if (!send) throw new Error("Different finding did not alert")
-    expect(send.notice.resultId).toBe("different")
+    if (!send) throw new Error("Other revision did not alert")
+    expect(send.notice.resultId).toBe("other-revision")
     finishNotification(
       core,
       send.attemptId,
@@ -165,7 +173,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
       undefined,
       42,
     )
-    fork("different", 7)
+    fork("other-revision", 7)
     expect(claimNotification(core, 43)?.request.notice).toMatchObject({
       kind: "correction",
       originalDeliveryId: send.deliveryId,

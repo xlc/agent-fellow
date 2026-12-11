@@ -8,7 +8,6 @@ export function evaluateIssuance(reported: bigint, accounted: bigint) {
   const difference = reported - accounted
   const absolute = difference < 0n ? -difference : difference
   return expect(absolute).toBeLessThan(tolerancePlancks, () => ({
-    condition: difference > 0n ? "issuance-excess" : "issuance-shortfall",
     details: {
       reportedPlancks: String(reported),
       accountedPlancks: String(accounted),

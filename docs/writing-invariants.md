@@ -6,32 +6,11 @@ The examples use the V1 invariant SDK. Checks share the raw watch cache and comp
 
 Each invariant file exports a nonempty array of definitions. Each definition has an `id`, a failure `message`, a `level` of `warning` or `error`, and one assertion. Define a separate invariant for each additional assertion. Import shared computations and matcher helpers from ordinary TypeScript modules.
 
-A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message.
-
-```ts
-import { expect } from "../src/monitor/index.ts"
-import { polkadotCheck } from "../src/runtime/polkadot.ts"
-
-const consumerReferences = polkadotCheck(
-  {
-    id: "account-consumer-references",
-    message: "System accounts have consumers without a provider",
-    level: "error",
-  },
-  ({ System }) => {
-    const orphaned = System.Account.count(
-      ({ providers, consumers }) => providers === 0 && consumers > 0,
-    )
-    return () => expect(orphaned()).toEqual(0n)
-  },
-)
-
-export default [consumerReferences]
-```
+A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. On failure it attaches the assertion's expected and actual values to the definition's message. [System checks](../checks/system.ts)
 
 - `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
 - `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
-- Use `toEqual` for strict deep equality and `toBeLessThan` for a strict numeric bound. Both accept optional `details` and a stable `condition` for a finding that owners can acknowledge. Pass a function returning those options to calculate them only on failure. Use strings for large amounts in JSON details.
+- Compute expensive diagnostic details lazily with a function and encode large amounts as strings in JSON. [Issuance check](../checks/total-issuance/index.ts)
 - The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/total-issuance/index.ts)
 
 ### Assign checks to chains
@@ -170,50 +149,7 @@ The storage binding compares the metadata for each declared dependency across up
 
 ### Two-stage invariant definition
 
-```ts
-interface InvariantDefinition {
-  id: string
-  revision: string
-  message: string
-  level: "warning" | "error"
-  declare(runtime: RuntimeContext, codecs: StorageCodecs): Declaration | Unsupported
-}
-
-interface Declaration {
-  controls: WatchPlan;
-  data: WatchPlan;
-  select(context: SelectionContext): Selection;
-}
-
-type Selection =
-  | {
-      kind: "run";
-      key: string;
-      build: (context: CheckContext) => Value<Assertion>;
-    }
-  | { kind: "deferred"; migrationId: string; reason: string }
-  | { kind: "unsupported"; reason: string };
-
-type CheckOutcome =
-  | {
-      kind: "evaluated";
-      status: "ok";
-      message?: string;
-      details?: JsonValue;
-    }
-  | {
-      kind: "evaluated";
-      status: "warning" | "error";
-      message: string;
-      condition?: string;
-      details?: JsonValue;
-    }
-  | { kind: "deferred"; migrationId: string; reason: string }
-  | { kind: "unsupported"; reason: string }
-  | { kind: "execution-error"; message: string };
-```
-
-`select()` is reactive and reads only runtime/control-state inputs, not the large aggregate it guards. It runs before affected collection decoding. Its branch key incorporates the invariant revision and relevant runtime/layout/codec identity. Build once per branch; do not reconstruct it on every block.
+`select()` is reactive and reads only runtime/control-state inputs. It runs before affected collection decoding. Its branch key incorporates the invariant revision and relevant runtime/layout/codec identity. Build once per branch. [Invariant definition](../src/invariants/definition.ts) · [Outcome schema](../src/types.ts)
 
 Example selector using chain-specific profiles. Only an explicitly stable phase selects stable accounting:
 
@@ -299,8 +235,6 @@ Every affected invariant chooses one of two approaches:
 Unaffected invariants continue normally. An unknown migration affecting a check produces `unsupported` or a known explicit deferral, never an assumed pass.
 
 `deferred`, `unsupported`, and `execution-error` do not authorize an accounting-triggered pause or resolve a current violation. A subsequent evaluated pass resolves the incident. If a fork orphans the source block, the core preserves the observed violation with its block hash and records the replacement branch’s outcome separately.
-
-Set an optional `condition` on evaluated warnings and errors that owners may acknowledge in chat. Use a stable identifier such as `issuance-shortfall` that identifies the finding across observations. Keep amounts, block numbers, and other changing values in the message or details. Assign separate identifiers to findings that require separate acknowledgment. Executable checks return the same optional field. [Configuring known issues](operations.md#acknowledge-known-issues-in-chat)
 
 ### Resume and monitor progress
 

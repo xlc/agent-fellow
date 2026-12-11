@@ -22,9 +22,7 @@ export const disabledValidatorBounds = polkadotCheck(
         (max, index) => Math.max(max, index),
         -1,
       )
-      return expect(maximum).toBeLessThan(validators().length, {
-        condition: "disabled-index-out-of-range",
-      })
+      return expect(maximum).toBeLessThan(validators().length)
     }
   },
   profile,
@@ -45,9 +43,7 @@ export const disabledValidatorOrder = polkadotCheck(
       )
       const pair =
         invalid < 0 ? undefined : list.slice(invalid - 1, invalid + 1)
-      return expect(pair).toEqual(undefined, {
-        condition: "disabled-index-order",
-      })
+      return expect(pair).toEqual(undefined)
     }
   },
   profile,

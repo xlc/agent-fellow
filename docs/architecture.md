@@ -180,8 +180,6 @@ Each notification route selects a named provider and destination. The core recor
 
 Slack and Telegram receive authenticated webhooks. Matrix receives commands through sync in encrypted rooms. The core checks the provider, destination, and owner ID before applying a command. Slack also checks the workspace. Typed commands, bot mentions, and alert actions share the same command handler. An alert action resolves to the original delivery on that provider and destination. The core commits each acknowledgment command’s outcome with its provider event ID and returns the recorded outcome on redelivery.
 
-An acknowledgment matches a chain, check revision, condition ID, and severity. It suppresses newly queued alerts and reminders through the next surviving evaluated pass for that check. Rolling back that pass restores the acknowledgment. Observations and incident history remain visible, queued deliveries and fork corrections retain their evidence, and Pause eligibility continues to use fresh supported observations and owner rules.
-
 ## Related docs
 
 - [Writing invariants](writing-invariants.md) covers computations, runtime selection, and migration handling.

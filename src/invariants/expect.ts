@@ -4,7 +4,7 @@ import type { InvariantMetadata } from "./definition.ts"
 
 const assertion = Symbol("invariant assertion")
 
-type Context = { condition?: string; details?: JsonValue }
+type Context = { details?: JsonValue }
 type Diagnostic = Context | (() => Context)
 export type Assertion = {
   readonly [assertion]: { diagnostic?: string; context?: Context }
@@ -75,8 +75,5 @@ export function assertionOutcome(
     status: level,
     message: `${message}. ${diagnostic}`,
     ...details,
-    ...(context?.condition === undefined
-      ? {}
-      : { condition: context.condition }),
   }
 }

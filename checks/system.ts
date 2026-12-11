@@ -18,10 +18,7 @@ export const accountExistenceReferences = polkadotCheck(
         )
       },
     )
-    return () =>
-      expect(unreferenced()).toEqual(0n, {
-        condition: "missing-existence-reference",
-      })
+    return () => expect(unreferenced()).toEqual(0n)
   },
 )
 

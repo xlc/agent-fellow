@@ -230,7 +230,6 @@ const configSchema = z.strictObject({
         genesis: hashSchema,
         checkId: idSchema,
         revision: idSchema,
-        condition: idSchema,
         status: z.enum(["warning", "error"]),
       }),
     )

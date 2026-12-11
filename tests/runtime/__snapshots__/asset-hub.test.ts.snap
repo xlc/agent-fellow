@@ -2,7 +2,6 @@
 
 exports[`issuance resumes after upgrade hooks and retains unresolved migration evidence: issuance outside tolerance 1`] = `
 {
-  "condition": "issuance-excess",
   "details": {
     "accountedPlancks": "1180591620717411303436",
     "reportedPlancks": "1180591630717411303436",

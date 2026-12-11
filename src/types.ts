@@ -14,16 +14,14 @@ export function findingScope({
   genesis,
   checkId,
   revision,
-  condition,
   status,
 }: {
   genesis: Hex
   checkId: string
   revision: string
-  condition: string
   status: string
 }) {
-  return JSON.stringify([genesis, checkId, revision, condition, status])
+  return JSON.stringify([genesis, checkId, revision, status])
 }
 
 export const jsonValueSchema = z.json()
@@ -34,19 +32,15 @@ export const blockIdentitySchema = z.strictObject({
   number: z.int().nonnegative(),
 })
 
-const checkDetails = {
-  condition: idSchema.optional(),
-  details: jsonValueSchema.optional(),
-}
 const passingResult = z.strictObject({
   status: z.literal("ok"),
   message: z.string().optional(),
-  ...checkDetails,
+  details: jsonValueSchema.optional(),
 })
 const reportedFinding = z.strictObject({
   status: z.enum(["warning", "error"]),
   message: z.string(),
-  ...checkDetails,
+  details: jsonValueSchema.optional(),
 })
 export const checkResultSchema = z.discriminatedUnion("status", [
   passingResult,

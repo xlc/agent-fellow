@@ -16,11 +16,7 @@ function matchesIssue(
 ) {
   if (issue.genesis !== genesis || issue.checkId !== checkId) return false
   if (outcome.kind !== "evaluated") return false
-  return (
-    issue.revision === revision &&
-    issue.condition === outcome.condition &&
-    issue.status === outcome.status
-  )
+  return issue.revision === revision && issue.status === outcome.status
 }
 
 export function matchingIssue(config: Config, frame: ResultFrame) {
@@ -248,11 +244,7 @@ function issueStatus(core: DatabaseConnection, config: Config, id?: string) {
   if (frame) {
     const { outcome, block, revision } = frame
     const status = outcome.kind === "evaluated" ? outcome.status : outcome.kind
-    const condition =
-      outcome.kind === "evaluated" && outcome.condition
-        ? ` (${outcome.condition})`
-        : ""
-    observation = `Latest check result ${status}${condition} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
+    observation = `Latest check result ${status} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
   }
-  return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}, ${issue.condition}) is ${isAcknowledged(core, issue) ? "acknowledged" : "unacknowledged"}. ${observation}`
+  return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}) is ${isAcknowledged(core, issue) ? "acknowledged" : "unacknowledged"}. ${observation}`
 }

@@ -1,4 +1,5 @@
 import { StorageCodecs } from "../chain/codecs.ts"
+import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import { checkSignal } from "../chain/rpc.ts"
 import {
   ChainError,
@@ -23,10 +24,18 @@ function supportsChain({ definition }: LoadedInvariant, genesis: Hex) {
   return definition.chains?.includes(genesis) ?? true
 }
 
+function watchesChildTries(watch: WatchPlan): boolean {
+  return (
+    Boolean(watch.childTriePrefixes?.length) ||
+    watch.keys.some(({ childTrie }) => childTrie !== null)
+  )
+}
+
 function declare(
   check: LoadedInvariant,
   runtime: RuntimeContext,
   codecs: StorageCodecs,
+  allowChildTries: boolean,
 ): InvariantPlan {
   if (!supportsChain(check, runtime.genesis))
     return {
@@ -36,6 +45,14 @@ function declare(
   try {
     const plan = check.definition.declare(runtime, codecs)
     if ("select" in plan) {
+      if (
+        !allowChildTries &&
+        (watchesChildTries(plan.controls) || watchesChildTries(plan.data))
+      )
+        return {
+          kind: "unsupported",
+          reason: "Child trie monitoring is disabled",
+        }
       return {
         ...plan,
         controls: normalizeWatch(plan.controls),
@@ -90,12 +107,19 @@ export class InvariantRegistry {
 
   /** Identify all raw watches before the monitor fetches changes or mutates live state. */
   prepare(runtime: RuntimeContext, previous: WatchPlan) {
+    const allowChildTries = runtime.genesis === assetHubGenesis
     const checks = this.checks.map((check) => ({
       check,
-      plan: declare(check, runtime, this.#codecs),
+      plan: declare(check, runtime, this.#codecs, allowChildTries),
     }))
+    const retained = allowChildTries
+      ? previous
+      : {
+          keys: previous.keys.filter(({ childTrie }) => childTrie === null),
+          mainTriePrefixes: previous.mainTriePrefixes,
+        }
     const watches = checks.flatMap(({ plan }) =>
-      "select" in plan ? [plan.controls, plan.data] : [previous],
+      "select" in plan ? [plan.controls, plan.data] : [retained],
     )
     const watch = normalizeWatch({
       keys: watches.flatMap((w) => w.keys),

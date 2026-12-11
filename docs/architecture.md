@@ -64,7 +64,7 @@ Use `bestBlockChanged` from `chainHead_v1_follow` to select the target and retai
 - When the feed has a gap, pin the target block, read the declared exact keys, and enumerate every declared prefix. Reconcile insertions, updates, and deletions against the cache. [13]
 - Verify coverage of all declarations before advancing the checkpoint. A missing result from a successful exact read is an absent value. A canceled or incomplete operation leaves the checkpoint intact.
 
-Declare child-trie dependencies with their child identifiers. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
+Declare child-trie dependencies with their child identifiers. The monitor allows child-trie watches only on Polkadot Asset Hub, identified by its genesis hash. On other chains, checks with child-trie dependencies report `unsupported`. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
 
 ### Forks and rollback
 

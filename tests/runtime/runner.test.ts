@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test"
-import { ChainError, type PinnedBlock } from "../../src/chain/source.ts"
+import {
+  assetHubGenesis,
+  polkadotChains,
+} from "../../src/chain/polkadot-genesis.ts"
+import {
+  ChainError,
+  type PinnedBlock,
+  type WatchPlan,
+} from "../../src/chain/source.ts"
 import {
   defineInvariant,
   type InvariantDefinition,
@@ -35,6 +43,56 @@ function loaded(definition: InvariantDefinition): LoadedInvariant {
     reference: { id: definition.id, module: "/fixture", category: "general" },
   }
 }
+
+test("only Asset Hub can prepare child-trie watches", () => {
+  const childKey = { childTrie: "0xab", key: "0xcc" } as const
+  const childPrefix = { childTrie: "0xab", prefix: "0xaa" } as const
+  const previous: WatchPlan = {
+    keys: [control, childKey],
+    mainTriePrefixes: ["0xbb"],
+    childTriePrefixes: [childPrefix],
+  }
+  const registry = new InvariantRegistry([
+    loaded({
+      id: "child-watch",
+      revision: "1",
+      message: "Child watch failed",
+      level: "error",
+      declare: () => ({
+        controls: { ...empty, keys: [childKey] },
+        data: { ...empty, childTriePrefixes: [childPrefix] },
+        select: () => ({
+          kind: "run",
+          key: "child",
+          build: (ctx) =>
+            ctx.computed("result", () => invariantExpect(1).toEqual(1)),
+        }),
+      }),
+    }),
+  ])
+  expect(
+    registry.prepare({ ...context, genesis: assetHubGenesis }, empty).watch,
+  ).toEqual({
+    keys: [childKey],
+    mainTriePrefixes: [],
+    childTriePrefixes: [childPrefix],
+  })
+  const otherChains = polkadotChains.filter(
+    (genesis) => genesis !== assetHubGenesis,
+  )
+  for (const genesis of [...otherChains, otherGenesis] as const) {
+    const prepared = registry.prepare({ ...context, genesis }, previous)
+    expect(prepared.checks[0]?.plan).toEqual({
+      kind: "unsupported",
+      reason: "Child trie monitoring is disabled",
+    })
+    expect(prepared.watch).toEqual({
+      keys: [control],
+      mainTriePrefixes: ["0xbb"],
+      childTriePrefixes: [],
+    })
+  }
+})
 
 test("scoped declarations retain their receiver and skip execution metadata on other chains", async () => {
   class ScopedInvariant {

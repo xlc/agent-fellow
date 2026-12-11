@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { inspectState } from "../../scripts/inspect-state.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
@@ -22,6 +23,95 @@ import {
   root,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
+
+test("operator startup and monitoring skip child RPC outside Asset Hub", async () => {
+  const node = new RpcFixture()
+  node.base.tries.get("0xab")?.set("0xaa01", "0x03")
+  node.base.tries.get(null)?.set("0xaa01", "0x04")
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-child-tries-"))
+  const module = join(directory, "child.ts")
+  const configPath = join(directory, "config.ts")
+  const statePath = join(directory, "chains", node.base.hash, "state.sqlite")
+  let child: ReturnType<typeof launchCli> | undefined
+  try {
+    await writeFile(
+      module,
+      `import { expect } from ${JSON.stringify(new URL("../../src/invariants/expect.ts", import.meta.url).href)}
+const empty = { keys: [], mainTriePrefixes: [] }
+const check = (id, controls, data) => ({
+  id, revision: "1", level: "error", message: "Child watch failed",
+  declare: () => ({
+    controls, data,
+    select: () => ({
+      kind: "run", key: "child",
+      build: ({ computed }) => computed("result", () => expect(1).toEqual(1)),
+    }),
+  }),
+})
+export default [
+  check("child-key", { ...empty, keys: [{ childTrie: "0xab", key: "0xaa01" }] }, empty),
+  check("child-prefix", empty, { ...empty, childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }] }),
+]`,
+    )
+    const raw = {
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis: node.base.hash,
+          label: "Fixture",
+          rpc: `ws://127.0.0.1:${server.port}`,
+          monitor: {
+            invariants: [
+              {
+                module,
+                checks: [{ id: "child-key" }, { id: "child-prefix" }],
+              },
+              {
+                module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                checks: [{ id: "fixture-accounting" }],
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const config = validateConfig(raw, directory)
+    await checkOperatorStartup(config, AbortSignal.timeout(3000))
+    await writeFile(configPath, `export default ${JSON.stringify(raw)}`)
+    const log = Bun.file(join(directory, "service.log"))
+    const process = launchCli(configPath, log)
+    child = process
+    const until = waitForCli(() => process, log)
+    await until("child and main check outcomes", async () => {
+      const checks = (await operatorStatus(config)).chains[0]?.checks ?? []
+      return (
+        checks[0]?.result?.outcome === "unsupported" &&
+        checks[1]?.result?.outcome === "unsupported" &&
+        checks[2]?.result?.status === "ok"
+      )
+    })
+    const childRequests = node.requests.filter(
+      ({ method, params }) =>
+        method.startsWith("childstate_") ||
+        (method === "chainHead_v1_storage" && params?.[3] === "0xab"),
+    )
+    expect(childRequests).toEqual([])
+    expect(
+      inspectState(statePath, { child: "0xab", prefix: "0xaa", limit: 1 }),
+    ).toMatchObject({ cached: { rows: [] } })
+    expect(inspectState(statePath, { prefix: "0xaa", limit: 1 })).toMatchObject(
+      { cached: { rows: [{ key: "0xaa01", value: "0x04" }] } },
+    )
+    process.kill("SIGTERM")
+    expect(await process.exited).toBe(0)
+  } finally {
+    child?.kill("SIGTERM")
+    await child?.exited
+    await server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 12000)
 
 test("the Compose starter enables local monitoring and configures optional chat without signing", () => {
   const bundled = validateConfig(assetHubStarter(), root)

@@ -70,7 +70,7 @@ The check resumes once the FRAME controls indicate stable state. It watches the 
 
 1. Connect, verify genesis hash and required capabilities, and follow best heads and finality. Start the storage-change feed before selecting the snapshot block.
 2. Select a best block B, record its finalized ancestor, and pin B for the complete download.
-3. Resolve the runtime and the storage declarations needed for runtime selection, migration detection, and active invariants. Fetch exact keys and enumerate the declared main-trie prefixes into an inactive database generation in bounded batches.
+3. Resolve the runtime and the storage declarations needed for runtime selection, migration detection, and active invariants. Fetch exact keys and enumerate the declared prefixes into an inactive database generation in bounded batches.
 4. Load the completed generation into memory.
 5. Resolve its runtime and migration context, build supported invariants, and calculate initial outcomes.
 6. Reconcile with the latest best head and establish a rollback path to its finalized ancestor.

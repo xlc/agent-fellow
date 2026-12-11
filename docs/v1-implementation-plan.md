@@ -18,7 +18,7 @@ Add a read-only command that checks whether configured invariant modules can run
 
 ### Invariant generation
 
-Define and validate pallet and cross-pallet invariants for the five runtimes in scope. [Invariant generation plan](invariant-generation-plan.md)
+Implement the 178 planned state checks across the five runtimes, starting with existing check coverage, exact reads and incremental counts. Then add keyed joins and the measured graph and hash checks. [Invariant check implementation plan](invariant-generation-plan.md)
 
 ### Chat log forwarding
 

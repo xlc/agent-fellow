@@ -11,6 +11,7 @@ import {
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
+import * as bounties from "../../checks/asset-hub/bounties.ts"
 import * as convictionVoting from "../../checks/asset-hub/conviction-voting.ts"
 import {
   nftOwnership,
@@ -3239,6 +3240,152 @@ test("People checks reconcile Coinage assets, counted keys and uploaded chunk pa
       "orphaned asset index, stale key counter and missing page commitment",
     )
     expect(f.run([remove(link(2, 0)), count(0), remove(page)])).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocations", async () => {
+  const f = await fixture(assetHubGenesis, bounties)
+  const { query } = await getTypedCodecs(assetHub)
+  const { Bounties, ChildBounties, MultiAssetBounties } = query
+  const codecs = new StorageCodecs()
+  const childLimit = codecs.u32Constant(
+    f.runtime.installed,
+    "ChildBounties",
+    "MaxActiveChildBountyCount",
+  )
+  const multiChildLimit = codecs.u32Constant(
+    f.runtime.installed,
+    "MultiAssetBounties",
+    "MaxActiveChildBountyCount",
+  )
+  const curator = f.address(1)
+  const next = (id: number, pallet: "Bounties" | "MultiAssetBounties") =>
+    f.row(f.key(pallet, "BountyCount"), query[pallet].BountyCount.value.enc(id))
+  const bounty = (fee: bigint) =>
+    f.row(
+      f.key("Bounties", "Bounties", 1),
+      Bounties.Bounties.value.enc({
+        proposer: curator,
+        value: 20n,
+        fee,
+        curator_deposit: 0n,
+        bond: 0n,
+        status: { type: "Active", value: { curator, update_due: 0 } },
+      }),
+    )
+  const description = (id: number) =>
+    f.row(
+      f.key("Bounties", "BountyDescriptions", id),
+      Bounties.BountyDescriptions.value.enc(new Uint8Array()),
+    )
+  const approvals = (id: number) =>
+    f.row(
+      f.key("Bounties", "BountyApprovals"),
+      Bounties.BountyApprovals.value.enc([id]),
+    )
+  const child = (id: number, fee = 0n) =>
+    f.row(
+      f.key("ChildBounties", "ChildBounties", 1, id),
+      ChildBounties.ChildBounties.value.enc({
+        parent_bounty: 1,
+        value: 5n,
+        fee,
+        curator_deposit: 0n,
+        status: { type: "Active", value: { curator } },
+      }),
+    )
+  const childCount = (count: number) =>
+    f.row(
+      f.key("ChildBounties", "ParentChildBounties", 1),
+      ChildBounties.ParentChildBounties.value.enc(count),
+    )
+  const here = {
+    parents: 0,
+    interior: { type: "Here", value: undefined },
+  } as const
+  const multi = f.row(
+    f.key("MultiAssetBounties", "Bounties", 1),
+    MultiAssetBounties.Bounties.value.enc({
+      asset_kind: { type: "V5", value: { location: here, asset_id: here } },
+      status: { type: "CuratorUnassigned", value: undefined },
+      value: 30n,
+      metadata: relayGenesis,
+    }),
+  )
+  const multiChild = f.row(
+    f.key("MultiAssetBounties", "ChildBounties", 1, 2),
+    MultiAssetBounties.ChildBounties.value.enc({
+      parent_bounty: 1,
+      value: 2n,
+      metadata: relayGenesis,
+      status: { type: "CuratorUnassigned", value: undefined },
+    }),
+  )
+  const multiCount = (count: number) =>
+    f.row(
+      f.key("MultiAssetBounties", "ChildBountiesPerParent", 1),
+      MultiAssetBounties.ChildBountiesPerParent.value.enc(count),
+    )
+  const multiAmount = (amount: bigint) =>
+    f.row(
+      f.key("MultiAssetBounties", "ChildBountiesValuePerParent", 1),
+      MultiAssetBounties.ChildBountiesValuePerParent.value.enc(amount),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([
+        bounty(20n),
+        next(1, "Bounties"),
+        description(2),
+        approvals(2),
+        child(1, 5n),
+        childCount(2),
+        multiChild,
+        multiCount(multiChildLimit + 1),
+        multiAmount(31n),
+      ]),
+    ).toMatchSnapshot(
+      "bounty fees, missing references and invalid child totals",
+    )
+    expect(
+      f.run([
+        bounty(19n),
+        next(2, "Bounties"),
+        description(1),
+        remove(description(2)),
+        approvals(1),
+        child(1, 4n),
+        childCount(1),
+        multi,
+        next(2, "MultiAssetBounties"),
+        multiCount(1),
+        multiAmount(30n),
+      ]),
+    ).toEqual(ok)
+    expect(
+      f.run([
+        ...Array.from({ length: childLimit }, (_, i) => child(i + 2)),
+        childCount(childLimit + 1),
+        next(1, "MultiAssetBounties"),
+      ]),
+    ).toMatchSnapshot(
+      "matched child count above bound and unallocated multi-asset ID",
+    )
+    expect(
+      f.run([
+        remove(child(childLimit + 1)),
+        childCount(childLimit),
+        next(2, "MultiAssetBounties"),
+      ]),
+    ).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

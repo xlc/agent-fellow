@@ -1192,6 +1192,45 @@ exports[`People checks reconcile Coinage assets, counted keys and uploaded chunk
 ]
 `;
 
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: bounty fees, missing references and invalid child totals 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, invalidFees: 0, missingDescriptions: 0, orphanedDescriptions: 0, orphanedApprovals: 0 }, received { allocatedBountyIds: false, invalidFees: 1, missingDescriptions: 1, orphanedDescriptions: 1, orphanedApprovals: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 1, wrongParentCounts: 1, parentsAboveBound: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: true, parentsWithExcessValue: 1, parentsAboveBound: 1, childrenWithoutParents: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: matched child count above bound and unallocated multi-asset ID 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 0 }, received { invalidFees: 0, wrongParentCounts: 0, parentsAboveBound: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { allocatedBountyIds: true, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }, received { allocatedBountyIds: false, parentsWithExcessValue: 0, parentsAboveBound: 0, childrenWithoutParents: 0 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

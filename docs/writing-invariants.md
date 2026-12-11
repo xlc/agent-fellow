@@ -98,6 +98,8 @@ The Relay messaging checks reconcile active downward message pages, HRMP channel
 
 The People Individuality checks reconcile the compound Coinage asset index, compare the key counter with stored keys, and require an existing commitment for each uploaded chunk page after the initialization migration. Commitments for future uploads are valid. All three checks passed at finalized People block 13,408,936. [People Individuality checks](../checks/people/individuality.ts) · [People initialization migration](https://github.com/polkadot-fellows/runtimes/blob/v2.5.1/system-parachains/people/people-polkadot/src/lib.rs#L177-L189)
 
+The Asset Hub bounty checks reconcile allocated IDs, descriptions, approvals, and curator fees, validate native child counts against the recorded counters and limit, and check the references and aggregate limits for multi-asset child bounties. All three checks passed at finalized Asset Hub block 24,252,820. [Bounty checks](../checks/asset-hub/bounties.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

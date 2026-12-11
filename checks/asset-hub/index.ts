@@ -10,6 +10,7 @@ import { assetHubTreasury as treasuryIntegrity } from "../shared/treasury.ts"
 import * as accounting from "./accounting.ts"
 import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
+import * as bounties from "./bounties.ts"
 import * as convictionVoting from "./conviction-voting.ts"
 import * as nftChecks from "./nft-ownership.ts"
 import * as vesting from "./vesting.ts"
@@ -22,6 +23,7 @@ export default checksFor(
   { assetPrecompileIndexes },
   assetHubLedgers,
   assets,
+  bounties,
   accounting,
   nftChecks,
   vesting,

@@ -234,36 +234,6 @@ Asset Hub and Collectives. Referenda on Asset Hub, FellowshipReferenda and Ambas
 | Count | Asset Hub, Collectives | `ReferendumInfoFor` | In an ongoing ReferendumInfoFor entry with both blocks recorded, deciding begins before the confirming deadline. |
 | Count | Asset Hub, Collectives | `ReferendumInfoFor`, configured track IDs | An ongoing ReferendumInfoFor entry references a configured track for that pallet instance. Bind the track table per pallet instance and runtime profile. |
 
-#### pallet-bounties
-
-Asset Hub. Bounties.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `Bounties.Bounties`, `Bounties.BountyDescriptions`, `Bounties.BountyApprovals`, `Bounties.BountyCount` | Each Bounties index is below BountyCount. Bounties and BountyDescriptions have the same keys, and each BountyApprovals index references a Bounties entry. Compare both map directions and resolve every approval ID. |
-| Count | Asset Hub | `Bounties.Bounties` | A Bounties entry with a recorded curator fee has a fee strictly less than its bounty value. |
-
-#### pallet-child-bounties
-
-Asset Hub. ChildBounties.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Count | Asset Hub | `ChildBounties.ChildBounties` | A ChildBounties entry with a recorded curator fee has a fee strictly less than its child bounty value. |
-| Group | Asset Hub | `ChildBounties.ChildBounties`, `MaxActiveChildBountyCount` | The active ChildBounties of a parent do not exceed MaxActiveChildBountyCount. Count outstanding child rows by parent according to the deployed lifecycle. |
-| Group | Asset Hub | `ChildBounties.ParentChildBounties`, `ChildBounties.ChildBounties` | For each parent ID, ParentChildBounties equals the number of ChildBounties records with that parent ID in the key. Compare over parents on either side and use the counter's zero default. Share the per-parent count with the configured bound check. |
-
-#### pallet-multi-asset-bounties
-
-Asset Hub. MultiAssetBounties.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `MultiAssetBounties.ChildBountiesValuePerParent`, `MultiAssetBounties.Bounties` | ChildBountiesValuePerParent does not exceed the recorded parent bounty value. |
-| Count | Asset Hub | `MultiAssetBounties.ChildBountiesPerParent`, `MaxActiveChildBountyCount` | ChildBountiesPerParent does not exceed MaxActiveChildBountyCount. Use the input constant from the pinned profile before registering the value-only projection. |
-| Join | Asset Hub | `MultiAssetBounties.Bounties`, `MultiAssetBounties.BountyCount` | Each Bounties key is below BountyCount. |
-| Join | Asset Hub | `MultiAssetBounties.ChildBounties`, `MultiAssetBounties.Bounties` | Each MultiAssetBounties.ChildBounties key (parent, child) has a MultiAssetBounties.Bounties[parent] record after block execution. |
-
 #### collectives-polkadot-runtime
 
 Collectives. Alliance proposal holds and collective vote references.

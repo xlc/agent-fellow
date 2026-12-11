@@ -1390,6 +1390,138 @@ exports[`proxy and multisig verify runtime ordering and per-owner reserve covera
 ]
 `;
 
+exports[`Aura slots and collator deposits agree with timestamp and balances on statemint: mismatched slot and reservation 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 2n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on statemint: candidate account removed 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on coretime-polkadot: mismatched slot and reservation 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 2n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on coretime-polkadot: candidate account removed 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on people-polkadot: mismatched slot and reservation 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 2n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on people-polkadot: candidate account removed 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on collectives: mismatched slot and reservation 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 2n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Aura slots and collator deposits agree with timestamp and balances on collectives: candidate account removed 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected 0, received 1",
+  "status": "error",
+}
+`;
+
+exports[`session key index matches exact key types and bytes on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: bundle with no owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`session key index matches exact key types and bytes on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: wrong validator and unregistered key type 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 2 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`session key index matches exact key types and bytes on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: bundle with no owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`session key index matches exact key types and bytes on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong validator and unregistered key type 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 2 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

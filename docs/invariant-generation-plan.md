@@ -101,30 +101,6 @@ Asset Hub. Revive.
 
 ### Consensus, staking and relay state
 
-#### pallet-session
-
-All five. Session.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | All five | `Session.NextKeys`, `Session.KeyOwner`, runtime session key types | For every (validator, session keys) entry in Session.NextKeys, decode the runtime's session key bundle. For each key type, Session.KeyOwner[(key type, raw key bytes)] equals that validator. Conversely, every KeyOwner row is present in the corresponding NextKeys bundle. Flatten each session bundle into typed key references. Compare type ID and raw bytes, not the display encoding. |
-
-#### pallet-aura
-
-All four parachains. Aura.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | All four parachains | `Aura.CurrentSlot`, `Timestamp.Now`, Aura slot-duration configuration | After timestamp initialization, Aura.CurrentSlot equals floor(Timestamp.Now in milliseconds divided by the runtime's Aura slot duration in milliseconds). Use the duration of the runtime at the selected block. |
-
-#### pallet-collator-selection
-
-All four parachains. CollatorSelection.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | All four parachains | `CollatorSelection.CandidateList`, `System.Account` | For native-reserve collator selection, each CandidateList deposit is covered by the corresponding account’s reserved native balance. |
-
 #### pallet-staking-async-ah-client
 
 Relay. StakingAhClient.

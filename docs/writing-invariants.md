@@ -108,6 +108,10 @@ Proxy and Multisig checks use raw account ordering and group deposits by their r
 
 Independent pinned reads reproduced the Proxy findings. Asset Hub block 24,253,094 had seven lists out of order, four lists with self-delegation and 681 accounts with recorded deposits above native reserves. Collectives block 10,309,188 had two accounts with reserve gaps, and People block 13,409,258 had five.
 
+The block production checks use the installed Aura slot duration to reconcile the current slot with the timestamp and verify coverage for collator candidate deposits. The session check compares each key type and its raw bytes with the ownership index in both directions. All checks passed on Asset Hub at 24,253,190, Collectives at 10,309,206, Coretime at 5,683,050, and People at 13,409,369. [Block production checks](../checks/shared/parachain-block-production.ts) · [Session key check](../checks/shared/session-keys.ts)
+
+At finalized Relay block 34,257,475, all current session key bundles resolved to their stored owners. An independent read of 2,995 bundles and 18,793 owner entries found 823 owner entries without corresponding bundle keys. Of these, 157 belonged to the retired ImOnline key type and 666 belonged to current key types.
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

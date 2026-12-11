@@ -51,6 +51,7 @@ import {
   relayMessageQueue,
 } from "../../checks/shared/message-queue.ts"
 import { migrationHealth } from "../../checks/shared/migration-health.ts"
+import * as blockProduction from "../../checks/shared/parachain-block-production.ts"
 import * as parachainConsensus from "../../checks/shared/parachain-consensus.ts"
 import { parachainForwardBlockBounds } from "../../checks/shared/parachain-forwarding.ts"
 import * as parachainMessaging from "../../checks/shared/parachain-messaging.ts"
@@ -68,6 +69,10 @@ import {
   assetHubScheduler,
   collectivesScheduler,
 } from "../../checks/shared/scheduler.ts"
+import {
+  parachainSessionKeys,
+  relaySessionKeys,
+} from "../../checks/shared/session-keys.ts"
 import {
   accountConsumerReferences,
   accountExistenceReferences,
@@ -3676,6 +3681,120 @@ test.each(runtimes)(
           reserve(2, 5n),
         ]),
       ).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each(runtimes.filter(({ genesis }) => genesis !== relayGenesis))(
+  "Aura slots and collator deposits agree with timestamp and balances on $specName",
+  async ({ genesis }) => {
+    const f = await fixture(genesis, blockProduction)
+    const { query } = await getTypedCodecs(assetHub)
+    const duration = new StorageCodecs().constant(
+      f.runtime.installed,
+      "Aura",
+      "SlotDuration",
+      (value) => {
+        if (typeof value !== "bigint")
+          throw new Error("Invalid fixture slot duration")
+        return value
+      },
+    )
+    const stamp = (ms: bigint) =>
+      f.row(f.key("Timestamp", "Now"), query.Timestamp.Now.value.enc(ms))
+    const slot = (value: bigint) =>
+      f.row(
+        f.key("Aura", "CurrentSlot"),
+        query.Aura.CurrentSlot.value.enc(value),
+      )
+    const candidate = f.row(
+      f.key("CollatorSelection", "CandidateList"),
+      query.CollatorSelection.CandidateList.value.enc([
+        { who: f.address(1), deposit: 7n },
+      ]),
+    )
+    const reserve = (reserved: bigint) => f.account(1, [1, 0, 0, { reserved }])
+    const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+    try {
+      expect(f.run([f.ready, slot(1n)])).toEqual(ok)
+      expect(
+        f.run([stamp(2n * duration + 1n), candidate, reserve(6n)]),
+      ).toMatchSnapshot("mismatched slot and reservation")
+      expect(f.run([slot(2n), reserve(7n)])).toEqual(ok)
+      expect(f.run([f.account(1, null)])[1]).toMatchSnapshot(
+        "candidate account removed",
+      )
+      expect(f.run([{ ...candidate, value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
+
+test.each([
+  [relayGenesis, relaySessionKeys],
+  [assetHubGenesis, parachainSessionKeys],
+] as const)(
+  "session key index matches exact key types and bytes on %s",
+  async (genesis, check) => {
+    const f = await fixture(genesis, { check })
+    const { query: r } = await getTypedCodecs(relay)
+    const { query: p } = await getTypedCodecs(assetHub)
+    const scope = genesis === relayGenesis ? r.Session : p.Session
+    const validator = f.address(1)
+    const other = f.address(2)
+    const beefy = `0x${"22".repeat(33)}` as const
+    const bundle = f.row(
+      f.key("Session", "NextKeys", validator),
+      genesis === relayGenesis
+        ? r.Session.NextKeys.value.enc({
+            grandpa: relayGenesis,
+            babe: relayGenesis,
+            para_validator: relayGenesis,
+            para_assignment: relayGenesis,
+            authority_discovery: relayGenesis,
+            beefy,
+          })
+        : p.Session.NextKeys.value.enc(relayGenesis),
+    )
+    const owner = (type: string, key: Hex, account = validator) =>
+      f.row(
+        f.key("Session", "KeyOwner", [
+          toHex(Buffer.from(type)),
+          Uint8Array.fromHex(key.slice(2)),
+        ]),
+        scope.KeyOwner.value.enc(account),
+      )
+    const expected =
+      genesis === relayGenesis
+        ? [
+            ...["gran", "babe", "para", "asgn", "audi"].map((type) =>
+              owner(type, relayGenesis),
+            ),
+            owner("beef", beefy),
+          ]
+        : [owner("aura", relayGenesis)]
+    const wrong = owner(
+      genesis === relayGenesis ? "beef" : "aura",
+      genesis === relayGenesis ? beefy : relayGenesis,
+      other,
+    )
+    const stale = owner("xxxx", relayGenesis)
+    const remove = (row: StorageChange): StorageChange => ({
+      ...row,
+      value: null,
+    })
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready, bundle])).toMatchSnapshot("bundle with no owners")
+      expect(f.run(expected)).toEqual(ok)
+      expect(f.run([wrong, stale])).toMatchSnapshot(
+        "wrong validator and unregistered key type",
+      )
+      expect(f.run([...expected, remove(stale)])).toEqual(ok)
+      expect(f.run([remove(bundle), ...expected.map(remove)])).toEqual(ok)
     } finally {
       f.runner.dispose()
     }

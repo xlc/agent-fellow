@@ -125,6 +125,7 @@ export class RpcFixture {
   pauseStorage = false
   readonly pausedHeaders = new Map<Hex, Promise<void>>()
   brokenPageAt?: Hex
+  maximumValueKeys = Infinity
   hiddenBlocks = new Set<Hex>()
   unsupportedMethod?: string
   storageStarted = Promise.withResolvers<void>()
@@ -391,6 +392,10 @@ export class RpcFixture {
         }
         case "state_queryStorageAt": {
           const [keys, at] = params as [Hex[], Hex]
+          if (keys.length > this.maximumValueKeys) {
+            fail(-32008, "Response is too big")
+            break
+          }
           const block = target(at)
           const result = await values(block.hash, null, keys)
           ok([
@@ -403,6 +408,10 @@ export class RpcFixture {
         }
         case "childstate_getStorageEntries": {
           const [id, keys, at] = params as [Hex, Hex[], Hex]
+          if (keys.length > this.maximumValueKeys) {
+            fail(-32008, "Response is too big")
+            break
+          }
           ok(
             await values(
               target(at).hash,

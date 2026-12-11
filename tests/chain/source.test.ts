@@ -595,3 +595,45 @@ test("snapshot value pages use the configured concurrency and preserve pinned ke
     source.close()
   }
 })
+
+test("oversized RPC pages split at the same block and preserve coverage and key order", async () => {
+  const node = new RpcFixture()
+  node.maximumValueKeys = 1
+  const block = node.block(
+    7,
+    node.base,
+    {
+      "0xaa01": "0x01",
+      "0xaa02": "0x02",
+      "0xaa03": "0x03",
+    },
+    {
+      "0xaa01": "0x11",
+      "0xaa02": "0x12",
+    },
+  )
+  node.finalized = block
+  node.best = block
+  const source = await open(node, { pageSize: 5 })
+  const watch: WatchPlan = {
+    keys: [],
+    mainTriePrefixes: ["0xaa"],
+    childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }],
+  }
+  try {
+    const rows = await collect(source, block.hash, watch)
+    expect(Object.entries(rows)).toEqual([
+      ["main:0xaa01", "0x01"],
+      ["main:0xaa02", "0x02"],
+      ["main:0xaa03", "0x03"],
+      ["0xab:0xaa01", "0x11"],
+      ["0xab:0xaa02", "0x12"],
+    ])
+    node.maximumValueKeys = 0
+    await expect(collect(source, block.hash, watch)).rejects.toMatchObject({
+      kind: "incomplete",
+    })
+  } finally {
+    source.close()
+  }
+})

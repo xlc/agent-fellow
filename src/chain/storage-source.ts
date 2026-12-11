@@ -3,6 +3,7 @@ import { Storage } from "@polkadot-api/substrate-bindings"
 import {
   type FollowResponse,
   OperationLimitError,
+  RpcError,
   type SubstrateClient,
 } from "@polkadot-api/substrate-client"
 import { z } from "zod"
@@ -24,6 +25,7 @@ import {
 } from "./source.ts"
 
 const probeMainKey = bytes(Storage("System")("Number").enc())
+const oversizedResponse = -32008
 const pageValues = z
   .array(
     z.object({
@@ -363,6 +365,27 @@ export class StorageReader {
         }
       })
     } catch (error) {
+      if (
+        error instanceof RpcError &&
+        error.code === oversizedResponse &&
+        keys.length > 1
+      ) {
+        checkSignal(deadline)
+        const middle = Math.floor(keys.length / 2)
+        const first = await this.#rpcValues(
+          block,
+          childTrie,
+          keys.slice(0, middle),
+          deadline,
+        )
+        const second = await this.#rpcValues(
+          block,
+          childTrie,
+          keys.slice(middle),
+          deadline,
+        )
+        return first.concat(second)
+      }
       throw rpcFailure(error, deadline)
     }
   }

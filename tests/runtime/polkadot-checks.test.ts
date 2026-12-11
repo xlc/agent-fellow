@@ -35,6 +35,7 @@ import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
+import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
 import { assetConversionPools } from "../../checks/shared/asset-conversion.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import {
@@ -3800,6 +3801,61 @@ test.each([
     }
   },
 )
+
+test("Relay staking forwarding validates complete validators and dense offence pages", async () => {
+  const f = await fixture(relayGenesis, stakingForwarding)
+  const { query } = await getTypedCodecs(relay)
+  const { ValidatorSet, OffenceSendQueueCursor, OffenceSendQueueOffences } =
+    query.StakingAhClient
+  const validators = (...owners: string[]) =>
+    f.row(
+      f.key("StakingAhClient", "ValidatorSet"),
+      ValidatorSet.value.enc([1, owners]),
+    )
+  const cursor = (page: number) =>
+    f.row(
+      f.key("StakingAhClient", "OffenceSendQueueCursor"),
+      OffenceSendQueueCursor.value.enc(page),
+    )
+  const page = (index: number) =>
+    f.row(
+      f.key("StakingAhClient", "OffenceSendQueueOffences", index),
+      OffenceSendQueueOffences.value.enc([
+        [1, { offender: f.address(1), reporters: [], slash_fraction: 0 }],
+      ]),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(2).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([
+        validators(f.address(2), f.address(1), f.address(1)),
+        cursor(2),
+        page(0),
+        page(2),
+      ]),
+    ).toMatchSnapshot("unordered validator set and missing offence page")
+    expect(f.run([validators(f.address(1), f.address(2)), page(1)])).toEqual(ok)
+    expect(f.run([remove(page(2))])[1]).toMatchSnapshot(
+      "cursor points beyond the last page",
+    )
+    expect(f.run([cursor(1)])).toEqual(ok)
+    expect(
+      f.run([
+        cursor(0),
+        remove(page(1)),
+        remove(page(0)),
+        remove(validators()),
+      ]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

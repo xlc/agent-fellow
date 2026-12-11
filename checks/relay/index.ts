@@ -7,6 +7,7 @@ import * as history from "./history.ts"
 import * as messaging from "./messaging.ts"
 import * as mmr from "./mmr.ts"
 import * as paras from "./paras.ts"
+import * as stakingForwarding from "./staking-forwarding.ts"
 
 export default checksFor(
   relayGenesis,
@@ -16,4 +17,5 @@ export default checksFor(
   messaging,
   mmr,
   paras,
+  stakingForwarding,
 )

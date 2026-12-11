@@ -112,6 +112,8 @@ The block production checks use the installed Aura slot duration to reconcile th
 
 At finalized Relay block 34,257,475, all current session key bundles resolved to their stored owners. An independent read of 2,995 bundles and 18,793 owner entries found 823 owner entries without corresponding bundle keys. Of these, 157 belonged to the retired ImOnline key type and 666 belonged to current key types.
 
+Relay staking forwarding checks that a complete buffered validator set is strictly ordered by account bytes and that the offence queue covers every page through its cursor. Both checks passed at finalized Relay block 34,257,502. [Staking forwarding checks](../checks/relay/staking-forwarding.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

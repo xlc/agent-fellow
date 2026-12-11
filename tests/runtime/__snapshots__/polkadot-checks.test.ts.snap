@@ -1522,6 +1522,29 @@ exports[`session key index matches exact key types and bytes on 0x68d56f15f85d31
 ]
 `;
 
+exports[`Relay staking forwarding validates complete validators and dense offence pages: unordered validator set and missing offence page 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { cursor: 2, contiguousPages: true }, received { cursor: 2, contiguousPages: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Relay staking forwarding validates complete validators and dense offence pages: cursor points beyond the last page 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { cursor: 1, contiguousPages: true }, received { cursor: 2, contiguousPages: true }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

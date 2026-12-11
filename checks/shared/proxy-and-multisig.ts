@@ -23,6 +23,7 @@ import {
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import type { GroupSums } from "../../src/reactive/group-sums.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
+import { accountsAreOrdered } from "./account-order.ts"
 import { frameProfile } from "./frame-check.ts"
 
 const profile = { ...frameProfile, chains: polkadotChains }
@@ -252,16 +253,7 @@ export const multisigIntegrity = defineProfiledCheck(
         const balances = storage.map(accounts)
         const invalidApprovals = operations.count(
           "unordered or duplicate multisig approvals",
-          ({ approvals }) => {
-            let previous: Uint8Array | undefined
-            for (const signer of approvals) {
-              const current = accountId.enc(signer)
-              if (previous && Buffer.compare(previous, current) >= 0)
-                return true
-              previous = current
-            }
-            return false
-          },
+          ({ approvals }) => !accountsAreOrdered(approvals),
         )
         const missingDepositor = operations.count(
           "multisigs without the depositor's approval",

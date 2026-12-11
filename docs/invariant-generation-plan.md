@@ -101,15 +101,6 @@ Asset Hub. Revive.
 
 ### Consensus, staking and relay state
 
-#### pallet-staking-async-ah-client
-
-Relay. StakingAhClient.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Relay | `StakingAhClient.ValidatorSet` | When StakingAhClient.ValidatorSet contains a complete buffered validator report, its validator IDs are strictly ordered by raw AccountId32 bytes. |
-| Group | Relay | `StakingAhClient.OffenceSendQueueOffences`, `StakingAhClient.OffenceSendQueueCursor` | When OffenceSendQueueOffences is nonempty, its page keys are contiguous from zero through OffenceSendQueueCursor inclusive. When empty, OffenceSendQueueCursor is zero. Track page count and bounds without constructing a synthetic range. |
-
 #### pallet-staking-async
 
 Asset Hub. Staking.

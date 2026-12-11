@@ -1,4 +1,3 @@
-import { AccountId } from "@polkadot-api/substrate-bindings"
 import { collectives } from "../../.papi/descriptors/dist/index.js"
 import { collectivesGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
@@ -8,11 +7,11 @@ import {
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { accountsAreOrdered } from "../shared/account-order.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [collectivesGenesis] as const }
 const { entries, checks } = await storageFor(collectives)
-const accountId = AccountId(0)
 
 export const allianceProposalHolds = defineProfiledCheck(
   "error",
@@ -58,17 +57,6 @@ export const allianceProposalHolds = defineProfiledCheck(
     }
   },
 )
-
-function ordered(accounts: readonly string[], strict: boolean) {
-  const limit = strict ? -1 : 0
-  let previous: Uint8Array | undefined
-  for (const account of accounts) {
-    const current = accountId.enc(account)
-    if (previous && Buffer.compare(previous, current) > limit) return false
-    previous = current
-  }
-  return true
-}
 
 export const allianceMembership = defineProfiledCheck(
   "error",
@@ -118,7 +106,7 @@ export const allianceMembership = defineProfiledCheck(
             uniqueMembership:
               membership.get().size ===
               roles.reduce((sum, role) => sum + role.length, 0),
-            orderedRoles: roles.every((role) => ordered(role, true)),
+            orderedRoles: roles.every((role) => accountsAreOrdered(role)),
             orphanDeposits: orphans.get(),
             retiringMatch:
               retiring.length === noticeCount.get() &&
@@ -187,7 +175,7 @@ export const allianceMotionMembership = checks(profile)(
       const roster = members()
       const primeMember = prime()
       return expect({
-        ordered: ordered(roster, false),
+        ordered: accountsAreOrdered(roster, true),
         primeInRoster:
           primeMember === undefined || roster.includes(primeMember),
       }).toEqual({ ordered: true, primeInRoster: true })

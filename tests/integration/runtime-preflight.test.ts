@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { openStateSource } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { fromHex } from "../../src/chain/rpc.ts"
-import type { PinnedBlock } from "../../src/chain/source.ts"
+import type { PinnedStorage } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import { loadInvariants } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
@@ -21,13 +21,9 @@ test("preflight discards a streamed snapshot if verification fails after the fir
   const node = new RpcFixture()
   const watch = { keys: [], mainTriePrefixes: ["0xa0"] } as const
   const row = { key: "0xa001", childTrie: null, value: null } as const
-  const pin: PinnedBlock = {
+  const pin: PinnedStorage = {
     block: node.base,
     signal: AbortSignal.timeout(5000),
-    runtime: async () => {
-      throw new Error("Not used by snapshot assembly")
-    },
-    executionRuntime: async () => null,
     async *snapshot() {
       yield { kind: "rows", rows: [row] }
       yield { kind: "rows", rows: [{ ...row, value: new Uint8Array([1]) }] }

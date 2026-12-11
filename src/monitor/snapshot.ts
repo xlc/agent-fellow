@@ -1,7 +1,7 @@
 import { checkSignal } from "../chain/rpc.ts"
 import {
   ChainError,
-  type PinnedBlock,
+  type PinnedStorage,
   type StorageAddress,
   type StorageChange,
   type WatchPlan,
@@ -13,7 +13,7 @@ import { WatchCoverage } from "./watch-coverage.ts"
 
 /** Consumers stage these batches. Full coverage is established only after normal exhaustion. */
 async function* readSnapshot(
-  block: PinnedBlock,
+  block: PinnedStorage,
   required: WatchCoverage,
 ): AsyncGenerator<readonly StorageChange[]> {
   let complete = false
@@ -49,13 +49,13 @@ async function* readSnapshot(
     throw new ChainError("incomplete", "Snapshot ended before completion")
 }
 
-export function snapshotState(block: PinnedBlock, watch: WatchPlan) {
+export function snapshotState(block: PinnedStorage, watch: WatchPlan) {
   return StateStore.fromSnapshot(readSnapshot(block, new WatchCoverage(watch)))
 }
 
 /** Compare a pinned snapshot with this checkpoint without mutating the store while awaiting reads. */
 export async function reconcileSnapshot(
-  block: PinnedBlock,
+  block: PinnedStorage,
   covered: WatchCoverage,
   raw: StateStore,
 ): Promise<StorageChange[]> {
@@ -99,7 +99,7 @@ export async function reclaimInactiveGenerations(
 /** Leave the complete generation inactive until evaluation and rollback preparation finish. */
 export async function downloadGeneration(
   repo: StateRepository,
-  block: PinnedBlock,
+  block: PinnedStorage,
   watch: WatchPlan,
   batchSize: number,
 ) {

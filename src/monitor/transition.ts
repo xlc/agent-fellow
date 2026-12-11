@@ -1,7 +1,7 @@
 import { checkSignal } from "../chain/rpc.ts"
 import type {
   Hex,
-  PinnedBlock,
+  PinnedStorage,
   StateSource,
   StorageAddress,
   StorageChange,
@@ -63,7 +63,7 @@ function droppedRows(
 /** Stage against the previous checkpoint. A null feed wait requests pinned reads only. */
 export async function prepareStorage(
   source: Pick<StateSource, "writesAt">,
-  block: PinnedBlock,
+  block: PinnedStorage,
   previous: HeadContext,
   watch: WatchPlan,
   raw: StateStore,

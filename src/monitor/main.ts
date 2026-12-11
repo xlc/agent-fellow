@@ -105,10 +105,9 @@ export async function followSelectedHeads(
   }
 }
 
-async function openMonitorSource(
-  { config, repo, signal }: Parameters<MonitorWork>[0],
-  registry: InvariantRegistry,
-) {
+export const startMonitor: MonitorWork = async (session) => {
+  const { config, repo, signal } = session
+  const registry = new InvariantRegistry(await loadInvariants(config))
   const { active } = repo.readCheckpoint()
   // Drain previous cold imports before pinning a head and starting its evaluation deadline.
   if (!active)
@@ -117,7 +116,7 @@ async function openMonitorSource(
       monitorLimits.snapshotBatchSize,
       signal,
     )
-  return openStateSource(
+  const source = await openStateSource(
     {
       expectedGenesisHash: repo.genesis,
       endpoint: config.rpc,
@@ -133,11 +132,6 @@ async function openMonitorSource(
     },
     signal,
   )
-}
-
-export const startMonitor: MonitorWork = async (session) => {
-  const registry = new InvariantRegistry(await loadInvariants(session.config))
-  const source = await openMonitorSource(session, registry)
   try {
     await followSelectedHeads(source, registry, session)
   } finally {

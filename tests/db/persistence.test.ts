@@ -357,17 +357,14 @@ test("activation and transition failures preserve the prior durable state, inclu
 
   // The failed activation left a complete, unowned generation beside the active checkpoint.
   const stop = new AbortController()
-  const unexpectedRead = () => {
-    throw new Error("Cancelled retry requested chain state")
-  }
   const retry = downloadGeneration(
     repo,
     {
       block: successor,
       signal: stop.signal,
-      snapshot: unexpectedRead,
-      runtime: unexpectedRead,
-      executionRuntime: unexpectedRead,
+      snapshot() {
+        throw new Error("Cancelled retry requested chain state")
+      },
     },
     watches,
     1,

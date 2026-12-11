@@ -59,11 +59,14 @@ export type RuntimeDescriptor = {
   readonly metadata: Uint8Array
 }
 
-export interface PinnedBlock {
+export interface PinnedStorage {
   readonly block: BlockRef
   readonly signal: AbortSignal
   // Rows are provisional until the iterator yields its completion event.
   snapshot(watch: WatchPlan): AsyncIterable<SnapshotEvent>
+}
+
+export interface PinnedBlock extends PinnedStorage {
   runtime(): Promise<RuntimeDescriptor>
   executionRuntime(): Promise<RuntimeDescriptor | null>
 }

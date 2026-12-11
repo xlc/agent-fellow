@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type {
-  PinnedBlock,
+  PinnedStorage,
   SnapshotEvent,
   StorageChange,
   WatchPlan,
@@ -29,15 +29,13 @@ const complete: SnapshotEvent = {
   blockHash: block.hash,
   covered: watch,
 }
-function pinned(events: SnapshotEvent[]): PinnedBlock {
+function pinned(events: SnapshotEvent[]): PinnedStorage {
   return {
     block,
     signal: AbortSignal.timeout(2000),
     async *snapshot() {
       yield* events
     },
-    runtime: () => Promise.reject(new Error("Unexpected runtime read")),
-    executionRuntime: async () => null,
   }
 }
 test("stages only pinned differences including omitted exact keys and emptied child ranges", async () => {
@@ -166,7 +164,7 @@ test("a superseded import releases its rows while the last RPC read is still pen
   const original = downloadGeneration(
     repo,
     {
-      ...pinned([]),
+      block,
       signal: stop.signal,
       async *snapshot() {
         yield { kind: "rows", rows: [change("0xaa01", 1)] }

@@ -222,18 +222,6 @@ Relay. Authority commitments.
 
 ### Governance, identity and collectives
 
-#### pallet-referenda
-
-Asset Hub and Collectives. Referenda on Asset Hub, FellowshipReferenda and AmbassadorReferenda on Collectives.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Reduce | Asset Hub, Collectives | `ReferendumCount`, `ReferendumInfoFor` | ReferendumCount equals the number of retained ReferendumInfoFor entries. |
-| Join | Asset Hub, Collectives | `MetadataOf`, `ReferendumInfoFor` | Every MetadataOf key resolves to a ReferendumInfoFor entry. |
-| Join | Asset Hub, Collectives | `TrackQueue`, `ReferendumInfoFor` | Each referendum index in TrackQueue is a key in ReferendumInfoFor. Completed referenda can remain in the queue until cleanup. |
-| Count | Asset Hub, Collectives | `ReferendumInfoFor` | In an ongoing ReferendumInfoFor entry with both blocks recorded, deciding begins before the confirming deadline. |
-| Count | Asset Hub, Collectives | `ReferendumInfoFor`, configured track IDs | An ongoing ReferendumInfoFor entry references a configured track for that pallet instance. Bind the track table per pallet instance and runtime profile. |
-
 #### collectives-polkadot-runtime
 
 Collectives. Alliance proposal holds and collective vote references.

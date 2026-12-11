@@ -57,6 +57,11 @@ import {
   whitelistPreimageRequests,
 } from "../../checks/shared/preimage.ts"
 import {
+  ambassadorReferendaIntegrity,
+  fellowshipReferendaIntegrity,
+  referendaIntegrity,
+} from "../../checks/shared/referenda.ts"
+import {
   assetHubScheduler,
   collectivesScheduler,
 } from "../../checks/shared/scheduler.ts"
@@ -3390,6 +3395,102 @@ test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocati
     f.runner.dispose()
   }
 })
+
+test.each([
+  [
+    "Referenda",
+    assetHubGenesis,
+    "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    referendaIntegrity,
+  ],
+  [
+    "FellowshipReferenda",
+    collectivesGenesis,
+    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+    fellowshipReferendaIntegrity,
+  ],
+  [
+    "AmbassadorReferenda",
+    collectivesGenesis,
+    "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
+    ambassadorReferendaIntegrity,
+  ],
+] as const)(
+  "referenda on %s reconcile retained IDs, queued polls and tracks",
+  async (pallet, genesis, codeHash, check) => {
+    const f = await fixture(genesis, { check })
+    const { query: hub } = await getTypedCodecs(assetHub)
+    const { query: councils } = await getTypedCodecs(collectives)
+    const runtime = {
+      ...f.runtime,
+      installed: { ...f.runtime.installed, codeHash },
+    }
+    const run = (rows: StorageChange[]) => f.run(rows, runtime)
+    const knownTrack = pallet === "Referenda" ? 0 : 1
+    const count = (next: number) =>
+      f.row(
+        f.key(pallet, "ReferendumCount"),
+        hub.Referenda.ReferendumCount.value.enc(next),
+      )
+    const ongoing = (track: number, confirming: number) => {
+      const fields = {
+        track,
+        origin: { type: "system", value: { type: "Root", value: undefined } },
+        proposal: { type: "Inline", value: new Uint8Array() },
+        enactment: { type: "After", value: 1 },
+        submitted: 1,
+        submission_deposit: { who: f.address(1), amount: 0n },
+        decision_deposit: undefined,
+        deciding: { since: 2, confirming },
+        in_queue: false,
+        alarm: undefined,
+      } as const
+      const encoded =
+        pallet === "Referenda"
+          ? hub.Referenda.ReferendumInfoFor.value.enc({
+              type: "Ongoing",
+              value: { ...fields, tally: { ayes: 0n, nays: 0n, support: 0n } },
+            })
+          : councils[pallet].ReferendumInfoFor.value.enc({
+              type: "Ongoing",
+              value: { ...fields, tally: { bare_ayes: 0, ayes: 0, nays: 0 } },
+            })
+      return f.row(f.key(pallet, "ReferendumInfoFor", 1), encoded)
+    }
+    const completed = (id: number) => {
+      const poll = { type: "Killed", value: 3 } as const
+      const encoded =
+        pallet === "Referenda"
+          ? hub.Referenda.ReferendumInfoFor.value.enc(poll)
+          : councils[pallet].ReferendumInfoFor.value.enc(poll)
+      return f.row(f.key(pallet, "ReferendumInfoFor", id), encoded)
+    }
+    const queue = f.row(
+      f.key(pallet, "TrackQueue", knownTrack),
+      pallet === "Referenda"
+        ? hub.Referenda.TrackQueue.value.enc([[0, 0n]])
+        : councils[pallet].TrackQueue.value.enc([[0, 0]]),
+    )
+    const metadata = f.row(
+      f.key(pallet, "MetadataOf", 0),
+      hub.Referenda.MetadataOf.value.enc(relayGenesis),
+    )
+    const ok = [{ kind: "evaluated", status: "ok" } as const]
+    try {
+      expect(f.run([f.ready])[0]).toMatchObject({ kind: "unsupported" })
+      expect(run([count(1), ongoing(99, 2), metadata, queue])).toMatchSnapshot(
+        "out of range ID, unknown track, invalid deadline and missing referenced poll",
+      )
+      expect(run([count(2), ongoing(knownTrack, 3), completed(0)])).toEqual(ok)
+      expect(
+        run([{ ...completed(0), value: null }, completed(2)])[0],
+      ).toMatchSnapshot("unchanged count cannot hide a missing ID")
+      expect(run([completed(0), { ...completed(2), value: null }])).toEqual(ok)
+    } finally {
+      f.runner.dispose()
+    }
+  },
+)
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   const f = await fixture()

@@ -83,6 +83,23 @@ export class StorageCodecs {
     }
   }
 
+  constant<T>(
+    runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
+    pallet: string,
+    name: string,
+    validate: (value: unknown) => T,
+  ): T {
+    try {
+      return validate(this.#forRuntime(runtime).constant(pallet, name))
+    } catch (cause) {
+      throw new ChainError(
+        "unsupported",
+        `Unsupported constant ${pallet}.${name}`,
+        { cause },
+      )
+    }
+  }
+
   #forRuntime(runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">) {
     const cached = this.#metadata.get(runtime.metadataHash)
     if (cached) return cached
@@ -156,18 +173,30 @@ function buildMetadataCodecs(raw: Uint8Array, identity: Hex) {
     entries.set(id, result)
     return result
   }
+  function runtimeConstant(pallet: string, name: string) {
+    const constant = metadata.pallets
+      .find((item) => item.name === pallet)
+      ?.constants.find((item) => item.name === name)
+    if (!constant) throw new Error("Missing runtime constant")
+    return constant
+  }
+
+  function readConstant(pallet: string, name: string, value: string) {
+    const codec = builder.buildConstant(pallet, name)
+    return decodeStorageValue(codec, fromHex(bytes(value)))
+  }
+
   return {
     storage: storageCodec,
+    constant(pallet: string, name: string): unknown {
+      return readConstant(pallet, name, runtimeConstant(pallet, name).value)
+    },
     u32Constant(pallet: string, name: string): number {
-      const constant = metadata.pallets
-        .find((item) => item.name === pallet)
-        ?.constants.find((item) => item.name === name)
-      if (!constant) throw new Error("Missing runtime constant")
+      const constant = runtimeConstant(pallet, name)
       const type = metadata.lookup[constant.type]?.def
       if (type?.tag !== "primitive" || type.value.tag !== "u32")
         throw new Error("Unexpected runtime constant type")
-      const codec = builder.buildConstant(pallet, name)
-      return decodeStorageValue(codec, fromHex(bytes(constant.value)))
+      return readConstant(pallet, name, constant.value)
     },
   }
 }

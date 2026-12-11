@@ -100,6 +100,8 @@ The People Individuality checks reconcile the compound Coinage asset index, comp
 
 The Asset Hub bounty checks reconcile allocated IDs, descriptions, approvals, and curator fees, validate native child counts against the recorded counters and limit, and check the references and aggregate limits for multi-asset child bounties. All three checks passed at finalized Asset Hub block 24,252,820. [Bounty checks](../checks/asset-hub/bounties.ts)
 
+The referendum checks reconcile the retained ID range, metadata and queue references, and confirmation timing. Ongoing referendum tracks must appear in the instance's installed runtime track table. A completed referendum can still have queue entries. The checks passed at finalized Asset Hub block 24,252,923 and Collectives block 10,309,161. [Referendum checks](../checks/shared/referenda.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

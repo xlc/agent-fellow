@@ -1231,6 +1231,60 @@ exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and alloc
 ]
 `;
 
+exports[`referenda on Referenda reconcile retained IDs, queued polls and tracks: out of range ID, unknown track, invalid deadline and missing referenced poll 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { retainedReferenda: 1, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 1, retainedIdsAllocated: false, invalidConfirmationTiming: 1, unknownTracks: 1, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`referenda on Referenda reconcile retained IDs, queued polls and tracks: unchanged count cannot hide a missing ID 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { retainedReferenda: 2, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 2, retainedIdsAllocated: false, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`referenda on FellowshipReferenda reconcile retained IDs, queued polls and tracks: out of range ID, unknown track, invalid deadline and missing referenced poll 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { retainedReferenda: 1, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 1, retainedIdsAllocated: false, invalidConfirmationTiming: 1, unknownTracks: 1, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`referenda on FellowshipReferenda reconcile retained IDs, queued polls and tracks: unchanged count cannot hide a missing ID 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { retainedReferenda: 2, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 2, retainedIdsAllocated: false, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`referenda on AmbassadorReferenda reconcile retained IDs, queued polls and tracks: out of range ID, unknown track, invalid deadline and missing referenced poll 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { retainedReferenda: 1, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 1, retainedIdsAllocated: false, invalidConfirmationTiming: 1, unknownTracks: 1, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`referenda on AmbassadorReferenda reconcile retained IDs, queued polls and tracks: unchanged count cannot hide a missing ID 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { retainedReferenda: 2, retainedIdsAllocated: true, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 0, queuesWithMissingReferenda: 0 }, received { retainedReferenda: 2, retainedIdsAllocated: false, invalidConfirmationTiming: 0, unknownTracks: 0, orphanedMetadata: 1, queuesWithMissingReferenda: 1 }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

@@ -101,17 +101,6 @@ Asset Hub. Revive.
 
 ### Consensus, staking and relay state
 
-#### pallet-nomination-pools
-
-Asset Hub. NominationPools.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Group | Asset Hub | `NominationPools.TotalValueLocked`, `NominationPools.BondedPools`, `Staking.Bonded`, `Staking.Ledger` | TotalValueLocked equals the sum of active and unbonding stake of bonded pool accounts through the configured staking adapter. Derive bonded accounts with the configured pallet ID and apply the pinned staking adapter to active plus unlocking stake. |
-| Group | Asset Hub | `NominationPools.BondedPools`, `NominationPools.PoolMembers` | For each BondedPools record, its member counter equals the number of PoolMembers referencing that pool. |
-| Join | Asset Hub | `NominationPools.ReversePoolIdLookup`, `NominationPools.BondedPools`, pool account derivation | ReversePoolIdLookup agrees with the derived bonded accounts for stored BondedPools. |
-| Join | Asset Hub | `NominationPools.PoolMembers`, `NominationPools.BondedPools` | Every PoolMembers record points to an existing BondedPools record. |
-
 #### pallet-bags-list
 
 Asset Hub. VoterList.

@@ -18,6 +18,7 @@ import {
   nftOwnership,
   uniquesOwnership,
 } from "../../checks/asset-hub/nft-ownership.ts"
+import { nominationPoolsIntegrity } from "../../checks/asset-hub/nomination-pools.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
@@ -4016,6 +4017,115 @@ test("Delegated Staking reconciles each agent's assigned delegations", async () 
     expect(f.run([remove(delegated(3, 4, 3n)), remove(agent(4, 3n))])).toEqual(
       ok,
     )
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("nomination pools reconcile derived accounts, membership and active plus unlocking stake", async () => {
+  const f = await fixture(assetHubGenesis, { nominationPoolsIntegrity })
+  const { query } = await getTypedCodecs(assetHub)
+  const { NominationPools, Staking } = query
+  const id = 0x01020304
+  const bonded = AccountId(0).dec(
+    Uint8Array.fromHex(`6d6f646c70792f6e6f706c730004030201${"00".repeat(15)}`),
+  )
+  const controller = f.address(2)
+  const pool = (member_counter: number) =>
+    f.row(
+      f.key("NominationPools", "BondedPools", id),
+      NominationPools.BondedPools.value.enc({
+        member_counter,
+        points: 5n,
+        commission: {
+          current: undefined,
+          max: undefined,
+          change_rate: undefined,
+          throttle_from: undefined,
+          claim_permission: undefined,
+        },
+        state: { type: "Open", value: undefined },
+        roles: {
+          depositor: f.address(1),
+          root: undefined,
+          nominator: undefined,
+          bouncer: undefined,
+        },
+      }),
+    )
+  const member = (account: number, pool_id: number) =>
+    f.row(
+      f.key("NominationPools", "PoolMembers", f.address(account)),
+      NominationPools.PoolMembers.value.enc({
+        pool_id,
+        points: 5n,
+        last_recorded_reward_counter: 0n,
+        unbonding_eras: [],
+      }),
+    )
+  const bond = f.row(
+    f.key("Staking", "Bonded", bonded),
+    Staking.Bonded.value.enc(controller),
+  )
+  const ledger = (active: bigint, unlocking: bigint) =>
+    f.row(
+      f.key("Staking", "Ledger", controller),
+      Staking.Ledger.value.enc({
+        stash: bonded,
+        active,
+        total: active + unlocking,
+        unlocking: [{ value: unlocking, era: 5 }],
+      }),
+    )
+  const lookup = (account: string) =>
+    f.row(
+      f.key("NominationPools", "ReversePoolIdLookup", account),
+      NominationPools.ReversePoolIdLookup.value.enc(id),
+    )
+  const total = (value: bigint) =>
+    f.row(
+      f.key("NominationPools", "TotalValueLocked"),
+      NominationPools.TotalValueLocked.value.enc(value),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+  try {
+    expect(f.run([f.ready])).toEqual(ok)
+    expect(
+      f.run([
+        pool(2),
+        member(1, id),
+        member(3, id + 1),
+        bond,
+        ledger(12n, 8n),
+        total(12n),
+        lookup(f.address(4)),
+      ]),
+    ).toMatchSnapshot(
+      "wrong total and membership with an incorrect reverse lookup",
+    )
+    expect(
+      f.run([
+        pool(1),
+        remove(member(3, id + 1)),
+        total(20n),
+        remove(lookup(f.address(4))),
+        lookup(bonded),
+      ]),
+    ).toEqual(ok)
+    expect(f.run([ledger(9n, 11n)])).toEqual(ok)
+    expect(f.run([remove(ledger(9n, 11n)), total(0n)])).toEqual(ok)
+    expect(
+      f.run([
+        remove(pool(1)),
+        remove(lookup(bonded)),
+        remove(member(1, id)),
+        remove(bond),
+      ]),
+    ).toEqual(ok)
   } finally {
     f.runner.dispose()
   }

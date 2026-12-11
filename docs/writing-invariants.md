@@ -118,6 +118,8 @@ Asset Hub staking checks reconcile bonded stashes, their ledgers and payees, sta
 
 The Delegated Staking check compares each agent's recorded total with the sum of its delegations, requires nonzero delegations with an existing agent, and verifies that agent and delegator roles are disjoint. The check passed at finalized Asset Hub block 24,253,459. [Delegated Staking check](../checks/asset-hub/delegated-staking.ts)
 
+The nomination pool check derives bonded accounts from the installed pallet ID, verifies the reverse lookup and member counts, and sums the bonded accounts' staking ledger totals, including unlocking stake. It passed at finalized Asset Hub block 24,253,507. [Nomination pool check](../checks/asset-hub/nomination-pools.ts)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

@@ -1583,6 +1583,16 @@ exports[`Delegated Staking reconciles each agent's assigned delegations: overlap
 ]
 `;
 
+exports[`nomination pools reconcile derived accounts, membership and active plus unlocking stake: wrong total and membership with an incorrect reverse lookup 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { totalLocked: 20n, wrongMemberCounts: 0, orphanedMembers: 0, missingReverseLookup: 0, wrongReverseLookup: 0 }, received { totalLocked: 12n, wrongMemberCounts: 1, orphanedMembers: 1, missingReverseLookup: 1, wrongReverseLookup: 1 }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

@@ -972,11 +972,11 @@ test.each(["slack", "telegram"] as const)(
       destination,
       notice: {
         ...send.notice,
-        message: `<!channel> @everyone ${"word ".repeat(1200)}`,
+        message: `<!channel> @everyone **literal** ${"word ".repeat(1200)}`,
       },
     }
     const run = (request: NotificationRequest) =>
-      runBundled(request, env, platform === "slack" ? ["--ack-button"] : [])
+      runBundled(request, env, ["--ack-button"])
     try {
       expect(await run(alert)).toMatchObject({
         status: "delivered",
@@ -1008,6 +1008,10 @@ test.each(["slack", "telegram"] as const)(
         ])
       } else {
         expect(posts[0]?.parse_mode).toBeUndefined()
+        expect(text).toContain("**literal**")
+        expect(posts[0]?.reply_markup).toMatchObject({
+          inline_keyboard: [[{ text: "Acknowledge known issue" }]],
+        })
         expect(Number(posts[0]?.message_thread_id)).toBe(41)
         expect(
           await run({
@@ -1033,6 +1037,7 @@ test.each(["slack", "telegram"] as const)(
       expect(posts[1]?.text).toContain("Original delivery delivery")
       expect(posts[1]?.text).toContain("Replacement #13")
       expect(posts[1]?.blocks).toBeUndefined()
+      expect(posts[1]?.reply_markup).toBeUndefined()
       expect(await run(reconcileRequest(alert, "lookup"))).toEqual({
         status: "unknown",
       })

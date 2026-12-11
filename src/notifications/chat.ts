@@ -1,14 +1,6 @@
-import {
-  Actions,
-  type AdapterPostableMessage,
-  Button,
-  type CardElement,
-  CardText,
-  ConsoleLogger,
-} from "chat"
 import { z } from "zod"
 import { slackChannel, telegramDestination } from "./destinations.ts"
-import { ackActionId, ackLabel, renderNotification } from "./message.ts"
+import { renderNotification } from "./message.ts"
 import {
   acceptedMessage,
   type NotificationRequest,
@@ -16,8 +8,6 @@ import {
   rateLimited,
 } from "./protocol.ts"
 import { renderSlackMessage, slackClient } from "./slack.ts"
-
-const logger = new ConsoleLogger("silent")
 
 const providerError = z.object({
   code: z.string(),
@@ -83,15 +73,9 @@ export async function deliverBotMessage(
       return acceptedMessage(result.ts)
     }
     if (telegramDestination(destination)) {
-      const { createTelegramAdapter } = await import("@chat-adapter/telegram")
-      const adapter = createTelegramAdapter({
-        botToken,
-        longMessages: "truncate",
-        logger,
-      })
-      const message = telegramAlert(text, deliveryId)
+      const { sendTelegram } = await import("./telegram-delivery.ts")
       posting = true
-      const result = await adapter.postChannelMessage(destination, message)
+      const result = await sendTelegram(botToken, destination, text, deliveryId)
       return acceptedMessage(result.id)
     }
     return { status: "permanent" }
@@ -138,22 +122,4 @@ export async function deliverNotification(
     renderNotification(request),
     deliveryId,
   )
-}
-
-export function telegramAlert(
-  text: string,
-  deliveryId?: string,
-): AdapterPostableMessage {
-  if (!deliveryId) return { raw: text }
-  return {
-    card: {
-      type: "card",
-      children: [
-        CardText(text),
-        Actions([
-          Button({ id: ackActionId, label: ackLabel, value: deliveryId }),
-        ]),
-      ],
-    } satisfies CardElement,
-  }
 }

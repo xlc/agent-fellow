@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { createTelegramAdapter } from "@chat-adapter/telegram"
 import {
   evaluateIssuance,
   totalIssuance,
@@ -27,7 +26,7 @@ import {
   observations,
 } from "../../src/db/core-schema.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
-import { telegramAlert } from "../../src/notifications/chat.ts"
+import { deliverBotMessage } from "../../src/notifications/chat.ts"
 import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
 import { ackActionId } from "../../src/notifications/message.ts"
 import { telegramWebhook } from "../../src/notifications/telegram.ts"
@@ -310,13 +309,14 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     handleResult(core, config, { ...result, outcome: violation })
     const alert = core.db.select().from(actions).get()
     if (!alert) throw new Error("Alert missing")
-    const outbound = createTelegramAdapter({
-      botToken: env.TEST_CHAT_BOT_TOKEN,
-    })
-    await outbound.postChannelMessage(
-      destination,
-      telegramAlert("Known issue", alert.id),
-    )
+    expect(
+      await deliverBotMessage(
+        destination,
+        "Known issue",
+        env.TEST_CHAT_BOT_TOKEN,
+        alert.id,
+      ),
+    ).toMatchObject({ status: "delivered" })
     const data = posts[0]?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data
     if (!data) throw new Error("Missing Telegram acknowledgment button")
     expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64)

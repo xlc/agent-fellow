@@ -114,6 +114,8 @@ At finalized Relay block 34,257,475, all current session key bundles resolved to
 
 Relay staking forwarding checks that a complete buffered validator set is strictly ordered by account bytes and that the offence queue covers every page through its cursor. Both checks passed at finalized Relay block 34,257,502. [Staking forwarding checks](../checks/relay/staking-forwarding.ts)
 
+Asset Hub staking checks reconcile bonded stashes, their ledgers and payees, staking holds for non-virtual stashes, and validator, nominator and virtual-staker counters. The DAP check resolves allocation keys against the reviewed recipient configuration. All checks passed at finalized Asset Hub block 24,253,376. The combined preflight process reported about 6.7 GiB RSS when it produced the result. [Staking and DAP checks](../checks/asset-hub/staking.ts) · [DAP budget configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/staking/mod.rs#L122-L134)
+
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
 
 `scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)

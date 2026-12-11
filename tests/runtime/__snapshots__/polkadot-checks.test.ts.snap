@@ -1545,6 +1545,34 @@ exports[`Relay staking forwarding validates complete validators and dense offenc
 }
 `;
 
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: mismatched ledger, payee, counters and budget recipient 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected true, received false",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 1, orphanedLedgers: 1, orphanedPayees: 1, mismatchedHolds: 1 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { validators: 0n, nominators: 0n, virtualStakers: 0n }, received { validators: 1n, nominators: 1n, virtualStakers: 0n }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: hold above the ledger total 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 1 }",
+  "status": "error",
+}
+`;
+
 exports[`the asset bound skips destruction and defers during a migration: asset counters exceed the bound 1`] = `
 {
   "kind": "evaluated",

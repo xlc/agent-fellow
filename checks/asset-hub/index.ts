@@ -14,6 +14,7 @@ import * as assets from "./asset-sufficient-accounts.ts"
 import * as bounties from "./bounties.ts"
 import * as convictionVoting from "./conviction-voting.ts"
 import * as nftChecks from "./nft-ownership.ts"
+import * as staking from "./staking.ts"
 import * as vesting from "./vesting.ts"
 
 export default checksFor(
@@ -29,5 +30,6 @@ export default checksFor(
   nftChecks,
   vesting,
   convictionVoting,
+  staking,
   { schedulerIntegrity, treasuryIntegrity, referendaIntegrity },
 )

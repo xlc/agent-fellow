@@ -17,6 +17,7 @@ import {
   nftOwnership,
   uniquesOwnership,
 } from "../../checks/asset-hub/nft-ownership.ts"
+import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import * as alliance from "../../checks/collectives/alliance.ts"
 import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
@@ -3851,6 +3852,118 @@ test("Relay staking forwarding validates complete validators and dense offence p
         remove(page(0)),
         remove(validators()),
       ]),
+    ).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})
+
+test("Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys", async () => {
+  const f = await fixture(assetHubGenesis, staking)
+  const { query } = await getTypedCodecs(assetHub)
+  const { Staking, Balances, Dap } = query
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  const stash = f.address(1)
+  const controller = f.address(2)
+  const bond = f.row(
+    f.key("Staking", "Bonded", stash),
+    Staking.Bonded.value.enc(controller),
+  )
+  const ledger = (ledgerStash: string, total: bigint) =>
+    f.row(
+      f.key("Staking", "Ledger", controller),
+      Staking.Ledger.value.enc({
+        stash: ledgerStash,
+        total,
+        active: total,
+        unlocking: [],
+      }),
+    )
+  const payee = (account: string) =>
+    f.row(
+      f.key("Staking", "Payee", account),
+      Staking.Payee.value.enc({ type: "Staked", value: undefined }),
+    )
+  const hold = (amount: bigint) =>
+    f.row(
+      f.key("Balances", "Holds", stash),
+      Balances.Holds.value.enc([
+        {
+          id: { type: "Staking", value: { type: "Staking", value: undefined } },
+          amount,
+        },
+      ]),
+    )
+  const virtual = f.row(
+    f.key("Staking", "VirtualStakers", stash),
+    Staking.VirtualStakers.value.enc(null),
+  )
+  const validator = f.row(
+    f.key("Staking", "Validators", stash),
+    Staking.Validators.value.enc({ commission: 0, blocked: false }),
+  )
+  const nominator = f.row(
+    f.key("Staking", "Nominators", controller),
+    Staking.Nominators.value.enc({
+      targets: [stash],
+      submitted_in: 1,
+      suppressed: false,
+    }),
+  )
+  const counter = (
+    name:
+      | "CounterForValidators"
+      | "CounterForNominators"
+      | "CounterForVirtualStakers",
+    value: number,
+  ) => f.row(f.key("Staking", name), Staking[name].value.enc(value))
+  const allocation = (recipient: string) =>
+    f.row(
+      f.key("Dap", "BudgetAllocation"),
+      Dap.BudgetAllocation.value.enc([[Buffer.from(recipient), 1_000_000_000]]),
+    )
+  const remove = (row: StorageChange): StorageChange => ({
+    ...row,
+    value: null,
+  })
+  const ok = Array(3).fill({ kind: "evaluated", status: "ok" })
+  try {
+    expect(run([f.ready])).toEqual(ok)
+    expect(
+      run([
+        bond,
+        ledger(controller, 12n),
+        payee(controller),
+        validator,
+        nominator,
+        allocation("unknown"),
+      ]),
+    ).toMatchSnapshot("mismatched ledger, payee, counters and budget recipient")
+    expect(
+      run([
+        ledger(stash, 12n),
+        payee(stash),
+        remove(payee(controller)),
+        hold(12n),
+        counter("CounterForValidators", 1),
+        counter("CounterForNominators", 1),
+        allocation("validator_incentive"),
+      ]),
+    ).toEqual(ok)
+    expect(run([hold(13n)])[1]).toMatchSnapshot("hold above the ledger total")
+    expect(
+      run([virtual, counter("CounterForVirtualStakers", 1), remove(hold(13n))]),
+    ).toEqual(ok)
+    expect(
+      run([remove(virtual), counter("CounterForVirtualStakers", 0), hold(12n)]),
     ).toEqual(ok)
   } finally {
     f.runner.dispose()

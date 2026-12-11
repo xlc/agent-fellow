@@ -101,16 +101,6 @@ Asset Hub. Revive.
 
 ### Consensus, staking and relay state
 
-#### pallet-staking-async
-
-Asset Hub. Staking.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Join | Asset Hub | `Staking.Bonded`, `Staking.Ledger`, `Staking.Payee` | In stable Asset Hub staking state, each Staking.Bonded[stash] value identifies a Ledger row whose stash equals the key and whose stash has a Payee row. Each Ledger and Payee row must be referenced by the corresponding bonded stash. |
-| Join | Asset Hub | `Staking.Bonded`, `Staking.Ledger`, `Staking.VirtualStakers`, `Balances.Holds`, staking hold reason | For a bonded stash outside VirtualStakers, its staking hold equals the corresponding Ledger.total. |
-| Reduce | Asset Hub | `Staking.Validators`, `Staking.Nominators`, `Staking.VirtualStakers`, `Staking.CounterForValidators`, `Staking.CounterForNominators`, `Staking.CounterForVirtualStakers` | CounterForValidators, CounterForNominators and CounterForVirtualStakers each equal the size of the corresponding map. |
-
 #### pallet-delegated-staking
 
 Asset Hub. DelegatedStaking.
@@ -150,14 +140,6 @@ Asset Hub. MultiBlockElection and MultiBlockElectionSigned.
 | --- | --- | --- | --- |
 | Hash | Asset Hub | `MultiBlockElection.PagedVoterSnapshot`, `MultiBlockElection.PagedVoterSnapshotHash`, `MultiBlockElection.PagedTargetSnapshot`, `MultiBlockElection.PagedTargetSnapshotHash`, `MultiBlockElection.CurrentPhase`, `MultiBlockElection.Round` | For each (round, page) in PagedVoterSnapshot or PagedTargetSnapshot, verify the Blake2-256 hash of the SCALE-encoded page value against its corresponding PagedVoterSnapshotHash or PagedTargetSnapshotHash row. Cache each page digest. Identify the active snapshot round and handle legitimate page creation and cleanup in the phase selector. |
 | Join | Asset Hub | `MultiBlockElectionSigned.SortedScores`, `MultiBlockElectionSigned.SubmissionMetadataStorage`, `MultiBlockElection.CurrentPhase`, `MultiBlockElection.Round` | For each (account, score) in MultiBlockElectionSigned.SortedScores[round] during the signed phase, SubmissionMetadataStorage[round, account] exists and its claimed_score equals score. |
-
-#### pallet-dap
-
-Asset Hub. Dap.
-
-| Work | Runtimes | Storage and profile inputs | Predicate and implementation notes |
-| --- | --- | --- | --- |
-| Read | Asset Hub | `Dap.BudgetAllocation`, configured budget recipient keys | Every BudgetAllocation key is a registered recipient under the deployed configuration. |
 
 #### polkadot-runtime
 

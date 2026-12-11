@@ -21,6 +21,7 @@
     "@chat-adapter/slack": "4.47.0",
     "@chat-adapter/state-memory": "4.47.0",
     "@chat-adapter/telegram": "4.47.0",
+    "@noble/curves": "1.9.7",
     "@polkadot-api/metadata-builders": "0.15.3",
     "@polkadot-api/substrate-bindings": "0.21.3",
     "@polkadot-api/substrate-client": "0.7.0",

@@ -4726,3 +4726,88 @@ test("election hashes and signed scores follow phase changes and the current rou
     f.runner.dispose()
   }
 })
+
+test("BEEFY authority roots follow activation and ordered current and queued sets", async () => {
+  const f = await fixture(relayGenesis, {
+    beefyMmrAuthorityRoots: relayMmr.beefyMmrAuthorityRoots,
+  })
+  const {
+    query: { Beefy, BeefyMmrLeaf, System },
+  } = await getTypedCodecs(relay)
+  const runtime: RuntimeContext = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash:
+        "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
+    },
+  }
+  const run = (rows: StorageChange[]) => f.run(rows, runtime)
+  const activation = f.row(
+    f.key("Beefy", "GenesisBlock"),
+    Uint8Array.of(1, 10, 0, 0, 0), // Some(10u32)
+  )
+  const height = (block: number) =>
+    f.row(f.key("System", "Number"), System.Number.value.enc(block))
+  const set = (id: bigint) =>
+    f.row(f.key("Beefy", "ValidatorSetId"), Beefy.ValidatorSetId.value.enc(id))
+  const first =
+    "0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  const second =
+    "0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+  const third =
+    "0x02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+  // OpenSSL Keccak-256 commitments built independently from the uncompressed keys.
+  const root3 =
+    "0xdadf1e633fc0af0bf0c4d4fb85e92dfc8aebae696c7b1e1befb8878bb3c9df25"
+  const root1 =
+    "0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012"
+  const sentinel =
+    "0x5380c7b7ae81a58eb98d9c78de4a1fd7fd9535fc953ed2be602daaa41767312a"
+  const keys = (entry: "Authorities" | "NextAuthorities", ...list: Hex[]) =>
+    f.row(f.key("Beefy", entry), Beefy[entry].value.enc(list))
+  const commitment = (
+    entry: "BeefyAuthorities" | "BeefyNextAuthorities",
+    id: bigint,
+    len: number,
+    keyset_commitment: Hex,
+  ) =>
+    f.row(
+      f.key("BeefyMmrLeaf", entry),
+      BeefyMmrLeaf[entry].value.enc({ id, len, keyset_commitment }),
+    )
+  const ok = [{ kind: "evaluated", status: "ok" } as const]
+
+  try {
+    expect(run([f.ready, activation, height(9)])).toEqual(ok)
+    expect(
+      run([
+        height(10),
+        set(7n),
+        keys("Authorities", first, second, third),
+        keys("NextAuthorities", first),
+        commitment("BeefyAuthorities", 7n, 3, root3),
+        commitment("BeefyNextAuthorities", 8n, 1, root1),
+      ]),
+    ).toEqual(ok)
+    expect(
+      run([
+        keys("Authorities", second, first, third),
+        commitment("BeefyNextAuthorities", 9n, 1, root1),
+      ]),
+    ).toMatchSnapshot("reordered active keys and a mismatched queued set ID")
+    expect(
+      run([
+        height(11),
+        set(8n),
+        keys("Authorities", first),
+        keys("NextAuthorities", toHex(new Uint8Array(33))),
+        commitment("BeefyAuthorities", 8n, 1, root1),
+        commitment("BeefyNextAuthorities", 9n, 1, sentinel),
+      ]),
+    ).toEqual(ok)
+    expect(run([height(12)])).toEqual(ok)
+  } finally {
+    f.runner.dispose()
+  }
+})

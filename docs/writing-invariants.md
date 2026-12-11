@@ -58,7 +58,7 @@ The optional consensus checks cover the v2.7.0 reference layouts. The [relay mod
 
 The Relay history checks validate offence report references, retained historical session bounds, GRANDPA set-to-session coverage, and unique parachain validator indices within the matching full session set. All four passed at finalized Relay block 34,257,122. [Relay history checks](../checks/relay/history.ts)
 
-On Relay, `mmr-peak-positions` derives the on-chain peak positions from the leaf count. The BEEFY checks verify the current set’s session mapping and the current and next commitment IDs and lengths once BEEFY starts. [Relay MMR and BEEFY checks](../checks/relay/mmr.ts)
+On Relay, `mmr-peak-positions` derives the on-chain peak positions from the leaf count. Once BEEFY starts, its checks verify the current set’s session mapping and both commitment IDs and lengths. The root check recomputes the Merkle trees from the ordered Ethereum addresses derived from both authority lists and caches each root until its list changes. Both roots matched at finalized Relay block 34,257,791. [Relay MMR and BEEFY checks](../checks/relay/mmr.ts) · [Relay v2.7.0 BEEFY configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/relay/polkadot/src/lib.rs#L414-L435)
 
 The optional accounting checks cover Asset Hub staking, delegated staking, vesting, indices, DAP, and asset freeze reasons. Balance holds use chain-specific reason layouts on all five references. Relay and Asset Hub also expose balance freeze reasons. The asset holder checks cover amounts and reason uniqueness on Asset Hub and People. [Asset Hub accounting](../checks/asset-hub/accounting.ts) · [Balance reasons](../checks/shared/balance-reasons.ts) · [Asset holder checks](../checks/shared/asset-holder.ts)
 

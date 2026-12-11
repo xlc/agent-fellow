@@ -199,6 +199,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "balance-holds-covered",
       "balance-restrictions-covered",
       "beefy-authority-ids",
+      "beefy-mmr-authority-roots",
       "beefy-mmr-authority-sets",
       "beefy-set-sessions",
       "disabled-validator-bounds",

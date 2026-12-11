@@ -1674,3 +1674,13 @@ exports[`election hashes and signed scores follow phase changes and the current 
   },
 ]
 `;
+
+exports[`BEEFY authority roots follow activation and ordered current and queued sets: reordered active keys and a mismatched queued set ID 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { active: { id: 7n, len: 3, keyset_commitment: '0xe8b300e9214c024fbad9a445ead9502a17a7daa51635f79bf6a3bdb73fbadaf3' }, queued: { id: 8n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }, received { active: { id: 7n, len: 3, keyset_commitment: '0xdadf1e633fc0af0bf0c4d4fb85e92dfc8aebae696c7b1e1befb8878bb3c9df25' }, queued: { id: 9n, len: 1, keyset_commitment: '0x3322f33946a3c503c916c8fc29768a547f01fa665e1eb22f9f66cf7e5a262012' } }",
+    "status": "error",
+  },
+]
+`;

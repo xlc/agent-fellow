@@ -27,6 +27,23 @@ export class TargetAncestry {
     return this.#hashes.get(block.number) === block.hash
   }
 
+  /** Finality may be behind the evaluation target or already ahead of it. */
+  async verifyFinality(finalized: BlockRef) {
+    const compatible =
+      finalized.number > this.tip.number
+        ? await new TargetAncestry(
+            finalized,
+            this.source,
+            this.signal,
+          ).contains(this.tip)
+        : await this.contains(finalized)
+    if (!compatible)
+      throw new ChainError(
+        "incomplete",
+        "Finality conflicts with the evaluation target",
+      )
+  }
+
   async contains(block: Pick<BlockRef, "number" | "hash">): Promise<boolean> {
     checkSignal(this.signal)
     if (!Number.isSafeInteger(block.number) || block.number < 0)

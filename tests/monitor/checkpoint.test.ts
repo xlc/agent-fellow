@@ -989,6 +989,60 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
   },
 )
 
+test.each([true, false])(
+  "cold startup verifies an ahead finalized head once (same branch: %s)",
+  async (sameBranch) => {
+    const node = new RpcFixture()
+    const tip = node.block(2, node.base)
+    const sibling = node.block(3, node.base)
+    const middle = node.block(4, sameBranch ? tip : sibling)
+    const latest = node.block(5, middle)
+    const signal = AbortSignal.timeout(3000)
+    const source = await openStateSource(
+      { provider: node.provider, expectedGenesisHash: node.base.hash },
+      signal,
+    )
+    const repo = openStateRepository(":memory:", node.base.hash)
+    try {
+      for (const block of [tip, sibling, middle, latest]) node.announce(block)
+      node.select(tip)
+      await waitForHead(source, "best", tip.hash, signal)
+      const head = source.getBestObservation()
+      await source.withBlock(tip.hash, signal, async (pin) => {
+        node.select(latest)
+        node.finalize(latest)
+        await waitForHead(source, "finalized", latest.hash, signal)
+        const headers = spyOn(source, "headerAt")
+        const snapshot = spyOn(pin, "snapshot")
+        const activation = prepareGeneration(
+          repo,
+          source,
+          {
+            head,
+            pin,
+            recovery: "startup",
+            check: () => pin.signal.throwIfAborted(),
+          },
+          new InvariantRegistry([sum]),
+          1,
+        )
+        if (sameBranch) {
+          const { checkpoint, runner } = (await activation)()
+          runner.dispose()
+          expect(checkpoint.active?.finalized.hash).toBe(tip.hash)
+        } else {
+          await expect(activation).rejects.toMatchObject({ kind: "incomplete" })
+          expect(snapshot).not.toHaveBeenCalled()
+        }
+        expect(headers.mock.calls.map(([hash]) => hash)).toEqual([middle.hash])
+      })
+    } finally {
+      repo.close()
+      source.close()
+    }
+  },
+)
+
 test("catch-up publishes each observed result and grants readiness only at the selected head", async () => {
   const node = new RpcFixture()
   const first = node.block(2, node.base)

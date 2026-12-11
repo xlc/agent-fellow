@@ -55,7 +55,7 @@ function context(block: BlockRef, prepared: PreparedInvariants): HeadContext {
   }
 }
 
-/** Previously verified finality belongs to the tip. A newer report can also be ahead of it. */
+/** Validate the latest report and guard the synchronous commit. */
 async function confirmFinality(
   source: StateSource,
   run: HeadRun,
@@ -63,19 +63,7 @@ async function confirmFinality(
   verified: BlockRef,
 ) {
   const latest = source.getFinalizedHead()
-  if (latest.hash !== verified.hash) {
-    const compatible =
-      latest.number > ancestry.tip.number
-        ? await new TargetAncestry(latest, source, run.pin.signal).contains(
-            ancestry.tip,
-          )
-        : await ancestry.contains(latest)
-    if (!compatible)
-      throw new ChainError(
-        "incomplete",
-        "Finality conflicts with the evaluation target",
-      )
-  }
+  if (latest.hash !== verified.hash) await ancestry.verifyFinality(latest)
   // Once the sampled target is finalized, every later finalized head descends from it.
   // A long ancestry read can finish after one or more such notifications.
   if (latest.number >= ancestry.tip.number) return () => run.check()
@@ -97,19 +85,19 @@ export async function prepareGeneration(
 ) {
   const finalized = source.getFinalizedHead()
   const prepare = (base: PinnedBlock) =>
-    preparePinnedGeneration(repo, source, run, registry, batchSize, base)
-  // Acquire the rollback baseline before awaiting the snapshot. Finality may advance during import.
-  if (finalized.number >= run.pin.block.number) {
-    // A queued head may already be finalized by the time its evaluation starts.
-    const chain = new TargetAncestry(finalized, source, run.pin.signal)
-    if (!(await chain.contains(run.pin.block)))
-      throw new ChainError(
-        "incomplete",
-        "Finality conflicts with the evaluation target",
-      )
-    return prepare(run.pin)
-  }
-  return source.withBlock(finalized.hash, run.pin.signal, prepare)
+    preparePinnedGeneration(
+      repo,
+      source,
+      run,
+      registry,
+      batchSize,
+      base,
+      finalized,
+    )
+  // Pin the earlier block as the rollback baseline before the snapshot starts.
+  return finalized.number >= run.pin.block.number
+    ? prepare(run.pin)
+    : source.withBlock(finalized.hash, run.pin.signal, prepare)
 }
 
 async function preparePinnedGeneration(
@@ -119,21 +107,17 @@ async function preparePinnedGeneration(
   registry: InvariantRegistry,
   batchSize: number,
   base: PinnedBlock,
+  initialFinality: BlockRef,
 ) {
   const expected = repo.readCheckpoint()
   const { pin } = run
   const best = pin.block
-  let finalized = base.block
   const ancestry = new TargetAncestry(best, source, pin.signal)
-  if (!(await ancestry.contains(finalized)))
-    throw new ChainError(
-      "incomplete",
-      "Selected best does not descend from reported finality",
-    )
+  await ancestry.verifyFinality(initialFinality)
   const prior = expected.active
   if (
     prior &&
-    (finalized.number < prior.finalized.number ||
+    (base.block.number < prior.finalized.number ||
       !(await ancestry.contains(prior.finalized)))
   )
     throw new ChainError(
@@ -176,13 +160,8 @@ async function preparePinnedGeneration(
     const metadata = descriptors(prepared)
     let edge: Omit<StagedRollback, "observations"> | undefined
     const latest = source.getFinalizedHead()
-    if (
-      latest.number >= best.number &&
-      (await new TargetAncestry(latest, source, pin.signal).contains(best))
-    ) {
-      // The downloaded snapshot itself is now a finalized baseline.
-      finalized = best
-    } else if (best.hash !== finalized.hash) {
+    const finalized = latest.number >= best.number ? best : base.block
+    if (best.hash !== finalized.hash) {
       const prior = await registry.prepareAt(repo.genesis, base, previousWatch)
       const undo = await prepareStorage(base, head, prior.watch, raw)
       metadata.push(...descriptors(prior))
@@ -193,7 +172,7 @@ async function preparePinnedGeneration(
         kind: best.parentHash === base.block.hash ? "direct" : "net",
       }
     }
-    const check = await confirmFinality(source, run, ancestry, finalized)
+    const check = await confirmFinality(source, run, ancestry, initialFinality)
     return () => {
       try {
         run.check()

@@ -323,7 +323,11 @@ export class StorageReader {
     keys: Hex[],
     signal: AbortSignal,
   ) {
-    const rows = await this.#rpcValues(block, childTrie, keys, signal)
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(this.requestTimeoutMs),
+    ])
+    const rows = await this.#rpcValues(block, childTrie, keys, deadline)
     if (rows.some(({ value }) => value === null))
       throw new ChainError(
         "incomplete",
@@ -336,12 +340,8 @@ export class StorageReader {
     block: Hex,
     childTrie: Hex | null,
     keys: Hex[],
-    signal: AbortSignal,
+    deadline: AbortSignal,
   ): Promise<StorageChange[]> {
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(this.requestTimeoutMs),
-    ])
     try {
       checkSignal(deadline)
       const values =
@@ -366,27 +366,26 @@ export class StorageReader {
       })
     } catch (error) {
       if (
-        error instanceof RpcError &&
-        error.code === oversizedResponse &&
-        keys.length > 1
-      ) {
-        checkSignal(deadline)
-        const middle = Math.floor(keys.length / 2)
-        const first = await this.#rpcValues(
-          block,
-          childTrie,
-          keys.slice(0, middle),
-          deadline,
-        )
-        const second = await this.#rpcValues(
-          block,
-          childTrie,
-          keys.slice(middle),
-          deadline,
-        )
-        return first.concat(second)
-      }
-      throw rpcFailure(error, deadline)
+        !(error instanceof RpcError) ||
+        error.code !== oversizedResponse ||
+        keys.length < 2
+      )
+        throw rpcFailure(error, deadline)
+
+      const middle = Math.floor(keys.length / 2)
+      const first = await this.#rpcValues(
+        block,
+        childTrie,
+        keys.slice(0, middle),
+        deadline,
+      )
+      const second = await this.#rpcValues(
+        block,
+        childTrie,
+        keys.slice(middle),
+        deadline,
+      )
+      return first.concat(second)
     }
   }
 

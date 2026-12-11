@@ -3209,6 +3209,10 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
         requests(channel, second),
       ]),
     ).toEqual(ok)
+    expect(f.run([count(2, 0)])[2]).toMatchSnapshot(
+      "stale zero counter for a sender without requests",
+    )
+    expect(f.run([remove(count(2, 0))])).toEqual(ok)
     expect(f.run([meta(6n, 5n)])[0]).toMatchSnapshot(
       "reversed downward message range",
     )

@@ -1171,6 +1171,14 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
 ]
 `;
 
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: stale zero counter for a sender without requests 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 1 }",
+  "status": "error",
+}
+`;
+
 exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed downward message range 1`] = `
 {
   "kind": "evaluated",

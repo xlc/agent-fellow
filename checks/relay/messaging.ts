@@ -197,18 +197,15 @@ export const hrmpOpenRequests = defineProfiledCheck(
           requests,
           (_, [{ sender }]) => [counts.encode([sender]), [1n]],
         )
-        const recorded = storage.groupSums(
-          "recorded HRMP request counts",
-          counts,
-          (count, key) => [counts.encode(key), [BigInt(count)]],
-        )
+        const recorded = storage.map(counts)
         return computed("HRMP open request integrity", () => {
-          const senders = new Set([...calculated.keys(), ...recorded.keys()])
+          const missing = new Set(calculated.keys())
           let mismatchedCounts = 0
-          for (const sender of senders) {
+          for (const [key, count] of recorded.entries()) {
+            const sender = counts.encode(key)
             if (
-              (calculated.get(sender)[0] ?? 0n) !==
-              (recorded.get(sender)[0] ?? 0n)
+              !missing.delete(sender) ||
+              BigInt(count) !== calculated.get(sender)[0]
             )
               mismatchedCounts++
           }
@@ -219,7 +216,7 @@ export const hrmpOpenRequests = defineProfiledCheck(
               (channel) => !pending.has([channel]),
             ).length,
             duplicateListEntries: list.length - listed.get().size,
-            sendersWithWrongCounts: mismatchedCounts,
+            sendersWithWrongCounts: mismatchedCounts + missing.size,
           }).toEqual({
             unlistedRequests: 0,
             unbackedListEntries: 0,

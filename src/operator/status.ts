@@ -8,6 +8,7 @@ import { loadInvariants } from "../invariants/definition.ts"
 import type { CheckOutcome, Hex } from "../types.ts"
 
 type CheckResult = {
+  id: string
   blockNumber: number
   blockHash: Hex
   sequence: number
@@ -160,7 +161,7 @@ export async function operatorStatus(
       CheckResult & { fingerprint: Hex | null },
       [string, string, string, string]
     >(
-      `SELECT block_number AS blockNumber, block_hash AS blockHash, sequence, observed_at AS observedAt,
+      `SELECT id, block_number AS blockNumber, block_hash AS blockHash, sequence, observed_at AS observedAt,
               json_extract(payload, '$.outcome.kind') AS outcome,
               json_extract(payload, '$.outcome.status') AS status,
               json_extract(payload, '$.outcome.fingerprint') AS fingerprint
@@ -275,6 +276,10 @@ export function formatOperatorStatus(
       const suppression = check.suppressedBy
         ? ` · suppressed by ${check.suppressedBy}`
         : ""
+      const evidence =
+        result?.status === "warning" || result?.status === "error"
+          ? ` · result ${result.id}`
+          : ""
       const age =
         check.ageMs === null
           ? ""
@@ -286,7 +291,7 @@ export function formatOperatorStatus(
         check.checkpointState && checkpointLabels[check.checkpointState],
       ].filter(Boolean)
       lines.push(
-        `  ${check.id} (${check.revision}) — ${outcome}${suppression}${age}${qualifiers.length ? ` · ${qualifiers.join(", ")}` : ""}`,
+        `  ${check.id} (${check.revision}) — ${outcome}${suppression}${evidence}${age}${qualifiers.length ? ` · ${qualifiers.join(", ")}` : ""}`,
       )
     }
     for (const delivery of chain.deliveries)

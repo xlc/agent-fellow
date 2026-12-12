@@ -377,12 +377,12 @@ bun scripts/inspect-state.ts --database "$MONITOR_DB" --prefix 0x --limit 10
 
 For a service summary, run `bun scripts/inspect-state.ts --config ./config.ts`. Add `--genesis <hash>` to select a chain or `--json` for structured output. The summary reads a snapshot of each database and compares the per-check result sequence with the captured checkpoint. It shows stale results, monitor results awaiting core ingestion, synchronization gaps, and pending or uncertain deliveries.
 
-To investigate an alert, copy the chain genesis hash and the result ID from the notification.
+To inspect a warning or error, copy the chain genesis hash and result ID from `bun run operator status` or the alert. Status JSON includes `result.id` for the result shown for each check.
 
 ```sh
 bun scripts/inspect-state.ts --database data/agent.sqlite --genesis "$GENESIS" --result "$RESULT_ID"
 ```
 
-The lookup returns the outcome and evidence from the alert's block, along with its current orphan status. The Asset Hub starter's `account-consumer-references` check reports the total number of accounts with consumers but no providers and up to five account IDs with their reference counts. When `truncated` is true, the sample covers only part of the finding.
+The lookup returns the outcome and evidence from the result's block, along with its current orphan status. The Asset Hub starter's `account-consumer-references` check reports the total number of accounts with consumers but no providers and up to five account IDs with their reference counts. When `truncated` is true, the sample covers only part of the finding.
 
 Core observations include their source block, sequence, outcome and orphan status. The governance list shows each Pause action’s evidence, target, selected referendum, status and latest decision. The separate governance-attempt list keeps the original evidence, target, extrinsic hash, unresolved reason and finalized block visible after an action is superseded or a target is removed. A finalized dispatch failure records the attempt ID and whether the outer call or proxy failed. Later observations for the same incident and owner intent preserve that failure. A live decision with reason `no-verified-runtime-adapter` means the core recognized an eligible violation and blocked signing for that target. Monitor output identifies the active generation, applied best block, finalized boundary, sequence and pending outbox frames. Use `--key` for an exact raw value or `--prefix` for ordered cached rows. Add `--child` with a hex trie ID to inspect a child trie. The default row limit is 50 and the maximum is 1,000. An empty result means the selected key or prefix has no cached rows at the displayed checkpoint. Pending frames carry their own source block and sequence.

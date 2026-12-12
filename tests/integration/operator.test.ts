@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { inspectState } from "../../scripts/inspect-state.ts"
+import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
@@ -78,20 +78,23 @@ test("operator status shows configured suppression for the latest surviving resu
     directory,
   )
   const status = () => operatorStatus(config, undefined, reviewed.observedAt)
-  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  const database = join(directory, "agent.sqlite")
+  const core = openCoreDatabase(database)
   try {
     recordFrame(core, reviewed)
     const matched = await status()
     const check = matched.chains[0]?.checks[0]
+    if (!check?.result) throw new Error("Missing reviewed result")
+    const { id } = check.result
     expect(check).toMatchObject({
-      result: { status: "error" },
+      result: { id: reviewed.id, status: "error" },
       suppressedBy: "reviewed-finding",
     })
-    expect(check?.result).not.toHaveProperty("fingerprint")
+    expect(check.result).not.toHaveProperty("fingerprint")
     expect(formatOperatorStatus(matched)).toMatchInlineSnapshot(`
       "Fixture (0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
         Waiting for the first monitor checkpoint
-        fixture-accounting (1) — error · suppressed by reviewed-finding · 0s old · checkpoint or core database unavailable"
+        fixture-accounting (1) — error · suppressed by reviewed-finding · result current-violation · 0s old · checkpoint or core database unavailable"
     `)
 
     recordFrame(core, changed)
@@ -117,6 +120,11 @@ test("operator status shows configured suppression for the latest surviving resu
     expect((await status()).chains[0]?.checks[0]).toMatchObject({
       result: null,
       suppressedBy: null,
+    })
+    expect(inspectResult(database, reviewed.genesis, id)).toEqual({
+      database: "core",
+      result: reviewed,
+      orphaned: true,
     })
   } finally {
     core.close()

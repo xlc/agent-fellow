@@ -41,6 +41,7 @@ const reportedFinding = z.strictObject({
   status: z.enum(["warning", "error"]),
   message: z.string(),
   details: jsonValueSchema.optional(),
+  fingerprint: hashSchema.optional(),
 })
 export const checkResultSchema = z.discriminatedUnion("status", [
   passingResult,

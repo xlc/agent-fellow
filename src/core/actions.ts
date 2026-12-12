@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm"
-import type { Notification } from "../config.ts"
+import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { actions, attempts } from "../db/core-schema.ts"
+import { actions, attempts, observations } from "../db/core-schema.ts"
 import {
   type NotificationRequest,
   type NotificationResult,
@@ -10,6 +10,7 @@ import {
   reconcileRequest,
 } from "../notifications/protocol.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
+import { matchingSuppression } from "./known-issues.ts"
 
 const dispatchableNotifications = and(
   sql`${actions.kind} IN ('notify','correction')`,
@@ -30,12 +31,20 @@ export function nextNotificationDue(core: DatabaseConnection) {
 export function claimNotification(
   core: DatabaseConnection,
   now: number,
+  knownIssues: readonly KnownIssue[] = [],
 ): { request: NotificationRequest; providerId: string | null } | null {
   return core.native
     .transaction(() => {
-      const action = core.db
-        .select()
+      const due = core.db
+        .select({ action: actions, evidence: observations.payload })
         .from(actions)
+        .innerJoin(
+          observations,
+          and(
+            eq(observations.genesis, actions.genesis),
+            eq(observations.id, actions.evidence),
+          ),
+        )
         .where(
           and(dispatchableNotifications, sql`${actions.nextAttemptAt}<=${now}`),
         )
@@ -45,8 +54,23 @@ export function claimNotification(
           actions.id,
         )
         .limit(1)
-        .get()
-      if (!action) return null
+      let row = due.get()
+      // Pending sends can be dropped. Unknown sends still need reconciliation.
+      while (
+        row?.action.kind === "notify" &&
+        row.action.status === "pending" &&
+        row.evidence.kind === "result" &&
+        matchingSuppression(knownIssues, row.evidence)
+      ) {
+        core.db
+          .update(actions)
+          .set({ status: "superseded", nextAttemptAt: null })
+          .where(eq(actions.id, row.action.id))
+          .run()
+        row = due.get()
+      }
+      if (!row) return null
+      const { action } = row
       const attemptId = crypto.randomUUID()
       let request: NotificationRequest
       if (action.status === "unknown") {

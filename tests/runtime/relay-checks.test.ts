@@ -7,6 +7,7 @@ import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
 import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
+import exampleConfig from "../../config.example.ts"
 import {
   assetHubGenesis,
   relayGenesis,
@@ -543,6 +544,43 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       count(1, 1),
     ]),
   ).toEqual(okResults)
+  const baseline = exampleConfig.knownIssues?.find(
+    ({ checkId }) => checkId === "hrmp-open-requests",
+  )?.fingerprint
+  if (!baseline) throw new Error("Missing reviewed HRMP fingerprint")
+  const counters = [
+    [2000, 11],
+    [2008, 1],
+    [2025, 0],
+    [2092, 16],
+  ] as const
+  const pending = counters.flatMap(([sender, actual]) =>
+    Array.from({ length: actual }, (_, recipient) => ({ sender, recipient })),
+  )
+  const [firstPending] = pending
+  if (!firstPending) throw new Error("Missing reviewed HRMP request")
+  const reviewed = f.run([
+    remove(count(1, 1)),
+    remove(request(second)),
+    requests(...pending),
+    ...pending.map(request),
+    ...counters.map(([sender, actual]) => count(sender, actual + 1)),
+  ])[2]
+  expect(reviewed).toMatchObject({ fingerprint: baseline })
+  const changed = f.run([remove(count(2025, 1)), count(2026, 1)])[2]
+  if (
+    reviewed?.kind !== "evaluated" ||
+    reviewed.status === "ok" ||
+    changed?.kind !== "evaluated" ||
+    changed.status === "ok"
+  )
+    throw new Error("Missing evaluated HRMP violation")
+  expect(changed.message).toBe(reviewed.message)
+  expect(changed.fingerprint).toBeDefined()
+  expect(changed.fingerprint).not.toBe(baseline)
+  expect(f.run([requests(...pending, firstPending)])[2]).not.toHaveProperty(
+    "fingerprint",
+  )
 })
 
 test("Relay staking forwarding validates complete validators and dense offence pages", async () => {

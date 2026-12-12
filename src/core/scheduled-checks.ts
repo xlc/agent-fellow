@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { openStateSource } from "../chain/client.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import type { ResultFrame } from "./protocol.ts"
 import {
   classifyScriptResults,
   invalidateScriptResults,
@@ -19,6 +20,7 @@ export async function runScheduledChecks(
   signal: AbortSignal,
   notify: () => void,
   ready: () => void,
+  report?: (frame: ResultFrame) => void,
 ) {
   const source = await openStateSource(
     {
@@ -46,6 +48,7 @@ export async function runScheduledChecks(
           running,
           AbortSignal.timeout(chain.connectionTimeoutMs),
         ]),
+        report,
       )
       if (classified) ready()
       notify()

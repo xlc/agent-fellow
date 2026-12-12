@@ -6,6 +6,7 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
+import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import {
   keyedStorage,
   type StorageEntry,
@@ -46,7 +47,7 @@ function schedulerCheck(genesis: Hex, entries: SchedulerEntries) {
             block === undefined || slot === undefined
               ? undefined
               : agendas.get([block])?.[slot]
-          const staleNames = names.count(
+          const staleNames = names.filter(
             "scheduler names without their agenda task",
             (address, [name]) => taskAt(address)?.maybe_id !== name,
           )
@@ -65,17 +66,30 @@ function schedulerCheck(genesis: Hex, entries: SchedulerEntries) {
             ({ remaining, total_retries }, [address]) =>
               remaining > total_retries || taskAt(address) === undefined,
           )
-          return computed("scheduler agenda integrity", () =>
-            expect({
-              staleNames: staleNames.get(),
+          return computed("scheduler agenda integrity", () => {
+            const stale = [...staleNames.entries()]
+            const findings = {
+              staleNames: stale.length,
               unindexedAgendas: unindexedAgendas.get(),
               invalidRetries: invalidRetries.get(),
-            }).toEqual({
-              staleNames: 0,
-              unindexedAgendas: 0,
-              invalidRetries: 0,
-            }),
-          )
+            }
+            return expect(findings).toEqual(
+              { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 },
+              () => {
+                if (
+                  findings.unindexedAgendas ||
+                  findings.invalidRetries ||
+                  stale.some(([, address]) => taskAt(address) !== undefined)
+                )
+                  return {}
+                return {
+                  fingerprint: findingFingerprint(
+                    stale.map(([[name], address]) => [name, ...address]),
+                  ),
+                }
+              },
+            )
+          })
         },
       }
     },

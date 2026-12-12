@@ -8,19 +8,17 @@ import {
   observations,
 } from "../db/core-schema.ts"
 import { findingScope, type Hex, idSchema } from "../types.ts"
+import { matchesIssueScope, matchingSuppression } from "./known-issues.ts"
 import type { ResultFrame } from "./protocol.ts"
 
-function matchesIssue(
-  issue: KnownIssue,
-  { genesis, checkId, revision, outcome }: ResultFrame,
+export function matchingAcknowledgmentIssue(
+  config: Config,
+  frame: ResultFrame,
 ) {
-  if (issue.genesis !== genesis || issue.checkId !== checkId) return false
-  if (outcome.kind !== "evaluated") return false
-  return issue.revision === revision && issue.status === outcome.status
-}
-
-export function matchingIssue(config: Config, frame: ResultFrame) {
-  return config.knownIssues.find((issue) => matchesIssue(issue, frame))
+  return config.knownIssues.find(
+    (issue) =>
+      issue.fingerprint === undefined && matchesIssueScope(issue, frame),
+  )
 }
 
 function latestPass(core: DatabaseConnection, issue: KnownIssue) {
@@ -92,10 +90,10 @@ export function issueForResult(
     observation.scriptState === "recheck"
   )
     return
-  const issue = matchingIssue(config, observation.payload)
+  const issue = matchingAcknowledgmentIssue(config, observation.payload)
   if (!issue) return
   const current = latestResult(core, issue, true)
-  if (!current || !matchesIssue(issue, current)) return
+  if (!current || !matchesIssueScope(issue, current)) return
   const passSequence = latestPass(core, issue)
   if (observation.sequence > passSequence) return { issue, passSequence }
 }
@@ -174,7 +172,11 @@ function resolveAcknowledgment(
     return
   }
   const issue = config.knownIssues.find(({ id }) => id === command.issueId)
-  if (issue) return { issue, passSequence: latestPass(core, issue) }
+  if (issue)
+    return {
+      issue,
+      passSequence: issue.fingerprint ? undefined : latestPass(core, issue),
+    }
 }
 
 export function executeChatCommand(
@@ -205,11 +207,13 @@ export function executeChatCommand(
         identity,
         command,
       )
-      const issue = acknowledgment?.issue
+      const { issue, passSequence } = acknowledgment ?? {}
       // A Matrix reaction can be an ordinary reaction to a room message.
       if (!issue && command.kind === "ack-message") return
       const reply = issue
-        ? `Acknowledgment recorded for ${issue.id}.`
+        ? issue.fingerprint
+          ? `${issue.id} uses configured suppression.`
+          : `Acknowledgment recorded for ${issue.id}.`
         : command.kind !== "ack"
           ? "This alert no longer identifies an open known issue."
           : "Unknown issue."
@@ -219,8 +223,11 @@ export function executeChatCommand(
           providerId: identity.providerId,
           eventId: identity.eventId,
           ownerUserId: identity.ownerUserId,
-          issueScope: issue && findingScope(issue),
-          passSequence: acknowledgment?.passSequence,
+          issueScope:
+            issue && passSequence !== undefined
+              ? findingScope(issue)
+              : undefined,
+          passSequence,
           reply,
           handledAt: Date.now(),
         })
@@ -246,5 +253,12 @@ function issueStatus(core: DatabaseConnection, config: Config, id?: string) {
     const status = outcome.kind === "evaluated" ? outcome.status : outcome.kind
     observation = `Latest check result ${status} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
   }
-  return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}) is ${isAcknowledged(core, issue) ? "acknowledged" : "unacknowledged"}. ${observation}`
+  const status = issue.fingerprint
+    ? frame && matchingSuppression([issue], frame)
+      ? "suppressed"
+      : "awaiting a matching result"
+    : isAcknowledged(core, issue)
+      ? "acknowledged"
+      : "unacknowledged"
+  return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}) is ${status}. ${observation}`
 }

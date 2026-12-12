@@ -173,6 +173,7 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
 
 exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: stale zero counter for a sender without requests 1`] = `
 {
+  "fingerprint": "0xae4e98018143a0015ca7123e27c7c02312b41b13cb59468686c9188a0053440c",
   "kind": "evaluated",
   "message": "Expected { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 0 }, received { unlistedRequests: 0, unbackedListEntries: 0, duplicateListEntries: 0, sendersWithWrongCounts: 1 }",
   "status": "error",

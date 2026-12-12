@@ -9,7 +9,7 @@ import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
 import { enqueueAlerts } from "./alerts.ts"
 import { applyIncident } from "./incidents.ts"
-import { PROTOCOL_VERSION } from "./protocol.ts"
+import { PROTOCOL_VERSION, type ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 
 function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
@@ -86,6 +86,7 @@ export async function classifyScriptResults(
     "genesisHash" | "getBestHead" | "getFinalizedHead" | "headerAt"
   >,
   signal: AbortSignal,
+  report?: (frame: ResultFrame) => void,
 ) {
   const genesis = source.genesisHash
   const best = source.getBestHead()
@@ -106,6 +107,7 @@ export async function classifyScriptResults(
   if (!batch.length) return true
   // The head feed may deliver finality before its compatible best selection.
   if (!(await ancestry.contains(finalized))) return false
+  const acceptedResults = report && new Map<string, ResultFrame>()
   while (batch.length && current()) {
     signal.throwIfAborted()
     for (const row of batch) {
@@ -114,7 +116,7 @@ export async function classifyScriptResults(
       if (!current()) return false
       const state =
         canonical && row.number > finalized.number ? "provisional" : "settled"
-      core.native
+      const accepted = core.native
         .transaction(() => {
           const update = core.db
             .update(observations)
@@ -125,9 +127,12 @@ export async function classifyScriptResults(
                 eq(observations.id, row.id),
               ),
             )
+          let result: ResultFrame | undefined
           if (row.state === "pending") {
             const observation = update.returning().get()
-            if (!observation) throw new Error("Missing executable observation")
+            if (observation?.payload.kind !== "result")
+              throw new Error("Missing executable observation")
+            result = observation.payload
             observation.incidentId = applyIncident(
               core,
               observation.payload,
@@ -138,7 +143,7 @@ export async function classifyScriptResults(
             // A branch recheck needs only the new membership, not the stored script output.
             update.run()
           }
-          if (canonical) return
+          if (canonical) return result
           handleResult(
             core,
             config,
@@ -156,9 +161,14 @@ export async function classifyScriptResults(
           )
         })
         .immediate()
+      if (accepted) acceptedResults?.set(accepted.checkId, accepted)
     }
     await yieldTurn(undefined, { signal })
     batch = pending.all(genesis, finalized.number)
   }
-  return current()
+  if (!current()) return false
+  // A recovered queue can contain several fresh outcomes for the same check.
+  if (report && acceptedResults)
+    for (const result of acceptedResults.values()) report(result)
+  return true
 }

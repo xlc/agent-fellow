@@ -17,6 +17,7 @@ import {
   executeChatCommand,
   isAcknowledged,
 } from "../../src/core/chat-commands.ts"
+import { KnownIssueReporter } from "../../src/core/known-issues.ts"
 import type { ResultFrame } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
@@ -26,6 +27,8 @@ import {
   observations,
 } from "../../src/db/core-schema.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
+import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
+import { createLogger } from "../../src/logger.ts"
 import { deliverBotMessage } from "../../src/notifications/chat.ts"
 import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
 import { ackActionId } from "../../src/notifications/message.ts"
@@ -202,6 +205,129 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     core.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("configured suppression keeps a specific finding quiet and preserves alert corrections", () => {
+  const fingerprint = findingFingerprint([[1, "shortfall"]])
+  const reviewed: ResultFrame = {
+    ...result,
+    outcome: { ...violation, fingerprint },
+  }
+  const knownIssues = [{ ...issue, fingerprint }]
+  for (const previous of ["none", "pending", "unknown", "delivered"]) {
+    const core = openCoreDatabase(":memory:")
+    try {
+      const config = fixtureConfig()
+      if (previous !== "none")
+        handleResult(core, config, reviewed, reviewed.observedAt)
+      if (previous === "delivered" || previous === "unknown") {
+        const sent = claimNotification(core, reviewed.observedAt)?.request
+        if (!sent) throw new Error("Missing prior unsuppressed send")
+        finishNotification(
+          core,
+          sent.attemptId,
+          previous === "unknown"
+            ? { status: "unknown" }
+            : { status: "delivered" },
+          undefined,
+          reviewed.observedAt,
+        )
+      }
+      config.knownIssues = knownIssues
+      handleResult(core, config, reviewed, reviewed.observedAt)
+      expect(handleResult(core, config, reviewed, reviewed.observedAt)).toBe(
+        false,
+      )
+      expect(core.db.select().from(observations).all()).toHaveLength(1)
+
+      const claim = () =>
+        claimNotification(core, reviewed.observedAt, knownIssues)?.request
+      if (previous === "unknown") {
+        const lookup = claim()
+        if (!lookup)
+          throw new Error("Missing reconciliation for uncertain send")
+        expect(lookup.operation).toBe("reconcile")
+        finishNotification(
+          core,
+          lookup.attemptId,
+          { status: "retryable" },
+          config.notifications[0]?.retry,
+          0,
+        )
+      }
+      expect(claim()).toBeUndefined()
+
+      const changed: ResultFrame = {
+        ...reviewed,
+        id: "different-finding",
+        block: correction.block,
+        sequence: correction.sequence,
+        outcome: {
+          ...violation,
+          fingerprint: findingFingerprint([[2, "shortfall"]]),
+        },
+      }
+      handleResult(core, config, changed, reviewed.observedAt)
+      handleResult(
+        core,
+        config,
+        { ...correction, sequence: changed.sequence + 1 },
+        reviewed.observedAt,
+      )
+      if (previous === "delivered")
+        expect(claim()?.notice.kind).toBe("correction")
+      expect(claim()?.notice).toMatchObject({
+        kind: "alert",
+        resultId: changed.id,
+      })
+    } finally {
+      core.close()
+    }
+  }
+})
+
+test("known findings report only on fresh matches at the hourly interval", () => {
+  const fingerprint = findingFingerprint([[1, "shortfall"]])
+  const reviewed: ResultFrame = {
+    ...result,
+    outcome: { ...violation, fingerprint },
+  }
+  const config = {
+    knownIssues: [{ ...issue, fingerprint }],
+    freshnessMs: 30_000,
+  }
+  const logged: string[] = []
+  let elapsed = 0
+  const reporter = new KnownIssueReporter(
+    config,
+    createLogger({
+      write(line) {
+        logged.push(line)
+      },
+    }),
+    () => elapsed,
+  )
+  const nextHour = reviewed.observedAt + 3_600_000
+  reporter.report(reviewed, reviewed.observedAt)
+  elapsed = 3_599_999
+  reporter.report({ ...reviewed, observedAt: nextHour - 1 }, nextHour - 1)
+  elapsed++
+  reporter.report(reviewed, nextHour)
+  reporter.report(
+    { ...reviewed, observedAt: nextHour, outcome: violation },
+    nextHour,
+  )
+  expect(logged).toHaveLength(1)
+  // A wall-clock adjustment must not extend the hourly cooldown.
+  const latest = { ...reviewed, id: "next-hour", observedAt: 1000 }
+  reporter.report(latest, latest.observedAt)
+  expect(logged).toHaveLength(2)
+  expect(JSON.parse(logged[1] ?? "{}")).toMatchObject({
+    msg: "Known issue persists",
+    issueId: issue.id,
+    resultId: latest.id,
+    block: latest.block,
+  })
 })
 
 test("Telegram commands and inline acknowledgment share the scoped owner contract", async () => {

@@ -1,10 +1,10 @@
 import { inspect, isDeepStrictEqual } from "node:util"
-import type { CheckOutcome, JsonValue } from "../types.ts"
+import type { CheckOutcome, Hex, JsonValue } from "../types.ts"
 import type { InvariantLevel } from "./definition.ts"
 
 const assertion = Symbol("invariant assertion")
 
-type Context = { details?: JsonValue }
+type Context = { details?: JsonValue; fingerprint?: Hex }
 type Diagnostic = Context | (() => Context)
 export type Assertion = {
   readonly [assertion]: { diagnostic?: string; context?: Context }
@@ -84,6 +84,9 @@ export function assertionOutcome(
     kind: "evaluated",
     status: level,
     message: diagnostic,
+    ...(context?.fingerprint === undefined
+      ? {}
+      : { fingerprint: context.fingerprint }),
     ...details,
   }
 }

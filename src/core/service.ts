@@ -11,9 +11,10 @@ import {
   GovernanceDispatcher,
   type GovernanceTarget,
 } from "./governance-dispatcher.ts"
+import { KnownIssueReporter, matchingSuppression } from "./known-issues.ts"
 import { LogForwarder } from "./log-forwarding.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
-import type { DurableFrame, ResultFrame } from "./protocol.ts"
+import type { ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
 import {
@@ -79,9 +80,7 @@ export async function startService(
       )
   }
   const notifications = new NotificationDispatcher(core, config, matrix)
-  const record = (frame: DurableFrame): undefined => {
-    if (handleResult(core, config, frame)) notifications.notify()
-  }
+  const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
   const forwarding = config.logForwarding.length
     ? new LogForwarder(config, (id, text, signal) =>
@@ -105,23 +104,38 @@ export async function startService(
     if (chain.monitor) {
       const projected = monitorConfig(config, chain)
       tasks.push(
-        supervise(chain, "monitor", running, (ready) =>
-          runMonitorSession(entry, chain.genesis, projected, running, {
-            record,
+        supervise(chain, "monitor", running, (ready) => {
+          const suppressed = new Map<string, ResultFrame>()
+          return runMonitorSession(entry, chain.genesis, projected, running, {
+            record(frame) {
+              if (!handleResult(core, config, frame)) return
+              notifications.notify()
+              if (
+                frame.kind === "result" &&
+                matchingSuppression(config.knownIssues, frame)
+              )
+                suppressed.set(frame.checkId, frame)
+            },
             log: forwardMonitorLogs
               ? (line) => forwarding?.record("monitor", line, chain.genesis)
               : undefined,
             status(frame, session) {
               if (frame.kind === "health" && frame.state.kind === "ready") {
-                ready({
-                  block: frame.state.block,
-                  sequence: frame.state.sequence,
-                })
-                governance.ready(session, frame.state.sequence)
+                const { block, sequence } = frame.state
+                ready({ block, sequence })
+                governance.ready(session, sequence)
+                for (const result of suppressed.values()) {
+                  if (
+                    result.sequence === sequence &&
+                    result.block.hash === block.hash
+                  )
+                    knownIssues.report(result)
+                }
+                suppressed.clear()
               }
             },
-          }),
-        ),
+          })
+        }),
       )
     }
     if (chain.checks.length || hasScriptWork(core, chain.genesis)) {
@@ -134,6 +148,7 @@ export async function startService(
             running,
             () => notifications.notify(),
             ready,
+            (frame) => knownIssues.report(frame),
           ),
         ),
       )

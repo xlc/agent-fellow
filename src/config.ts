@@ -221,6 +221,7 @@ const configSchema = z.strictObject({
         checkId: idSchema,
         revision: idSchema,
         status: z.enum(["warning", "error"]),
+        fingerprint: hashSchema.optional(),
       }),
     )
     .default([]),

@@ -15,6 +15,7 @@ import {
   recordScriptResult,
 } from "../../src/core/script-observations.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
+import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 
 test("a completed executable survives restart and dispatch waits for branch classification", async () => {
@@ -238,6 +239,51 @@ test("a completed executable survives restart and dispatch waits for branch clas
       resultId: currentViolation,
       isRepeated: true,
     })
+
+    const fingerprint = findingFingerprint([[1, "reviewed"]])
+    const suppression = {
+      ...config,
+      knownIssues: [
+        {
+          id: "reviewed",
+          genesis,
+          checkId: "external",
+          revision: "1",
+          status: "error" as const,
+          fingerprint,
+        },
+      ],
+    }
+    const recordReviewed = () =>
+      recordScriptResult(
+        core,
+        genesis,
+        "external",
+        "1",
+        surviving,
+        {
+          kind: "evaluated",
+          status: "error",
+          message: "Reviewed violation",
+          fingerprint,
+        },
+        Date.now(),
+      )
+    recordReviewed()
+    const latestPass = record(surviving, "ok")
+    const reports: string[] = []
+    await classifyScriptResults(core, suppression, source, signal, (result) => {
+      reports.push(result.id)
+    })
+    expect(reports).toEqual([latestPass])
+    const latestViolation = recordReviewed()
+    await classifyScriptResults(core, suppression, source, signal, (result) => {
+      reports.push(result.id)
+    })
+    expect(reports).toEqual([latestPass, latestViolation])
+    expect(
+      claimNotification(core, Date.now(), suppression.knownIssues),
+    ).toBeNull()
   } finally {
     source.close()
     core.close()

@@ -155,7 +155,7 @@ Persist check outcomes, incidents, action attempts, referendum IDs, votes, and n
 
 Rules map an evaluated warning/error to configured actions. Track alert delivery by incident, notification route, and severity. The core applies the configured repeat policy before queuing a delivery. Keep notification retries independent from governance retries.
 
-Notify as soon as a best-head result commits. Include the block hash and the provisional status. If a fork orphans the block, retain the violation and its block hash as bug evidence. Include the updated branch status in queued alerts and send a follow-up for alerts already delivered. Record the replacement evaluation separately and revalidate pending actions before signing.
+Notify as soon as an unsuppressed best-head violation commits and matches an alert rule. Include the block hash and the provisional status. Configured suppression keeps the observation and incident and reports fresh matches periodically in the local log. If a fork orphans the block, retain the violation and its block hash as bug evidence. Include the updated branch status in queued alerts and send a follow-up for alerts already delivered. Record the replacement evaluation separately and revalidate pending actions before signing.
 
 The governance executor:
 

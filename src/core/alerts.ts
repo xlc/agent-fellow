@@ -11,7 +11,8 @@ import {
   notificationRequestSchema,
   notificationResultSchema,
 } from "../notifications/protocol.ts"
-import { isAcknowledged, matchingIssue } from "./chat-commands.ts"
+import { isAcknowledged, matchingAcknowledgmentIssue } from "./chat-commands.ts"
+import { matchingSuppression } from "./known-issues.ts"
 import type { DurableFrame } from "./protocol.ts"
 
 type Correction = Extract<DurableFrame, { kind: "correction" }>
@@ -21,10 +22,12 @@ function nextAlert(
   core: DatabaseConnection,
   scope: readonly string[],
   reminderCutoff: number | null,
+  knownEvidence: string,
 ): "initial" | "reminder" | null {
   const upperBound = JSON.stringify(scope)
   // Alert keys append a comma and the evidence ID. The closing bracket bounds
   // this scope so the deduplication index can skip unrelated incident history.
+  // A formerly sent baseline must not use up the first alert for changed evidence.
   const history = core.native
     .query<
       {
@@ -32,7 +35,7 @@ function nextAlert(
         busy: 0 | 1 | null
         lastFinishedAt: number | null
       },
-      [string, string]
+      [string, string, string]
     >(
       `SELECT max(o.orphaned=0) AS hasSurvivingAlert,
         max(a.status IN ('pending', 'running', 'unknown')) AS busy,
@@ -41,9 +44,14 @@ function nextAlert(
       JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
       LEFT JOIN attempts t ON t.action_id=a.id
         AND t.status IN ('delivered', 'retryable', 'permanent')
-      WHERE a.dedup_key>=?1 AND a.dedup_key<?2`,
+      WHERE a.dedup_key>=?1 AND a.dedup_key<?2 AND a.status!='superseded'
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(?3) known
+          WHERE json_extract(known.value,'$[0]')=o.revision
+            AND json_extract(known.value,'$[1]')=json_extract(o.payload,'$.outcome.fingerprint')
+        )`,
     )
-    .get(`${upperBound.slice(0, -1)},`, upperBound)
+    .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence)
   if (!history?.hasSurvivingAlert) return "initial"
   if (
     reminderCutoff === null ||
@@ -98,12 +106,23 @@ export function enqueueAlerts(
     return
   const { status, message } = frame.outcome
   if (status === "ok") return
-  const issue = matchingIssue(config, frame)
+  if (matchingSuppression(config.knownIssues, frame)) return
+  const issue = matchingAcknowledgmentIssue(config, frame)
   if (issue && isAcknowledged(core, issue)) return
   const source = config.chains.find((chain) => chain.genesis === frame.genesis)
   if (!source) throw new Error("Unconfigured observation source")
   const age = now - frame.observedAt
   const canRemind = canonical && age >= 0 && age <= config.freshnessMs
+  const knownEvidence = JSON.stringify(
+    config.knownIssues.flatMap((issue) =>
+      issue.genesis === frame.genesis &&
+      issue.checkId === frame.checkId &&
+      issue.status === status &&
+      issue.fingerprint
+        ? [[issue.revision, issue.fingerprint]]
+        : [],
+    ),
+  )
   for (const rule of config.rules) {
     if (
       rule.sourceGenesis !== frame.genesis ||
@@ -128,7 +147,7 @@ export function enqueueAlerts(
         canRemind && action.repeat.kind === "interval"
           ? frame.observedAt - action.repeat.intervalMs
           : null
-      const alert = nextAlert(core, scope, reminderCutoff)
+      const alert = nextAlert(core, scope, reminderCutoff, knownEvidence)
       if (!alert) continue
       const delivery: NotificationDelivery = {
         deliveryId: crypto.randomUUID(),

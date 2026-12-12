@@ -1,6 +1,6 @@
 # Collectives Scheduler lookups point to empty agenda slots
 
-Verified on 11 December 2026 at finalized Collectives block **10,310,574** (`0x2d937f28290f59a99b86531e5b8ad663bcdc2373dc8ed7763d2ce996b358fc8c`, runtime spec version `2007000`). Invariant `collectives-scheduler`.
+Verified on 11 December 2026 at finalized Collectives block **10,310,574** (`0x2d937f28290f59a99b86531e5b8ad663bcdc2373dc8ed7763d2ce996b358fc8c`, runtime spec version `2007000`). Invariant `scheduler-integrity`.
 
 A name in `Scheduler.Lookup` should resolve to an agenda task with the same name. The runtime can retain failed agenda records after removing their lookup. The entries below are lookup records whose agenda slots are empty. [Scheduler task placement](https://github.com/paritytech/polkadot-sdk/blob/0ef46015315b7fb3579422d3ce0f20951dc36d7d/substrate/frame/scheduler/src/lib.rs#L991-L1002) · [Scheduler task servicing](https://github.com/paritytech/polkadot-sdk/blob/0ef46015315b7fb3579422d3ce0f20951dc36d7d/substrate/frame/scheduler/src/lib.rs#L1302-L1394)
 

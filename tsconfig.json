@@ -14,5 +14,6 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
-  }
+  },
+  "exclude": ["data", "node_modules"]
 }

@@ -3,6 +3,7 @@ import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub, collectives } from "../../.papi/descriptors/dist/index.js"
 import * as alliance from "../../checks/collectives/alliance.ts"
+import collectivesChecks from "../../checks/collectives/index.ts"
 import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
 import {
   ambassadorRanks,
@@ -12,6 +13,7 @@ import {
   secretaryRanks,
 } from "../../checks/collectives/ranks.ts"
 import { totalIssuance } from "../../checks/shared/total-issuance.ts"
+import exampleConfig from "../../config.example.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -25,6 +27,54 @@ import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import { fixture, ok, referenceCodeHash, remove } from "./polkadot-fixture.ts"
+
+test("Collectives Scheduler fingerprints the reviewed stale lookups and notices changed evidence", async () => {
+  const schedulerIntegrity = collectivesChecks.schedulerIntegrity
+  if (!schedulerIntegrity) throw new Error("Missing Scheduler invariant")
+  using f = await fixture(collectivesGenesis, { schedulerIntegrity })
+  const { query } = await getTypedCodecs(collectives)
+  const lookup = (name: Hex, at: number) =>
+    f.row(
+      f.key("Scheduler", "Lookup", name),
+      query.Scheduler.Lookup.value.enc([at, 0]),
+    )
+  const first = lookup(
+    "0xe492436ec0a0e5c41512d77b22bffad5c121081ad7ac6e51f751b867fc8c3181",
+    5_837_435,
+  )
+  const second = lookup(
+    "0x2b3f31ce18f6c674672d779600b06bd41a848e42405a2241bf98c04203b92a6a",
+    5_842_897,
+  )
+  const baseline = exampleConfig.knownIssues?.find(
+    ({ checkId }) => checkId === "scheduler-integrity",
+  )?.fingerprint
+  if (!baseline) throw new Error("Missing reviewed Scheduler fingerprint")
+  expect(f.run([f.ready, second, first])[0]).toMatchObject({
+    fingerprint: baseline,
+  })
+  const changed = lookup(`0x${"01".repeat(32)}`, 5_842_897)
+  expect(f.run([remove(second), changed])[0]).not.toMatchObject({
+    fingerprint: baseline,
+  })
+  expect(f.run([remove(changed), second])[0]).toMatchObject({
+    fingerprint: baseline,
+  })
+  const occupiedAgenda = f.row(
+    f.key("Scheduler", "Agenda", 5_837_435),
+    query.Scheduler.Agenda.value.enc([
+      {
+        priority: 0,
+        call: { type: "Inline", value: new Uint8Array() },
+        origin: { type: "system", value: { type: "Root", value: undefined } },
+      },
+    ]),
+  )
+  const occupied = f.run([occupiedAgenda])[0]
+  expect(occupied).toMatchObject({ kind: "evaluated", status: "error" })
+  expect(occupied).not.toHaveProperty("fingerprint")
+  expect(f.run([remove(first), remove(second)])).toEqual([ok])
+})
 
 test("Alliance checks reconcile roles, retirement notices, active proposals and votes", async () => {
   using f = await fixture(collectivesGenesis, {

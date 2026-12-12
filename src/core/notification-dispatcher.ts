@@ -120,7 +120,11 @@ export class NotificationDispatcher {
     if (signal.aborted) return
     recoverNotifications(this.core, Date.now())
     while (!signal.aborted) {
-      const claimed = claimNotification(this.core, Date.now())
+      const claimed = claimNotification(
+        this.core,
+        Date.now(),
+        this.config.knownIssues,
+      )
       if (!claimed) {
         await this.#wait(signal)
         continue

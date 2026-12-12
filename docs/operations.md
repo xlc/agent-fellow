@@ -236,9 +236,17 @@ Every route using that device must point to the same state directory and homeser
 
 Reconciliation returns `unknown` for sends without a receipt. [Beeper Matrix adapter](https://github.com/beeper/chat-adapter-matrix)
 
+### Suppress reviewed findings
+
+Add a `fingerprint` to a `knownIssues` entry to suppress a reviewed finding at startup. Use the chain genesis, check ID, revision, severity, and fingerprint from the reviewed result. Inspect the stored result with [inspect-state](#inspect-persisted-state). Only checks that emit a fingerprint support configured suppression. Review the underlying evidence before copying a fingerprint. The [example configuration](../config.example.ts) includes the reviewed Relay HRMP counter differences and Collectives Scheduler lookups.
+
+A matching result opens or updates its incident and bypasses alert delivery. Changed evidence, including a partial repair that leaves a different set of failures, goes through the configured notification rules. A pass stops the local status lines. Removing the configuration entry restores normal alerting for future results. A queued send or safe retry is dropped if its evidence matches a configured suppression when the core claims it. The core still reconciles uncertain deliveries and corrects alerts already delivered on an orphaned branch. Governance rules continue to apply.
+
+The core prints an informational `Known issue persists` line on the first fresh match and at most once per hour per issue while fresh matches continue. The line identifies the block and recorded result and stays in the local service log. The hourly limit starts over on a core restart.
+
 ### Acknowledge known issues in chat
 
-Add issues to `knownIssues` and enable the built-in provider's `commands`. Use provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. [Configuration schema](../src/config.ts)
+Add issues without a `fingerprint` to `knownIssues` and enable the built-in provider's `commands`. Use provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. [Configuration schema](../src/config.ts)
 
 | Provider | Command prefix | Acknowledge a matching alert | Reply |
 | --- | --- | --- | --- |

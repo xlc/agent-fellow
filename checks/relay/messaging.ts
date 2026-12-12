@@ -1,6 +1,7 @@
 import { relay } from "../../.papi/descriptors/dist/index.js"
 import { relayGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
+import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import {
   keyedStorage,
   storageFor,
@@ -213,29 +214,45 @@ export const hrmpOpenRequests = defineProfiledCheck(
         const recorded = storage.map(counts)
         return computed("HRMP open request integrity", () => {
           const missing = new Set(calculated.keys())
-          let mismatchedCounts = 0
+          const differences: [number, string | null, string][] = []
           for (const [key, count] of recorded.entries()) {
             const sender = counts.encode(key)
-            if (
-              !missing.delete(sender) ||
-              BigInt(count) !== calculated.get(sender)[0]
-            )
-              mismatchedCounts++
+            const present = missing.delete(sender)
+            const difference = BigInt(count) - (calculated.get(sender)[0] ?? 0n)
+            if (!present || difference !== 0n)
+              differences.push([key[0], "recorded", difference.toString()])
+          }
+          for (const sender of missing) {
+            const [paraId] = counts.decodeKey(sender)
+            differences.push([
+              paraId,
+              null,
+              (calculated.get(sender)[0] ?? 0n).toString(),
+            ])
           }
           const list = queued.get() ?? []
-          return expect({
+          const findings = {
             unlistedRequests: unlisted.get(),
             unbackedListEntries: list.filter(
               (channel) => !pending.has([channel]),
             ).length,
             duplicateListEntries: list.length - listed.get().size,
-            sendersWithWrongCounts: mismatchedCounts + missing.size,
-          }).toEqual({
-            unlistedRequests: 0,
-            unbackedListEntries: 0,
-            duplicateListEntries: 0,
-            sendersWithWrongCounts: 0,
-          })
+            sendersWithWrongCounts: differences.length,
+          }
+          return expect(findings).toEqual(
+            {
+              unlistedRequests: 0,
+              unbackedListEntries: 0,
+              duplicateListEntries: 0,
+              sendersWithWrongCounts: 0,
+            },
+            () =>
+              findings.unlistedRequests ||
+              findings.unbackedListEntries ||
+              findings.duplicateListEntries
+                ? {}
+                : { fingerprint: findingFingerprint(differences) },
+          )
         })
       },
     }

@@ -184,6 +184,11 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
           "toleranceDot": "2000",
         },
       },
+      {
+        "category": "general",
+        "id": "scheduler-integrity",
+        "module": "checks/collectives/index.ts",
+      },
     ],
   },
   {
@@ -252,6 +257,11 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
         "settings": {
           "toleranceDot": "30000",
         },
+      },
+      {
+        "category": "general",
+        "id": "hrmp-open-requests",
+        "module": "checks/relay/index.ts",
       },
     ],
   },

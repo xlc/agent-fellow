@@ -35,6 +35,8 @@ invariants: [
 
 Each chain runs the module against its own pinned state and records its own outcomes. A shared check can use one PAPI storage binding when its entries match across chains. If a supported chain has a different layout, give it a binding from its own descriptor and use the same evaluation function. Review runtime semantics for each target chain. Rules and known issues refer to the chain genesis and check ID. Each check ID must be unique within its chain. Renaming an export changes the recorded identity and requires updating configuration references. Configurations can also register an invariant group for multiple chains using `sharedInvariants`. Set `monitor: {}` on a chain that receives all its checks through `sharedInvariants`.
 
+A failing check can attach a `fingerprint` in its assertion context to support [configured suppression](operations.md#suppress-reviewed-findings). Pass fixed-order rows to `findingFingerprint` with identities and discrepancy values for every failure represented by the fingerprint. The helper normalizes row order. Omit the fingerprint if a failure lacks that evidence. Keep volatile block context and diagnostic wording out of the fingerprint, and update the check revision if the fingerprint's meaning changes.
+
 `frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
 ### Polkadot checks

@@ -54,7 +54,7 @@ export default defineConfig({
         invariants: [
           {
             module: "./checks/collectives/index.ts",
-            checks: accountChecks("2000"),
+            checks: [...accountChecks("2000"), { id: "scheduler-integrity" }],
           },
         ],
       },
@@ -67,7 +67,10 @@ export default defineConfig({
       rpc: "ws://polkadot:9944",
       monitor: {
         invariants: [
-          { module: "./checks/relay/index.ts", checks: accountChecks("30000") },
+          {
+            module: "./checks/relay/index.ts",
+            checks: [...accountChecks("30000"), { id: "hrmp-open-requests" }],
+          },
         ],
       },
     },
@@ -102,7 +105,43 @@ export default defineConfig({
   notifications: [
     { id: "ops", providerId: "ops", destination: "slack:C0123456789" },
   ],
+  knownIssues: [
+    {
+      // docs/known-issues/collectives-stale-scheduler-lookups.md
+      id: "collectives-stale-scheduler-lookups",
+      genesis: collectivesGenesis,
+      checkId: "scheduler-integrity",
+      revision: "1",
+      status: "error",
+      fingerprint:
+        "0x25d60f6283a7ad0b2273ac796061c8548cb37505c14a0eb5e7987e8a753a9370",
+    },
+    {
+      // docs/known-issues/relay-hrmp-pending-request-counts.md
+      id: "relay-hrmp-pending-request-counts",
+      genesis: relayGenesis,
+      checkId: "hrmp-open-requests",
+      revision: "1",
+      status: "error",
+      fingerprint:
+        "0xeea032032151249250375212eee52a8371dc77408339a929ffaa4bff96adabfd",
+    },
+  ],
   rules: [
+    {
+      id: "collectives-scheduler",
+      sourceGenesis: collectivesGenesis,
+      checkId: "scheduler-integrity",
+      status: "error",
+      actions: [{ kind: "notify", notificationId: "ops" }],
+    },
+    {
+      id: "hrmp-open-requests",
+      sourceGenesis: relayGenesis,
+      checkId: "hrmp-open-requests",
+      status: "error",
+      actions: [{ kind: "notify", notificationId: "ops" }],
+    },
     {
       id: "issuance-violation",
       sourceGenesis: assetHubGenesis,

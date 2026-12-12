@@ -111,6 +111,7 @@ export const actions = sqliteTable(
     }),
     uniqueIndex("actions_dedup").on(t.dedupKey),
     index("actions_due").on(t.status, t.nextAttemptAt),
+    index("actions_evidence_kind").on(t.genesis, t.evidence, t.kind),
   ],
 )
 

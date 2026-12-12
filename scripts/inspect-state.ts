@@ -14,8 +14,36 @@ type Selection = {
   key?: string
   prefix?: string
   child?: string
-  result?: { genesis: Hex; id: string }
   limit: number
+}
+
+function readDatabase<T>(path: string, read: (db: Database) => T) {
+  using db = new Database(path, { readonly: true, strict: true })
+  db.exec("PRAGMA busy_timeout = 2000")
+  return db.transaction(read)(db)
+}
+
+export function inspectResult(path: string, genesis: Hex, id: string) {
+  return readDatabase(path, (db) => {
+    if (
+      !db
+        .query(
+          "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'observations'",
+        )
+        .get()
+    )
+      throw new Error("Select the core database to inspect a result")
+    const row = db
+      .query<{ payload: string; orphaned: number }, [Hex, string]>(
+        "SELECT payload, orphaned FROM observations WHERE genesis = ? AND id = ?",
+      )
+      .get(genesis, id)
+    if (!row) throw new Error("Result not found for this chain")
+    const result: DurableFrame = JSON.parse(row.payload)
+    if (result.kind !== "result")
+      throw new Error("Observation is a fork correction")
+    return { database: "core", result, orphaned: Boolean(row.orphaned) }
+  })
 }
 
 function cachedRows(
@@ -47,7 +75,7 @@ function cachedRows(
 }
 
 export function inspectState(path: string, options: Selection) {
-  const { key, prefix, child, limit, result } = options
+  const { key, prefix, child, limit } = options
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Use a row limit between 1 and 1000")
   if (key !== undefined && prefix !== undefined)
@@ -55,107 +83,85 @@ export function inspectState(path: string, options: Selection) {
   const readRaw = key !== undefined || prefix !== undefined
   if (child !== undefined && !readRaw)
     throw new Error("Select a key or prefix for the child trie")
-  if (result && readRaw) throw new Error("Select a result or cached storage")
-  const db = new Database(path, { readonly: true, strict: true })
-  try {
-    db.exec("PRAGMA busy_timeout = 2000")
-    return db.transaction(() => {
-      const tables = new Set(
-        db
-          .query<{ name: string }, []>(
-            "SELECT name FROM sqlite_schema WHERE type='table'",
-          )
-          .all()
-          .map((row) => row.name),
-      )
-      if (tables.has("monitor_checkpoint")) {
-        if (result)
-          throw new Error("Select the core database to inspect a result")
-        const checkpoint = db
-          .query<
-            {
-              genesis: Hex
-              generation: string | null
-              best: string | null
-              finalized: string | null
-              sequence: number
-            },
-            []
-          >(
-            "SELECT genesis,generation,best,finalized,sequence FROM monitor_checkpoint WHERE singleton=1",
-          )
-          .get()
-        if (!checkpoint) throw new Error("Missing monitor checkpoint")
-        const best: HeadContext | null =
-          checkpoint.best && JSON.parse(checkpoint.best)
-        const pending = db
-          .query(
-            "SELECT id,sequence, json_extract(CAST(frame AS TEXT),'$.block.hash') AS blockHash FROM result_outbox ORDER BY sequence,ordinal LIMIT ?",
-          )
-          .all(limit)
-        return {
-          database: "monitor",
-          ...checkpoint,
-          best: best?.block ?? null,
-          finalized: checkpoint.finalized && JSON.parse(checkpoint.finalized),
-          pending,
-          ...(readRaw
-            ? { cached: cachedRows(db, checkpoint.generation, options) }
-            : {}),
-        }
-      }
-      if (!tables.has("observations"))
-        throw new Error("Unrecognized agent-fellow database")
-      if (readRaw)
-        throw new Error("Select a monitor database to inspect cached storage")
-      if (result) {
-        const row = db
-          .query<{ payload: string; orphaned: number }, [Hex, string]>(
-            "SELECT payload, orphaned FROM observations WHERE genesis = ? AND id = ?",
-          )
-          .get(result.genesis, result.id)
-        if (!row) throw new Error("Result not found for this chain")
-        const frame: DurableFrame = JSON.parse(row.payload)
-        if (frame.kind !== "result")
-          throw new Error("Observation is a fork correction")
-        return {
-          database: "core",
-          result: frame,
-          orphaned: Boolean(row.orphaned),
-        }
-      }
-      const observations = db
+  return readDatabase(path, (db) => {
+    const tables = new Set(
+      db
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_schema WHERE type='table'",
+        )
+        .all()
+        .map((row) => row.name),
+    )
+    if (tables.has("monitor_checkpoint")) {
+      const checkpoint = db
+        .query<
+          {
+            genesis: Hex
+            generation: string | null
+            best: string | null
+            finalized: string | null
+            sequence: number
+          },
+          []
+        >(
+          "SELECT genesis,generation,best,finalized,sequence FROM monitor_checkpoint WHERE singleton=1",
+        )
+        .get()
+      if (!checkpoint) throw new Error("Missing monitor checkpoint")
+      const best: HeadContext | null =
+        checkpoint.best && JSON.parse(checkpoint.best)
+      const pending = db
         .query(
-          `SELECT genesis, id, sequence, block_hash AS blockHash, block_number AS blockNumber,
+          "SELECT id,sequence, json_extract(CAST(frame AS TEXT),'$.block.hash') AS blockHash FROM result_outbox ORDER BY sequence,ordinal LIMIT ?",
+        )
+        .all(limit)
+      return {
+        database: "monitor",
+        ...checkpoint,
+        best: best?.block ?? null,
+        finalized: checkpoint.finalized && JSON.parse(checkpoint.finalized),
+        pending,
+        ...(readRaw
+          ? { cached: cachedRows(db, checkpoint.generation, options) }
+          : {}),
+      }
+    }
+    if (!tables.has("observations"))
+      throw new Error("Unrecognized agent-fellow database")
+    if (readRaw)
+      throw new Error("Select a monitor database to inspect cached storage")
+    const observations = db
+      .query(
+        `SELECT genesis, id, sequence, block_hash AS blockHash, block_number AS blockNumber,
                   check_id AS checkId, orphaned, json_extract(payload, '$.kind') AS kind,
                   json_extract(payload, '$.outcome.kind') AS outcome,
                   json_extract(payload, '$.outcome.status') AS status
            FROM observations ORDER BY rowid DESC LIMIT ?`,
-        )
-        .all(limit)
-      const governance = db
-        .query<
-          {
-            id: string
-            evidence: string
-            destination: string
-            status: string
-            referendumIndex: number | null
-            decision: string | null
-          },
-          [number]
-        >(
-          "SELECT id, evidence, destination, status, referendum_index AS referendumIndex, governance_decision AS decision FROM actions WHERE kind='pause' ORDER BY rowid DESC LIMIT ?",
-        )
-        .all(limit)
-        .map((row) => ({
-          ...row,
-          decision:
-            typeof row.decision === "string" ? JSON.parse(row.decision) : null,
-        }))
-      const governanceAttempts = db
-        .query(
-          `SELECT id, action_id AS actionId, status,
+      )
+      .all(limit)
+    const governance = db
+      .query<
+        {
+          id: string
+          evidence: string
+          destination: string
+          status: string
+          referendumIndex: number | null
+          decision: string | null
+        },
+        [number]
+      >(
+        "SELECT id, evidence, destination, status, referendum_index AS referendumIndex, governance_decision AS decision FROM actions WHERE kind='pause' ORDER BY rowid DESC LIMIT ?",
+      )
+      .all(limit)
+      .map((row) => ({
+        ...row,
+        decision:
+          typeof row.decision === "string" ? JSON.parse(row.decision) : null,
+      }))
+    const governanceAttempts = db
+      .query(
+        `SELECT id, action_id AS actionId, status,
                 coalesce(json_extract(request,'$.signed.genesis'),json_extract(request,'$.genesis')) AS genesis,
                 coalesce(json_extract(request,'$.reservation.evidence'),json_extract(request,'$.evidence')) AS evidence,
                 coalesce(json_extract(request,'$.signed.operation.kind'),json_extract(request,'$.operation.kind')) AS operation,
@@ -163,13 +169,10 @@ export function inspectState(path: string, options: Selection) {
                 json_extract(receipt,'$.reason') AS unresolvedReason,
                 json_extract(receipt,'$.block.hash') AS finalizedBlock
          FROM attempts WHERE signer_lane IS NOT NULL ORDER BY rowid DESC LIMIT ?`,
-        )
-        .all(limit)
-      return { database: "core", observations, governance, governanceAttempts }
-    })()
-  } finally {
-    db.close()
-  }
+      )
+      .all(limit)
+    return { database: "core", observations, governance, governanceAttempts }
+  })
 }
 if (import.meta.main) {
   const options = await yargs(hideBin(process.argv))
@@ -233,20 +236,14 @@ if (import.meta.main) {
       const { child, genesis, key, limit, prefix, result } = options
       if (genesis !== undefined && result === undefined)
         throw new Error("Select --result or --config with --genesis")
-      const selectedResult =
+      const state =
         result === undefined
-          ? undefined
-          : {
-              genesis: hashSchema.parse(genesis),
-              id: idSchema.parse(result),
-            }
-      const state = inspectState(options.database, {
-        child,
-        key,
-        prefix,
-        limit,
-        result: selectedResult,
-      })
+          ? inspectState(options.database, { child, key, prefix, limit })
+          : inspectResult(
+              options.database,
+              hashSchema.parse(genesis),
+              idSchema.parse(result),
+            )
       console.log(JSON.stringify(state, null, 2))
     } else {
       throw new Error("Select --database or --config")

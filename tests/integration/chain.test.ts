@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub } from "../../.papi/descriptors/dist/index.js"
-import { inspectState } from "../../scripts/inspect-state.ts"
+import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
@@ -444,26 +444,20 @@ test("an account reference alert retains its block evidence after a fork and res
       throw new Error("Expected account alert")
     const { resultId } = alert.notice
     expect(() =>
-      inspectState(path, {
-        limit: 1,
-        result: { genesis: otherGenesis, id: resultId },
-      }),
+      inspectResult(path, otherGenesis, resultId),
     ).toThrowErrorMatchingSnapshot("result lookup is scoped to its chain")
-    const inspect = () => {
-      const lookup = Bun.spawnSync([
-        process.execPath,
-        join(root, "scripts/inspect-state.ts"),
-        "--database",
-        path,
-        "--genesis",
-        genesis,
-        "--result",
-        resultId,
-      ])
-      expect(lookup.exitCode, lookup.stderr.toString()).toBe(0)
-      return JSON.parse(lookup.stdout.toString())
-    }
-    const evidence = inspect()
+    const lookup = Bun.spawnSync([
+      process.execPath,
+      join(root, "scripts/inspect-state.ts"),
+      "--database",
+      path,
+      "--genesis",
+      genesis,
+      "--result",
+      resultId,
+    ])
+    expect(lookup.exitCode, lookup.stderr.toString()).toBe(0)
+    const evidence = JSON.parse(lookup.stdout.toString())
     expect(evidence).toMatchObject({
       orphaned: false,
       result: {
@@ -485,13 +479,14 @@ test("an account reference alert retains its block evidence after a fork and res
       originalDeliveryId: alert.deliveryId,
       replacement: { hash: right.hash },
     })
-    expect(inspect()).toEqual({ ...evidence, orphaned: true })
+    const orphanedEvidence = { ...evidence, orphaned: true }
+    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
     await Bun.write(log, "")
     child = launchCli(config, log)
     await until("account check after restart", () => readyAt(right.hash))
-    expect(inspect()).toEqual({ ...evidence, orphaned: true })
+    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
   } finally {
     child?.kill("SIGTERM")
     await child?.exited

@@ -6,6 +6,7 @@ import { inspectState } from "../../scripts/inspect-state.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
+import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import { checkOperatorStartup } from "../../src/operator/preflight.ts"
 import { assetHubStarter } from "../../src/operator/starter.ts"
 import {
@@ -13,13 +14,113 @@ import {
   operatorStatus,
 } from "../../src/operator/status.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
-import { otherGenesis } from "../fixtures/monitor-replay.ts"
+import {
+  monitorReplayFixture,
+  otherGenesis,
+} from "../fixtures/monitor-replay.ts"
 import {
   launchCli,
   loopback,
   root,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
+
+test("operator status shows configured suppression for the latest surviving result", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "fellow-operator-suppression-"),
+  )
+  const { result, correction } = monitorReplayFixture()
+  const checkId = "fixture-accounting"
+  const revision = "1"
+  const outcome = {
+    kind: "evaluated",
+    status: "error",
+    message: "Reviewed violation",
+    fingerprint: findingFingerprint([[1]]),
+  } as const
+  const reviewed = { ...result, checkId, revision, outcome }
+  const changed = {
+    ...reviewed,
+    id: "changed-finding",
+    sequence: reviewed.sequence + 1,
+    block: correction.block,
+    outcome: { ...outcome, fingerprint: findingFingerprint([[2]]) },
+  }
+  const config = validateConfig(
+    {
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis: reviewed.genesis,
+          label: "Fixture",
+          rpc: "ws://fixture",
+          monitor: {
+            invariants: [
+              {
+                module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                checks: [{ id: checkId }],
+              },
+            ],
+          },
+        },
+      ],
+      knownIssues: [
+        {
+          id: "reviewed-finding",
+          genesis: reviewed.genesis,
+          checkId,
+          revision,
+          status: outcome.status,
+          fingerprint: outcome.fingerprint,
+        },
+      ],
+    },
+    directory,
+  )
+  const status = () => operatorStatus(config, undefined, reviewed.observedAt)
+  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  try {
+    recordFrame(core, reviewed)
+    const matched = await status()
+    expect(matched.chains[0]?.checks[0]).toMatchObject({
+      result: { status: "error" },
+      suppressedBy: "reviewed-finding",
+    })
+    expect(formatOperatorStatus(matched)).toMatchInlineSnapshot(`
+      "Fixture (0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+        Waiting for the first monitor checkpoint
+        fixture-accounting (1) — error · suppressed by reviewed-finding · 0s old · checkpoint or core database unavailable"
+    `)
+
+    recordFrame(core, changed)
+    expect((await status()).chains[0]?.checks[0]).toMatchObject({
+      result: { sequence: changed.sequence, status: "error" },
+      suppressedBy: null,
+    })
+
+    recordFrame(core, {
+      ...correction,
+      sequence: changed.sequence + 1,
+      block: reviewed.block,
+      orphanedResultId: changed.id,
+    })
+    expect((await status()).chains[0]?.checks[0]?.suppressedBy).toBe(
+      "reviewed-finding",
+    )
+    recordFrame(core, {
+      ...correction,
+      id: "orphaned-reviewed-finding",
+      sequence: changed.sequence + 2,
+    })
+    expect((await status()).chains[0]?.checks[0]).toMatchObject({
+      result: null,
+      suppressedBy: null,
+    })
+  } finally {
+    core.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test("operator startup and monitoring skip child RPC outside Asset Hub", async () => {
   const node = new RpcFixture()

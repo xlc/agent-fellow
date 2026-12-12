@@ -244,6 +244,8 @@ A matching result opens or updates its incident and bypasses alert delivery. Cha
 
 The core prints an informational `Known issue persists` line on the first fresh match and at most once per hour per issue while fresh matches continue. The line identifies the block and recorded result and stays in the local service log. The hourly limit starts over on a core restart.
 
+`bun run operator status` displays the issue ID beside the latest surviving result when its evidence matches a configured suppression. JSON output exposes the ID in `suppressedBy` for each check.
+
 ### Acknowledge known issues in chat
 
 Add issues without a `fingerprint` to `knownIssues` and enable the built-in provider's `commands`. Use provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. [Configuration schema](../src/config.ts)

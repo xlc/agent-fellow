@@ -3,17 +3,10 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { BlockRef } from "../chain/source.ts"
 import { type Config, monitorConfig } from "../config.ts"
+import { findKnownIssue } from "../core/known-issues.ts"
+import type { ResultFrame } from "../core/protocol.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
-
-type CheckResult = {
-  blockNumber: number
-  blockHash: string
-  sequence: number
-  observedAt: number
-  outcome: string
-  status: string | null
-}
 
 type Delivery = {
   id: string
@@ -105,13 +98,13 @@ function readMonitor(path: string, genesis: string) {
 
 function compareCheckpoint(
   checkpoint: ReturnType<typeof readMonitor>,
-  result: CheckResult | null,
+  result: ResultFrame | null,
   coreAvailable: boolean,
 ): keyof typeof checkpointLabels {
   if (!checkpoint?.best || !coreAvailable) return "unavailable"
   if (!result || result.sequence < checkpoint.sequence) return "awaiting-core"
   if (result.sequence > checkpoint.sequence) return "core-ahead"
-  return result.blockHash === checkpoint.best.hash
+  return result.block.hash === checkpoint.best.hash
     ? "aligned"
     : "different-block"
 }
@@ -156,10 +149,11 @@ export async function operatorStatus(
   )
   const asOf = now ?? Date.now()
   function summarize(db?: Database) {
-    const latest = db?.query<CheckResult, [string, string, string, string]>(
-      `SELECT block_number AS blockNumber, block_hash AS blockHash, sequence, observed_at AS observedAt,
-              json_extract(payload, '$.outcome.kind') AS outcome,
-              json_extract(payload, '$.outcome.status') AS status
+    const latest = db?.query<
+      { payload: string },
+      [string, string, string, string]
+    >(
+      `SELECT payload
        FROM observations WHERE genesis=?1 AND check_id=?2 AND revision=?3 AND orphaned=0
          AND ((?4='monitor' AND script_state IS NULL) OR (?4='script' AND script_state IN ('provisional','settled')))
          AND json_extract(payload, '$.kind')='result'
@@ -185,17 +179,29 @@ export async function operatorStatus(
         ...chain,
         checks: checks.map((check) => {
           const { id, revision, source } = check
-          const result =
-            latest?.get(chain.genesis, id, revision, source) ?? null
-          const ageMs = result ? asOf - result.observedAt : null
+          const row = latest?.get(chain.genesis, id, revision, source)
+          const frame = row ? (JSON.parse(row.payload) as ResultFrame) : null
+          const issue = frame && findKnownIssue(config.knownIssues, frame)
+          const ageMs = frame ? asOf - frame.observedAt : null
           return {
             ...check,
-            result,
+            result: frame && {
+              blockNumber: frame.block.number,
+              blockHash: frame.block.hash,
+              sequence: frame.sequence,
+              observedAt: frame.observedAt,
+              outcome: frame.outcome.kind,
+              status:
+                frame.outcome.kind === "evaluated"
+                  ? frame.outcome.status
+                  : null,
+            },
+            suppressedBy: issue?.fingerprint === undefined ? null : issue.id,
             ageMs,
             stale: ageMs !== null && (ageMs < 0 || ageMs > config.freshnessMs),
             checkpointState:
               source === "monitor"
-                ? compareCheckpoint(chain.checkpoint, result, db !== undefined)
+                ? compareCheckpoint(chain.checkpoint, frame, db !== undefined)
                 : null,
           }
         }),
@@ -255,6 +261,9 @@ export function formatOperatorStatus(
     for (const check of chain.checks) {
       const result = check.result
       const outcome = result?.status ?? result?.outcome ?? "No committed result"
+      const suppression = check.suppressedBy
+        ? ` · suppressed by ${check.suppressedBy}`
+        : ""
       const age =
         check.ageMs === null
           ? ""
@@ -266,7 +275,7 @@ export function formatOperatorStatus(
         check.checkpointState && checkpointLabels[check.checkpointState],
       ].filter(Boolean)
       lines.push(
-        `  ${check.id} (${check.revision}) — ${outcome}${age}${qualifiers.length ? ` · ${qualifiers.join(", ")}` : ""}`,
+        `  ${check.id} (${check.revision}) — ${outcome}${suppression}${age}${qualifiers.length ? ` · ${qualifiers.join(", ")}` : ""}`,
       )
     }
     for (const delivery of chain.deliveries)

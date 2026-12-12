@@ -114,7 +114,7 @@ export class BestHeadBuffer {
             checkSignal(pin.signal)
             if (this.monotonicNow() >= deadline)
               throw new ChainError(
-                "incomplete",
+                "deadline",
                 "Head evaluation deadline elapsed",
               )
           }

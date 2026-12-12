@@ -114,7 +114,11 @@ export async function checkOperatorStartup(
         throw new ConfigurationError(
           `Chain ${chain.label} has the wrong RPC genesis. Use an endpoint for ${chain.genesis}.`,
         )
-      if (kind === "unsupported" || kind === "incomplete")
+      if (
+        kind === "unsupported" ||
+        kind === "incomplete" ||
+        kind === "deadline"
+      )
         throw new ConfigurationError(
           `Chain ${chain.label} failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node.`,
         )

@@ -16,6 +16,7 @@ import {
   genesis,
   monitorReplayFixture,
   observedAt,
+  otherGenesis,
 } from "../fixtures/monitor-replay.ts"
 
 const entry = fileURLToPath(
@@ -132,6 +133,44 @@ test("a malformed monitor frame surfaces a protocol failure reason", async () =>
   await expect(session.catch(sessionFailureReason)).resolves.toBe(
     "invalid-json",
   )
+})
+
+test("a monitor startup failure identifies its chain before loading the database", async () => {
+  const { monitor } = configuration("healthy")
+  const directory = mkdtempSync(join(tmpdir(), "fellow-monitor-identity-"))
+  const statePath = join(directory, "state.sqlite")
+  const worker = fileURLToPath(
+    new URL("../../src/monitor/main.ts", import.meta.url),
+  )
+  const logs: string[] = []
+  try {
+    openStateRepository(statePath, otherGenesis).close()
+    await expect(
+      runMonitorSession(
+        worker,
+        genesis,
+        { ...monitor, statePath },
+        AbortSignal.timeout(3000),
+        {
+          record() {},
+          status() {},
+          log: (line) => {
+            logs.push(line)
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ reason: "session-closed" })
+    expect(logs.map((line) => JSON.parse(line))).toMatchObject([
+      {
+        genesis,
+        role: "monitor",
+        reason: "unexpected",
+        msg: "Monitor session failed",
+      },
+    ])
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test("a new monitor process replays a committed result after losing the ACK and consumes the replay ACK", async () => {

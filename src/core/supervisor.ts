@@ -1,4 +1,5 @@
 import { stderr } from "node:process"
+import { ChainError } from "../chain/source.ts"
 import { type MonitorConfig, monitorInvocation } from "../config.ts"
 import { monitorLimits } from "../monitor/limits.ts"
 import type { Hex } from "../types.ts"
@@ -11,7 +12,6 @@ import {
   PROTOCOL_VERSION,
   receiveMonitor,
 } from "./protocol.ts"
-import { MonitorDeadlineError } from "./session-failure.ts"
 
 type SessionHandlers = {
   record(frame: DurableFrame): undefined
@@ -99,8 +99,8 @@ export async function runMonitorSession(
   }
   function checkOpen() {
     signal.throwIfAborted()
-    if (expired || readiness.remainingMs() <= 0)
-      throw new MonitorDeadlineError()
+    if (readiness.remainingMs() <= 0)
+      throw new ChainError("deadline", "Monitor session deadline elapsed")
   }
   arm()
   signal.addEventListener("abort", stop, { once: true })
@@ -119,7 +119,8 @@ export async function runMonitorSession(
       },
     })
   } catch (error) {
-    if (expired) throw new MonitorDeadlineError()
+    if (expired)
+      throw new ChainError("deadline", "Monitor session deadline elapsed")
     if (!signal.aborted) throw error
   } finally {
     readiness.close()

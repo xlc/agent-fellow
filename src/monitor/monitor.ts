@@ -3,10 +3,13 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { abortable } from "../chain/rpc.ts"
 import type { MonitorConfig } from "../config.ts"
 import { readCoreFrames } from "../core/protocol.ts"
+import { sessionFailureReason } from "../core/session-failure.ts"
 import {
   openStateRepository,
   type StateRepository,
 } from "../db/state-repository.ts"
+import { createLogger } from "../logger.ts"
+import type { Hex } from "../types.ts"
 import { MonitorOutput } from "./output.ts"
 
 export type MonitorWork = (session: {
@@ -39,13 +42,16 @@ export async function serveMonitor(
   const frames = readCoreFrames(chunks())
   const stop = new AbortController()
   const { signal } = stop
+  let genesis: Hex | undefined
   let repo: StateRepository | undefined
   const tasks: Promise<void>[] = []
-  try {
+
+  async function run() {
     const { value: init } = await frames.next()
     if (init?.kind !== "init") throw new Error("Missing monitor configuration")
-    const { config, genesis } = init
-    const state = openStateRepository(config.statePath, genesis)
+    const { config } = init
+    genesis = init.genesis
+    const state = openStateRepository(config.statePath, init.genesis)
     repo = state
     const output = new MonitorOutput(state.outbox, (bytes) => {
       signal.throwIfAborted()
@@ -80,9 +86,9 @@ export async function serveMonitor(
       evaluate(),
     )
     await Promise.all(tasks)
-  } catch (error) {
-    if (!signal.aborted) throw error
-  } finally {
+  }
+
+  async function close() {
     stop.abort()
     try {
       await reader.cancel()
@@ -91,5 +97,19 @@ export async function serveMonitor(
       reader.releaseLock()
       repo?.close()
     }
+  }
+
+  try {
+    await run()
+      .catch((error) => {
+        if (!signal.aborted) throw error
+      })
+      .finally(close)
+  } catch (error) {
+    createLogger().error(
+      { genesis, role: "monitor", reason: sessionFailureReason(error) },
+      "Monitor session failed",
+    )
+    throw error
   }
 }

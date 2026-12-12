@@ -551,13 +551,17 @@ class ChainSource implements StateSource {
           release()
         }
       })
-      .catch((error) =>
+      .catch((error) => {
+        const reason =
+          error instanceof ChainError && error.kind === "deadline"
+            ? "deadline"
+            : "session-lost"
         this.close(
-          new ChainError("session-lost", "Could not resolve a chain head", {
+          new ChainError(reason, "Could not resolve a chain head", {
             cause: error,
           }),
-        ),
-      )
+        )
+      })
   }
 
   #publish(event: HeadEvent): void {

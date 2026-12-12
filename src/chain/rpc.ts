@@ -88,7 +88,7 @@ export function checkSignal(signal: AbortSignal): void {
   if (signal.reason instanceof ChainError) throw signal.reason
   const timeout = signal.reason?.name === "TimeoutError"
   throw new ChainError(
-    timeout ? "incomplete" : "cancelled",
+    timeout ? "deadline" : "cancelled",
     timeout ? "RPC deadline elapsed" : "Read cancelled",
     {
       cause: signal.reason,

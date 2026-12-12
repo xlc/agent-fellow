@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { openStateSource } from "../../src/chain/client.ts"
 import type { StateSource } from "../../src/chain/source.ts"
+import { sessionFailureReason } from "../../src/core/session-failure.ts"
 import { BestHeadBuffer, type HeadRun } from "../../src/monitor/head-buffer.ts"
 import { TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
@@ -175,14 +176,14 @@ test("deadline expiry during synchronous work leaves the commit unentered", asyn
   buffer.observe({ kind: "best", block: f.base, observedAt: 10 })
   let commits = 0
   const signal = AbortSignal.timeout(2000)
-  await expect(
-    buffer.runNext(signal, async () => {
-      now = 1000
-      return () => {
-        commits++
-      }
-    }),
-  ).rejects.toThrowErrorMatchingSnapshot()
+  const run = buffer.runNext(signal, async () => {
+    now = 1000
+    return () => {
+      commits++
+    }
+  })
+  await expect(run).rejects.toThrowErrorMatchingSnapshot()
+  await expect(run.catch(sessionFailureReason)).resolves.toBe("deadline")
   expect(commits).toBe(0)
   expect(buffer.pending).toBe(false)
 })

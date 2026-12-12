@@ -100,6 +100,7 @@ export type ChainErrorKind =
   | "unavailable"
   | "unsupported"
   | "incomplete"
+  | "deadline"
   | "cancelled"
 
 export class ChainError extends Error {

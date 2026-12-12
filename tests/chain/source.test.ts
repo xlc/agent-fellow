@@ -520,6 +520,26 @@ test("keeps the published best and finalized heads readable until replacements a
   }
 })
 
+test("a selected head's header deadline stays visible when the session closes", async () => {
+  const node = new RpcFixture()
+  const next = node.block(2, node.base)
+  const source = await open(node, { requestTimeoutMs: 50 })
+  const heads = source.heads(AbortSignal.timeout(1000))[Symbol.asyncIterator]()
+  const delayed = Promise.withResolvers<void>()
+  try {
+    await heads.next()
+    await heads.next()
+    node.pausedHeaders.set(next.hash, delayed.promise)
+    node.announce(next)
+    node.select(next)
+    await expect(heads.next()).rejects.toMatchObject({ kind: "deadline" })
+    expect(node.connections.size).toBe(0)
+  } finally {
+    delayed.resolve()
+    source.close()
+  }
+})
+
 test("requires pinned coverage for child roots and ranges that contain them", async () => {
   const node = new RpcFixture()
   const root = "0x3a6368696c645f73746f726167653a64656661756c743aab"

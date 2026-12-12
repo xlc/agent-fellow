@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   receiveMonitor,
 } from "./protocol.ts"
+import { MonitorDeadlineError } from "./session-failure.ts"
 
 type SessionHandlers = {
   record(frame: DurableFrame): undefined
@@ -99,7 +100,7 @@ export async function runMonitorSession(
   function checkOpen() {
     signal.throwIfAborted()
     if (expired || readiness.remainingMs() <= 0)
-      throw new Error("Monitor session deadline elapsed")
+      throw new MonitorDeadlineError()
   }
   arm()
   signal.addEventListener("abort", stop, { once: true })
@@ -118,7 +119,7 @@ export async function runMonitorSession(
       },
     })
   } catch (error) {
-    if (expired) throw new Error("Monitor session deadline elapsed")
+    if (expired) throw new MonitorDeadlineError()
     if (!signal.aborted) throw error
   } finally {
     readiness.close()

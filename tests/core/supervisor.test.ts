@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { checkSignal } from "../../src/chain/rpc.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { DurableFrame, MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
+import { sessionFailureReason } from "../../src/core/session-failure.ts"
 import { runMonitorSession } from "../../src/core/supervisor.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { observations } from "../../src/db/core-schema.ts"
@@ -85,28 +87,52 @@ test.each(["stalled", "heartbeats"])(
     const { monitor } = configuration(mode)
     let started = false
     let heartbeats = 0
-    await expect(
-      runMonitorSession(
-        entry,
-        genesis,
-        monitor,
-        AbortSignal.timeout(2500),
-        {
-          record() {
-            throw new Error("Unexpected receipt")
-          },
-          status(frame) {
-            if (frame.kind === "evaluation") started = true
-            if (frame.kind === "heartbeat") heartbeats++
-          },
+    const session = runMonitorSession(
+      entry,
+      genesis,
+      monitor,
+      AbortSignal.timeout(2500),
+      {
+        record() {
+          throw new Error("Unexpected receipt")
         },
-        80,
-      ),
-    ).rejects.toThrowErrorMatchingSnapshot()
+        status(frame) {
+          if (frame.kind === "evaluation") started = true
+          if (frame.kind === "heartbeat") heartbeats++
+        },
+      },
+      80,
+    )
+    await expect(session).rejects.toThrowErrorMatchingSnapshot()
+    await expect(session.catch(sessionFailureReason)).resolves.toBe("deadline")
     expect(started).toBe(true)
     expect(heartbeats > 0).toBe(mode === "heartbeats")
   },
 )
+
+test("an RPC deadline keeps its reason after the chain client wraps it", async () => {
+  const signal = AbortSignal.abort(
+    new DOMException("Timed out", "TimeoutError"),
+  )
+  const reason = await Promise.resolve()
+    .then(() => checkSignal(signal))
+    .catch(sessionFailureReason)
+  expect(reason).toBe("deadline")
+})
+
+test("a malformed monitor frame surfaces a protocol failure reason", async () => {
+  const { monitor } = configuration("invalid-json")
+  const session = runMonitorSession(
+    entry,
+    genesis,
+    monitor,
+    AbortSignal.timeout(2500),
+    { record() {}, status() {} },
+  )
+  await expect(session.catch(sessionFailureReason)).resolves.toBe(
+    "invalid-json",
+  )
+})
 
 test("a new monitor process replays a committed result after losing the ACK and consumes the replay ACK", async () => {
   const { config, monitor } = configuration("replay")

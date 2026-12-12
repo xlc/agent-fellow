@@ -1,5 +1,6 @@
 import { openStateSource } from "../chain/client.ts"
-import { ChainError, type StateSource } from "../chain/source.ts"
+import { ChainError, type Hex, type StateSource } from "../chain/source.ts"
+import { sessionFailureReason } from "../core/session-failure.ts"
 import type { MonitorCheckpoint } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { createLogger } from "../logger.ts"
@@ -140,10 +141,17 @@ export const startMonitor: MonitorWork = async (session) => {
 }
 
 if (import.meta.main) {
+  let genesis: Hex | undefined
   try {
-    await serveMonitor(startMonitor)
+    await serveMonitor((session) => {
+      genesis = session.repo.genesis
+      return startMonitor(session)
+    })
   } catch (error) {
-    createLogger().error({ err: error }, "Monitor session failed")
+    createLogger().error(
+      { genesis, role: "monitor", reason: sessionFailureReason(error) },
+      "Monitor session failed",
+    )
     process.exitCode = 1
   }
 }

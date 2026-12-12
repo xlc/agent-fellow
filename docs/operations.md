@@ -314,7 +314,9 @@ Validate the installed unit with `systemd-analyze verify /etc/systemd/system/age
 
 ### Check service and monitor health
 
-A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the retry and backoff. `Session restart limit reached` means that chain role has stopped and needs operator attention.
+A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the failure reason, retry count and backoff. `Session restart limit reached` reports the last reason when a chain role stops.
+
+Common reasons include `deadline` for a timeout, `session-lost` for an interrupted RPC session, and `session-closed` when the monitor pipe closes. When the worker reports its own failure, the preceding `Monitor session failed` entry with the same genesis gives the worker's reason.
 
 Use the operator status command to compare the monitor checkpoint with results received by the core. Its database reads show committed progress, and the Compose table or service logs show process state. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Operator commands](#guided-setup-and-day-to-day-commands) · [Inspect persisted state](#inspect-persisted-state)
 

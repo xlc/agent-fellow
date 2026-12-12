@@ -21,6 +21,7 @@ import {
   hasScriptWork,
   invalidateScriptResults,
 } from "./script-observations.ts"
+import { sessionFailureReason } from "./session-failure.ts"
 import { runMonitorSession } from "./supervisor.ts"
 
 const entry = fileURLToPath(new URL("../monitor/main.ts", import.meta.url))
@@ -45,10 +46,14 @@ async function supervise(
         failures = 0
       })
       if (!signal.aborted) throw new Error("Session ended")
-    } catch {
+    } catch (error) {
       if (signal.aborted) return
+      const reason = sessionFailureReason(error)
       if (failures >= chain.retry.attempts) {
-        log.error({ failures: failures + 1 }, "Session restart limit reached")
+        log.error(
+          { failures: failures + 1, reason },
+          "Session restart limit reached",
+        )
         return
       }
       const delay = Math.min(
@@ -56,7 +61,7 @@ async function supervise(
         chain.retry.maxDelayMs,
       )
       failures++
-      log.warn({ retry: failures, delay }, "Restarting session")
+      log.warn({ retry: failures, delay, reason }, "Restarting session")
       await sleep(delay, undefined, { signal })
     }
   }

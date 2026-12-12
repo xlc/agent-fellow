@@ -541,7 +541,22 @@ test("a chain that never verifies its identity exhausts its restart budget witho
           row.genesis === node.base.hash && row.msg === "Chain session ready",
       )
       if (exhausted && ready) {
-        expect(exhausted.failures).toBe(2)
+        expect(exhausted).toMatchObject({
+          failures: 2,
+          reason: "session-closed",
+        })
+        expect(
+          failed.find((row) => row.msg === "Restarting session"),
+        ).toMatchObject({
+          retry: 1,
+          delay: 5,
+          reason: "session-closed",
+        })
+        expect(
+          failed
+            .filter((row) => row.msg === "Monitor session failed")
+            .map((row) => row.reason),
+        ).toEqual(["genesis-mismatch", "genesis-mismatch"])
         expect(
           failed.filter((row) => row.msg === "Starting chain session"),
         ).toHaveLength(2)
@@ -555,6 +570,16 @@ test("a chain that never verifies its identity exhausts its restart budget witho
         throw new Error("Missing independent session outcomes")
       await Bun.sleep(10)
     }
+    child.kill("SIGTERM")
+    expect(await child.exited).toBe(0)
+    expect(
+      (await readLog(log)).filter(
+        (row) =>
+          row.genesis === node.base.hash &&
+          (row.msg === "Restarting session" ||
+            row.msg === "Session restart limit reached"),
+      ),
+    ).toEqual([])
   } finally {
     child.kill("SIGTERM")
     await child.exited
@@ -643,6 +668,14 @@ test("repeated RPC loss reclaims each partial snapshot before the next import", 
           row.msg === "Chain session ready" && row.block.hash === next.hash,
       ),
     )
+    expect(
+      (await readLog(log))
+        .filter((row) => row.msg === "Monitor session failed")
+        .map(({ genesis, reason }) => ({ genesis, reason })),
+    ).toEqual([
+      { genesis: node.base.hash, reason: "session-lost" },
+      { genesis: node.base.hash, reason: "session-lost" },
+    ])
     const probe = { best: null, sequence: 0, status: null, staged: 0 }
     const firstPage = { ...probe, status: "loading" }
     const partial = { ...firstPage, staged: stagedRows }

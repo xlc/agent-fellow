@@ -12,7 +12,7 @@ At finalized Asset Hub block 24,280,244 (runtime `2007001`), all 11 listed lists
 
 ## Remediation status
 
-Migration required. [Runtimes #1298](https://github.com/polkadot-fellows/runtimes/issues/1298) tracks sorting; stored duplicate and self-delegating definitions require separate disposition. Migration design is deferred.
+Migration required. [Runtimes #1298](https://github.com/polkadot-fellows/runtimes/issues/1298) tracks sorting; [runtimes #1421](https://github.com/polkadot-fellows/runtimes/issues/1421) tracks disposition of stored duplicate and self-delegating definitions. Migration design is deferred.
 
 ## Evidence
 

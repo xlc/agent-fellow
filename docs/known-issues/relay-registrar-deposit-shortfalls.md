@@ -12,6 +12,10 @@ For manager `16Uja2QSRQthSN2ttGfawQVDFp9tQ2HwP94HXfgbqRtZ7Hhm`, the pre-migratio
 
 At finalized block 34,266,909, the 10 remaining `Slots.Leases` keys held only empty lists or zero-value system leases. No positive lease remains for the observed expiry path to consume. Existing registrar shortfalls still require state repair; other future reserve changes have not been ruled out.
 
+## Remediation status
+
+State repair required for the underbacked deposits. The funding source and meaning of each recorded deposit must be reconciled before changing balances or `Registrar.Paras`; migration design is deferred.
+
 ## Evidence
 
 All 21 affected managers are listed with their recorded deposit per para ID. The combined shortfall was 15,347.006 DOT.

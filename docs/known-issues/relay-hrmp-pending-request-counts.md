@@ -10,6 +10,10 @@ A recount of all 52 `Hrmp.HrmpOpenChannelRequests` rows disagreed with four of t
 
 At finalized block 34,266,641 (runtime `2007001`), the four counts were still 12, 2, 1 and 17, each one above the matching request count. A code fix did not repair the stored counters. No current path reproducing this offboarding bug was found.
 
+## Remediation status
+
+State reconciliation required for the four counters. The offboarding code is fixed; migration design is deferred.
+
 ## Evidence
 
 These are the four senders with mismatched counters. The pending recipient lists cover every request for those senders. The outbound limit was 128 open plus pending channels.

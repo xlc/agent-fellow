@@ -12,6 +12,10 @@ For the first listed account, block 12,393,031 had a 20.041 DOT recorded proxy d
 
 Two `Preimage` hold cases show another route. Account `133VgJJgp1s9wxLqgCFxYx6T873hZQNchJM9tmbU6NkYaaqW` lost its entire 480.58642 DOT reserve at block 12,258,345 while its 0.80242 DOT hold stayed. Account `12GkpkHocU4y1vFV2CpnA2AhkjzGGRtwucHFY77A5yyiQKp5` lost its 1 DOT reserve at block 11,799,225 while its 0.80213 DOT hold stayed. Both changes emitted `Balances.Unreserved`, showing another shared-reserve overlap, but the responsible call was not conclusively decoded. The 0.4466536017 DOT `Staking` case for `15akrup6APpRegG1TtWkYVuWHYc37tJ8XPN61vCuHQUi65Mx` arose in finalization at block 10,258,049 when its entire reserve was unreserved; the responsible pallet path has not been isolated.
 
+## Remediation status
+
+Private runtime/security triage is needed for the still-reachable reserve release. A separate state repair will be needed for existing shortfalls; its accounting treatment and scope are deferred. Do not assume that lowering recorded holds or increasing reserved balances is safe without reconciling the corresponding obligations and total balances.
+
 ## Evidence
 
 The full snapshot scan covered 3,949,907 hold rows and 1,959,351 account rows. A separate read verified all 43 affected accounts listed here. The combined shortfall was 662.0856736017 DOT.

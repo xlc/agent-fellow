@@ -10,3 +10,9 @@ These records describe discrepancies verified at finalized Polkadot blocks sampl
 | Asset Hub | 24,261,329 | [Proxy lists contain duplicate and self-delegating definitions](asset-hub-proxy-definitions.md) | Legacy unsorted lists can still break edits; sorting migration pending |
 | Collectives | 10,310,574 | [Scheduler lookups point to empty agenda slots](collectives-stale-scheduler-lookups.md) | Postponement loss fixed; stale lookups remain |
 | Relay | 34,260,225 | [Session key ownership entries lack matching registrations](relay-stale-session-key-owners.md) | Identified partial-write path fixed; historical rows remain |
+
+## Deferred state repair
+
+All six findings still need on-chain state review or repair. Migration design is deferred. The [proxy sorting migration](https://github.com/polkadot-fellows/runtimes/issues/1298) is already tracked upstream; it does not resolve stored duplicates or self-delegations. The other records need their own targeted reconciliation, with the accounting basis confirmed before changing balances, holds, or deposits.
+
+The Asset Hub hold finding may have security implications. This local branch contains account-level evidence and a currently reachable reserve-release path; coordinate private disclosure before pushing these documents or opening a public issue about it.

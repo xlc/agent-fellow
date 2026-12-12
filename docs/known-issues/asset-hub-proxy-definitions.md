@@ -10,6 +10,10 @@ The proxy pallet relies on ordered lists for edits and rejects exact duplicates 
 
 At finalized Asset Hub block 24,280,244 (runtime `2007001`), all 11 listed lists still had the recorded defects. The current [proxy insertion uses binary search](https://github.com/paritytech/polkadot-sdk/blob/0ef46015315b7fb3579422d3ce0f20951dc36d7d/substrate/frame/proxy/src/lib.rs#L845-L865), which requires sorted input; a legacy unsorted list can therefore still admit a duplicate or reject an edit incorrectly. New self-delegations through this call are rejected. The [sorting migration remains open](https://github.com/polkadot-fellows/runtimes/issues/1298); sorting alone will not remove stored duplicates or self-delegations.
 
+## Remediation status
+
+Migration required. [Runtimes #1298](https://github.com/polkadot-fellows/runtimes/issues/1298) tracks sorting; stored duplicate and self-delegating definitions require separate disposition. Migration design is deferred.
+
 ## Evidence
 
 These are the 11 affected proxy lists. Positions are zero-based, and the definitions retain on-chain order. Three lists contain descending pairs, five contain duplicates, and four contain self-delegation. One list contains both descending and duplicate pairs.

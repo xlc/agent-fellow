@@ -10,6 +10,10 @@ A name in `Scheduler.Lookup` should resolve to an agenda task with the same name
 
 The old `service_agenda` removed a task from the agenda before checking its weight. If the early weight check postponed the task, it broke out without replacing the task, while its name lookup remained. [SDK PR #7790](https://github.com/paritytech/polkadot-sdk/pull/7790) changed that branch to put the task back and report an incomplete agenda. The two lookups still pointed to empty slots at finalized Collectives block 10,313,720 (runtime `2007001`); the code fix did not remove those records. No current path reproducing this particular loss was found.
 
+## Remediation status
+
+State cleanup required for the two orphaned lookups. The creation bug is fixed; migration design is deferred.
+
 ## Evidence
 
 Both lookup entries refer to absent agenda records.

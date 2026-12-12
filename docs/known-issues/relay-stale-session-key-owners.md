@@ -10,6 +10,10 @@ The 666 `Session.KeyOwner` rows below use supported key types and had no matchin
 
 The [old `inner_set_keys` loop](https://github.com/paritytech/polkadot-sdk/blob/ca57860a13195087fc20fa6654c64d2d029b97df/substrate/frame/session/src/lib.rs#L769-L793) checked each key for a duplicate and immediately wrote its ownership before checking the next key. A later duplicate could make registration fail after earlier ownership writes, without replacing `NextKeys`. [Substrate PR #8538](https://github.com/paritytech/substrate/pull/8538) split validation and writes into separate loops; the [deployed code still validates all keys before mutation](https://github.com/paritytech/polkadot-sdk/blob/0ef46015315b7fb3579422d3ce0f20951dc36d7d/substrate/frame/session/src/lib.rs#L1020-L1045). This matches the sampled birth transition. The exact failed extrinsic was not decoded, so the cause of every one of the 666 rows is not independently proven. The current code cannot recreate this specific partial-write path; it also does not clean the old rows.
 
+## Remediation status
+
+State cleanup required for orphaned ownership rows, after confirming each key has no current or queued owner registration. The identified creation bug is fixed; migration design is deferred.
+
 ## Evidence
 
 The evidence is grouped by supported key type.

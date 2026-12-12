@@ -82,10 +82,12 @@ test("operator status shows configured suppression for the latest surviving resu
   try {
     recordFrame(core, reviewed)
     const matched = await status()
-    expect(matched.chains[0]?.checks[0]).toMatchObject({
+    const check = matched.chains[0]?.checks[0]
+    expect(check).toMatchObject({
       result: { status: "error" },
       suppressedBy: "reviewed-finding",
     })
+    expect(check?.result).not.toHaveProperty("fingerprint")
     expect(formatOperatorStatus(matched)).toMatchInlineSnapshot(`
       "Fixture (0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
         Waiting for the first monitor checkpoint

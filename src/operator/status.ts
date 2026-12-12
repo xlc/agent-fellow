@@ -1,12 +1,20 @@
 import { Database, SQLiteError } from "bun:sqlite"
-import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { BlockRef } from "../chain/source.ts"
-import { type Config, monitorConfig } from "../config.ts"
+import { type Config, type KnownIssue, monitorConfig } from "../config.ts"
 import { findKnownIssue } from "../core/known-issues.ts"
-import type { ResultFrame } from "../core/protocol.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
+import type { CheckOutcome, Hex } from "../types.ts"
+
+type CheckResult = {
+  blockNumber: number
+  blockHash: Hex
+  sequence: number
+  observedAt: number
+  outcome: CheckOutcome["kind"]
+  status: KnownIssue["status"] | "ok" | null
+}
 
 type Delivery = {
   id: string
@@ -21,7 +29,6 @@ function readSnapshot<T>(
   table: string,
   read: (db: Database) => T,
 ) {
-  if (!existsSync(path)) return null
   try {
     const db = new Database(path, { readonly: true, strict: true })
     try {
@@ -98,13 +105,13 @@ function readMonitor(path: string, genesis: string) {
 
 function compareCheckpoint(
   checkpoint: ReturnType<typeof readMonitor>,
-  result: ResultFrame | null,
+  result: CheckResult | null,
   coreAvailable: boolean,
 ): keyof typeof checkpointLabels {
   if (!checkpoint?.best || !coreAvailable) return "unavailable"
   if (!result || result.sequence < checkpoint.sequence) return "awaiting-core"
   if (result.sequence > checkpoint.sequence) return "core-ahead"
-  return result.block.hash === checkpoint.best.hash
+  return result.blockHash === checkpoint.best.hash
     ? "aligned"
     : "different-block"
 }
@@ -150,14 +157,17 @@ export async function operatorStatus(
   const asOf = now ?? Date.now()
   function summarize(db?: Database) {
     const latest = db?.query<
-      { payload: string },
+      CheckResult & { fingerprint: Hex | null },
       [string, string, string, string]
     >(
-      `SELECT payload
+      `SELECT block_number AS blockNumber, block_hash AS blockHash, sequence, observed_at AS observedAt,
+              json_extract(payload, '$.outcome.kind') AS outcome,
+              json_extract(payload, '$.outcome.status') AS status,
+              json_extract(payload, '$.outcome.fingerprint') AS fingerprint
        FROM observations WHERE genesis=?1 AND check_id=?2 AND revision=?3 AND orphaned=0
          AND ((?4='monitor' AND script_state IS NULL) OR (?4='script' AND script_state IN ('provisional','settled')))
          AND json_extract(payload, '$.kind')='result'
-       ORDER BY sequence DESC, rowid DESC LIMIT 1`,
+       ORDER BY sequence DESC LIMIT 1`,
     )
     const pending = db?.query<Delivery, [string]>(
       `SELECT id, notification_provider_id AS providerId, destination, status, next_attempt_at AS nextAttemptAt
@@ -180,28 +190,29 @@ export async function operatorStatus(
         checks: checks.map((check) => {
           const { id, revision, source } = check
           const row = latest?.get(chain.genesis, id, revision, source)
-          const frame = row ? (JSON.parse(row.payload) as ResultFrame) : null
-          const issue = frame && findKnownIssue(config.knownIssues, frame)
-          const ageMs = frame ? asOf - frame.observedAt : null
+          let result: CheckResult | null = null
+          let suppressedBy: string | null = null
+          if (row) {
+            const { fingerprint, ...summary } = row
+            result = summary
+            const issue = findKnownIssue(config.knownIssues, {
+              genesis: chain.genesis,
+              checkId: id,
+              revision,
+              outcome: { kind: row.outcome, status: row.status, fingerprint },
+            })
+            if (issue?.fingerprint !== undefined) suppressedBy = issue.id
+          }
+          const ageMs = result ? asOf - result.observedAt : null
           return {
             ...check,
-            result: frame && {
-              blockNumber: frame.block.number,
-              blockHash: frame.block.hash,
-              sequence: frame.sequence,
-              observedAt: frame.observedAt,
-              outcome: frame.outcome.kind,
-              status:
-                frame.outcome.kind === "evaluated"
-                  ? frame.outcome.status
-                  : null,
-            },
-            suppressedBy: issue?.fingerprint === undefined ? null : issue.id,
+            result,
+            suppressedBy,
             ageMs,
             stale: ageMs !== null && (ageMs < 0 || ageMs > config.freshnessMs),
             checkpointState:
               source === "monitor"
-                ? compareCheckpoint(chain.checkpoint, frame, db !== undefined)
+                ? compareCheckpoint(chain.checkpoint, result, db !== undefined)
                 : null,
           }
         }),

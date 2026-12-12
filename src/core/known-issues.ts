@@ -1,15 +1,29 @@
 import { stderr } from "node:process"
 import type { Config, KnownIssue } from "../config.ts"
 import { createLogger } from "../logger.ts"
+import type { Hex } from "../types.ts"
 import type { ResultFrame } from "./protocol.ts"
+
+type IssueResult = Pick<ResultFrame, "genesis" | "checkId" | "revision"> & {
+  outcome: {
+    kind: ResultFrame["outcome"]["kind"]
+    status?: KnownIssue["status"] | "ok" | null
+    fingerprint?: Hex | null
+  }
+}
 
 const reportIntervalMs = 3_600_000
 
 export function findKnownIssue(
   issues: readonly KnownIssue[],
-  { genesis, checkId, revision, outcome }: ResultFrame,
+  { genesis, checkId, revision, outcome }: IssueResult,
 ) {
-  if (outcome.kind !== "evaluated" || outcome.status === "ok") return
+  if (
+    outcome.kind !== "evaluated" ||
+    outcome.status == null ||
+    outcome.status === "ok"
+  )
+    return
   return issues.find(
     (issue) =>
       issue.genesis === genesis &&

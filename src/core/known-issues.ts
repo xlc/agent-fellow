@@ -37,7 +37,7 @@ export function matchingSuppression(
 }
 
 export class KnownIssueReporter {
-  readonly #lastReported = new Map<string, number>()
+  readonly #lastReported = new Map<string, { resultId: string; at: number }>()
 
   constructor(
     private readonly config: Pick<Config, "knownIssues" | "freshnessMs">,
@@ -52,8 +52,12 @@ export class KnownIssueReporter {
     if (!issue) return
     const elapsed = this.monotonicNow()
     const last = this.#lastReported.get(issue.id)
-    if (last !== undefined && elapsed - last < reportIntervalMs) return
-    this.#lastReported.set(issue.id, elapsed)
+    if (
+      last &&
+      (last.resultId === frame.id || elapsed - last.at < reportIntervalMs)
+    )
+      return
+    this.#lastReported.set(issue.id, { resultId: frame.id, at: elapsed })
     this.log.info(
       {
         issueId: issue.id,

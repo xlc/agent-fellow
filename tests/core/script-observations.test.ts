@@ -272,18 +272,40 @@ test("a completed executable survives restart and dispatch waits for branch clas
     recordReviewed()
     const latestPass = record(surviving, "ok")
     const reports: string[] = []
-    await classifyScriptResults(core, suppression, source, signal, (result) => {
-      reports.push(result.id)
-    })
+    const report = (result: { id: string }) => reports.push(result.id)
+    await classifyScriptResults(core, suppression, source, signal, report)
     expect(reports).toEqual([latestPass])
     const latestViolation = recordReviewed()
-    await classifyScriptResults(core, suppression, source, signal, (result) => {
-      reports.push(result.id)
-    })
+    await classifyScriptResults(core, suppression, source, signal, report)
     expect(reports).toEqual([latestPass, latestViolation])
     expect(
       claimNotification(core, Date.now(), suppression.knownIssues),
     ).toBeNull()
+
+    const interrupted = recordReviewed()
+    const next = node.block(6, surviving)
+    const provisional = core.native.query<{ script_state: string }, [string]>(
+      "SELECT script_state FROM observations WHERE id=?",
+    )
+    const advancing = {
+      genesisHash: genesis,
+      getBestHead: () =>
+        provisional.get(interrupted)?.script_state === "provisional"
+          ? next
+          : surviving,
+      getFinalizedHead: () => right,
+      headerAt: source.headerAt.bind(source),
+    }
+    reports.length = 0
+    // The result commits on the original tip before its direct child arrives.
+    expect(
+      await classifyScriptResults(core, suppression, advancing, signal, report),
+    ).toBe(false)
+    expect(reports).toEqual([])
+    expect(
+      await classifyScriptResults(core, suppression, advancing, signal, report),
+    ).toBe(true)
+    expect(reports).toEqual([interrupted])
   } finally {
     source.close()
     core.close()

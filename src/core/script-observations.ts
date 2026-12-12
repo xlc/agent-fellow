@@ -1,5 +1,5 @@
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { and, eq } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
@@ -77,6 +77,44 @@ export function hasScriptWork(core: DatabaseConnection, genesis: Hex) {
     .get(genesis)
 }
 
+function reportLatestScriptResults(
+  core: DatabaseConnection,
+  config: Config,
+  genesis: Hex,
+  report: (frame: ResultFrame) => void,
+) {
+  const chain = config.chains.find((chain) => chain.genesis === genesis)
+  if (!chain?.checks.length) return
+  const executable = new Set(chain.checks.map(({ id }) => id))
+  const checks = new Set<string>()
+  for (const issue of config.knownIssues)
+    if (
+      issue.genesis === genesis &&
+      issue.fingerprint !== undefined &&
+      executable.has(issue.checkId)
+    )
+      checks.add(issue.checkId)
+
+  for (const checkId of checks) {
+    const result = core.db
+      .select({ payload: observations.payload })
+      .from(observations)
+      .where(
+        and(
+          eq(observations.genesis, genesis),
+          eq(observations.checkId, checkId),
+          eq(observations.orphaned, false),
+          sql`${observations.scriptState} IN ('provisional','settled')`,
+          sql`json_extract(${observations.payload},'$.kind')='result'`,
+        ),
+      )
+      .orderBy(desc(observations.sequence))
+      .limit(1)
+      .get()?.payload
+    if (result?.kind === "result") report(result)
+  }
+}
+
 /** Verify pinned evidence against one selected branch before allowing new sends. */
 export async function classifyScriptResults(
   core: DatabaseConnection,
@@ -104,10 +142,8 @@ export async function classifyScriptResults(
       AND (script_state!='provisional' OR block_number<=?2)
     ORDER BY sequence, id LIMIT 64`)
   let batch = pending.all(genesis, finalized.number)
-  if (!batch.length) return true
   // The head feed may deliver finality before its compatible best selection.
-  if (!(await ancestry.contains(finalized))) return false
-  const acceptedResults = report && new Map<string, ResultFrame>()
+  if (batch.length && !(await ancestry.contains(finalized))) return false
   while (batch.length && current()) {
     signal.throwIfAborted()
     for (const row of batch) {
@@ -116,7 +152,7 @@ export async function classifyScriptResults(
       if (!current()) return false
       const state =
         canonical && row.number > finalized.number ? "provisional" : "settled"
-      const accepted = core.native
+      core.native
         .transaction(() => {
           const update = core.db
             .update(observations)
@@ -127,12 +163,10 @@ export async function classifyScriptResults(
                 eq(observations.id, row.id),
               ),
             )
-          let result: ResultFrame | undefined
           if (row.state === "pending") {
             const observation = update.returning().get()
             if (observation?.payload.kind !== "result")
               throw new Error("Missing executable observation")
-            result = observation.payload
             observation.incidentId = applyIncident(
               core,
               observation.payload,
@@ -143,7 +177,7 @@ export async function classifyScriptResults(
             // A branch recheck needs only the new membership, not the stored script output.
             update.run()
           }
-          if (canonical) return result
+          if (canonical) return
           handleResult(
             core,
             config,
@@ -161,14 +195,13 @@ export async function classifyScriptResults(
           )
         })
         .immediate()
-      if (accepted) acceptedResults?.set(accepted.checkId, accepted)
     }
     await yieldTurn(undefined, { signal })
     batch = pending.all(genesis, finalized.number)
   }
+  signal.throwIfAborted()
   if (!current()) return false
-  // A recovered queue can contain several fresh outcomes for the same check.
-  if (report && acceptedResults)
-    for (const result of acceptedResults.values()) report(result)
+  // A prior classification may have committed even if the head changed before reporting.
+  if (report) reportLatestScriptResults(core, config, genesis, report)
   return true
 }

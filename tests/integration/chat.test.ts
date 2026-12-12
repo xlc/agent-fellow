@@ -328,6 +328,10 @@ test("known findings report only on fresh matches at the hourly interval", () =>
     resultId: latest.id,
     block: latest.block,
   })
+  // Revisiting the same fresh observation does not constitute a new match.
+  elapsed += 3_600_000
+  reporter.report(latest, latest.observedAt)
+  expect(logged).toHaveLength(2)
 })
 
 test("Telegram commands and inline acknowledgment share the scoped owner contract", async () => {

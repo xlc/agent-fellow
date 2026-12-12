@@ -47,11 +47,11 @@ export interface BranchStorage extends ControlStorage {
     prefix: StoragePrefix,
     decode: (bytes: Uint8Array, key: Hex) => bigint,
   ): Value<bigint>
-  groupSums<K, V>(
+  groupSums<K, V, Group extends string>(
     name: string,
-    descriptor: MapDescriptor<K, V>,
-    project: (value: V, key: K) => Contribution,
-  ): GroupSums
+    descriptor: Omit<MapDescriptor<K, V>, "encode">,
+    project: (value: V, key: K) => Contribution<Group> | null,
+  ): GroupSums<Group>
   map<K, V>(descriptor: MapDescriptor<K, V>): ReactiveMap<K, V>
 }
 

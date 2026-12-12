@@ -6,7 +6,12 @@ import { createWriteStream } from "node:fs"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
+import { getTypedCodecs } from "polkadot-api"
+import { assetHub } from "../../.papi/descriptors/dist/index.js"
 import { inspectState } from "../../scripts/inspect-state.ts"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { toHex } from "../../src/chain/rpc.ts"
 import type { BlockRef } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { GovernanceTarget } from "../../src/core/governance-dispatcher.ts"
@@ -20,7 +25,7 @@ import { startService } from "../../src/core/service.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import type { GovernanceView } from "../../src/governance/proposals.ts"
 import { monitorLimits } from "../../src/monitor/limits.ts"
-import { chopsticksFork } from "../chain/chopsticks-fork.ts"
+import { chopsticksFork, chopsticksStorage } from "../chain/chopsticks-fork.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { otherGenesis } from "../fixtures/monitor-replay.ts"
 
@@ -317,6 +322,181 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     db?.close()
     await server.stop(true)
     await close()
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 20000)
+
+test("an account reference alert retains its block evidence after a fork and restart", async () => {
+  const metadata = await assetHub.getMetadata()
+  const runtime = { metadata, metadataHash: toHex(Blake2256(metadata)) }
+  const codecs = new StorageCodecs()
+  const {
+    query: { System },
+  } = await getTypedCodecs(assetHub)
+  const account = AccountId(0).dec(new Uint8Array(32).fill(1))
+  const key = codecs.get(runtime, "System", "Account").key(account)
+  const upgrade = codecs.get(runtime, "System", "LastRuntimeUpgrade").key()
+  const encodedAccount = (providers: number) =>
+    toHex(
+      System.Account.value.enc({
+        nonce: 0,
+        providers,
+        consumers: 2,
+        sufficients: 1,
+        data: { free: 1n, reserved: 0n, frozen: 0n, flags: 0n },
+      }),
+    )
+  const directory = await mkdtemp(join(tmpdir(), "fellow-account-evidence-"))
+  const storage = chopsticksStorage()
+  const node = new RpcFixture({
+    values: (block, _, keys) => storage.values(block, keys),
+    page: (block, _, prefix, cursor, size) =>
+      storage.page(block, prefix, cursor, size),
+  })
+  const { hash: genesis } = node.base
+  const left = node.block(2, node.base)
+  const right = node.block(3, node.base)
+  const server = loopback(node)
+  const path = join(directory, "agent.sqlite")
+  const config = join(directory, "config.ts")
+  const log = Bun.file(join(directory, "service.log"))
+  let child: ReturnType<typeof launchCli> | undefined
+  try {
+    for (const block of [node.base, left, right])
+      block.metadata = toHex(metadata)
+    await storage.overlay(genesis, [
+      [
+        upgrade,
+        toHex(
+          System.LastRuntimeUpgrade.value.enc({
+            spec_name: "fixture",
+            spec_version: node.base.version,
+          }),
+        ),
+      ],
+      [key, encodedAccount(1)],
+    ])
+    await storage.overlay(left.hash, [[key, encodedAccount(0)]], genesis)
+    await storage.overlay(right.hash, [], genesis)
+    const notifier = join(directory, "notify.ts")
+    await writeFile(
+      notifier,
+      'console.log(JSON.stringify({status:"delivered"}))',
+    )
+    const checkId = "account-consumer-references"
+    await writeFile(
+      config,
+      "export default " +
+        JSON.stringify({
+          dataDirectory: directory,
+          chains: [
+            {
+              genesis,
+              label: "Asset Hub fixture",
+              rpc: `ws://127.0.0.1:${server.port}`,
+              monitor: {
+                invariants: [
+                  {
+                    module: join(root, "checks/asset-hub/index.ts"),
+                    checks: [{ id: checkId }],
+                  },
+                ],
+              },
+            },
+          ],
+          chatProviders: [
+            {
+              id: "ops",
+              kind: "script",
+              command: { runtime: "bun", entry: notifier },
+            },
+          ],
+          notifications: [
+            { id: "ops", providerId: "ops", destination: "loopback" },
+          ],
+          rules: [
+            {
+              id: "account-alert",
+              sourceGenesis: genesis,
+              checkId,
+              status: "error",
+              actions: [{ kind: "notify", notificationId: "ops" }],
+            },
+          ],
+        }),
+    )
+    child = launchCli(config, log)
+    const until = waitForCli(() => ({ exitCode: child?.exitCode ?? null }), log)
+    const readyAt = async (hash: string) =>
+      (await readLog(log)).some(
+        (row) => row.msg === "Chain session ready" && row.block?.hash === hash,
+      )
+    await until("initial account check", () => readyAt(genesis))
+    using db = new Database(path, { readonly: true })
+    db.exec("PRAGMA busy_timeout = 2000")
+    const deliveries = () => deliveredNotifications(db)
+    node.announce(left)
+    node.announce(right)
+    node.select(left)
+    await until("provisional account alert", () => deliveries().length === 1)
+    const [alert] = deliveries()
+    if (alert?.notice.kind !== "alert")
+      throw new Error("Expected account alert")
+    const { resultId } = alert.notice
+    expect(() =>
+      inspectState(path, {
+        limit: 1,
+        result: { genesis: otherGenesis, id: resultId },
+      }),
+    ).toThrowErrorMatchingSnapshot("result lookup is scoped to its chain")
+    const inspect = () => {
+      const lookup = Bun.spawnSync([
+        process.execPath,
+        join(root, "scripts/inspect-state.ts"),
+        "--database",
+        path,
+        "--genesis",
+        genesis,
+        "--result",
+        resultId,
+      ])
+      expect(lookup.exitCode, lookup.stderr.toString()).toBe(0)
+      return JSON.parse(lookup.stdout.toString())
+    }
+    const evidence = inspect()
+    expect(evidence).toMatchObject({
+      orphaned: false,
+      result: {
+        block: { hash: left.hash, number: left.number },
+        outcome: {
+          status: "error",
+          details: {
+            count: 1,
+            accounts: [{ account, providers: 0, consumers: 2 }],
+            truncated: false,
+          },
+        },
+      },
+    })
+    node.select(right)
+    await until("account alert correction", () => deliveries().length === 2)
+    expect(deliveries()[1]?.notice).toMatchObject({
+      kind: "correction",
+      originalDeliveryId: alert.deliveryId,
+      replacement: { hash: right.hash },
+    })
+    expect(inspect()).toEqual({ ...evidence, orphaned: true })
+    child.kill("SIGTERM")
+    expect(await child.exited).toBe(0)
+    await Bun.write(log, "")
+    child = launchCli(config, log)
+    await until("account check after restart", () => readyAt(right.hash))
+    expect(inspect()).toEqual({ ...evidence, orphaned: true })
+  } finally {
+    child?.kill("SIGTERM")
+    await child?.exited
+    await server.stop(true)
+    await storage.close()
     await rm(directory, { recursive: true, force: true })
   }
 }, 20000)

@@ -116,6 +116,9 @@ test("the Compose starter enables local monitoring and configures optional chat 
   expect(bundled.chains).toHaveLength(1)
   expect(bundled.chains[0]?.rpc).toBe("ws://asset-hub-polkadot:9944")
   expect(bundled.notifications).toEqual([])
+  expect(bundled.chains[0]?.monitor?.invariants).toContainEqual(
+    expect.objectContaining({ id: "account-consumer-references" }),
+  )
   expect(bundled.dryRun).toBe(true)
 
   const external = validateConfig(
@@ -140,6 +143,15 @@ test("the Compose starter enables local monitoring and configures optional chat 
     { id: "ops", kind: "slack", botTokenEnv: "TEST_SLACK_TOKEN" },
   ])
   expect(external.notifications[0]?.destination).toBe("slack:C123")
+  expect(external.rules).toContainEqual(
+    expect.objectContaining({
+      checkId: "account-consumer-references",
+      status: "error",
+      actions: [
+        expect.objectContaining({ kind: "notify", notificationId: "ops" }),
+      ],
+    }),
+  )
 
   expect(() =>
     validateConfig(

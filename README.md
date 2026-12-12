@@ -16,7 +16,7 @@ docker compose up -d
 docker compose ps -a
 ```
 
-Compose uses the checked-in `compose.override.yaml` to start the bundled Polkadot relay and Asset Hub nodes. The monitor waits for both nodes to become healthy. The starter runs `total-issuance`, `migration-health`, and `migration-progress` on Asset Hub with governance signing disabled. Verification of the bundled stack from empty node volumes is pending after Asset Hub ran out of memory during its initial import. [Deployment verification](docs/operations.md#deployment-verification)
+Compose uses the checked-in `compose.override.yaml` to start the bundled Polkadot relay and Asset Hub nodes. The monitor waits for both nodes to become healthy. The starter runs account consumer reference, issuance, and migration checks on Asset Hub with governance signing disabled. Asset Hub's initial warp-state import can require substantial memory. [Deployment observations](docs/operations.md#deployment-verification)
 
 With Bun installed, `bun run operator setup` guides you through bundled or existing nodes and optional chat delivery. After setup, `bun run operator status` reports container state and committed monitor results. [Setup and status commands](docs/operations.md#operator-quickstart)
 

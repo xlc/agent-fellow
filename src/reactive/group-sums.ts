@@ -6,12 +6,16 @@ import type { Dependency } from "./provenance.ts"
 import { type RawRowListener, watchRawRows } from "./raw-rows.ts"
 import type { Scope } from "./scope.ts"
 
-export type Contribution = readonly [group: Hex, amounts: readonly bigint[]]
+export type Contribution<Group extends string> = readonly [
+  group: Group,
+  amounts: readonly bigint[],
+]
 
-export interface GroupSums {
-  get(group: Hex): readonly bigint[]
+export interface GroupSums<Group extends string = Hex> {
+  get(group: Group): readonly bigint[]
+  readonly size: number
   /** Keys whose aggregate contains a nonzero total. */
-  keys(): Iterable<Hex>
+  keys(): Iterable<Group>
 }
 
 function add(
@@ -25,29 +29,31 @@ function add(
   )
 }
 
-export function groupSums(
+export function groupSums<Group extends string>(
   scope: Scope,
   name: string,
   prefix: StoragePrefix,
-  project: (key: Hex, bytes: Uint8Array) => Contribution,
+  project: (key: Hex, bytes: Uint8Array) => Contribution<Group> | null,
   raw: StateStore,
   listeners: Set<RawRowListener>,
-): GroupSums {
+): GroupSums<Group> {
   const { work } = scope
-  const totals = new Map<Hex, readonly bigint[]>()
-  const atoms = new AtomTable<Hex>(work)
+  const totals = new Map<Group, readonly bigint[]>()
+  const atoms = new AtomTable<Group>(work)
   const collection = new AtomTable<"membership" | "failure">(work)
   const dependency: Dependency = { name, input: { kind: "prefix", prefix } }
   let invalid = 0
 
   watchRawRows(scope, prefix, raw, listeners, (visitRows) => {
-    const deltas = new Map<Hex, readonly bigint[]>()
+    const deltas = new Map<Group, readonly bigint[]>()
     const wasInvalid = invalid > 0
     visitRows((key, bytes, adding) => {
       work.counters.decodes++
       work.counters.projections++
       try {
-        const [group, amounts] = project(key, bytes)
+        const contribution = project(key, bytes)
+        if (contribution === null) return
+        const [group, amounts] = contribution
         deltas.set(group, add(deltas.get(group) ?? [], amounts, adding))
       } catch {
         invalid += adding ? 1 : -1
@@ -73,15 +79,22 @@ export function groupSums(
     collection.observe("failure", () => dependency)
     if (invalid) throw new Error("Invalid storage contribution")
   }
+  function observeMembership() {
+    assertValid()
+    collection.observe("membership", () => dependency)
+  }
   return {
     get(group) {
       assertValid()
       atoms.observe(group, () => dependency)
       return totals.get(group) ?? []
     },
+    get size() {
+      observeMembership()
+      return totals.size
+    },
     keys() {
-      assertValid()
-      collection.observe("membership", () => dependency)
+      observeMembership()
       return totals.keys()
     },
   }

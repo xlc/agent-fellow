@@ -6,10 +6,6 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 ## Blocked
 
-### Bundled deployment with fresh node volumes
-
-Requires a host where Asset Hub can complete its warp-state import. Run the bundled quickstart with empty node volumes and confirm both nodes become healthy before the monitor starts. Restart the stack with the same volumes and verify that the monitor resumes from its checkpoint and advances. [Deployment verification record](operations.md#deployment-verification)
-
 ### Live Fellowship Pause adapter
 
 Requires deployed and verified Collectives Pause tracks and a restricted proxy, plus an Asset Hub runtime that accepts the enacted Pause call. [Live adapter prerequisites and acceptance](implementation/08-governance.md#blocked-live-pause-adapter)

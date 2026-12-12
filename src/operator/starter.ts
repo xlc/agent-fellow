@@ -13,6 +13,11 @@ export type StarterOptions = {
 }
 
 const notificationRules = [
+  {
+    id: "account-consumer-references-error",
+    checkId: "account-consumer-references",
+    status: "error",
+  },
   { id: "total-issuance-error", checkId: "total-issuance", status: "error" },
   {
     id: "migration-health-error",
@@ -54,6 +59,7 @@ export function assetHubStarter(options: StarterOptions = {}): ConfigInput {
             {
               module: "./checks/asset-hub/index.ts",
               checks: [
+                { id: "account-consumer-references" },
                 {
                   id: "total-issuance",
                   category: "accounting",

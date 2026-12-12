@@ -145,14 +145,17 @@ test("both account reference checks match a full state calculation", async () =>
     const existing = funded.filter(
       ([providers, , sufficients]) => providers + sufficients > 0,
     )
-    const validConsumers = all.filter(
-      ([providers, consumers]) => providers > 0 || consumers === 0,
+    const orphaned = [...accounts].flatMap(([id, [providers, consumers]]) =>
+      consumers > 0 && providers === 0
+        ? [{ account: f.address(id), providers, consumers }]
+        : [],
     )
     const unreferenced = funded.length - existing.length
-    const orphaned = all.length - validConsumers.length
-    expect(
-      f.run([f.ready, ...updates.map(([id, refs]) => f.account(id, refs))]),
-    ).toEqual([
+    const [existence, consumer] = f.run([
+      f.ready,
+      ...updates.map(([id, refs]) => f.account(id, refs)),
+    ])
+    expect(existence).toEqual(
       unreferenced === 0
         ? ok
         : {
@@ -160,14 +163,30 @@ test("both account reference checks match a full state calculation", async () =>
             status: "warning",
             message: `Expected 0n, received ${unreferenced}n`,
           },
-      orphaned === 0
-        ? ok
-        : {
-            kind: "evaluated",
-            status: "error",
-            message: `Expected 0n, received ${orphaned}n`,
-          },
-    ])
+    )
+    if (orphaned.length === 0) {
+      expect(consumer).toEqual(ok)
+      return
+    }
+    const sampleSize = Math.min(orphaned.length, 5)
+    expect(consumer).toMatchObject({
+      kind: "evaluated",
+      status: "error",
+      details: {
+        count: orphaned.length,
+        truncated: orphaned.length > sampleSize,
+      },
+    })
+    const details = consumer?.kind === "evaluated" && consumer.details
+    if (!details || typeof details !== "object" || Array.isArray(details))
+      throw new Error("Missing account reference evidence")
+    const samples = details.accounts
+    if (!Array.isArray(samples)) throw new Error("Missing account samples")
+    expect(samples).toHaveLength(sampleSize)
+    expect(new Set(samples.map((sample) => JSON.stringify(sample))).size).toBe(
+      sampleSize,
+    )
+    expect(orphaned).toEqual(expect.arrayContaining(samples))
   }
 
   compare([
@@ -183,8 +202,10 @@ test("both account reference checks match a full state calculation", async () =>
     [5, [0, 0, 0, { reserved: 1n }]],
     [6, [0, 0, 0, { frozen: 1n }]],
   ])
+  compare([[2, [0, 3, 1]]])
   compare([
     [1, [0, 1, 0]],
+    [2, [0, 2, 1]],
     [3, [0, 0, 0, { nonce: 8 }]],
     [5, null],
     [6, [0, 0, 1, { frozen: 1n }]],
@@ -193,6 +214,17 @@ test("both account reference checks match a full state calculation", async () =>
     [1, null],
     [2, [1, 1, 0]],
   ])
+  const extraAccounts = [7, 8, 9, 10, 11, 12]
+  compare(extraAccounts.map((id) => [id, [0, 1, 0]]))
+  const invalid = f.account(13, [0, 1, 0])
+  const invalidKey = f.row(`${invalid.key}00`, invalid.value)
+  expect(f.run([invalidKey])[1]).toMatchObject({ kind: "execution-error" })
+  expect(f.run([remove(invalidKey)])[1]).toMatchObject({
+    kind: "evaluated",
+    status: "error",
+    details: { count: extraAccounts.length },
+  })
+  compare(extraAccounts.map((id) => [id, null]))
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

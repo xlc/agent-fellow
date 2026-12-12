@@ -4,14 +4,17 @@ import { hideBin } from "yargs/helpers"
 import { bytes, toHex } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
 import { loadConfig } from "../src/config.ts"
+import type { DurableFrame } from "../src/core/protocol.ts"
 import { encodeAddress } from "../src/db/bytes.ts"
 import type { HeadContext } from "../src/db/state-types.ts"
 import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
+import { hashSchema, idSchema } from "../src/types.ts"
 
 type Selection = {
   key?: string
   prefix?: string
   child?: string
+  result?: { genesis: Hex; id: string }
   limit: number
 }
 
@@ -44,7 +47,7 @@ function cachedRows(
 }
 
 export function inspectState(path: string, options: Selection) {
-  const { key, prefix, child, limit } = options
+  const { key, prefix, child, limit, result } = options
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Use a row limit between 1 and 1000")
   if (key !== undefined && prefix !== undefined)
@@ -52,6 +55,7 @@ export function inspectState(path: string, options: Selection) {
   const readRaw = key !== undefined || prefix !== undefined
   if (child !== undefined && !readRaw)
     throw new Error("Select a key or prefix for the child trie")
+  if (result && readRaw) throw new Error("Select a result or cached storage")
   const db = new Database(path, { readonly: true, strict: true })
   try {
     db.exec("PRAGMA busy_timeout = 2000")
@@ -65,6 +69,8 @@ export function inspectState(path: string, options: Selection) {
           .map((row) => row.name),
       )
       if (tables.has("monitor_checkpoint")) {
+        if (result)
+          throw new Error("Select the core database to inspect a result")
         const checkpoint = db
           .query<
             {
@@ -102,6 +108,22 @@ export function inspectState(path: string, options: Selection) {
         throw new Error("Unrecognized agent-fellow database")
       if (readRaw)
         throw new Error("Select a monitor database to inspect cached storage")
+      if (result) {
+        const row = db
+          .query<{ payload: string; orphaned: number }, [Hex, string]>(
+            "SELECT payload, orphaned FROM observations WHERE genesis = ? AND id = ?",
+          )
+          .get(result.genesis, result.id)
+        if (!row) throw new Error("Result not found for this chain")
+        const frame: DurableFrame = JSON.parse(row.payload)
+        if (frame.kind !== "result")
+          throw new Error("Observation is a fork correction")
+        return {
+          database: "core",
+          result: frame,
+          orphaned: Boolean(row.orphaned),
+        }
+      }
       const observations = db
         .query(
           `SELECT genesis, id, sequence, block_hash AS blockHash, block_number AS blockNumber,
@@ -162,14 +184,19 @@ if (import.meta.main) {
     })
     .option("genesis", {
       type: "string",
-      description: "Limit the service summary to one chain",
+      description: "Chain for the service summary or result lookup",
+    })
+    .option("result", {
+      type: "string",
+      description: "Look up a result ID in the core database",
     })
     .option("json", {
       type: "boolean",
       description: "Print the service summary as JSON",
     })
-    .conflicts("config", ["database", "key", "prefix", "child"])
-    .implies("genesis", "config")
+    .conflicts("config", ["database", "key", "prefix", "child", "result"])
+    .conflicts("result", ["key", "prefix", "child"])
+    .implies("result", ["database", "genesis"])
     .implies("json", "config")
     .option("key", {
       type: "string",
@@ -203,9 +230,24 @@ if (import.meta.main) {
           : formatOperatorStatus(status),
       )
     } else if (options.database) {
-      console.log(
-        JSON.stringify(inspectState(options.database, options), null, 2),
-      )
+      const { child, genesis, key, limit, prefix, result } = options
+      if (genesis !== undefined && result === undefined)
+        throw new Error("Select --result or --config with --genesis")
+      const selectedResult =
+        result === undefined
+          ? undefined
+          : {
+              genesis: hashSchema.parse(genesis),
+              id: idSchema.parse(result),
+            }
+      const state = inspectState(options.database, {
+        child,
+        key,
+        prefix,
+        limit,
+        result: selectedResult,
+      })
+      console.log(JSON.stringify(state, null, 2))
     } else {
       throw new Error("Select --database or --config")
     }

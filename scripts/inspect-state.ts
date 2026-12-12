@@ -6,7 +6,7 @@ import type { Hex } from "../src/chain/source.ts"
 import { loadConfig } from "../src/config.ts"
 import type { DurableFrame } from "../src/core/protocol.ts"
 import { encodeAddress } from "../src/db/bytes.ts"
-import { readDatabaseSnapshot } from "../src/db/connection.ts"
+import { hasTable, readDatabaseSnapshot } from "../src/db/connection.ts"
 import type { HeadContext } from "../src/db/state-types.ts"
 import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
 import { hashSchema, idSchema } from "../src/types.ts"
@@ -20,13 +20,7 @@ type Selection = {
 
 export function inspectResult(path: string, genesis: Hex, id: string) {
   return readDatabaseSnapshot(path, (db) => {
-    if (
-      !db
-        .query(
-          "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'observations'",
-        )
-        .get()
-    )
+    if (!hasTable(db, "observations"))
       throw new Error("Select the core database to inspect a result")
     const row = db
       .query<{ payload: string; orphaned: number }, [Hex, string]>(
@@ -79,15 +73,7 @@ export function inspectState(path: string, options: Selection) {
   if (child !== undefined && !readRaw)
     throw new Error("Select a key or prefix for the child trie")
   return readDatabaseSnapshot(path, (db) => {
-    const tables = new Set(
-      db
-        .query<{ name: string }, []>(
-          "SELECT name FROM sqlite_schema WHERE type='table'",
-        )
-        .all()
-        .map((row) => row.name),
-    )
-    if (tables.has("monitor_checkpoint")) {
+    if (hasTable(db, "monitor_checkpoint")) {
       const checkpoint = db
         .query<
           {
@@ -121,7 +107,7 @@ export function inspectState(path: string, options: Selection) {
           : {}),
       }
     }
-    if (!tables.has("observations"))
+    if (!hasTable(db, "observations"))
       throw new Error("Unrecognized agent-fellow database")
     if (readRaw)
       throw new Error("Select a monitor database to inspect cached storage")

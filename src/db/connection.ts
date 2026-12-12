@@ -4,6 +4,14 @@ import { dirname } from "node:path"
 import { drizzle } from "drizzle-orm/bun-sqlite"
 import { migrate } from "drizzle-orm/bun-sqlite/migrator"
 
+export function hasTable(db: Database, name: string) {
+  return Boolean(
+    db
+      .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+      .get(name),
+  )
+}
+
 export function readDatabaseSnapshot<T>(
   path: string,
   read: (db: Database) => T,

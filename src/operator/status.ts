@@ -3,7 +3,7 @@ import { join } from "node:path"
 import type { BlockRef } from "../chain/source.ts"
 import { type Config, type KnownIssue, monitorConfig } from "../config.ts"
 import { findKnownIssue } from "../core/known-issues.ts"
-import { readDatabaseSnapshot } from "../db/connection.ts"
+import { hasTable, readDatabaseSnapshot } from "../db/connection.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { type CheckOutcome, type Hex, hashSchema } from "../types.ts"
@@ -32,12 +32,9 @@ function readSnapshot<T>(
   read: (db: Database) => T,
 ) {
   try {
-    return readDatabaseSnapshot(path, (db) => {
-      const present = db
-        .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
-        .get(table)
-      return present ? read(db) : null
-    })
+    return readDatabaseSnapshot(path, (db) =>
+      hasTable(db, table) ? read(db) : null,
+    )
   } catch (error) {
     // The service may still be creating the database or initializing WAL.
     if (
@@ -271,25 +268,28 @@ export function formatOperatorStatus(
     for (const check of chain.checks) {
       const result = check.result
       const outcome = result?.status ?? result?.outcome ?? "No committed result"
-      const suppression = check.suppressedBy
-        ? ` · suppressed by ${check.suppressedBy}`
-        : ""
-      const evidence =
-        result?.status === "warning" || result?.status === "error"
-          ? ` · result ${result.id}`
-          : ""
       const age =
         check.ageMs === null
           ? ""
           : check.ageMs < 0
-            ? " · timestamp is ahead of the local clock"
-            : ` · ${Math.floor(check.ageMs / 1000)}s old`
+            ? "timestamp is ahead of the local clock"
+            : `${Math.floor(check.ageMs / 1000)}s old`
       const qualifiers = [
         check.stale && "stale",
         check.checkpointState && checkpointLabels[check.checkpointState],
       ].filter(Boolean)
       lines.push(
-        `  ${check.id} (${check.revision}) — ${outcome}${suppression}${evidence}${age}${qualifiers.length ? ` · ${qualifiers.join(", ")}` : ""}`,
+        [
+          `  ${check.id} (${check.revision}) — ${outcome}`,
+          check.suppressedBy && `suppressed by ${check.suppressedBy}`,
+          result &&
+            (result.status === "warning" || result.status === "error") &&
+            `result ${result.id}`,
+          age,
+          qualifiers.join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · "),
       )
     }
     for (const delivery of chain.deliveries)

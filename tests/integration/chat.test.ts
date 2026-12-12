@@ -189,7 +189,10 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     expect(isAcknowledged(core, issue)).toBe(false)
     fork("pass", 9)
     expect(isAcknowledged(core, issue)).toBe(true)
-    observe("reverted-pass", 10)
+    observe("reverted-pass", 10, {
+      ...violation,
+      fingerprint: findingFingerprint([[1, "shortfall"]]),
+    })
     expect(countAlerts()).toBe(2)
     observe("final-pass", 11, {
       kind: "evaluated",

@@ -11,7 +11,7 @@ import {
   GovernanceDispatcher,
   type GovernanceTarget,
 } from "./governance-dispatcher.ts"
-import { KnownIssueReporter, matchingSuppression } from "./known-issues.ts"
+import { hasConfiguredSuppression, KnownIssueReporter } from "./known-issues.ts"
 import { LogForwarder } from "./log-forwarding.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import type { ResultFrame } from "./protocol.ts"
@@ -112,7 +112,7 @@ export async function startService(
               notifications.notify()
               if (
                 frame.kind === "result" &&
-                matchingSuppression(config.knownIssues, frame)
+                hasConfiguredSuppression(config.knownIssues, frame)
               )
                 suppressed.set(frame.checkId, frame)
             },

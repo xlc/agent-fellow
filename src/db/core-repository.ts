@@ -1,8 +1,8 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, desc, eq, type SQL, sql } from "drizzle-orm"
 import { applyIncident } from "../core/incidents.ts"
-import type { DurableFrame } from "../core/protocol.ts"
+import type { DurableFrame, ResultFrame } from "../core/protocol.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
 import { observations } from "./core-schema.ts"
 
@@ -19,6 +19,29 @@ export function openCoreDatabase(path: string) {
 }
 
 export type Observation = typeof observations.$inferSelect
+
+export function latestCheckResult(
+  core: DatabaseConnection,
+  { genesis, checkId }: Pick<ResultFrame, "genesis" | "checkId">,
+  filter: SQL | undefined,
+) {
+  const frame = core.db
+    .select({ payload: observations.payload })
+    .from(observations)
+    .where(
+      and(
+        eq(observations.genesis, genesis),
+        eq(observations.checkId, checkId),
+        eq(observations.orphaned, false),
+        sql`json_extract(${observations.payload},'$.kind')='result'`,
+        filter,
+      ),
+    )
+    .orderBy(desc(observations.sequence))
+    .limit(1)
+    .get()?.payload
+  return frame?.kind === "result" ? frame : undefined
+}
 
 type ReceiptOptions = {
   apply?: (observation: Observation) => undefined

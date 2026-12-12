@@ -1,9 +1,9 @@
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { recordFrame } from "../db/core-repository.ts"
+import { latestCheckResult, recordFrame } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
@@ -96,22 +96,12 @@ function reportLatestScriptResults(
       checks.add(issue.checkId)
 
   for (const checkId of checks) {
-    const result = core.db
-      .select({ payload: observations.payload })
-      .from(observations)
-      .where(
-        and(
-          eq(observations.genesis, genesis),
-          eq(observations.checkId, checkId),
-          eq(observations.orphaned, false),
-          sql`${observations.scriptState} IN ('provisional','settled')`,
-          sql`json_extract(${observations.payload},'$.kind')='result'`,
-        ),
-      )
-      .orderBy(desc(observations.sequence))
-      .limit(1)
-      .get()?.payload
-    if (result?.kind === "result") report(result)
+    const result = latestCheckResult(
+      core,
+      { genesis, checkId },
+      sql`${observations.scriptState} IN ('provisional','settled')`,
+    )
+    if (result) report(result)
   }
 }
 

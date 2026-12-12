@@ -1,6 +1,7 @@
 import { and, desc, eq, sql } from "drizzle-orm"
 import type { Config, KnownIssue } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { latestCheckResult } from "../db/core-repository.ts"
 import {
   actions,
   attempts,
@@ -8,18 +9,9 @@ import {
   observations,
 } from "../db/core-schema.ts"
 import { findingScope, type Hex, idSchema } from "../types.ts"
-import { matchesIssueScope, matchingSuppression } from "./known-issues.ts"
-import type { ResultFrame } from "./protocol.ts"
+import { findKnownIssue } from "./known-issues.ts"
 
-export function matchingAcknowledgmentIssue(
-  config: Config,
-  frame: ResultFrame,
-) {
-  return config.knownIssues.find(
-    (issue) =>
-      issue.fingerprint === undefined && matchesIssueScope(issue, frame),
-  )
-}
+const visibleToChat = sql`${observations.scriptState} IS NOT 'pending'`
 
 function latestPass(core: DatabaseConnection, issue: KnownIssue) {
   return (
@@ -32,32 +24,6 @@ function latestPass(core: DatabaseConnection, issue: KnownIssue) {
       )
       .get(issue.genesis, issue.checkId)?.sequence ?? 0
   )
-}
-
-function latestResult(
-  core: DatabaseConnection,
-  issue: KnownIssue,
-  evaluated = false,
-) {
-  const frame = core.db
-    .select({ payload: observations.payload })
-    .from(observations)
-    .where(
-      and(
-        eq(observations.genesis, issue.genesis),
-        eq(observations.checkId, issue.checkId),
-        eq(observations.orphaned, false),
-        sql`${observations.scriptState} IS NOT 'pending'`,
-        sql`json_extract(${observations.payload},'$.kind')='result'`,
-        evaluated
-          ? sql`json_extract(${observations.payload},'$.outcome.kind')='evaluated'`
-          : undefined,
-      ),
-    )
-    .orderBy(desc(observations.sequence))
-    .limit(1)
-    .get()?.payload
-  return frame?.kind === "result" ? frame : undefined
 }
 
 export function isAcknowledged(core: DatabaseConnection, issue: KnownIssue) {
@@ -90,10 +56,18 @@ export function issueForResult(
     observation.scriptState === "recheck"
   )
     return
-  const issue = matchingAcknowledgmentIssue(config, observation.payload)
-  if (!issue) return
-  const current = latestResult(core, issue, true)
-  if (!current || !matchesIssueScope(issue, current)) return
+  const issue = findKnownIssue(config.knownIssues, observation.payload)
+  if (!issue || issue.fingerprint !== undefined) return
+  const current = latestCheckResult(
+    core,
+    issue,
+    and(
+      visibleToChat,
+      sql`json_extract(${observations.payload},'$.outcome.kind')='evaluated'`,
+    ),
+  )
+  if (!current || findKnownIssue(config.knownIssues, current)?.id !== issue.id)
+    return
   const passSequence = latestPass(core, issue)
   if (observation.sequence > passSequence) return { issue, passSequence }
 }
@@ -246,7 +220,7 @@ function issueStatus(core: DatabaseConnection, config: Config, id?: string) {
   }
   const issue = config.knownIssues.find((issue) => issue.id === id)
   if (!issue) return "Unknown issue."
-  const frame = latestResult(core, issue)
+  const frame = latestCheckResult(core, issue, visibleToChat)
   let observation = "No check result recorded."
   if (frame) {
     const { outcome, block, revision } = frame
@@ -254,7 +228,7 @@ function issueStatus(core: DatabaseConnection, config: Config, id?: string) {
     observation = `Latest check result ${status} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
   }
   const status = issue.fingerprint
-    ? frame && matchingSuppression([issue], frame)
+    ? frame && findKnownIssue(config.knownIssues, frame)?.id === issue.id
       ? "suppressed"
       : "awaiting a matching result"
     : isAcknowledged(core, issue)

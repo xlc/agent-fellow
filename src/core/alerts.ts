@@ -11,8 +11,8 @@ import {
   notificationRequestSchema,
   notificationResultSchema,
 } from "../notifications/protocol.ts"
-import { isAcknowledged, matchingAcknowledgmentIssue } from "./chat-commands.ts"
-import { matchingSuppression } from "./known-issues.ts"
+import { isAcknowledged } from "./chat-commands.ts"
+import { findKnownIssue } from "./known-issues.ts"
 import type { DurableFrame } from "./protocol.ts"
 
 type Correction = Extract<DurableFrame, { kind: "correction" }>
@@ -47,8 +47,8 @@ function nextAlert(
       WHERE a.dedup_key>=?1 AND a.dedup_key<?2 AND a.status!='superseded'
         AND NOT EXISTS (
           SELECT 1 FROM json_each(?3) known
-          WHERE json_extract(known.value,'$[0]')=o.revision
-            AND json_extract(known.value,'$[1]')=json_extract(o.payload,'$.outcome.fingerprint')
+          WHERE known.key=o.revision
+            AND known.value=json_extract(o.payload,'$.outcome.fingerprint')
         )`,
     )
     .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence)
@@ -106,21 +106,23 @@ export function enqueueAlerts(
     return
   const { status, message } = frame.outcome
   if (status === "ok") return
-  if (matchingSuppression(config.knownIssues, frame)) return
-  const issue = matchingAcknowledgmentIssue(config, frame)
-  if (issue && isAcknowledged(core, issue)) return
+  const issue = findKnownIssue(config.knownIssues, frame)
+  if (issue && (issue.fingerprint !== undefined || isAcknowledged(core, issue)))
+    return
   const source = config.chains.find((chain) => chain.genesis === frame.genesis)
   if (!source) throw new Error("Unconfigured observation source")
   const age = now - frame.observedAt
   const canRemind = canonical && age >= 0 && age <= config.freshnessMs
   const knownEvidence = JSON.stringify(
-    config.knownIssues.flatMap((issue) =>
-      issue.genesis === frame.genesis &&
-      issue.checkId === frame.checkId &&
-      issue.status === status &&
-      issue.fingerprint
-        ? [[issue.revision, issue.fingerprint]]
-        : [],
+    Object.fromEntries(
+      config.knownIssues.flatMap((issue) =>
+        issue.genesis === frame.genesis &&
+        issue.checkId === frame.checkId &&
+        issue.status === status &&
+        issue.fingerprint !== undefined
+          ? [[issue.revision, issue.fingerprint]]
+          : [],
+      ),
     ),
   )
   for (const rule of config.rules) {

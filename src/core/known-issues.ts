@@ -5,35 +5,27 @@ import type { ResultFrame } from "./protocol.ts"
 
 const reportIntervalMs = 3_600_000
 
-export function matchesIssueScope(
-  issue: KnownIssue,
+export function findKnownIssue(
+  issues: readonly KnownIssue[],
   { genesis, checkId, revision, outcome }: ResultFrame,
 ) {
-  return (
-    outcome.kind === "evaluated" &&
-    issue.genesis === genesis &&
-    issue.checkId === checkId &&
-    issue.revision === revision &&
-    issue.status === outcome.status
+  if (outcome.kind !== "evaluated" || outcome.status === "ok") return
+  return issues.find(
+    (issue) =>
+      issue.genesis === genesis &&
+      issue.checkId === checkId &&
+      issue.revision === revision &&
+      issue.status === outcome.status &&
+      (issue.fingerprint === undefined ||
+        issue.fingerprint === outcome.fingerprint),
   )
 }
 
-export function matchingSuppression(
+export function hasConfiguredSuppression(
   issues: readonly KnownIssue[],
   frame: ResultFrame,
 ) {
-  const { outcome } = frame
-  if (
-    outcome.kind !== "evaluated" ||
-    outcome.status === "ok" ||
-    outcome.fingerprint === undefined
-  )
-    return
-  return issues.find(
-    (issue) =>
-      issue.fingerprint === outcome.fingerprint &&
-      matchesIssueScope(issue, frame),
-  )
+  return findKnownIssue(issues, frame)?.fingerprint !== undefined
 }
 
 export class KnownIssueReporter {
@@ -48,8 +40,8 @@ export class KnownIssueReporter {
   report(frame: ResultFrame, now = Date.now()) {
     const age = now - frame.observedAt
     if (age < 0 || age > this.config.freshnessMs) return
-    const issue = matchingSuppression(this.config.knownIssues, frame)
-    if (!issue) return
+    const issue = findKnownIssue(this.config.knownIssues, frame)
+    if (issue?.fingerprint === undefined) return
     const elapsed = this.monotonicNow()
     const last = this.#lastReported.get(issue.id)
     if (

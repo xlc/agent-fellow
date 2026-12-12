@@ -10,19 +10,24 @@ import {
   reconcileRequest,
 } from "../notifications/protocol.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
-import { matchingSuppression } from "./known-issues.ts"
+import { hasConfiguredSuppression } from "./known-issues.ts"
+
+const notificationEvidence = and(
+  eq(observations.genesis, actions.genesis),
+  eq(observations.id, actions.evidence),
+)
 
 const dispatchableNotifications = and(
   sql`${actions.kind} IN ('notify','correction')`,
   sql`${actions.status} IN ('pending','unknown')`,
-  sql`NOT EXISTS (SELECT 1 FROM observations o WHERE o.genesis=${actions.genesis}
-      AND o.id=${actions.evidence} AND o.script_state IN ('pending','recheck'))`,
+  sql`${observations.scriptState} IS NOT 'pending' AND ${observations.scriptState} IS NOT 'recheck'`,
 )
 
 export function nextNotificationDue(core: DatabaseConnection) {
   return core.db
     .select({ due: sql<number | null>`min(${actions.nextAttemptAt})` })
     .from(actions)
+    .innerJoin(observations, notificationEvidence)
     .where(dispatchableNotifications)
     .get()?.due
 }
@@ -38,13 +43,7 @@ export function claimNotification(
       const due = core.db
         .select({ action: actions, evidence: observations.payload })
         .from(actions)
-        .innerJoin(
-          observations,
-          and(
-            eq(observations.genesis, actions.genesis),
-            eq(observations.id, actions.evidence),
-          ),
-        )
+        .innerJoin(observations, notificationEvidence)
         .where(
           and(dispatchableNotifications, sql`${actions.nextAttemptAt}<=${now}`),
         )
@@ -60,7 +59,7 @@ export function claimNotification(
         row?.action.kind === "notify" &&
         row.action.status === "pending" &&
         row.evidence.kind === "result" &&
-        matchingSuppression(knownIssues, row.evidence)
+        hasConfiguredSuppression(knownIssues, row.evidence)
       ) {
         core.db
           .update(actions)

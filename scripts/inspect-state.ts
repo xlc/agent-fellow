@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import { bytes, toHex } from "../src/chain/rpc.ts"
@@ -6,6 +6,7 @@ import type { Hex } from "../src/chain/source.ts"
 import { loadConfig } from "../src/config.ts"
 import type { DurableFrame } from "../src/core/protocol.ts"
 import { encodeAddress } from "../src/db/bytes.ts"
+import { readDatabaseSnapshot } from "../src/db/connection.ts"
 import type { HeadContext } from "../src/db/state-types.ts"
 import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
 import { hashSchema, idSchema } from "../src/types.ts"
@@ -17,14 +18,8 @@ type Selection = {
   limit: number
 }
 
-function readDatabase<T>(path: string, read: (db: Database) => T) {
-  using db = new Database(path, { readonly: true, strict: true })
-  db.exec("PRAGMA busy_timeout = 2000")
-  return db.transaction(read)(db)
-}
-
 export function inspectResult(path: string, genesis: Hex, id: string) {
-  return readDatabase(path, (db) => {
+  return readDatabaseSnapshot(path, (db) => {
     if (
       !db
         .query(
@@ -83,7 +78,7 @@ export function inspectState(path: string, options: Selection) {
   const readRaw = key !== undefined || prefix !== undefined
   if (child !== undefined && !readRaw)
     throw new Error("Select a key or prefix for the child trie")
-  return readDatabase(path, (db) => {
+  return readDatabaseSnapshot(path, (db) => {
     const tables = new Set(
       db
         .query<{ name: string }, []>(

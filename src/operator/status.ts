@@ -1,11 +1,12 @@
-import { Database, SQLiteError } from "bun:sqlite"
+import { type Database, SQLiteError } from "bun:sqlite"
 import { join } from "node:path"
 import type { BlockRef } from "../chain/source.ts"
 import { type Config, type KnownIssue, monitorConfig } from "../config.ts"
 import { findKnownIssue } from "../core/known-issues.ts"
+import { readDatabaseSnapshot } from "../db/connection.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
-import type { CheckOutcome, Hex } from "../types.ts"
+import { type CheckOutcome, type Hex, hashSchema } from "../types.ts"
 
 type CheckResult = {
   id: string
@@ -31,20 +32,14 @@ function readSnapshot<T>(
   read: (db: Database) => T,
 ) {
   try {
-    const db = new Database(path, { readonly: true, strict: true })
-    try {
-      db.exec("PRAGMA busy_timeout = 2000")
-      return db.transaction(() => {
-        const present = db
-          .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
-          .get(table)
-        return present ? read(db) : null
-      })()
-    } finally {
-      db.close()
-    }
+    return readDatabaseSnapshot(path, (db) => {
+      const present = db
+        .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+        .get(table)
+      return present ? read(db) : null
+    })
   } catch (error) {
-    // A writer may have just created the file and still be initializing WAL.
+    // The service may still be creating the database or initializing WAL.
     if (
       error instanceof SQLiteError &&
       (error.code === "SQLITE_CANTOPEN" || error.code === "SQLITE_BUSY")
@@ -122,8 +117,11 @@ export async function operatorStatus(
   genesis?: string,
   now?: number,
 ) {
+  const selectedGenesis =
+    genesis === undefined ? undefined : hashSchema.parse(genesis)
   const selected = config.chains.filter(
-    (chain) => genesis === undefined || chain.genesis === genesis,
+    (chain) =>
+      selectedGenesis === undefined || chain.genesis === selectedGenesis,
   )
   if (selected.length === 0)
     throw new Error("Genesis is not in the configuration")
@@ -225,8 +223,8 @@ export async function operatorStatus(
           providerId,
           destination,
           latestStatus:
-            route?.get(id, providerId, destination, genesis ?? null)?.status ??
-            null,
+            route?.get(id, providerId, destination, selectedGenesis ?? null)
+              ?.status ?? null,
         }),
       ),
     }

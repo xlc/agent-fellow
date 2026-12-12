@@ -90,17 +90,28 @@ async function showStatus(
   )
   const status = [...base, ...operatorExec, "status"]
   if (json) {
-    const monitor = running
-      ? await dockerOutput([...status, "--json"], env)
-      : null
-    console.log(
-      JSON.stringify(
-        { containers, monitor: monitor ? JSON.parse(monitor) : null },
-        null,
-        2,
-      ),
-    )
-    return running && monitor === null ? 1 : 0
+    let monitor: object | null = null
+    if (running) {
+      try {
+        const summary = await dockerOutput([...status, "--json"], env)
+        const parsed: unknown = summary ? JSON.parse(summary) : null
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          "chains" in parsed &&
+          Array.isArray(parsed.chains)
+        )
+          monitor = parsed
+      } catch {
+        // The container snapshot remains useful when the service summary fails.
+      }
+    }
+    console.log(JSON.stringify({ containers, monitor }, null, 2))
+    if (running && monitor === null) {
+      console.error("Could not read monitor status.")
+      return 1
+    }
+    return 0
   }
   for (const { Service, State, Health, ExitCode } of containers) {
     const details = Health || (State === "exited" ? `exit ${ExitCode}` : "")

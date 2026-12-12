@@ -77,7 +77,8 @@ test("operator status shows configured suppression for the latest surviving resu
     },
     directory,
   )
-  const status = () => operatorStatus(config, undefined, reviewed.observedAt)
+  const status = () =>
+    operatorStatus(config, reviewed.genesis.toUpperCase(), reviewed.observedAt)
   const database = join(directory, "agent.sqlite")
   const core = openCoreDatabase(database)
   try {
@@ -272,57 +273,81 @@ test("the Compose starter enables local monitoring and configures optional chat 
   ).toThrow("chains.0.rpc")
 })
 
-test("operator status returns container state while the monitor is waiting on node sync", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
-  try {
-    await writeFile(
-      join(directory, "docker"),
-      `#!/bin/sh
+test.each([
+  { state: "created", summary: "", monitor: null, expectedCode: 0 },
+  {
+    state: "running",
+    summary: '{"chains":[]}',
+    monitor: { chains: [] },
+    expectedCode: 0,
+  },
+  { state: "running", summary: "", monitor: null, expectedCode: 1 },
+  { state: "running", summary: "{}", monitor: null, expectedCode: 1 },
+  {
+    state: "running",
+    summary: "invalid status",
+    monitor: null,
+    expectedCode: 1,
+  },
+])(
+  "operator status keeps container state ($state, summary $summary)",
+  async ({ state, summary, monitor, expectedCode }) => {
+    const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
+    try {
+      await writeFile(
+        join(directory, "docker"),
+        `#!/bin/sh
 case "$*" in
   *"ps --all --format json")
     printf '%s\\n' '{"Service":"asset-hub-polkadot","State":"running","Health":"starting","Command":"fixture argument"}'
-    printf '%s\\n' '{"Service":"agent-fellow","State":"created"}' ;;
+    printf '%s\\n' '{"Service":"agent-fellow","State":"${state}"}' ;;
+  *"operator-container.ts status --json") printf '%s' '${summary}' ;;
   *) exit 1 ;;
 esac
 `,
-      { mode: 0o700 },
-    )
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        "scripts/agent-fellow.ts",
-        "status",
-        "--json",
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          PATH: `${directory}:${process.env.PATH}`,
-          AGENT_FELLOW_CONFIG: join(directory, "config.ts"),
+        { mode: 0o700 },
+      )
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          "scripts/agent-fellow.ts",
+          "status",
+          "--json",
+        ],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            PATH: `${directory}:${process.env.PATH}`,
+            AGENT_FELLOW_CONFIG: join(directory, "config.ts"),
+          },
+          stdout: "pipe",
+          stderr: "pipe",
         },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    )
-    const [code, stdout, stderr] = await Promise.all([
-      child.exited,
-      child.stdout.text(),
-      child.stderr.text(),
-    ])
-    expect(code, stderr).toBe(0)
-    expect(JSON.parse(stdout)).toEqual({
-      containers: [
-        { Service: "asset-hub-polkadot", State: "running", Health: "starting" },
-        { Service: "agent-fellow", State: "created" },
-      ],
-      monitor: null,
-    })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+      )
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        child.stdout.text(),
+        child.stderr.text(),
+      ])
+      expect(JSON.parse(stdout)).toEqual({
+        containers: [
+          {
+            Service: "asset-hub-polkadot",
+            State: "running",
+            Health: "starting",
+          },
+          { Service: "agent-fellow", State: state },
+        ],
+        monitor,
+      })
+      expect(code, stderr).toBe(expectedCode)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
 
 test("local startup checks report missing chat credentials before opening RPC", async () => {
   const dataDirectory = await mkdtemp(

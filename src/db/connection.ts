@@ -4,6 +4,15 @@ import { dirname } from "node:path"
 import { drizzle } from "drizzle-orm/bun-sqlite"
 import { migrate } from "drizzle-orm/bun-sqlite/migrator"
 
+export function readDatabaseSnapshot<T>(
+  path: string,
+  read: (db: Database) => T,
+) {
+  using db = new Database(path, { readonly: true, strict: true })
+  db.exec("PRAGMA busy_timeout = 2000")
+  return db.transaction(read)(db)
+}
+
 export function openDatabase(
   path: string,
   migrationsFolder: string,

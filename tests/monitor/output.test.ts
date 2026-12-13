@@ -62,7 +62,10 @@ test("a blocked pipe retains fork evidence, drops obsolete readiness and replays
       }
     })
     await output.revoke()
-    const first = output.publish(expected.sequence, result.block)
+    const first = output.publish(expected.sequence, {
+      block: result.block,
+      finalized: { hash: base.block.hash, number: base.block.number },
+    })
     await blocked.promise
     const stale = output.revoke()
     const next = repo.commitTransition({
@@ -75,7 +78,10 @@ test("a blocked pipe retains fork evidence, drops obsolete readiness and replays
       changes: [],
       results: [result],
     })
-    const last = output.publish(next.sequence, sibling.block)
+    const last = output.publish(next.sequence, {
+      block: { hash: sibling.block.hash, number: sibling.block.number },
+      finalized: { hash: base.block.hash, number: base.block.number },
+    })
     release.resolve()
     await Promise.all([first, stale, last])
     expect(seen.map((f) => f.kind)).toEqual([
@@ -134,7 +140,8 @@ test("finishing a new evaluation suppresses an older ready marker behind a block
   try {
     const start = output.evaluation("started")
     await entered.promise
-    const last = output.publish(1, monitorReplayFixture().result.block)
+    const { block } = monitorReplayFixture().result
+    const last = output.publish(1, { block, finalized: block })
     const finish = output.evaluation("finished")
     hold.resolve()
     await Promise.all([start, last, finish])

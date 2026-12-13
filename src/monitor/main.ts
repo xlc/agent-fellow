@@ -1,5 +1,5 @@
 import { openStateSource } from "../chain/client.ts"
-import { ChainError, type StateSource } from "../chain/source.ts"
+import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
 import type { MonitorCheckpoint } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
@@ -8,6 +8,8 @@ import { BestHeadBuffer } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
 import { type MonitorWork, serveMonitor } from "./monitor.ts"
 import { reclaimInactiveGenerations } from "./snapshot.ts"
+
+const identity = ({ hash, number }: BlockRef) => ({ hash, number })
 
 /** Receive head changes while the single writer awaits RPC or the next pipe write. */
 export async function followSelectedHeads(
@@ -84,8 +86,14 @@ export async function followSelectedHeads(
       }
       if (candidate && aligned && !finalityDirty) {
         const committed = candidate.active?.best.block
-        if (committed?.hash === source.getBestHead().hash)
-          void output.publish(candidate.sequence, committed).catch(fail)
+        const finalized = repo.readCheckpoint().active?.finalized
+        if (committed?.hash === source.getBestHead().hash && finalized)
+          void output
+            .publish(candidate.sequence, {
+              block: identity(committed),
+              finalized: identity(finalized),
+            })
+            .catch(fail)
       }
     }
   }

@@ -436,6 +436,7 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
         kind: "ready",
         sequence: result.sequence,
         block: replacement.block,
+        finalized: replacement.block,
       },
     }),
   ).toThrowErrorMatchingSnapshot()

@@ -10,6 +10,7 @@ import type {
   NotificationRequest,
   NotificationResult,
 } from "../notifications/protocol.ts"
+import type { Hex } from "../types.ts"
 import {
   claimNotification,
   finishNotification,
@@ -66,6 +67,7 @@ export class NotificationDispatcher {
     private readonly core: DatabaseConnection,
     private readonly config: Config,
     private readonly matrix = new Map<string, MatrixCommands>(),
+    private readonly blockedMonitors: readonly Hex[] = [],
   ) {}
 
   notify() {
@@ -77,7 +79,7 @@ export class NotificationDispatcher {
     text: string,
     signal: AbortSignal,
   ): Promise<boolean | undefined> {
-    const due = nextNotificationDue(this.core)
+    const due = nextNotificationDue(this.core, this.blockedMonitors)
     if (this.#delivering || (due != null && due <= Date.now())) return
     const route = this.config.notifications.find(
       ({ id }) => id === notificationId,
@@ -124,6 +126,7 @@ export class NotificationDispatcher {
         this.core,
         Date.now(),
         this.config.knownIssues,
+        this.blockedMonitors,
       )
       if (!claimed) {
         await this.#wait(signal)
@@ -185,7 +188,7 @@ export class NotificationDispatcher {
   }
 
   #wait(signal: AbortSignal): Promise<void> {
-    const due = nextNotificationDue(this.core)
+    const due = nextNotificationDue(this.core, this.blockedMonitors)
     return new Promise((resolve) => {
       const wake = () => {
         clearTimeout(timer)

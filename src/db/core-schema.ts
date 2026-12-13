@@ -12,6 +12,13 @@ import {
 import type { DurableFrame } from "../core/protocol.ts"
 import type { Hex, JsonValue } from "../types.ts"
 
+export const monitorFinality = sqliteTable("monitor_finality", {
+  genesis: text().$type<Hex>().primaryKey().notNull(),
+  sequence: integer().notNull(),
+  hash: text().$type<Hex>().notNull(),
+  number: integer().notNull(),
+})
+
 export const observations = sqliteTable(
   "observations",
   {

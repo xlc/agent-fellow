@@ -45,7 +45,16 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     kind: z.literal("health"),
     state: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("ineligible") }),
-      z.strictObject({ kind: z.literal("ready"), ...checkpoint }),
+      z
+        .strictObject({
+          kind: z.literal("ready"),
+          ...checkpoint,
+          finalized: blockIdentitySchema,
+        })
+        .refine(
+          ({ block, finalized }) =>
+            finalized.number < block.number || sameBlock(block, finalized),
+        ),
     ]),
   }),
   z.strictObject({ ...envelope, kind: z.literal("heartbeat") }),
@@ -79,6 +88,10 @@ export type DurableFrame = Extract<
   { kind: "result" | "correction" }
 >
 export type AckFrame = Extract<CoreFrame, { kind: "ack" }>
+export type ReadyCheckpoint = Extract<
+  Extract<MonitorFrame, { kind: "health" }>["state"],
+  { kind: "ready" }
+>
 
 type ProtocolFailure =
   | "frame-too-large"
@@ -201,7 +214,9 @@ export async function* readMonitorFrames(
 
 type Checkpoint = Pick<ResultFrame, "sequence" | "block">
 
-function sameBlock(first: Checkpoint["block"], second: Checkpoint["block"]) {
+type BlockIdentity = z.output<typeof blockIdentitySchema>
+
+function sameBlock(first: BlockIdentity, second: BlockIdentity) {
   return first.hash === second.hash && first.number === second.number
 }
 

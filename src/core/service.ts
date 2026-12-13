@@ -2,7 +2,12 @@ import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { type Config, monitorConfig } from "../config.ts"
-import { openCoreDatabase } from "../db/core-repository.ts"
+import {
+  latestMonitorReceipt,
+  openCoreDatabase,
+  recordMonitorFinality,
+} from "../db/core-repository.ts"
+import { readMonitorPosition } from "../db/state-repository.ts"
 import { createLogger, observeCoreLogs } from "../logger.ts"
 import type { StartService } from "../main.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
@@ -84,7 +89,39 @@ export async function startService(
         new MatrixCommands(core, config, provider, provider.commands),
       )
   }
-  const notifications = new NotificationDispatcher(core, config, matrix)
+  const blockedMonitors = new Set<Config["chains"][number]["genesis"]>()
+  for (const chain of config.chains) {
+    if (!chain.monitor) continue
+    const receipt = latestMonitorReceipt(core, chain.genesis)
+    if (!receipt) continue
+    const log = createLogger().child({
+      genesis: chain.genesis,
+      role: "monitor",
+    })
+    try {
+      const position = readMonitorPosition(
+        monitorConfig(config, chain).statePath,
+        chain.genesis,
+      )
+      if (
+        position &&
+        (position.sequence > receipt.sequence ||
+          (position.sequence === receipt.sequence &&
+            position.block.hash === receipt.hash &&
+            position.block.number === receipt.number))
+      )
+        continue
+      log.error(
+        "Monitor state and core receipts differ. Repair the monitor on a stopped copy.",
+      )
+    } catch {
+      log.error("Could not verify the monitor checkpoint against core receipts")
+    }
+    blockedMonitors.add(chain.genesis)
+  }
+  const notifications = new NotificationDispatcher(core, config, matrix, [
+    ...blockedMonitors,
+  ])
   const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
   const forwarding = config.logForwarding.length
@@ -106,7 +143,7 @@ export async function startService(
   ]
   if (forwarding) tasks.push(forwarding.run(running))
   for (const chain of config.chains) {
-    if (chain.monitor) {
+    if (chain.monitor && !blockedMonitors.has(chain.genesis)) {
       const projected = monitorConfig(config, chain)
       tasks.push(
         supervise(chain, "monitor", running, (ready) => {
@@ -127,6 +164,7 @@ export async function startService(
             status(frame, session) {
               if (frame.kind === "health" && frame.state.kind === "ready") {
                 const { block, sequence } = frame.state
+                recordMonitorFinality(core, chain.genesis, frame.state)
                 ready({ block, sequence })
                 governance.ready(session, sequence)
                 for (const result of suppressed.values()) {

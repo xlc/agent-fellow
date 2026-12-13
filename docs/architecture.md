@@ -147,6 +147,8 @@ A result contains a stable ID, chain genesis hash, committed transition sequence
 
 The monitor persists results before sending. The core records a result and its planned actions atomically before acknowledging it. Unacknowledged results are resent. When a duplicate ID is already durably recorded, acknowledge it again without recreating actions. Acknowledgement permits outbox cleanup.
 
+A ready checkpoint reports the applied finalized boundary. The core records it after ingesting the preceding receipts. On startup the core compares its latest monitor receipt with the active monitor checkpoint and holds new sends backed by unchecked results if the monitor is missing or behind. Offline repair verifies the surviving evidence against retained finalized ancestry, stages corrections through the normal outbox and receipt transaction, and installs the finalized monitor snapshot after replay. [Repair procedure](operations.md#rebuild-a-monitor-from-a-surviving-core-database)
+
 This provides at-least-once delivery. A governance submission requires a supported, evaluated violation detected at a selected best head. A processing or delivery delay of a few blocks is acceptable within the configured freshness limit. Revalidate eligibility before signing and discard superseded pending actions. Historical replay serves recovery and incident history.
 
 ### Core behavior

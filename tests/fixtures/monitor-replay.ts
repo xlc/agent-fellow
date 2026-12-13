@@ -44,7 +44,12 @@ export function monitorReplayFixture() {
   const ready: MonitorFrame = {
     ...identity,
     kind: "health",
-    state: { kind: "ready", sequence: result.sequence, block: firstBlock },
+    state: {
+      kind: "ready",
+      sequence: result.sequence,
+      block: firstBlock,
+      finalized: firstBlock,
+    },
   }
   const heartbeat: MonitorFrame = { ...identity, kind: "heartbeat" }
   const syncing: MonitorFrame = {
@@ -76,6 +81,7 @@ export function monitorReplayFixture() {
       kind: "ready",
       sequence: replacement.sequence,
       block: replacement.block,
+      finalized: replacement.block,
     },
   }
   return {

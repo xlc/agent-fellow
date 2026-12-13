@@ -64,6 +64,13 @@
       "when": 1797067770772,
       "tag": "0008_actions_evidence_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797123243875,
+      "tag": "0009_monitor_finality",
+      "breakpoints": true
     }
   ]
 }

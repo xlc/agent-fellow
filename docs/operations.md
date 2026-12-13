@@ -346,6 +346,18 @@ For an upgrade, start the new release on a copy of the backup so each process ca
 
 [Automated restore drill](../tests/integration/chain.test.ts)
 
+### Rebuild a monitor from a surviving core database
+
+When one chain's monitor database is missing or older than its core receipts, the service reports the mismatch and holds new sends backed by that chain's unchecked monitor results. The repair uses the finalized boundary recorded by a previously ready monitor. It requires node finality to cover the stored results under review and enough retained headers to classify them. Use a paired backup when core history has also been lost or the repair cannot establish the branch.
+
+Stop the service and copy the data directory as in the backup procedure. Point a copy of the configuration at that stopped data copy and use a reachable RPC for the affected genesis. Run:
+
+```sh
+bun --no-env-file scripts/repair-monitor.ts --config ./repair-config.ts --genesis "$GENESIS"
+```
+
+The command stages a monitor snapshot at a verified finalized block and commits corrections into the copied core database. It queues corrections for delivery by the service. If interrupted, rerun against the same copy and keep the staged `.repair` database until the command succeeds. A replaced monitor database is saved beside the installed one with a `.before-repair` suffix. After installation, start one service instance on the repaired copy and verify fresh readiness and correction delivery. [Repair fixture](../tests/integration/repair-monitor.test.ts)
+
 ## Fellowship Pause support
 
 Live signing requires a verified Pause adapter. Before enabling signing, confirm that the deployed Collectives runtime supports the Pause track and its minimum voting rank. Verify the enactment origin, destination call, and restricted proxy permissions against both deployed runtimes. Use your own authorized delegate. [Live adapter prerequisites and acceptance](implementation/08-governance.md#blocked-live-pause-adapter)

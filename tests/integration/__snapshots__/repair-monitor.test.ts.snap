@@ -1,0 +1,5 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a stopped monitor repair preserves receipts and replays an orphan correction after an interrupted install 1`] = `"Wait for finality to cover the newest stored monitor result"`;
+
+exports[`a stopped monitor repair preserves receipts and replays an orphan correction after an interrupted install 2`] = `"Fixture interrupted after core commit"`;

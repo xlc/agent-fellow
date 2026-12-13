@@ -1,0 +1,249 @@
+import { Database } from "bun:sqlite"
+import { existsSync, linkSync, renameSync, rmSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { eq } from "drizzle-orm"
+import { openStateSource } from "../chain/client.ts"
+import { type Config, monitorConfig } from "../config.ts"
+import { readMonitorFrames } from "../core/protocol.ts"
+import { handleResult } from "../core/rules.ts"
+import type { DatabaseConnection } from "../db/connection.ts"
+import {
+  latestMonitorReceipt,
+  openCoreDatabase,
+} from "../db/core-repository.ts"
+import { monitorFinality } from "../db/core-schema.ts"
+import {
+  openStateRepository,
+  type StateRepository,
+} from "../db/state-repository.ts"
+import { loadInvariants } from "../invariants/definition.ts"
+import { activateFinalizedRepair } from "../monitor/checkpoint.ts"
+import { TargetAncestry } from "../monitor/synchronizer.ts"
+import { InvariantRegistry } from "../runtime/registry.ts"
+import type { Hex } from "../types.ts"
+
+async function* pendingReceipts(repo: StateRepository) {
+  let cursor: { sequence: number; ordinal: number } | undefined
+  for (;;) {
+    const rows = repo.outbox.pending(32, cursor)
+    if (!rows.length) return
+    async function* chunks() {
+      for (const row of rows) yield row.frame
+    }
+    for await (const frame of readMonitorFrames(chunks(), repo.genesis)) {
+      if (frame.kind !== "result" && frame.kind !== "correction")
+        throw new Error("Monitor outbox contains a non-receipt frame")
+      yield frame
+    }
+    cursor = rows.at(-1)
+  }
+}
+
+function verifyQuiescent(path: string) {
+  if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`))
+    throw new Error(
+      "Monitor SQLite sidecars are still present. Close all database users before installing the repair.",
+    )
+}
+
+/** Detach the stopped database from its WAL before moving the file. */
+function detachWal(path: string) {
+  {
+    using db = new Database(path, { readwrite: true })
+    const mode = db
+      .query<{ journal_mode: string }, []>("PRAGMA journal_mode=DELETE")
+      .get()
+    if (mode?.journal_mode !== "delete")
+      throw new Error("Could not detach monitor database from its WAL")
+  }
+  if (existsSync(`${path}-wal`))
+    throw new Error("Monitor WAL remains after checkpoint")
+  rmSync(`${path}-shm`, { force: true })
+}
+
+function install(staged: string, path: string) {
+  verifyQuiescent(staged)
+  verifyQuiescent(path)
+  const backup = `${path}.before-repair`
+  if (existsSync(path)) {
+    if (!existsSync(backup)) linkSync(path, backup)
+    const old = statSync(path)
+    const saved = statSync(backup)
+    if (old.ino !== saved.ino || old.dev !== saved.dev)
+      throw new Error(
+        "Remove or archive the previous monitor repair backup before installing",
+      )
+  }
+  renameSync(staged, path)
+}
+
+async function rebuild(
+  core: DatabaseConnection,
+  config: ReturnType<typeof monitorConfig>,
+  repo: StateRepository,
+  sequenceFloor: number,
+  signal: AbortSignal,
+) {
+  const { genesis } = repo
+  const bound = core.db
+    .select()
+    .from(monitorFinality)
+    .where(eq(monitorFinality.genesis, genesis))
+    .get()
+  if (!bound)
+    throw new Error("No recorded monitor finality. Restore a paired backup.")
+  const registry = new InvariantRegistry(await loadInvariants(config))
+  const source = await openStateSource(
+    {
+      expectedGenesisHash: genesis,
+      endpoint: config.rpc,
+      requestTimeoutMs: config.connectionTimeoutMs,
+      startupTimeoutMs: config.connectionTimeoutMs,
+    },
+    signal,
+  )
+  try {
+    await source.withBlock(
+      source.getFinalizedHead().hash,
+      signal,
+      async (pin) => {
+        const { block } = pin
+        const ancestry = new TargetAncestry(block, source, pin.signal)
+        if (!(await ancestry.contains(bound)))
+          throw new Error(
+            "RPC finality is behind or conflicts with the recorded monitor boundary",
+          )
+        const candidates = core.native
+          .query<
+            { id: string; hash: Hex; number: number },
+            [Hex, number, number]
+          >(`SELECT id, block_hash AS hash, block_number AS number FROM observations
+        WHERE genesis=?1 AND script_state IS NULL AND orphaned=0
+          AND json_extract(payload,'$.kind')='result'
+          AND (block_number>?2 OR sequence>?3)
+        ORDER BY block_number DESC, sequence DESC, id`)
+          .iterate(genesis, bound.number, bound.sequence)
+        const orphaned = []
+        for (const candidate of candidates) {
+          if (candidate.number > block.number)
+            throw new Error(
+              "Wait for finality to cover the newest stored monitor result",
+            )
+          if (!(await ancestry.contains(candidate))) orphaned.push(candidate)
+        }
+        await activateFinalizedRepair(repo, pin, registry, {
+          sequenceFloor,
+          orphaned,
+        })
+      },
+    )
+  } finally {
+    source.close()
+  }
+}
+
+/** Use only with a stopped copy of the data directory, as with paired restore. */
+export async function repairMonitor(
+  config: Config,
+  genesis: Hex,
+  signal: AbortSignal,
+) {
+  const chain = config.chains.find((entry) => entry.genesis === genesis)
+  if (!chain?.monitor) throw new Error("Select a configured monitor genesis")
+  const projected = monitorConfig(config, chain)
+  const path = projected.statePath
+  const staged = `${path}.repair`
+  const corePath = join(config.dataDirectory, "agent.sqlite")
+  if (!existsSync(corePath))
+    throw new Error("Repair requires the surviving core database")
+  const core = openCoreDatabase(corePath)
+  try {
+    const latest = latestMonitorReceipt(core, genesis)
+    if (!latest) throw new Error("No monitor receipts require repair")
+    let replacedSequence = 0
+    if (existsSync(path)) {
+      const old = openStateRepository(path, genesis)
+      try {
+        const checkpoint = old.readCheckpoint()
+        replacedSequence = checkpoint.sequence
+        if (
+          checkpoint.active &&
+          (checkpoint.sequence > latest.sequence ||
+            (checkpoint.sequence === latest.sequence &&
+              checkpoint.active.best.block.hash === latest.hash &&
+              checkpoint.active.best.block.number === latest.number))
+        )
+          throw new Error(
+            "The monitor checkpoint can use normal restart and outbox replay",
+          )
+        for await (const frame of pendingReceipts(old)) {
+          const stored = core.native
+            .query<{ payload: string }, [Hex, string]>(
+              "SELECT payload FROM observations WHERE genesis=? AND id=? AND script_state IS NULL",
+            )
+            .get(genesis, frame.id)
+          if (!stored || !isDeepStrictEqual(JSON.parse(stored.payload), frame))
+            throw new Error(
+              "Older monitor has unmatched outbox receipts. Restore a paired backup.",
+            )
+        }
+      } finally {
+        old.close()
+      }
+      detachWal(path)
+    }
+    const repo = openStateRepository(staged, genesis)
+    try {
+      const prepared = repo.readCheckpoint()
+      if (!prepared.active) {
+        const max =
+          core.native
+            .query<{ sequence: number }, [Hex]>(
+              "SELECT max(sequence) AS sequence FROM observations WHERE genesis=?",
+            )
+            .get(genesis)?.sequence ?? 0
+        await rebuild(
+          core,
+          projected,
+          repo,
+          Math.max(replacedSequence, max),
+          signal,
+        )
+      } else if (
+        prepared.sequence < latest.sequence ||
+        prepared.sequence <= replacedSequence ||
+        (prepared.sequence === latest.sequence &&
+          (prepared.active.best.block.hash !== latest.hash ||
+            prepared.active.best.block.number !== latest.number))
+      ) {
+        throw new Error("Staged repair and surviving core receipts differ")
+      }
+      const installed = repo.readCheckpoint()
+      for await (const frame of pendingReceipts(repo)) {
+        signal.throwIfAborted()
+        if (
+          frame.kind !== "correction" ||
+          frame.sequence !== installed.sequence ||
+          frame.block.hash !== installed.active?.best.block.hash ||
+          frame.block.number !== installed.active.best.block.number
+        )
+          throw new Error("Unexpected repair receipt")
+        handleResult(core, config, frame)
+        repo.outbox.acknowledge({
+          version: frame.version,
+          genesis,
+          kind: "ack",
+          id: frame.id,
+        })
+      }
+    } finally {
+      repo.close()
+    }
+    detachWal(staged)
+    signal.throwIfAborted()
+    install(staged, path)
+  } finally {
+    core.close()
+  }
+}

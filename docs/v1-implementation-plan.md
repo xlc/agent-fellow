@@ -1,8 +1,12 @@
 # agent-fellow V1 implementation plan
 
-This plan tracks V1 blockers and acceptance criteria. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
+This plan tracks remaining V1 work, blockers, and acceptance criteria. The [architecture](architecture.md), [invariant authoring guide](writing-invariants.md), and [operations guide](operations.md) describe the service contracts.
 
 Provisioning chat accounts, administering live deployments, and setting host-specific budgets are outside this plan’s scope.
+
+## Planned
+
+- [Architecture follow-up plan](implementation/architecture-follow-up.md) covers alert routing, Pause rule validation, executable RPC access, core observations, and database growth.
 
 ## Blocked
 

@@ -24,7 +24,10 @@ await serveMonitor(async ({ repo, output, signal }) => {
       results: [result],
     })
     await output.evaluation("finished")
-    await output.publish(committed.sequence, block)
+    await output.publish(committed.sequence, {
+      block: result.block,
+      finalized: result.block,
+    })
   }
   if (!signal.aborted)
     await new Promise<void>((resolve) =>

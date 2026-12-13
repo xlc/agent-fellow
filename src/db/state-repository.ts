@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite"
+import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, gt, sql } from "drizzle-orm"
@@ -8,9 +9,19 @@ import type {
   StorageChange,
 } from "../chain/source.ts"
 import { PROTOCOL_VERSION } from "../core/protocol.ts"
-import { type Hex, hashSchema, jsonValueSchema } from "../types.ts"
+import {
+  blockIdentitySchema,
+  type Hex,
+  hashSchema,
+  jsonValueSchema,
+} from "../types.ts"
 import { asBytes, decodeStorage, encodeAddress } from "./bytes.ts"
-import { type DatabaseConnection, openDatabase } from "./connection.ts"
+import {
+  type DatabaseConnection,
+  hasTable,
+  openDatabase,
+  readDatabaseSnapshot,
+} from "./connection.ts"
 import {
   appliedTransitions,
   checkpoint,
@@ -114,6 +125,43 @@ export function openStateRepository(
   }
 }
 
+export function readMonitorPosition(path: string, genesis: Hex) {
+  if (!existsSync(path)) return
+  return readDatabaseSnapshot(path, (db) => {
+    if (!hasTable(db, "monitor_checkpoint")) return
+    const row = db
+      .query<
+        {
+          genesis: Hex
+          sequence: number
+          hash: Hex | null
+          number: number | null
+        },
+        []
+      >(
+        `SELECT genesis, sequence, json_extract(best,'$.block.hash') AS hash,
+          json_extract(best,'$.block.number') AS number FROM monitor_checkpoint WHERE singleton=1`,
+      )
+      .get()
+    if (!row) return
+    if (row.genesis !== genesis)
+      throw new Error("Monitor database genesis mismatch")
+    if (row.hash !== null)
+      return {
+        sequence: row.sequence,
+        block: blockIdentitySchema.parse({
+          hash: row.hash,
+          number: row.number,
+        }),
+      }
+  })
+}
+
+type Repair = {
+  sequenceFloor: number
+  orphaned: readonly { id: string; hash: Hex; number: number }[]
+}
+
 function checkIdentity(native: Database, tables: Set<string>, genesis: Hex) {
   if (!tables.has("monitor_checkpoint"))
     throw new Error("Existing database is not a monitor database")
@@ -152,7 +200,7 @@ export class StateRepository {
   }
 
   close() {
-    this.connection.close()
+    this.native.close(true)
   }
 
   private get db() {
@@ -305,10 +353,21 @@ export class StateRepository {
     this.imports.delete(generation)
   }
 
-  activateGeneration(input: GenerationActivation): MonitorCheckpoint {
+  activateGeneration(
+    input: GenerationActivation,
+    repair?: Repair,
+  ): MonitorCheckpoint {
     const committed = this.transaction(() => {
       const current = this.expectCheckpoint(input.expected)
       this.assertImport(input.generation, "complete")
+      if (
+        repair &&
+        (current.active ||
+          input.results.length ||
+          input.orphans?.length ||
+          !sameBlock(input.best.block, input.finalized))
+      )
+        throw new Error("Monitor repair requires a fresh finalized snapshot")
       if (current.active)
         assertFinality(current.active.finalized, input.finalized)
       assertPath(input.finalized, input.best.block, input.path)
@@ -326,6 +385,7 @@ export class StateRepository {
         current,
         input,
         retained?.number ?? -1,
+        repair,
       )
     })
     this.imports.delete(input.generation)
@@ -462,13 +522,14 @@ export class StateRepository {
     current: MonitorCheckpoint,
     input: Evaluation,
     retainedHeight: number,
+    repair?: Repair,
   ): MonitorCheckpoint {
-    const sequence = current.sequence + 1
+    const sequence = Math.max(current.sequence, repair?.sequenceFloor ?? 0) + 1
     if (!Number.isSafeInteger(sequence))
       throw new Error("Monitor result sequence exhausted")
     for (const change of input.changes) this.writeRaw(generation, change)
     this.assertRuntimes(input.best.runtimes)
-    this.writeResults(sequence, input, retainedHeight)
+    this.writeResults(sequence, input, retainedHeight, repair?.orphaned)
     if (input.syncEvent)
       this.db.insert(syncEvents).values(input.syncEvent).run()
     const active = { generation, best: input.best, finalized: input.finalized }
@@ -484,6 +545,7 @@ export class StateRepository {
     sequence: number,
     input: Evaluation,
     retainedHeight: number,
+    repairedOrphans: Repair["orphaned"] = [],
   ) {
     const { hash, number } = input.best.block
     const envelope = {
@@ -494,6 +556,16 @@ export class StateRepository {
     } as const
     let ordinal = 0
     const nextId = () => `${this.genesis}:${sequence}:${ordinal}`
+    const correct = (orphanedResultId: string) =>
+      this.outbox.enqueue(
+        { ...envelope, kind: "correction", id: nextId(), orphanedResultId },
+        ordinal++,
+      )
+    for (const orphan of repairedOrphans) {
+      if (orphan.hash === hash || orphan.number > number)
+        throw new Error("Invalid repaired orphan")
+      correct(orphan.id)
+    }
     for (const orphanedResultId of input.orphans ?? []) {
       const result = this.db
         .delete(retractableResults)
@@ -507,10 +579,7 @@ export class StateRepository {
       ) {
         throw new Error("Invalid orphaned result")
       }
-      this.outbox.enqueue(
-        { ...envelope, kind: "correction", id: nextId(), orphanedResultId },
-        ordinal++,
-      )
+      correct(orphanedResultId)
     }
     const unclassified = this.native
       .query(

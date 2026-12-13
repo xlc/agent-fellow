@@ -2,9 +2,14 @@ import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, type SQL, sql } from "drizzle-orm"
 import { applyIncident } from "../core/incidents.ts"
-import type { DurableFrame, ResultFrame } from "../core/protocol.ts"
+import type {
+  DurableFrame,
+  ReadyCheckpoint,
+  ResultFrame,
+} from "../core/protocol.ts"
+import type { Hex } from "../types.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
-import { observations } from "./core-schema.ts"
+import { monitorFinality, observations } from "./core-schema.ts"
 
 const migrationsFolder = fileURLToPath(
   new URL("../../drizzle/core/", import.meta.url),
@@ -19,6 +24,45 @@ export function openCoreDatabase(path: string) {
 }
 
 export type Observation = typeof observations.$inferSelect
+
+export function latestMonitorReceipt(core: DatabaseConnection, genesis: Hex) {
+  return core.native
+    .query<
+      { sequence: number; hash: Hex; number: number },
+      [Hex]
+    >(`SELECT sequence, block_hash AS hash, block_number AS number FROM observations
+      WHERE genesis=? AND script_state IS NULL ORDER BY sequence DESC LIMIT 1`)
+    .get(genesis)
+}
+
+export function recordMonitorFinality(
+  core: DatabaseConnection,
+  genesis: Hex,
+  { sequence, finalized: { hash, number } }: ReadyCheckpoint,
+) {
+  const previous = core.db
+    .select()
+    .from(monitorFinality)
+    .where(eq(monitorFinality.genesis, genesis))
+    .get()
+  if (previous) {
+    if (
+      sequence < previous.sequence ||
+      number < previous.number ||
+      (number === previous.number && hash !== previous.hash)
+    )
+      throw new Error("Monitor finality regressed")
+    if (sequence === previous.sequence && number === previous.number) return
+  }
+  core.db
+    .insert(monitorFinality)
+    .values({ genesis, sequence, hash, number })
+    .onConflictDoUpdate({
+      target: monitorFinality.genesis,
+      set: { sequence, hash, number },
+    })
+    .run()
+}
 
 export function latestCheckResult(
   core: DatabaseConnection,

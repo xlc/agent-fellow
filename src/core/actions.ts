@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, notInArray, or, sql } from "drizzle-orm"
 import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
@@ -9,6 +9,7 @@ import {
   notificationRequestSchema,
   reconcileRequest,
 } from "../notifications/protocol.ts"
+import type { Hex } from "../types.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
 import { hasConfiguredSuppression } from "./known-issues.ts"
 
@@ -17,18 +18,29 @@ const notificationEvidence = and(
   eq(observations.id, actions.evidence),
 )
 
-const dispatchableNotifications = and(
-  sql`${actions.kind} IN ('notify','correction')`,
-  sql`${actions.status} IN ('pending','unknown')`,
-  sql`${observations.scriptState} IS NOT 'pending' AND ${observations.scriptState} IS NOT 'recheck'`,
-)
+function dispatchableNotifications(blockedMonitors: readonly Hex[]) {
+  return and(
+    sql`${actions.kind} IN ('notify','correction')`,
+    sql`${actions.status} IN ('pending','unknown')`,
+    sql`${observations.scriptState} IS NOT 'pending' AND ${observations.scriptState} IS NOT 'recheck'`,
+    blockedMonitors.length
+      ? or(
+          sql`${actions.kind} != 'notify' OR ${actions.status} != 'pending' OR ${observations.scriptState} IS NOT NULL`,
+          notInArray(actions.genesis, [...blockedMonitors]),
+        )
+      : undefined,
+  )
+}
 
-export function nextNotificationDue(core: DatabaseConnection) {
+export function nextNotificationDue(
+  core: DatabaseConnection,
+  blockedMonitors: readonly Hex[] = [],
+) {
   return core.db
     .select({ due: sql<number | null>`min(${actions.nextAttemptAt})` })
     .from(actions)
     .innerJoin(observations, notificationEvidence)
-    .where(dispatchableNotifications)
+    .where(dispatchableNotifications(blockedMonitors))
     .get()?.due
 }
 
@@ -37,6 +49,7 @@ export function claimNotification(
   core: DatabaseConnection,
   now: number,
   knownIssues: readonly KnownIssue[] = [],
+  blockedMonitors: readonly Hex[] = [],
 ): { request: NotificationRequest; providerId: string | null } | null {
   return core.native
     .transaction(() => {
@@ -45,7 +58,10 @@ export function claimNotification(
         .from(actions)
         .innerJoin(observations, notificationEvidence)
         .where(
-          and(dispatchableNotifications, sql`${actions.nextAttemptAt}<=${now}`),
+          and(
+            dispatchableNotifications(blockedMonitors),
+            sql`${actions.nextAttemptAt}<=${now}`,
+          ),
         )
         .orderBy(
           sql`CASE WHEN ${actions.kind}='correction' THEN 0 ELSE 1 END`,

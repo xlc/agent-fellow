@@ -2,17 +2,17 @@ import {
   encodeFrame,
   type MonitorFrame,
   PROTOCOL_VERSION,
-  type ResultFrame,
+  type ReadyCheckpoint,
 } from "../core/protocol.ts"
 import type { Outbox, OutboxCursor } from "../db/outbox.ts"
 
-type Block = ResultFrame["block"]
+type Ready = Pick<ReadyCheckpoint, "block" | "finalized">
 
 /** One ordered pipe per child session. Only ACKs remove durable frames. */
 export class MonitorOutput {
   #tail = Promise.resolve()
   #cursor?: OutboxCursor
-  #target?: { sequence: number; ready: Block | null }
+  #target?: { sequence: number; ready: Ready | null }
   #draining?: Promise<void>
   #ineligible = false
 
@@ -66,7 +66,7 @@ export class MonitorOutput {
   }
 
   /** Wake after commit. Startup replay passes null until a fresh evaluation commits. */
-  publish(sequence: number, ready: Block | null) {
+  publish(sequence: number, ready: Ready | null) {
     this.#target = { sequence, ready }
     this.#draining ??= Promise.resolve().then(() => this.#drain())
     return this.#draining
@@ -91,7 +91,7 @@ export class MonitorOutput {
             kind: "health",
             state: {
               kind: "ready",
-              block: { hash: target.ready.hash, number: target.ready.number },
+              ...target.ready,
               sequence: target.sequence,
             },
           })

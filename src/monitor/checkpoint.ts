@@ -55,6 +55,41 @@ function context(block: BlockRef, prepared: PreparedInvariants): HeadContext {
   }
 }
 
+export async function activateFinalizedRepair(
+  repo: StateRepository,
+  pin: PinnedBlock,
+  registry: InvariantRegistry,
+  repair: NonNullable<Parameters<StateRepository["activateGeneration"]>[1]>,
+) {
+  const expected = repo.readCheckpoint()
+  const prepared = await registry.prepareAt(repo.genesis, pin)
+  const generation = await downloadGeneration(
+    repo,
+    pin,
+    prepared.watch,
+    monitorLimits.snapshotBatchSize,
+  )
+  try {
+    pin.signal.throwIfAborted()
+    return repo.activateGeneration(
+      {
+        expected,
+        generation,
+        best: context(pin.block, prepared),
+        finalized: pin.block,
+        path: [],
+        changes: [],
+        metadata: descriptors(prepared),
+        observations: [],
+        results: [],
+      },
+      repair,
+    )
+  } finally {
+    repo.abandonGeneration(generation)
+  }
+}
+
 /** Validate the latest report and guard the synchronous commit. */
 async function confirmFinality(
   source: StateSource,

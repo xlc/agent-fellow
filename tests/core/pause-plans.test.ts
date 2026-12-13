@@ -862,7 +862,12 @@ test("dry run exports each current unsigned step without using signing or broadc
     session.observe({
       ...fixture.ready,
       kind: "health",
-      state: { kind: "ready", block: frame.block, sequence: frame.sequence },
+      state: {
+        kind: "ready",
+        block: frame.block,
+        finalized: frame.block,
+        sequence: frame.sequence,
+      },
     })
     const [work] = readyPauseClaims(core, config, session, frame.sequence)
     if (!work) throw new Error("Missing ready dry-run claim")

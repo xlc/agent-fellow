@@ -6,7 +6,7 @@ Start on Asset Hub with conviction voting locks, delegated staking holds, and jo
 
 ## 1. Establish the baseline
 
-1. Start from [the chain registry](../checks/index.ts). The current checkout registers 76 checks on Asset Hub, 47 on Collectives, 44 on Relay, 41 on People, and 31 on Coretime. These are catalog counts. Use the selected configuration and `bun run operator status` to establish which IDs are enabled and which have current results. [Check catalog](writing-invariants.md#polkadot-checks) · [Operator status](operations.md#check-service-and-monitor-health)
+1. Start from [the chain registry](../checks/index.ts). The initial audit registered 76 checks on Asset Hub, 47 on Collectives, 44 on Relay, 41 on People, and 31 on Coretime. These are baseline catalog counts. Use the selected configuration and `bun run operator status` to establish which IDs are enabled and which have current results. [Check catalog](writing-invariants.md#polkadot-checks) · [Operator status](operations.md#check-service-and-monitor-health)
 2. Use this table to avoid duplicating a predicate that already exists. Record the new discrepancy each proposed check should catch and one healthy state that an overly strict check would reject.
 
    | Existing coverage | Gap to close |
@@ -108,6 +108,8 @@ Use these as the first lifecycle-dependent checks and expand from the [full pall
 8. **Review findings and publish coverage.** Run an opt-in best-head trial and inspect findings against the independent calculation. Review a confirmed persistent discrepancy at a second finalized pin when possible, and record its evidence and lifecycle separately from the current recurrence analysis. Use existing fingerprint suppression for individually reviewed findings when appropriate. Document the verified chain, predicate, runtime, and limits in the check catalog. Only then consider enabling alerts in the intended deployment. Keep Asset Hub issuance-triggered Pause signing disabled. [Inspect persisted evidence](operations.md#inspect-persisted-state) · [Known-issue suppression](operations.md#suppress-reviewed-findings) · [Pause prerequisites](implementation/08-governance.md#blocked-live-pause-adapter)
 
 ## Delivery order
+
+The initial cross-pallet checks ran on all five finalized pins. Asset Hub and People also passed both Session checks for the new authority-discovery key layout. The [inventory](invariant-coverage-inventory.md) records completed predicates, remaining candidates, and evidence gaps. Candidate checks still need runtime-specific proof, and continuous alerting needs capacity measurements on the intended deployment.
 
 | Order | Runtime or workstream | First deliverables and acceptance |
 | --- | --- | --- |

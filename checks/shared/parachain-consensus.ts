@@ -1,21 +1,44 @@
 import { AccountId } from "@polkadot-api/substrate-bindings"
 import { polkadotParachains } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
-import { frameCheck } from "./frame-check.ts"
+import { storageValue } from "../../src/invariants/papi-storage.ts"
+import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
+import { frameCheck, frameProfile } from "./frame-check.ts"
+import { resolveAuthorityDiscoverySessionEntry } from "./session-keys.ts"
 
 const profile = { chains: polkadotParachains }
 const account = AccountId()
 
-export const queuedValidatorIds = frameCheck(
+export const queuedValidatorIds = defineProfiledCheck(
   "error",
-  ({ Session }) => {
-    const queued = Session.QueuedKeys()
-    return () => {
-      const ids = queued().map(([id]) => id)
-      return expect(new Set(ids).size).toEqual(ids.length)
+  { ...frameProfile, ...profile },
+  (runtime, codecs) => {
+    const extended = resolveAuthorityDiscoverySessionEntry(
+      runtime,
+      codecs,
+      "QueuedKeys",
+    )
+    const queued = storageValue(
+      extended
+        ? {
+            ...extended,
+            decode: (raw) =>
+              extended.decode(raw) as readonly [string, unknown][],
+          }
+        : assetHubStorage.entries.Session.QueuedKeys.resolve(runtime, codecs),
+    )
+    return {
+      data: { keys: [queued.address], mainTriePrefixes: [] },
+      build({ storage, computed }) {
+        const entries = storage.value(queued)
+        return computed("queued validator identities", () => {
+          const ids = (entries.get() ?? []).map(([id]) => id)
+          return expect(new Set(ids).size).toEqual(ids.length)
+        })
+      },
     }
   },
-  profile,
 )
 
 export const auraAuthoritiesPresent = frameCheck(

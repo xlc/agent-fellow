@@ -1,10 +1,14 @@
 import { relay } from "../../.papi/descriptors/dist/index.js"
+import type { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
+  assetHubGenesis,
+  peopleGenesis,
   polkadotParachains,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
-import type { Hex } from "../../src/chain/source.ts"
+import { ChainError, type Hex } from "../../src/chain/source.ts"
+import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -14,10 +18,42 @@ import {
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
+import {
+  assetHubV271CodeHash,
+  peopleV271CodeHash,
+} from "./reference-runtimes.ts"
 
 const relaySession = (await storageFor(relay)).entries.Session
 const paraSession = assetHubStorage.entries.Session
 type KeyReference = [Hex, Uint8Array]
+type AuthorityDiscoveryKeys = { aura: Hex; authority_discovery: Hex }
+
+const authorityDiscoveryLayouts = {
+  NextKeys:
+    "0x4bdb17364caeb537967640a92238e6d94ff909c6866a4bdda0f0e63c87083a23",
+  QueuedKeys:
+    "0x80b5a3707a48ffdcf629b5682a0702c47347c0dd27126f4a300c9850ac3adbc9",
+}
+
+export function resolveAuthorityDiscoverySessionEntry(
+  runtime: RuntimeContext,
+  codecs: StorageCodecs,
+  entry: keyof typeof authorityDiscoveryLayouts,
+) {
+  const { genesis, installed } = runtime
+  const supported =
+    (genesis === assetHubGenesis &&
+      installed.codeHash === assetHubV271CodeHash) ||
+    (genesis === peopleGenesis && installed.codeHash === peopleV271CodeHash)
+  if (!supported) return undefined
+  const codec = codecs.get(installed, "Session", entry)
+  if (codec.layout !== authorityDiscoveryLayouts[entry])
+    throw new ChainError(
+      "unsupported",
+      `Unknown authority discovery Session.${entry} layout`,
+    )
+  return codec
+}
 
 function keyReference(type: string, key: string): KeyReference {
   return [toHex(Buffer.from(type)), fromHex(bytes(key))]
@@ -25,7 +61,7 @@ function keyReference(type: string, key: string): KeyReference {
 
 function sessionKeys<T>(
   chains: readonly [Hex, ...Hex[]],
-  nextKeys: StorageEntry<[string], T>,
+  nextKeys: Pick<StorageEntry<[string], T>, "resolve">,
   references: (keys: T) => readonly KeyReference[],
 ) {
   return defineProfiledCheck(
@@ -73,10 +109,32 @@ function sessionKeys<T>(
   )
 }
 
-export const parachainSessionKeys = sessionKeys(
+export const parachainSessionKeys = sessionKeys<
+  string | AuthorityDiscoveryKeys
+>(
   polkadotParachains,
-  paraSession.NextKeys,
-  (aura) => [keyReference("aura", aura)],
+  {
+    resolve(runtime, codecs) {
+      const codec = resolveAuthorityDiscoverySessionEntry(
+        runtime,
+        codecs,
+        "NextKeys",
+      )
+      return codec
+        ? {
+            ...codec,
+            decode: (raw) => codec.decode(raw) as AuthorityDiscoveryKeys,
+          }
+        : paraSession.NextKeys.resolve(runtime, codecs)
+    },
+  },
+  (keys) =>
+    typeof keys === "string"
+      ? [keyReference("aura", keys)]
+      : [
+          keyReference("aura", keys.aura),
+          keyReference("audi", keys.authority_discovery),
+        ],
 )
 
 export const relaySessionKeys = sessionKeys(

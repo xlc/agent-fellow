@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test"
+import {
+  AccountId,
+  Blake2256,
+  decAnyMetadata,
+  metadata,
+} from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import {
   assetHub,
@@ -33,6 +39,10 @@ import {
   whitelistPreimageRequests,
 } from "../../checks/shared/preimage.ts"
 import * as proxyAndMultisig from "../../checks/shared/proxy-and-multisig.ts"
+import {
+  assetHubV271CodeHash,
+  peopleV271CodeHash,
+} from "../../checks/shared/reference-runtimes.ts"
 import {
   ambassadorReferendaIntegrity,
   fellowshipReferendaIntegrity,
@@ -70,7 +80,7 @@ import {
   peopleGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
-import { toHex } from "../../src/chain/rpc.ts"
+import { fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import {
   type FixtureAccount,
@@ -1429,6 +1439,99 @@ test("Aura slots and collator deposits agree with timestamp and balances", async
   )
   expect(f.run([remove(candidate)])).toEqual(okResults)
 })
+
+test.each([
+  [assetHubGenesis, assetHubV271CodeHash],
+  [peopleGenesis, peopleV271CodeHash],
+] as const)(
+  "parachain Session defers mixed key layouts and then checks both key types on %s",
+  async (genesis, codeHash) => {
+    using f = await fixture(genesis, {
+      parachainSessionKeys,
+      queuedValidatorIds: parachainConsensus.queuedValidatorIds,
+    })
+    const decoded = decAnyMetadata(f.runtime.installed.metadata)
+    if (decoded.metadata.tag !== "v14")
+      throw new Error("Expected session fixture metadata v14")
+    const model = decoded.metadata.value
+    const session = model.pallets.find(({ name }) => name === "Session")
+    const nextKeys = session?.storage?.items.find(
+      ({ name }) => name === "NextKeys",
+    )?.type
+    const fields =
+      nextKeys?.tag === "map"
+        ? model.lookup[nextKeys.value.value]?.def
+        : undefined
+    if (fields?.tag !== "composite" || !fields.value[0])
+      throw new Error("Missing session-key fixture fields")
+    fields.value.push({ ...fields.value[0], name: "authority_discovery" })
+    const upgraded = metadata.enc(decoded)
+    const installed = {
+      ...f.runtime.installed,
+      specVersion: 2007001,
+      metadata: upgraded,
+      metadataHash: toHex(Blake2256(upgraded)),
+      codeHash,
+    }
+    const runtime = { ...f.runtime, installed, execution: f.runtime.installed }
+    const { query } = await getTypedCodecs(assetHub)
+    const account = f.address(1)
+    const other = f.address(2)
+    const aura = fromHex(relayGenesis)
+    const discovery = fromHex(assetHubGenesis)
+    const owner = (type: string, key: Uint8Array, who = account) =>
+      f.row(
+        f.key("Session", "KeyOwner", [toHex(Buffer.from(type)), key]),
+        query.Session.KeyOwner.value.enc(who),
+      )
+    const bundle = (raw: Uint8Array) =>
+      f.row(f.key("Session", "NextKeys", account), raw)
+    const queued = (raw: Uint8Array) =>
+      f.row(f.key("Session", "QueuedKeys"), raw)
+    const extended = Buffer.concat([aura, discovery])
+    const pair = Buffer.concat([AccountId(0).enc(account), extended])
+    const upgradedMarker = f.row(
+      f.key("System", "LastRuntimeUpgrade"),
+      query.System.LastRuntimeUpgrade.value.enc({
+        spec_name: installed.specName,
+        spec_version: installed.specVersion,
+      }),
+    )
+
+    expect(
+      f.run([
+        f.ready,
+        bundle(aura),
+        owner("aura", aura),
+        queued(query.Session.QueuedKeys.value.enc([[account, relayGenesis]])),
+      ]),
+    ).toEqual([ok, ok])
+    expect(f.run([], runtime)).toMatchObject([
+      { kind: "deferred" },
+      { kind: "deferred" },
+    ])
+    expect(
+      f.run(
+        [
+          upgradedMarker,
+          bundle(extended),
+          owner("audi", discovery),
+          queued(Buffer.concat([Uint8Array.of(4), pair])),
+        ],
+        runtime,
+      ),
+    ).toEqual([ok, ok])
+    expect(
+      f.run(
+        [
+          owner("audi", discovery, other),
+          queued(Buffer.concat([Uint8Array.of(8), pair, pair])),
+        ],
+        runtime,
+      ),
+    ).toMatchObject([{ status: "error" }, { status: "error" }])
+  },
+)
 
 test.each([
   [relayGenesis, relaySessionKeys],

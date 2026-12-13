@@ -22,6 +22,13 @@
       "when": 1797162661704,
       "tag": "0002_evaluation_position",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797164425943,
+      "tag": "0003_event_scan_compaction",
+      "breakpoints": true
     }
   ]
 }

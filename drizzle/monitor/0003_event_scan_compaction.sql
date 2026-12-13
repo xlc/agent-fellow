@@ -1,0 +1,1 @@
+CREATE INDEX `event_scans_empty_height` ON `event_scans` (`height`) WHERE "event_scans"."matches" = '[]';

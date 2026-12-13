@@ -163,5 +163,10 @@ export const eventScans = sqliteTable(
     error: text(),
     retryAt: integer("retry_at"),
   },
-  (t) => [index("event_scans_branch_height").on(t.branch, t.height)],
+  (t) => [
+    index("event_scans_branch_height").on(t.branch, t.height),
+    index("event_scans_empty_height")
+      .on(t.height)
+      .where(sql`${t.matches} = '[]'`),
+  ],
 )

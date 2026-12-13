@@ -1,6 +1,6 @@
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm"
 import type { Hex } from "../chain/source.ts"
-import type { Config } from "../config.ts"
+import { type Config, isAccountingInvariant } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, observations } from "../db/core-schema.ts"
@@ -13,8 +13,7 @@ function configuredPlans(config: Config, frame: ResultFrame) {
     return []
   if (frame.branch === null || frame.runtime === null) return []
   const chain = config.chains.find((c) => c.genesis === frame.genesis)
-  const check = chain?.monitor?.invariants.find((c) => c.id === frame.checkId)
-  if (check?.category !== "accounting") return []
+  if (!isAccountingInvariant(chain?.monitor, frame.checkId)) return []
   for (const rule of config.rules) {
     if (
       rule.sourceGenesis !== frame.genesis ||

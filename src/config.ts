@@ -279,6 +279,17 @@ export type KnownIssue = Config["knownIssues"][number]
 
 export class ConfigurationError extends Error {}
 
+export function isAccountingInvariant(
+  monitor: Config["chains"][number]["monitor"],
+  checkId: string,
+) {
+  return (
+    monitor?.invariants.some(
+      (check) => check.id === checkId && check.category === "accounting",
+    ) ?? false
+  )
+}
+
 export function defineConfig(config: ConfigInput): ConfigInput {
   return config
 }
@@ -492,6 +503,10 @@ export function validateConfig(
         notificationIntervals.set(scope, interval)
         continue
       }
+      if (!isAccountingInvariant(source.monitor, rule.checkId))
+        throw new ConfigurationError(
+          `Pause requires an accounting monitor invariant at ${actionField}`,
+        )
       const target = chains.get(action.targetGenesis)?.governance
       if (!target)
         throw new ConfigurationError(

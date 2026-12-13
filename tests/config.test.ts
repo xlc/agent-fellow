@@ -152,7 +152,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
   second.monitor = {}
   const entry = {
     module: "checks/health.ts",
-    checks: [{ id: "shared-health" }],
+    checks: [{ id: "shared-health", category: "accounting" as const }],
     chains: [source, `0x${"B".repeat(64)}`] as const,
   }
   config.sharedInvariants = [{ ...entry, chains: [...entry.chains] }]
@@ -174,7 +174,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
   expect(validated.chains[1]?.monitor?.invariants[0]).toEqual({
     id: "shared-health",
     module: "/fixture/checks/health.ts",
-    category: "general",
+    category: "accounting",
   })
 
   config.sharedInvariants = [
@@ -496,3 +496,27 @@ test("Bun subprocesses use explicit environments and skip automatic env-file loa
     await rm(directory, { recursive: true })
   }
 })
+
+test.each(["executable", "general", "migration-health"] as const)(
+  "Pause rejects the %s source in dry-run and live modes",
+  (sourceKind) => {
+    const config = settings()
+    const [chain] = config.chains
+    const invariant = chain?.monitor?.invariants?.[0]?.checks[0]
+    if (!chain || !invariant) throw new Error("Missing accounting fixture")
+    if (sourceKind === "executable") {
+      delete chain.monitor
+      chain.checks = [
+        {
+          id: invariant.id,
+          command: { runtime: "bun", entry: "check.ts" },
+          intervalMs: 500,
+        },
+      ]
+    } else invariant.category = sourceKind
+    for (const dryRun of [true, false])
+      expect(() =>
+        validateConfig({ ...config, dryRun }, "/fixture"),
+      ).toThrowErrorMatchingSnapshot()
+  },
+)

@@ -4,21 +4,9 @@ Keep one monitor writer per chain and keep rule evaluation, signing, and deliver
 
 | Order | Work | Depends on |
 | --- | --- | --- |
-| 3 | [Reject ineligible Pause rule sources](#3-reject-ineligible-pause-rule-sources) | Independent |
 | 4 | [Give executable checks a head and pin session](#4-give-executable-checks-a-head-and-pin-session) | Independent |
 | 5 | [Separate core observations from monitor frames](#5-separate-core-observations-from-monitor-frames) | Use the existing receipt recovery contract |
 | 6 | [Measure core database growth](#6-measure-core-database-growth) | Independent. Any later compaction must preserve the receipt recovery and observation contracts. |
-
-## 3. Reject ineligible Pause rule sources
-
-Config validation checks that the source ID exists. The planner can act only on an evaluated accounting monitor invariant. [Config validation](../../src/config.ts) · [Pause planning](../../src/core/pause-plans.ts)
-
-1. **Use the expanded config.** Keep the existing check ID validation for all rules. For a Pause action, look up the ID in the source chain's configured invariants after shared invariant groups have been expanded. Reuse the same category predicate in validation and runtime planning if needed to keep their definitions aligned.
-2. **Validate Pause sources before target permissions.** Require a configured monitor invariant in the `accounting` category. Report the offending rule and Pause action for executable, general, or migration-health sources. Apply the source check before the dry-run shortcut. Preserve the current target permission, proxy, and signer rules for each mode.
-3. **Keep runtime authorization.** Continue rechecking the currently evaluated result, its runtime branch, readiness, freshness, and target permissions at the existing governance boundaries. Verify that the Asset Hub issuance signing restriction and the live adapter blocker continue to apply. [Governance prerequisites](08-governance.md#blocked-live-pause-adapter)
-4. **Cover valid and invalid configurations.** Add diagnostic snapshots for each rejected source category. Verify a shared accounting invariant can be a Pause source, executable checks can still notify, and the checked-in example validates. [Config tests](../../tests/config.test.ts)
-
-**Acceptance.** Invalid Pause sources fail at startup with a specific field. Eligible accounting sources still pass configuration and must independently satisfy the existing runtime and signing gates.
 
 ## 4. Give executable checks a head and pin session
 
@@ -63,5 +51,5 @@ Each committed monitor evaluation can emit a result per check even when the outc
 
 1. Use the Bun and Node versions from [CI](../../.github/workflows/ci.yml). On a fresh checkout, run `bun install --frozen-lockfile` and `bun run generate:storage`.
 2. Run the focused fixture after each change, then run `bun run check` and `bun run test`. Use loopback for local RPC and webhook fixtures. Run Chopsticks under Node and the monitor under Bun.
-3. Exercise the combined service path with a monitored chain and an executable-only chain. Confirm normal restart, fork correction, and rejection of an executable Pause source. Compare received observations, delivery records, and readiness against the fixture's independently selected best and finalized heads.
+3. Exercise the combined service path with a monitored chain and an executable-only chain. Confirm normal restart and fork correction. Compare received observations, delivery records, and readiness against the fixture's independently selected best and finalized heads.
 4. Verify RPC capabilities against the intended chain before documenting support. Use [Operations](../operations.md) for configuration and recovery instructions, [Architecture](../architecture.md) for durable contracts, and the [V1 plan](../v1-implementation-plan.md) for remaining work. Remove each completed item from the plan after its acceptance checks pass.

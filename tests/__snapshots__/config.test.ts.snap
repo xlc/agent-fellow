@@ -155,6 +155,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "preimage-integrity",
       "proxy-integrity",
       "queued-validator-ids",
+      "referenda-scheduler-alarms",
       "scheduler-integrity",
       "secretary-ranks",
       "secretary-salary-cycle",

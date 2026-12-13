@@ -150,12 +150,12 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `AllianceMotion` | Yes | Extend the Alliance roster and proposal ticket checks through the configured membership and hold hooks. Exercise a membership change during an active proposal. |
 | `AmbassadorCollective` | Yes | Join the rank expected by `AmbassadorCore` and retained vote references by phase. Exercise promotion and disqualification. |
 | `AmbassadorCore` | Yes | Verify membership and rank synchronization with `AmbassadorCollective`, using the verified relay clock for evidence timing. |
-| `AmbassadorReferenda` | Yes | Verify the scheduled alarm instance and phase, and match live decision and submission deposits to the recorded payer where supported. |
+| `AmbassadorReferenda` | Yes | Scheduler alarm ownership is covered by replay. The finalized pin had no active alarms. Match live decision and submission deposits to the payer where supported. [Alarm check](../checks/collectives/referenda-alarms.ts) |
 | `AmbassadorSalary` | Yes | Verify the eligibility and rank snapshot at claim registration and funding for unpaid claims if represented. Exercise a later membership change. |
 | `AmbassadorTreasury` | Yes | Follow spend asset kind through the configured `AssetRate` and paymaster. Check balance backing only for obligations that are local to this chain. |
 | `FellowshipCollective` | Yes | Compare `FellowshipCore` rank and membership under its configured hook. Exercise tracked and untracked membership states. |
 | `FellowshipCore` | Yes | Audit proof and rank updates against the Fellowship collective and the configured relay clock, including removal and evidence cleanup. |
-| `FellowshipReferenda` | Yes | Match each eligible ongoing alarm to its Scheduler task and referendum instance. Exercise terminal cleanup, reschedules and deposits by state. |
+| `FellowshipReferenda` | Yes | Ongoing alarms matched their Scheduler tasks at the finalized pin. Audit deposits by state and recorded payer. [Alarm check](../checks/collectives/referenda-alarms.ts) |
 | `FellowshipSalary` | Yes | Qualify the registration snapshot and claim liability through rank changes, independent of the Ambassador and Secretary instances. |
 | `FellowshipTreasury` | Yes | Verify its converter and paymaster wiring independently of Ambassador Treasury. Replay accepted, failed and completed payouts. |
 | `SecretaryCollective` | Yes | Trace the membership and rank adapter used by `SecretarySalary` and capture registration while ranks change. |

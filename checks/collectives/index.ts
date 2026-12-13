@@ -11,6 +11,7 @@ import { ambassadorTreasury, fellowshipTreasury } from "../shared/treasury.ts"
 import * as alliance from "./alliance.ts"
 import * as membersAndSalary from "./members-and-salary.ts"
 import * as ranks from "./ranks.ts"
+import { referendaSchedulerAlarms } from "./referenda-alarms.ts"
 
 export default checksFor(
   collectivesGenesis,
@@ -24,5 +25,6 @@ export default checksFor(
     fellowshipTreasury,
     ambassadorReferendaIntegrity,
     fellowshipReferendaIntegrity,
+    referendaSchedulerAlarms,
   },
 )

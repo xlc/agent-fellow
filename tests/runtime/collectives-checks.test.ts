@@ -12,6 +12,7 @@ import {
   fellowshipVoteReferences,
   secretaryRanks,
 } from "../../checks/collectives/ranks.ts"
+import { referendaSchedulerAlarms } from "../../checks/collectives/referenda-alarms.ts"
 import { totalIssuance } from "../../checks/shared/total-issuance.ts"
 import exampleConfig from "../../config.example.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
@@ -27,6 +28,102 @@ import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
 import { fixture, ok, referenceCodeHash, remove } from "./polkadot-fixture.ts"
+
+test("referendum alarms address their own instance and ID across rescheduling", async () => {
+  using f = await fixture(collectivesGenesis, { referendaSchedulerAlarms })
+  const { query, tx } = await getTypedCodecs(collectives)
+  const fellowship = "FellowshipReferenda"
+  const ambassador = "AmbassadorReferenda"
+  const root = {
+    type: "system",
+    value: { type: "Root", value: undefined },
+  } as const
+  const indexed = (
+    pallet: typeof fellowship | typeof ambassador,
+    height: number,
+    slot: number,
+  ) =>
+    f.row(
+      f.key(pallet, "ReferendumInfoFor", 7),
+      query[pallet].ReferendumInfoFor.value.enc({
+        type: "Ongoing",
+        value: {
+          track: 1,
+          origin: root,
+          proposal: { type: "Inline", value: new Uint8Array() },
+          enactment: { type: "After", value: 1 },
+          submitted: 1,
+          submission_deposit: { who: f.address(1), amount: 0n },
+          tally: { bare_ayes: 0, ayes: 0, nays: 0 },
+          in_queue: false,
+          alarm: [height, [height, slot]],
+        },
+      }),
+    )
+  const scheduled = (
+    pallet: typeof fellowship | typeof ambassador,
+    index: number,
+  ) => ({
+    priority: 0,
+    origin: root,
+    call: {
+      type: "Inline" as const,
+      value: Uint8Array.of(
+        pallet === fellowship ? 61 : 71,
+        5,
+        ...tx[pallet].nudge_referendum.enc({ index }),
+      ),
+    },
+  })
+  const agenda = (
+    height: number,
+    ...tasks: (ReturnType<typeof scheduled> | undefined)[]
+  ) =>
+    f.row(
+      f.key("Scheduler", "Agenda", height),
+      query.Scheduler.Agenda.value.enc(tasks),
+    )
+  expect(
+    f.run([
+      f.ready,
+      indexed(fellowship, 10, 0),
+      indexed(ambassador, 10, 1),
+      agenda(10, scheduled(fellowship, 7), scheduled(ambassador, 7)),
+    ]),
+  ).toEqual([ok])
+  expect(
+    f.run([agenda(10, scheduled(ambassador, 7), scheduled(ambassador, 8))]),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 2,
+        referenda: [
+          { pallet: fellowship, index: 7 },
+          { pallet: ambassador, index: 7 },
+        ],
+      },
+    },
+  ])
+  expect(
+    f.run([
+      agenda(10, undefined, scheduled(ambassador, 7)),
+      indexed(fellowship, 11, 0),
+      agenda(11, scheduled(fellowship, 7)),
+    ]),
+  ).toEqual([ok])
+  const completed = f.row(
+    f.key(ambassador, "ReferendumInfoFor", 7),
+    query.AmbassadorReferenda.ReferendumInfoFor.value.enc({
+      type: "Killed",
+      value: 10,
+    }),
+  )
+  expect(f.run([completed, remove(agenda(10))])).toEqual([ok])
+  expect(f.run([remove(agenda(11))])).toMatchObject([
+    { status: "error", details: { count: 1 } },
+  ])
+})
 
 test("Collectives Scheduler fingerprints the reviewed stale lookups and notices changed evidence", async () => {
   const schedulerIntegrity = collectivesChecks.schedulerIntegrity

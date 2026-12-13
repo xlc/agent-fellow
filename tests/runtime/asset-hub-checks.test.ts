@@ -15,6 +15,7 @@ import {
   convictionVotingRecords,
 } from "../../checks/asset-hub/conviction-voting.ts"
 import {
+  delegatedStakingAgentStakeCoverage,
   delegatedStakingHoldCoverage,
   delegatedStakingIntegrity,
 } from "../../checks/asset-hub/delegated-staking.ts"
@@ -914,6 +915,93 @@ test("delegation holds follow each delegator and ignore unrelated hold reasons",
   expect(f.run([remove(delegated(proxy, 9n)), remove(native(proxy))])).toEqual([
     ok,
   ])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+})
+
+test("delegation agents back active and unlocking stake after pending obligations", async () => {
+  using f = await fixture(assetHubGenesis, {
+    delegatedStakingAgentStakeCoverage,
+  })
+  const {
+    query: { DelegatedStaking, Staking },
+  } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const controller = f.address(2)
+  const unrelated = f.address(3)
+  const agent = (total: bigint, slash: bigint, withdrawals: bigint) =>
+    f.row(
+      f.key("DelegatedStaking", "Agents", account),
+      DelegatedStaking.Agents.value.enc({
+        payee: account,
+        total_delegated: total,
+        pending_slash: slash,
+        unclaimed_withdrawals: withdrawals,
+      }),
+    )
+  const bond = f.row(
+    f.key("Staking", "Bonded", account),
+    Staking.Bonded.value.enc(controller),
+  )
+  const virtual = f.row(
+    f.key("Staking", "VirtualStakers", account),
+    Staking.VirtualStakers.value.enc(null),
+  )
+  const validator = f.row(
+    f.key("Staking", "Validators", account),
+    Staking.Validators.value.enc({ commission: 0, blocked: false }),
+  )
+  const ledger = (stash: string, active: bigint, unlocking: bigint) =>
+    f.row(
+      f.key("Staking", "Ledger", controller),
+      Staking.Ledger.value.enc({
+        stash,
+        total: active + unlocking,
+        active,
+        unlocking: [{ value: unlocking, era: 2 }],
+      }),
+    )
+  expect(f.run([f.ready, agent(0n, 0n, 0n)])).toEqual([ok])
+  expect(
+    f.run([agent(100n, 25n, 15n), bond, virtual, ledger(account, 40n, 20n)]),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([ledger(account, 40n, 21n)])).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        agents: [
+          {
+            account,
+            controller,
+            ledgerTotal: "61",
+            stakeable: "60",
+            pendingSlash: "25",
+            unclaimedWithdrawals: "15",
+          },
+        ],
+      },
+    },
+  ])
+  expect(f.run([ledger(unrelated, 40n, 20n)])).toMatchObject([
+    { status: "error", details: { agents: [{ ledgerStash: unrelated }] } },
+  ])
+  expect(f.run([ledger(account, 40n, 20n), remove(virtual)])).toMatchObject([
+    { status: "error", details: { agents: [{ virtual: false }] } },
+  ])
+  expect(f.run([virtual, validator])).toMatchObject([
+    { status: "error", details: { agents: [{ validator: true }] } },
+  ])
+  expect(f.run([remove(validator), remove(bond)])).toMatchObject([
+    { status: "error", details: { agents: [{ controller: null }] } },
+  ])
+  expect(
+    f.run([
+      agent(15n, 15n, 0n),
+      remove(virtual),
+      remove(ledger(account, 40n, 20n)),
+    ]),
+  ).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

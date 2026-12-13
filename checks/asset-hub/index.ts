@@ -14,6 +14,7 @@ import * as assets from "./asset-sufficient-accounts.ts"
 import * as bounties from "./bounties.ts"
 import * as convictionVoting from "./conviction-voting.ts"
 import {
+  delegatedStakingAgentStakeCoverage,
   delegatedStakingHoldCoverage,
   delegatedStakingIntegrity,
 } from "./delegated-staking.ts"
@@ -44,6 +45,7 @@ export default checksFor(
   electionChecks,
   { voterListIntegrity },
   {
+    delegatedStakingAgentStakeCoverage,
     delegatedStakingHoldCoverage,
     delegatedStakingIntegrity,
     nominationPoolsIntegrity,

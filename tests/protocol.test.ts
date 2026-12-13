@@ -3,6 +3,7 @@ import { monitorConfig, validateConfig } from "../src/config.ts"
 import {
   type CoreFrame,
   type DurableFrame,
+  decodeMonitorReceipt,
   encodeFrame,
   type MonitorFrame,
   MonitorReadiness,
@@ -198,6 +199,23 @@ test("monitor decoder fails with a bounded diagnostic on invalid data", async ()
     ),
   ).rejects.toMatchObject({ reason: "frame-too-large" })
   expect(() => encodeFrame(heartbeat, 5)).toThrow(ProtocolError)
+})
+
+test("a stored receipt contains one durable frame for its monitor", () => {
+  const bytes = encodeFrame(result)
+  expect(decodeMonitorReceipt(bytes, genesis)).toEqual(result)
+  expect(() => decodeMonitorReceipt(bytes, otherGenesis)).toThrow(
+    new ProtocolError("wrong-genesis"),
+  )
+  expect(() => decodeMonitorReceipt(bytes.subarray(0, -1), genesis)).toThrow(
+    new ProtocolError("truncated-frame"),
+  )
+  expect(() =>
+    decodeMonitorReceipt(Buffer.concat([bytes, bytes]), genesis),
+  ).toThrow(new ProtocolError("unexpected-frame"))
+  expect(() => decodeMonitorReceipt(encodeFrame(heartbeat), genesis)).toThrow(
+    new ProtocolError("unexpected-frame"),
+  )
 })
 
 test("durable replay is processed before readiness and fork correction survives ineligibility", async () => {

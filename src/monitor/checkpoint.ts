@@ -8,7 +8,10 @@ import {
   type StorageChange,
 } from "../chain/source.ts"
 import type { MonitorConfig } from "../config.ts"
-import type { StateRepository } from "../db/state-repository.ts"
+import type {
+  FinalizedRepair,
+  StateRepository,
+} from "../db/state-repository.ts"
 import {
   type ActiveState,
   type HeadContext,
@@ -59,7 +62,7 @@ export async function activateFinalizedRepair(
   repo: StateRepository,
   pin: PinnedBlock,
   registry: InvariantRegistry,
-  repair: NonNullable<Parameters<StateRepository["activateGeneration"]>[1]>,
+  repair: FinalizedRepair,
 ) {
   const expected = repo.readCheckpoint()
   const prepared = await registry.prepareAt(repo.genesis, pin)

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { monitorObservation } from "../../src/core/observations.ts"
+import { monitorPayload } from "../../src/core/observations.ts"
 import { openDatabase } from "../../src/db/connection.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
 import {
@@ -117,7 +117,7 @@ test("core receipt and action history survive reopen as one transaction", () => 
     const reopened = openCoreDatabase(path)
     try {
       expect(reopened.db.select().from(observations).get()?.payload).toEqual(
-        monitorObservation(result).payload,
+        monitorPayload(result),
       )
       expect(recordFrame(reopened, result)).toBe(false)
       expect(reopened.db.select().from(actions).get()?.evidence).toBe(result.id)

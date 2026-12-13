@@ -14,19 +14,9 @@ export const queuedValidatorIds = defineProfiledCheck(
   "error",
   { ...frameProfile, ...profile },
   (runtime, codecs) => {
-    const extended = resolveAuthorityDiscoverySessionEntry(
-      runtime,
-      codecs,
-      "QueuedKeys",
-    )
-    const queued = storageValue(
-      extended
-        ? {
-            ...extended,
-            decode: (raw) =>
-              extended.decode(raw) as readonly [string, unknown][],
-          }
-        : assetHubStorage.entries.Session.QueuedKeys.resolve(runtime, codecs),
+    const queued = storageValue<[], readonly [string, unknown][]>(
+      resolveAuthorityDiscoverySessionEntry(runtime, codecs, "QueuedKeys") ??
+        assetHubStorage.entries.Session.QueuedKeys.resolve(runtime, codecs),
     )
     return {
       data: { keys: [queued.address], mainTriePrefixes: [] },

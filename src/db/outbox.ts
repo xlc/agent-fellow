@@ -1,6 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm"
 import {
-  type AckFrame,
   type DurableFrame,
   encodeFrame,
   PROTOCOL_VERSION,
@@ -98,17 +97,11 @@ export class Outbox {
       .map((row) => ({ ...row, frame: asBytes(row.frame) }))
   }
 
-  acknowledge(ack: AckFrame): boolean {
-    if (
-      ack.genesis !== this.genesis ||
-      ack.kind !== "ack" ||
-      ack.version !== PROTOCOL_VERSION
-    )
-      return false
+  acknowledge(id: string): boolean {
     return (
       this.db
         .delete(resultOutbox)
-        .where(eq(resultOutbox.id, ack.id))
+        .where(eq(resultOutbox.id, id))
         .returning({ id: resultOutbox.id })
         .get() !== undefined
     )

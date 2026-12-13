@@ -88,7 +88,7 @@ export type DurableFrame = Extract<
   MonitorFrame,
   { kind: "result" | "correction" }
 >
-export type AckFrame = Extract<CoreFrame, { kind: "ack" }>
+type AckFrame = Extract<CoreFrame, { kind: "ack" }>
 export type ReadyCheckpoint = Extract<
   Extract<MonitorFrame, { kind: "health" }>["state"],
   { kind: "ready" }
@@ -199,11 +199,29 @@ export async function* readMonitorFrames(
   genesis: Hex,
   maxBytes = MAX_FRAME_BYTES,
 ): AsyncGenerator<MonitorFrame> {
-  for await (const line of lines(chunks, maxBytes)) {
-    const frame = parseFrame(line, monitorFrameSchema)
-    if (frame.genesis !== genesis) throw new ProtocolError("wrong-genesis")
-    yield frame
-  }
+  for await (const line of lines(chunks, maxBytes))
+    yield parseMonitorLine(line, genesis)
+}
+
+function parseMonitorLine(line: Uint8Array, genesis: Hex) {
+  const frame = parseFrame(line, monitorFrameSchema)
+  if (frame.genesis !== genesis) throw new ProtocolError("wrong-genesis")
+  return frame
+}
+
+export function decodeMonitorReceipt(
+  bytes: Uint8Array,
+  genesis: Hex,
+): DurableFrame {
+  if (bytes.length > MAX_FRAME_BYTES + 1)
+    throw new ProtocolError("frame-too-large")
+  const newline = bytes.indexOf(10)
+  if (newline < 0) throw new ProtocolError("truncated-frame")
+  if (newline !== bytes.length - 1) throw new ProtocolError("unexpected-frame")
+  const frame = parseMonitorLine(bytes.subarray(0, newline), genesis)
+  if (frame.kind !== "result" && frame.kind !== "correction")
+    throw new ProtocolError("unexpected-frame")
+  return frame
 }
 
 type Checkpoint = Pick<ResultFrame, "sequence" | "block">

@@ -12,9 +12,8 @@ import type {
   WatchPlan,
 } from "../../src/chain/source.ts"
 import {
+  decodeMonitorReceipt,
   MAX_FRAME_BYTES,
-  PROTOCOL_VERSION,
-  readMonitorFrames,
 } from "../../src/core/protocol.ts"
 import { readDatabaseSnapshot } from "../../src/db/connection.ts"
 import {
@@ -159,20 +158,10 @@ function apply(state: StorageChange[], changes: Iterable<StorageChange>) {
   return [...rows.values()].sort((a, b) => key(b).localeCompare(key(a)))
 }
 
-async function pending(repo: StateRepository) {
-  async function* bytes() {
-    for (const { frame } of repo.outbox.pending(100)) yield frame
-  }
-  return await Array.fromAsync(readMonitorFrames(bytes(), genesis))
-}
-
-function ack(repo: StateRepository, id: string, chain = genesis) {
-  return repo.outbox.acknowledge({
-    version: PROTOCOL_VERSION,
-    kind: "ack",
-    genesis: chain,
-    id,
-  })
+function pending(repo: StateRepository) {
+  return repo.outbox
+    .pending(100)
+    .map(({ frame }) => decodeMonitorReceipt(frame, repo.genesis))
 }
 
 test("read-only inspection bounds raw reads to the active generation, prefix and trie", () => {
@@ -248,7 +237,7 @@ test("restores BLOB identity and removes interrupted imports without changing th
   expect(reopened.cleanup(1, 0)).toBe(0)
 })
 
-test("an oversized invariant result commits as an execution error alongside other results", async () => {
+test("an oversized invariant result commits as an execution error alongside other results", () => {
   const fixture = openFixture()
   const initial = coldStart(fixture.repo, [row("0xaa", [1])])
   const best = next(base, 2)
@@ -275,7 +264,7 @@ test("an oversized invariant result commits as an execution error alongside othe
   const repo = fixture.reopen()
   expect(repo.readCheckpoint()).toEqual(committed)
   expect(snapshot(repo)).toEqual([row("0xaa", [2])])
-  expect(await pending(repo)).toMatchObject([
+  expect(pending(repo)).toMatchObject([
     {
       kind: "result",
       checkId: oversized.checkId,
@@ -316,7 +305,7 @@ test("activation and transition failures preserve the prior durable state, inclu
   expect(repo.readCheckpoint()).toEqual(initial)
   expect(snapshot(repo)).toEqual([row("0xaa", [1])])
   expect(repo.readObservations()).toEqual([])
-  expect(await pending(repo)).toEqual([])
+  expect(pending(repo)).toEqual([])
 
   const committed = repo.commitTransition({
     expected: initial,
@@ -385,7 +374,7 @@ test("activation and transition failures preserve the prior durable state, inclu
   expect([...(repo.findRollback(best.hash)?.undo ?? [])]).toEqual([
     row("0xaa", [1]),
   ])
-  const replay = await pending(repo)
+  const replay = pending(repo)
   expect(replay).toHaveLength(1)
   expect(replay[0]).toMatchObject({
     sequence: committed.sequence,
@@ -431,7 +420,7 @@ test("reopens the WAL after the writer is killed before publishing", async () =>
         active: { best: { block: base } },
       })
       expect(snapshot(repo)).toEqual([row("0xaa", [7])])
-      expect(await pending(repo)).toEqual([
+      expect(pending(repo)).toEqual([
         expect.objectContaining({
           kind: "result",
           sequence: 1,
@@ -540,7 +529,7 @@ test("same-head watch refresh replaces the final undo and retains the original r
   expect(reopened.outbox.pending(10)).toHaveLength(2)
 })
 
-test("rebases finality inside a net transition with newer undo and can then fork from the rebased boundary", async () => {
+test("rebases finality inside a net transition with newer undo and can then fork from the rebased boundary", () => {
   const fixture = openFixture()
   let repo = fixture.repo
   const first = next(base, 2)
@@ -615,7 +604,7 @@ test("rebases finality inside a net transition with newer undo and can then fork
   })
   expect(snapshot(repo)).toEqual([row("0xbb", [23])])
   expect(repo.findRollback(best.hash)).toBeUndefined()
-  expect((await pending(repo)).map(({ kind }) => kind)).toEqual([
+  expect(pending(repo).map(({ kind }) => kind)).toEqual([
     "result",
     "result",
     "correction",
@@ -649,9 +638,8 @@ test("a replacement generation retracts acknowledged and pending results while k
   const original = advance(common, left, shared)
   const [sharedFrame, firstLeft] = repo.outbox.pending(2)
   if (!sharedFrame || !firstLeft) throw new Error("Missing pending results")
-  expect(ack(repo, firstLeft.id, hash(77))).toBe(false)
-  expect(ack(repo, firstLeft.id)).toBe(true)
-  expect(ack(repo, firstLeft.id)).toBe(false)
+  expect(repo.outbox.acknowledge(firstLeft.id)).toBe(true)
+  expect(repo.outbox.acknowledge(firstLeft.id)).toBe(false)
   const refresh = {
     expected: original,
     best: head(left),
@@ -709,7 +697,7 @@ test("a replacement generation retracts acknowledged and pending results while k
   while (repo.cleanup(1, 0)) {
     /* Drain retired generation and diagnostics. */
   }
-  const replay = await pending(repo)
+  const replay = pending(repo)
   expect(replay.map(({ kind }) => kind)).toEqual([
     "result",
     "result",

@@ -101,7 +101,7 @@ test("a blocked pipe retains fork evidence, drops obsolete readiness and replays
     const results = seen.filter((f) => f.kind === "result")
     const acked = results[0]
     if (!acked) throw new Error("Missing result")
-    repo.outbox.acknowledge({ version: 1, kind: "ack", genesis, id: acked.id })
+    repo.outbox.acknowledge(acked.id)
     const replay: MonitorFrame[] = []
     const fresh = new MonitorOutput(repo.outbox, async (bytes) => {
       replay.push(JSON.parse(new TextDecoder().decode(bytes)))

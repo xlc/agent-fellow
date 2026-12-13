@@ -7,9 +7,12 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import { latestCheckResult, recordObservation } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import type { CheckOutcome } from "../types.ts"
+import { correctDeliveredAlerts, enqueueAlerts } from "./alerts.ts"
 import { applyIncident } from "./incidents.ts"
-import type { ObservationResult } from "./observations.ts"
-import { applyObservationRules } from "./rules.ts"
+import type {
+  ObservationCorrection,
+  ObservationResult,
+} from "./observations.ts"
 
 function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
   const last =
@@ -138,6 +141,7 @@ export async function classifyScriptResults(
         canonical && row.number > finalized.number ? "provisional" : "settled"
       core.native
         .transaction(() => {
+          const now = Date.now()
           const update = core.db
             .update(observations)
             .set({ scriptState: state })
@@ -152,11 +156,11 @@ export async function classifyScriptResults(
             if (observation?.payload.kind !== "result")
               throw new Error("Missing executable observation")
             const incidentId = applyIncident(core, observation.payload)
-            applyObservationRules(
+            enqueueAlerts(
               core,
               config,
               { ...observation, incidentId },
-              Date.now(),
+              now,
               canonical,
             )
           } else {
@@ -164,24 +168,22 @@ export async function classifyScriptResults(
             update.run()
           }
           if (canonical) return
-          const now = Date.now()
+          const correction: ObservationCorrection = {
+            kind: "correction",
+            id: crypto.randomUUID(),
+            genesis,
+            block: { hash: best.hash, number: best.number },
+            sequence: nextSequence(core, genesis, row.checkId),
+            orphanedResultId: row.id,
+          }
           recordObservation(
             core,
-            {
-              source: "executable",
-              payload: {
-                kind: "correction",
-                id: crypto.randomUUID(),
-                genesis,
-                block: { hash: best.hash, number: best.number },
-                sequence: nextSequence(core, genesis, row.checkId),
-                orphanedResultId: row.id,
-              },
-            },
+            { source: "executable", payload: correction },
             {
               receivedAt: now,
-              apply: (observation) =>
-                applyObservationRules(core, config, observation, now),
+              apply() {
+                correctDeliveredAlerts(core, correction, now)
+              },
             },
           )
         })

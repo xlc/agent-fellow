@@ -27,6 +27,10 @@ const relaySession = (await storageFor(relay)).entries.Session
 const paraSession = assetHubStorage.entries.Session
 type KeyReference = [Hex, Uint8Array]
 type AuthorityDiscoveryKeys = { aura: Hex; authority_discovery: Hex }
+type AuthorityDiscoverySessionValues = {
+  NextKeys: AuthorityDiscoveryKeys
+  QueuedKeys: readonly [string, AuthorityDiscoveryKeys][]
+}
 
 const authorityDiscoveryLayouts = {
   NextKeys:
@@ -35,11 +39,9 @@ const authorityDiscoveryLayouts = {
     "0x80b5a3707a48ffdcf629b5682a0702c47347c0dd27126f4a300c9850ac3adbc9",
 }
 
-export function resolveAuthorityDiscoverySessionEntry(
-  runtime: RuntimeContext,
-  codecs: StorageCodecs,
-  entry: keyof typeof authorityDiscoveryLayouts,
-) {
+export function resolveAuthorityDiscoverySessionEntry<
+  Entry extends keyof AuthorityDiscoverySessionValues,
+>(runtime: RuntimeContext, codecs: StorageCodecs, entry: Entry) {
   const { genesis, installed } = runtime
   const supported =
     (genesis === assetHubGenesis &&
@@ -52,7 +54,11 @@ export function resolveAuthorityDiscoverySessionEntry(
       "unsupported",
       `Unknown authority discovery Session.${entry} layout`,
     )
-  return codec
+  return {
+    ...codec,
+    decode: (raw: Uint8Array) =>
+      codec.decode(raw) as AuthorityDiscoverySessionValues[Entry],
+  }
 }
 
 function keyReference(type: string, key: string): KeyReference {
@@ -113,19 +119,9 @@ export const parachainSessionKeys = sessionKeys<
   string | AuthorityDiscoveryKeys
 >(
   polkadotParachains,
-  (runtime, codecs) => {
-    const codec = resolveAuthorityDiscoverySessionEntry(
-      runtime,
-      codecs,
-      "NextKeys",
-    )
-    return codec
-      ? {
-          ...codec,
-          decode: (raw) => codec.decode(raw) as AuthorityDiscoveryKeys,
-        }
-      : paraSession.NextKeys.resolve(runtime, codecs)
-  },
+  (runtime, codecs) =>
+    resolveAuthorityDiscoverySessionEntry(runtime, codecs, "NextKeys") ??
+    paraSession.NextKeys.resolve(runtime, codecs),
   (keys) =>
     typeof keys === "string"
       ? [keyReference("aura", keys)]

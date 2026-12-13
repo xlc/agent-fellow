@@ -8,7 +8,7 @@ import {
   monitorConfig,
   validateConfig,
 } from "../../src/config.ts"
-import { monitorObservation } from "../../src/core/observations.ts"
+import { monitorPayload } from "../../src/core/observations.ts"
 import type { DurableFrame, MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { sessionFailureReason } from "../../src/core/session-failure.ts"
@@ -76,7 +76,7 @@ test("child receives init, committed receipts get ACKs, and shutdown revokes rea
         if (frame.kind !== "health") return
         ready = session
         expect(core.db.select().from(observations).all()[0]?.payload).toEqual(
-          monitorObservation(result).payload,
+          monitorPayload(result),
         )
         expect(eligible()).toBe(true)
         controller.abort()

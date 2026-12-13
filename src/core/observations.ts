@@ -36,9 +36,9 @@ export type ObservationInput =
   | { source: "monitor"; payload: MonitorResult | ObservationCorrection }
   | { source: "executable"; payload: ExecutableResult | ObservationCorrection }
 
-export function monitorObservation({
+export function monitorPayload({
   version: _version,
   ...payload
 }: DurableFrame) {
-  return { source: "monitor" as const, payload }
+  return payload
 }

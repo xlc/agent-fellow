@@ -157,7 +157,7 @@ export function readMonitorPosition(path: string, genesis: Hex) {
   })
 }
 
-type Repair = {
+export type FinalizedRepair = {
   sequenceFloor: number
   orphaned: readonly { id: string; hash: Hex; number: number }[]
 }
@@ -337,7 +337,7 @@ export class StateRepository {
 
   activateGeneration(
     input: GenerationActivation,
-    repair?: Repair,
+    repair?: FinalizedRepair,
   ): MonitorCheckpoint {
     const committed = this.transaction(() => {
       const current = this.expectCheckpoint(input.expected)
@@ -504,7 +504,7 @@ export class StateRepository {
     current: MonitorCheckpoint,
     input: Evaluation,
     retainedHeight: number,
-    repair?: Repair,
+    repair?: FinalizedRepair,
   ): MonitorCheckpoint {
     const sequence = Math.max(current.sequence, repair?.sequenceFloor ?? 0) + 1
     if (!Number.isSafeInteger(sequence))
@@ -527,7 +527,7 @@ export class StateRepository {
     sequence: number,
     input: Evaluation,
     retainedHeight: number,
-    repairedOrphans: Repair["orphaned"] = [],
+    repairedOrphans: FinalizedRepair["orphaned"] = [],
   ) {
     const { hash, number } = input.best.block
     const envelope = {

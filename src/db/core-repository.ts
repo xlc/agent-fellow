@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, type SQL, sql } from "drizzle-orm"
 import { applyIncident } from "../core/incidents.ts"
 import {
-  monitorObservation,
+  monitorPayload,
   type ObservationInput,
   type ObservationResult,
 } from "../core/observations.ts"
@@ -106,7 +106,11 @@ export function recordFrame(
   frame: DurableFrame,
   options?: ReceiptOptions,
 ) {
-  return recordObservation(core, monitorObservation(frame), options)
+  return recordObservation(
+    core,
+    { source: "monitor", payload: monitorPayload(frame) },
+    options,
+  )
 }
 
 export function recordObservation(

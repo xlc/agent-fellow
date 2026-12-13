@@ -1,13 +1,14 @@
 import { Database } from "bun:sqlite"
 import { existsSync, linkSync, renameSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { setImmediate as yieldTurn } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import { eq } from "drizzle-orm"
 import { TargetAncestry } from "../chain/ancestry.ts"
 import { openStateSource } from "../chain/client.ts"
 import { type Config, monitorConfig } from "../config.ts"
-import { monitorObservation } from "../core/observations.ts"
-import { readMonitorFrames } from "../core/protocol.ts"
+import { monitorPayload } from "../core/observations.ts"
+import { decodeMonitorReceipt } from "../core/protocol.ts"
 import { handleResult } from "../core/rules.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
@@ -27,21 +28,17 @@ import { InvariantRegistry } from "../runtime/registry.ts"
 import type { Hex } from "../types.ts"
 
 async function* pendingReceipts(repo: StateRepository, signal: AbortSignal) {
-  async function* chunks() {
-    let cursor: OutboxCursor | undefined
-    for (;;) {
-      signal.throwIfAborted()
-      const rows = repo.outbox.pending(32, cursor)
-      if (!rows.length) return
-      for (const row of rows) yield row.frame
-      cursor = rows.at(-1)
-    }
-  }
-  for await (const frame of readMonitorFrames(chunks(), repo.genesis)) {
+  let cursor: OutboxCursor | undefined
+  for (;;) {
     signal.throwIfAborted()
-    if (frame.kind !== "result" && frame.kind !== "correction")
-      throw new Error("Monitor outbox contains a non-receipt frame")
-    yield frame
+    const rows = repo.outbox.pending(32, cursor)
+    if (!rows.length) return
+    for (const row of rows) {
+      signal.throwIfAborted()
+      yield decodeMonitorReceipt(row.frame, repo.genesis)
+    }
+    cursor = rows.at(-1)
+    await yieldTurn(undefined, { signal })
   }
 }
 
@@ -193,7 +190,7 @@ export async function repairMonitor(
             !stored ||
             !isDeepStrictEqual(
               JSON.parse(stored.payload),
-              monitorObservation(frame).payload,
+              monitorPayload(frame),
             )
           )
             throw new Error(
@@ -243,12 +240,7 @@ export async function repairMonitor(
         )
           throw new Error("Unexpected repair receipt")
         handleResult(core, config, frame)
-        repo.outbox.acknowledge({
-          version: frame.version,
-          genesis,
-          kind: "ack",
-          id: frame.id,
-        })
+        repo.outbox.acknowledge(frame.id)
       }
     } finally {
       repo.close()

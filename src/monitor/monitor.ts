@@ -63,7 +63,7 @@ export async function serveMonitor(
           stop.abort()
           return
         }
-        if (frame.kind === "ack") state.outbox.acknowledge(frame)
+        if (frame.kind === "ack") state.outbox.acknowledge(frame.id)
       }
     }
     async function heartbeats() {

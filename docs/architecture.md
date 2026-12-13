@@ -186,6 +186,7 @@ Slack and Telegram receive authenticated webhooks. Matrix receives commands thro
 
 - [Writing invariants](writing-invariants.md) covers computations, runtime selection, and migration handling.
 - [Operations](operations.md) covers startup, recovery, and configuration.
+- [Core database growth](implementation/core-database-growth.md) records local measurements and the evidence retention dependencies.
 
 [12]: https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_follow.html "Best heads, finality, and block pins"
 [13]: https://paritytech.github.io/json-rpc-interface-spec/api/chainHead_v1_storage.html "Exact reads and prefix enumeration"

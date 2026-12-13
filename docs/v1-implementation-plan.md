@@ -4,10 +4,6 @@ This plan tracks remaining V1 work, blockers, and acceptance criteria. The [arch
 
 Provisioning chat accounts, administering live deployments, and setting host-specific budgets are outside this plan’s scope.
 
-## Planned
-
-- [Architecture follow-up plan](implementation/architecture-follow-up.md) covers database growth.
-
 ## Blocked
 
 ### Live Fellowship Pause adapter

@@ -4,21 +4,10 @@ Keep one monitor writer per chain and keep rule evaluation, signing, and deliver
 
 | Order | Work | Depends on |
 | --- | --- | --- |
-| 2 | [Scope alert history to the provider](#2-scope-alert-history-to-the-provider) | Independent |
 | 3 | [Reject ineligible Pause rule sources](#3-reject-ineligible-pause-rule-sources) | Independent |
 | 4 | [Give executable checks a head and pin session](#4-give-executable-checks-a-head-and-pin-session) | Independent |
 | 5 | [Separate core observations from monitor frames](#5-separate-core-observations-from-monitor-frames) | Use the existing receipt recovery contract |
 | 6 | [Measure core database growth](#6-measure-core-database-growth) | Independent. Any later compaction must preserve the receipt recovery and observation contracts. |
-
-## 2. Scope alert history to the provider
-
-The `once` or interval decision can currently use a delivery from another provider when the route ID and destination string are reused. Provider identity is already stored on each delivery. [Alert history and enqueueing](../../src/core/alerts.ts) · [Action schema](../../src/db/core-schema.ts)
-
-1. **Capture the regression.** Deliver an alert on provider A, retain the active incident, and rebind the same route and destination to provider B. Require an initial alert on B. Cover both the `once` policy and an interval policy with an outstanding attempt on A.
-2. **Filter before aggregating history.** Pass the configured provider ID into `nextAlert` and match it against the action's stored provider ID. Keep the indexed range over incident, route ID, destination, and severity. The provider predicate applies to all three aggregates, including the busy flag and last completed attempt. Keep the evidence-based key because each observation applies alert effects at most once, even when configuration changes before receipt replay. This uses the existing data and index.
-3. **Verify the original delivery lifecycle.** Check that the same provider still honors `once` and interval history after restart. Retry or reconcile a pending send on A after rebinding. Orphan an alert delivered on A and verify the correction uses A and its original destination. Replaying the old receipt creates no new delivery. A new observation on B gets an initial alert and then follows B's repeat history. [Notification integration tests](../../tests/integration/notifications.test.ts)
-
-**Acceptance.** Provider B receives the first alert for the active incident even when the destination string is unchanged. Queued work and corrections retain the provider that owns the original delivery.
 
 ## 3. Reject ineligible Pause rule sources
 
@@ -74,5 +63,5 @@ Each committed monitor evaluation can emit a result per check even when the outc
 
 1. Use the Bun and Node versions from [CI](../../.github/workflows/ci.yml). On a fresh checkout, run `bun install --frozen-lockfile` and `bun run generate:storage`.
 2. Run the focused fixture after each change, then run `bun run check` and `bun run test`. Use loopback for local RPC and webhook fixtures. Run Chopsticks under Node and the monitor under Bun.
-3. Exercise the combined service path with a monitored chain and an executable-only chain. Confirm normal restart, fork correction, provider rebind, and rejection of an executable Pause source. Compare received observations, delivery records, and readiness against the fixture's independently selected best and finalized heads.
+3. Exercise the combined service path with a monitored chain and an executable-only chain. Confirm normal restart, fork correction, and rejection of an executable Pause source. Compare received observations, delivery records, and readiness against the fixture's independently selected best and finalized heads.
 4. Verify RPC capabilities against the intended chain before documenting support. Use [Operations](../operations.md) for configuration and recovery instructions, [Architecture](../architecture.md) for durable contracts, and the [V1 plan](../v1-implementation-plan.md) for remaining work. Remove each completed item from the plan after its acceptance checks pass.

@@ -21,6 +21,7 @@ type Action = typeof actions.$inferSelect
 function nextAlert(
   core: DatabaseConnection,
   scope: readonly string[],
+  providerId: string,
   reminderCutoff: number | null,
   knownEvidence: string,
 ): "initial" | "reminder" | null {
@@ -35,7 +36,7 @@ function nextAlert(
         busy: 0 | 1 | null
         lastFinishedAt: number | null
       },
-      [string, string, string]
+      [string, string, string, string]
     >(
       `SELECT max(o.orphaned=0) AS hasSurvivingAlert,
         max(a.status IN ('pending', 'running', 'unknown')) AS busy,
@@ -45,13 +46,14 @@ function nextAlert(
       LEFT JOIN attempts t ON t.action_id=a.id
         AND t.status IN ('delivered', 'retryable', 'permanent')
       WHERE a.dedup_key>=?1 AND a.dedup_key<?2 AND a.status!='superseded'
+        AND a.notification_provider_id=?4
         AND NOT EXISTS (
           SELECT 1 FROM json_each(?3) known
           WHERE known.key=o.revision
             AND known.value=json_extract(o.payload,'$.outcome.fingerprint')
         )`,
     )
-    .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence)
+    .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence, providerId)
   if (!history?.hasSurvivingAlert) return "initial"
   if (
     reminderCutoff === null ||
@@ -149,7 +151,13 @@ export function enqueueAlerts(
         canRemind && action.repeat.kind === "interval"
           ? frame.observedAt - action.repeat.intervalMs
           : null
-      const alert = nextAlert(core, scope, reminderCutoff, knownEvidence)
+      const alert = nextAlert(
+        core,
+        scope,
+        notification.providerId,
+        reminderCutoff,
+        knownEvidence,
+      )
       if (!alert) continue
       const delivery: NotificationDelivery = {
         deliveryId: crypto.randomUUID(),

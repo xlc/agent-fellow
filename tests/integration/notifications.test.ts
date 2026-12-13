@@ -1140,3 +1140,47 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
     await server.stop(true)
   }
 }, 15000)
+
+test.each([undefined, 100])(
+  "route rebind gives a new provider independent alert history (interval %s)",
+  (interval) => {
+    const core = openCoreDatabase(":memory:")
+    const config = alertConfig(interval)
+    const { result } = monitorReplayFixture()
+    const [route] = config.notifications
+    const [provider] = config.chatProviders
+    if (!route || !provider) throw new Error("Missing route fixture")
+    try {
+      handleResult(core, config, result, result.observedAt)
+      const original = claimNotification(core, result.observedAt)
+      if (!original) throw new Error("Missing original delivery")
+      if (interval === undefined) {
+        finishNotification(
+          core,
+          original.request.attemptId,
+          { status: "delivered", receipt: { messageId: "original" } },
+          undefined,
+          result.observedAt,
+        )
+      }
+      config.chatProviders.push({ ...provider, id: "replacement" })
+      route.providerId = "replacement"
+      expect(handleResult(core, config, result, result.observedAt)).toBe(false)
+      handleResult(
+        core,
+        config,
+        { ...result, sequence: result.sequence + 1, id: "new-evidence" },
+        result.observedAt,
+      )
+      expect(claimNotification(core, result.observedAt)).toMatchObject({
+        providerId: "replacement",
+        request: {
+          destination: original.request.destination,
+          notice: { resultId: "new-evidence", isRepeated: false },
+        },
+      })
+    } finally {
+      core.close()
+    }
+  },
+)

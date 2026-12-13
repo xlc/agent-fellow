@@ -179,7 +179,7 @@ The shipped service reports `no-verified-runtime-adapter` for a matching Pause a
 
 Set `repeat` on a rule's `notify` action. The rule's `status` selects the severity. Omit `repeat` or set `{ kind: "once" }` to send one alert per incident, route, and severity. Set `{ kind: "interval", intervalMs: 3_600_000 }` to allow one-hour reminders at that level. The example keeps migration warnings once-only and repeats stuck-migration errors hourly. [Example configuration](../config.example.ts)
 
-The first alert at each severity can send immediately. After delivery succeeds or ends in a definitive failure, the core waits for the interval and a fresh matching result on the current branch before it queues a reminder. Pending, retrying, and uncertain deliveries block reminders at that severity. Delivery history survives restart, and fork corrections follow the original alert. Rules that target the same check, route, and severity on one chain must agree on the repeat policy.
+The first alert at each severity can send immediately. After delivery succeeds or ends in a definitive failure, the core waits for the interval and a fresh matching result on the current branch before it queues a reminder. Pending, retrying, and uncertain deliveries block reminders at that severity. Delivery history survives restart and is scoped to the route's provider and destination. Fork corrections follow the original delivery. Rules that target the same check, route, and severity on one chain must agree on the repeat policy.
 
 The first line identifies a reminder or fork correction. Retries keep the delivery ID.
 

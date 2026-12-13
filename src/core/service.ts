@@ -8,6 +8,7 @@ import {
   recordMonitorFinality,
 } from "../db/core-repository.ts"
 import { readMonitorPosition } from "../db/state-repository.ts"
+import { canResumeMonitor } from "../db/state-types.ts"
 import { createLogger, observeCoreLogs } from "../logger.ts"
 import type { StartService } from "../main.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
@@ -103,14 +104,7 @@ export async function startService(
         monitorConfig(config, chain).statePath,
         chain.genesis,
       )
-      if (
-        position &&
-        (position.sequence > receipt.sequence ||
-          (position.sequence === receipt.sequence &&
-            position.block.hash === receipt.hash &&
-            position.block.number === receipt.number))
-      )
-        continue
+      if (canResumeMonitor(position, receipt)) continue
       log.error(
         "Monitor state and core receipts differ. Repair the monitor on a stopped copy.",
       )

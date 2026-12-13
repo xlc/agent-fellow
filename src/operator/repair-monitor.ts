@@ -15,29 +15,33 @@ import {
   openCoreDatabase,
 } from "../db/core-repository.ts"
 import { monitorFinality } from "../db/core-schema.ts"
+import type { OutboxCursor } from "../db/outbox.ts"
 import {
   openStateRepository,
   type StateRepository,
 } from "../db/state-repository.ts"
+import { canResumeMonitor } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { activateFinalizedRepair } from "../monitor/checkpoint.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import type { Hex } from "../types.ts"
 
-async function* pendingReceipts(repo: StateRepository) {
-  let cursor: { sequence: number; ordinal: number } | undefined
-  for (;;) {
-    const rows = repo.outbox.pending(32, cursor)
-    if (!rows.length) return
-    async function* chunks() {
+async function* pendingReceipts(repo: StateRepository, signal: AbortSignal) {
+  async function* chunks() {
+    let cursor: OutboxCursor | undefined
+    for (;;) {
+      signal.throwIfAborted()
+      const rows = repo.outbox.pending(32, cursor)
+      if (!rows.length) return
       for (const row of rows) yield row.frame
+      cursor = rows.at(-1)
     }
-    for await (const frame of readMonitorFrames(chunks(), repo.genesis)) {
-      if (frame.kind !== "result" && frame.kind !== "correction")
-        throw new Error("Monitor outbox contains a non-receipt frame")
-      yield frame
-    }
-    cursor = rows.at(-1)
+  }
+  for await (const frame of readMonitorFrames(chunks(), repo.genesis)) {
+    signal.throwIfAborted()
+    if (frame.kind !== "result" && frame.kind !== "correction")
+      throw new Error("Monitor outbox contains a non-receipt frame")
+    yield frame
   }
 }
 
@@ -105,7 +109,7 @@ async function rebuild(
     signal,
   )
   try {
-    await source.withBlock(
+    return await source.withBlock(
       source.getFinalizedHead().hash,
       signal,
       async (pin) => {
@@ -133,7 +137,7 @@ async function rebuild(
             )
           if (!(await ancestry.contains(candidate))) orphaned.push(candidate)
         }
-        await activateFinalizedRepair(repo, pin, registry, {
+        return activateFinalizedRepair(repo, pin, registry, {
           sequenceFloor,
           orphaned,
         })
@@ -150,6 +154,7 @@ export async function repairMonitor(
   genesis: Hex,
   signal: AbortSignal,
 ) {
+  signal.throwIfAborted()
   const chain = config.chains.find((entry) => entry.genesis === genesis)
   if (!chain?.monitor) throw new Error("Select a configured monitor genesis")
   const projected = monitorConfig(config, chain)
@@ -166,24 +171,20 @@ export async function repairMonitor(
     if (existsSync(path)) {
       const old = openStateRepository(path, genesis)
       try {
-        const checkpoint = old.readCheckpoint()
-        replacedSequence = checkpoint.sequence
+        const { active, sequence } = old.readCheckpoint()
+        replacedSequence = sequence
         if (
-          checkpoint.active &&
-          (checkpoint.sequence > latest.sequence ||
-            (checkpoint.sequence === latest.sequence &&
-              checkpoint.active.best.block.hash === latest.hash &&
-              checkpoint.active.best.block.number === latest.number))
+          active &&
+          canResumeMonitor({ sequence, block: active.best.block }, latest)
         )
           throw new Error(
             "The monitor checkpoint can use normal restart and outbox replay",
           )
-        for await (const frame of pendingReceipts(old)) {
-          const stored = core.native
-            .query<{ payload: string }, [Hex, string]>(
-              "SELECT payload FROM observations WHERE genesis=? AND id=? AND script_state IS NULL",
-            )
-            .get(genesis, frame.id)
+        const accepted = core.native.query<{ payload: string }, [Hex, string]>(
+          "SELECT payload FROM observations WHERE genesis=? AND id=? AND script_state IS NULL",
+        )
+        for await (const frame of pendingReceipts(old, signal)) {
+          const stored = accepted.get(genesis, frame.id)
           if (
             !stored ||
             !isDeepStrictEqual(
@@ -202,7 +203,7 @@ export async function repairMonitor(
     }
     const repo = openStateRepository(staged, genesis)
     try {
-      const prepared = repo.readCheckpoint()
+      let prepared = repo.readCheckpoint()
       if (!prepared.active) {
         const max =
           core.native
@@ -210,30 +211,29 @@ export async function repairMonitor(
               "SELECT max(sequence) AS sequence FROM observations WHERE genesis=?",
             )
             .get(genesis)?.sequence ?? 0
-        await rebuild(
+        prepared = await rebuild(
           core,
           projected,
           repo,
           Math.max(replacedSequence, max),
           signal,
         )
-      } else if (
-        prepared.sequence < latest.sequence ||
-        prepared.sequence <= replacedSequence ||
-        (prepared.sequence === latest.sequence &&
-          (prepared.active.best.block.hash !== latest.hash ||
-            prepared.active.best.block.number !== latest.number))
+      }
+      const { active, sequence } = prepared
+      if (
+        !active ||
+        sequence <= replacedSequence ||
+        !canResumeMonitor({ sequence, block: active.best.block }, latest)
       ) {
         throw new Error("Staged repair and surviving core receipts differ")
       }
-      const installed = repo.readCheckpoint()
-      for await (const frame of pendingReceipts(repo)) {
-        signal.throwIfAborted()
+      const { block } = active.best
+      for await (const frame of pendingReceipts(repo, signal)) {
         if (
           frame.kind !== "correction" ||
-          frame.sequence !== installed.sequence ||
-          frame.block.hash !== installed.active?.best.block.hash ||
-          frame.block.number !== installed.active.best.block.number
+          frame.sequence !== sequence ||
+          frame.block.hash !== block.hash ||
+          frame.block.number !== block.number
         )
           throw new Error("Unexpected repair receipt")
         handleResult(core, config, frame)

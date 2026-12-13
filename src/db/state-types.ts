@@ -33,6 +33,24 @@ export type MonitorCheckpoint = {
   readonly active: ActiveState | null
 }
 
+export type MonitorPosition = {
+  readonly sequence: number
+  readonly block: Pick<BlockRef, "hash" | "number">
+}
+
+export function canResumeMonitor(
+  position: MonitorPosition | undefined,
+  receipt: MonitorPosition,
+) {
+  if (!position) return false
+  if (position.sequence !== receipt.sequence)
+    return position.sequence > receipt.sequence
+  return (
+    position.block.hash === receipt.block.hash &&
+    position.block.number === receipt.block.number
+  )
+}
+
 export type MigrationObservation = {
   readonly id: string
   readonly observation: { readonly state: JsonValue }

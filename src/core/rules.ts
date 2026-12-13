@@ -12,8 +12,7 @@ export function applyObservationRules(
   now: number,
   canonical = true,
 ): undefined {
-  if (observation.scriptState === null)
-    updatePausePlans(core, config, observation)
+  updatePausePlans(core, config, observation)
   if (observation.payload.kind === "correction")
     correctDeliveredAlerts(core, observation.payload, now)
   else enqueueAlerts(core, config, observation, now, canonical)

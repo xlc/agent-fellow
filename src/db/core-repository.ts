@@ -11,6 +11,7 @@ import type { DurableFrame, ReadyCheckpoint } from "../core/protocol.ts"
 import type { Hex } from "../types.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
 import { monitorFinality, observations } from "./core-schema.ts"
+import type { MonitorPosition } from "./state-types.ts"
 
 const migrationsFolder = fileURLToPath(
   new URL("../../drizzle/core/", import.meta.url),
@@ -26,14 +27,20 @@ export function openCoreDatabase(path: string) {
 
 export type Observation = typeof observations.$inferSelect
 
-export function latestMonitorReceipt(core: DatabaseConnection, genesis: Hex) {
-  return core.native
+export function latestMonitorReceipt(
+  core: DatabaseConnection,
+  genesis: Hex,
+): MonitorPosition | undefined {
+  const receipt = core.native
     .query<
       { sequence: number; hash: Hex; number: number },
       [Hex]
     >(`SELECT sequence, block_hash AS hash, block_number AS number FROM observations
       WHERE genesis=? AND script_state IS NULL ORDER BY sequence DESC LIMIT 1`)
     .get(genesis)
+  if (!receipt) return
+  const { sequence, hash, number } = receipt
+  return { sequence, block: { hash, number } }
 }
 
 export function recordMonitorFinality(

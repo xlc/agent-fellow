@@ -153,8 +153,7 @@ test("a stopped monitor repair preserves receipts and replays an orphan correcti
     await expect(repair()).rejects.toThrowErrorMatchingSnapshot()
     expect(latestMonitorReceipt(core, genesis)).toEqual({
       sequence: 3,
-      hash: right.hash,
-      number: right.number,
+      block: { hash: right.hash, number: right.number },
     })
     {
       using db = new Database(stage)

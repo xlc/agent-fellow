@@ -65,7 +65,7 @@ export async function followSelectedHeads(
         signal,
         AbortSignal.timeout(monitorLimits.evaluationTimeoutMs),
       ])
-      let aligned = false
+      let finalized: BlockRef | undefined
       try {
         if (buffer.pending) {
           await buffer.runNext(bounded, async (run) => {
@@ -79,15 +79,14 @@ export async function followSelectedHeads(
         }
         const boundary = source.getFinalizedHead()
         finalityDirty = false
-        aligned = await writer.advanceFinality(boundary, bounded)
+        finalized = await writer.advanceFinality(boundary, bounded)
         bounded.throwIfAborted()
       } finally {
         await output.evaluation("finished")
       }
-      if (candidate && aligned && !finalityDirty) {
+      if (candidate && finalized && !finalityDirty) {
         const committed = candidate.active?.best.block
-        const finalized = repo.readCheckpoint().active?.finalized
-        if (committed?.hash === source.getBestHead().hash && finalized)
+        if (committed?.hash === source.getBestHead().hash)
           void output
             .publish(candidate.sequence, {
               block: identity(committed),

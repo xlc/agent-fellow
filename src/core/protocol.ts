@@ -305,12 +305,7 @@ export class MonitorReadiness {
       return false
     }
     if (result.checkId !== checkId || result.revision !== revision) return false
-    if (
-      !("runtime" in result) ||
-      result.runtime === null ||
-      result.branch === null
-    )
-      return false
+    if (result.runtime == null || result.branch == null) return false
     if (result.outcome.kind !== "evaluated" || result.outcome.status === "ok")
       return false
     const age = now - result.observedAt

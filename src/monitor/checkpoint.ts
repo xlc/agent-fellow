@@ -341,17 +341,16 @@ export class MonitorTransitions {
   async advanceFinality(
     finalized: BlockRef,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<BlockRef | undefined> {
     const { repo, source } = this
     const expected = repo.readCheckpoint()
     const active = expected.active
-    if (!active) return false
+    if (!active) return
     const old = active.finalized
-    if (finalized.hash === old.hash) return true
-    const incoming = new TargetAncestry(finalized, source, signal)
+    if (finalized.hash === old.hash) return old
     if (finalized.number <= old.number) {
       if (await new TargetAncestry(old, source, signal).contains(finalized))
-        return true
+        return old
       throw new ChainError("incomplete", "Conflicting finalized ancestry")
     }
     // An intermediate boundary may require a snapshot after the ancestry lookup.
@@ -362,7 +361,8 @@ export class MonitorTransitions {
     try {
       const applied = new TargetAncestry(active.best.block, source, signal)
       if (!(await applied.contains(finalized))) {
-        if (await incoming.contains(old)) return false
+        if (await new TargetAncestry(finalized, source, signal).contains(old))
+          return
         throw new ChainError("incomplete", "Conflicting finalized ancestry")
       }
       const newer: Rollback[] = []
@@ -402,14 +402,14 @@ export class MonitorTransitions {
               descriptors(prepared),
             )
           })
-          return true
+          return finalized
         }
         newer.push(edge)
         endpoint = edge.from
       }
       signal.throwIfAborted()
       repo.advanceFinality(expected, finalized)
-      return true
+      return finalized
     } finally {
       release?.()
     }

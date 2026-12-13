@@ -635,7 +635,7 @@ test("cold activation commits only the best result, with reverse state and migra
         return headerAt(hash, signal)
       })
       try {
-        expect(await worker.advanceFinality(final, signal)).toBe(true)
+        expect(await worker.advanceFinality(final, signal)).toEqual(final)
       } finally {
         advanceDuringAncestryRead.mockRestore()
       }
@@ -653,13 +653,15 @@ test("cold activation commits only the best result, with reverse state and migra
       expect([
         ...state.scanPrefix({ childTrie: null, prefix: "0xaa" }),
       ]).toEqual([row(2, 21)])
-      expect(await worker.advanceFinality(active.finalized, signal)).toBe(true)
+      expect(await worker.advanceFinality(active.finalized, signal)).toEqual(
+        final,
+      )
       await expect(
         worker.advanceFinality({ ...final, hash: tip.hash }, signal),
       ).rejects.toThrowErrorMatchingSnapshot()
       expect(
         await worker.advanceFinality(source.getFinalizedHead(), signal),
-      ).toBe(true)
+      ).toEqual(source.getFinalizedHead())
       expect(repo.readCheckpoint().active?.finalized.hash).toBe(tip.hash)
     } finally {
       worker.dispose()

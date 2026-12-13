@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { incidents, observations } from "../db/core-schema.ts"
-import type { ObservationPayload, ObservationResult } from "./observations.ts"
+import type { ObservationResult } from "./observations.ts"
 
 function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
   core.db
@@ -67,17 +67,19 @@ function correctIncidents(core: DatabaseConnection, source: ObservationResult) {
       .run()
 }
 
-function applyIncident(
+export function applyObservedIncident(
   core: DatabaseConnection,
-  frame: ObservationPayload,
-  corrected: Observation | null,
-): string | null {
+  observation: Observation,
+  corrected: Observation | null = null,
+) {
   if (corrected?.payload.kind === "result") {
     if (corrected.payload.outcome.kind === "evaluated")
       correctIncidents(core, corrected.payload)
-    return corrected.incidentId
+    observation.incidentId = corrected.incidentId
+    return
   }
-  if (frame.kind !== "result" || frame.outcome.kind !== "evaluated") return null
+  const frame = observation.payload
+  if (frame.kind !== "result" || frame.outcome.kind !== "evaluated") return
   const scope = and(
     eq(incidents.genesis, frame.genesis),
     eq(incidents.checkId, frame.checkId),
@@ -89,7 +91,7 @@ function applyIncident(
     .where(scope)
     .get()?.id
   if (frame.outcome.status === "ok") {
-    if (!incidentId) return null
+    if (!incidentId) return
     resolveOnPass(core, incidentId, frame.id)
   } else if (!incidentId) {
     incidentId = crypto.randomUUID()
@@ -114,13 +116,5 @@ function applyIncident(
       ),
     )
     .run()
-  return incidentId
-}
-
-export function applyObservedIncident(
-  core: DatabaseConnection,
-  observation: Observation,
-  corrected: Observation | null = null,
-) {
-  observation.incidentId = applyIncident(core, observation.payload, corrected)
+  observation.incidentId = incidentId
 }

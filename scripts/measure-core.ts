@@ -29,7 +29,8 @@ function latency(values: number[]) {
   }
 }
 
-function measure<T>(samples: number[], work: () => T) {
+function measure<T>(samples: number[] | undefined, work: () => T) {
+  if (!samples) return work()
   const started = performance.now()
   const result = work()
   samples.push(performance.now() - started)
@@ -97,50 +98,69 @@ try {
       rounds++
       const time = 1_000_000 + rounds * 12_000
       const recent = rounds > targetRounds - 100
-      for (const lane of chains) {
-        const { chain, index, checks } = lane
-        const block = { hash: hash(index, rounds), number: rounds }
-        const fork = lane === first && rounds % 20 === 0
-        const receive = (selected: typeof block, ordinal: number) =>
-          checks.map(({ id, revision, alerts }, offset) => {
-            const error = alerts && rounds % 25 < 4
+      for (const monitor of chains) {
+        const { chain, index, checks } = monitor
+        const fork = monitor === first && rounds % 20 === 0
+        const lastBranch = fork ? 1 : 0
+        for (let branch = 0; branch <= lastBranch; branch++) {
+          const sequence = ++monitor.sequence
+          const block = { hash: hash(index, rounds, branch), number: rounds }
+          const correctionCount = branch === 0 ? 0 : checks.length
+          if (correctionCount) {
+            measure(recent ? correction : undefined, () => {
+              for (let ordinal = 0; ordinal < correctionCount; ordinal++)
+                handleResult(
+                  core,
+                  config,
+                  {
+                    version: PROTOCOL_VERSION,
+                    genesis: chain.genesis,
+                    kind: "correction",
+                    id: `${chain.genesis}:${sequence}:${ordinal}`,
+                    sequence,
+                    block,
+                    orphanedResultId: `${chain.genesis}:${sequence - 1}:${ordinal}`,
+                  },
+                  time,
+                )
+            })
+          }
+
+          for (const [offset, { id, revision, alerts }] of checks.entries()) {
             const frame: ResultFrame = {
               version: PROTOCOL_VERSION,
               genesis: chain.genesis,
               kind: "result",
-              id: `${chain.genesis}:${lane.sequence}:${ordinal + offset}`,
-              sequence: lane.sequence,
-              block: selected,
+              id: `${chain.genesis}:${sequence}:${correctionCount + offset}`,
+              sequence,
+              block,
               checkId: id,
               revision,
               observedAt: time,
               runtime: "measurement",
               branch: "stable",
-              outcome: error
-                ? {
-                    kind: "evaluated",
-                    status: "error",
-                    message: "Measurement finding",
-                    details: {
-                      count: 12,
-                      amount: "1267650600228229401496703205376",
-                    },
-                  }
-                : { kind: "evaluated", status: "ok" },
+              outcome:
+                alerts && rounds % 25 < 4
+                  ? {
+                      kind: "evaluated",
+                      status: "error",
+                      message: "Measurement finding",
+                      details: {
+                        count: 12,
+                        amount: "1267650600228229401496703205376",
+                      },
+                    }
+                  : { kind: "evaluated", status: "ok" },
             }
-            const write = () => handleResult(core, config, frame, time)
-            if (recent) measure(receipt, write)
-            else write()
-            return frame.id
-          })
-        lane.sequence++
-        const ids = receive(block, 0)
-        blocks++
-        const drain = () => {
+            measure(recent ? receipt : undefined, () =>
+              handleResult(core, config, frame, time),
+            )
+          }
+          blocks++
           for (;;) {
             const started = performance.now()
             const work = claimNotification(core, time, config.knownIssues)
-            if (!work) return
+            if (!work) break
             if (recent) claim.push(performance.now() - started)
             finishNotification(
               core,
@@ -153,41 +173,15 @@ try {
               time,
             )
           }
+          // The first block in a fork can produce alerts, but only its replacement finalizes.
+          if (branch === lastBranch)
+            recordMonitorFinality(core, chain.genesis, {
+              kind: "ready",
+              sequence,
+              block,
+              finalized: block,
+            })
         }
-        drain()
-        let selected = block
-        if (fork) {
-          lane.sequence++
-          selected = { ...block, hash: hash(index, rounds, 1) }
-          const correct = () => {
-            for (const [ordinal, id] of ids.entries())
-              handleResult(
-                core,
-                config,
-                {
-                  version: PROTOCOL_VERSION,
-                  genesis: chain.genesis,
-                  kind: "correction",
-                  id: `${chain.genesis}:${lane.sequence}:${ordinal}`,
-                  sequence: lane.sequence,
-                  block: selected,
-                  orphanedResultId: id,
-                },
-                time,
-              )
-          }
-          if (recent) measure(correction, correct)
-          else correct()
-          receive(selected, ids.length)
-          blocks++
-          drain()
-        }
-        recordMonitorFinality(core, chain.genesis, {
-          kind: "ready",
-          sequence: lane.sequence,
-          block: selected,
-          finalized: selected,
-        })
       }
     }
 

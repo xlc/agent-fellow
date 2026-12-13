@@ -21,7 +21,9 @@ type MonitorResult = CheckObservation & {
   branch: string | null
 }
 
-export type ObservationResult = CheckObservation | MonitorResult
+type ExecutableResult = CheckObservation & { runtime?: never; branch?: never }
+
+export type ObservationResult = MonitorResult | ExecutableResult
 
 export type ObservationCorrection = ObservationIdentity & {
   kind: "correction"
@@ -32,15 +34,11 @@ export type ObservationPayload = ObservationResult | ObservationCorrection
 
 export type ObservationInput =
   | { source: "monitor"; payload: MonitorResult | ObservationCorrection }
-  | {
-      source: "executable"
-      payload: CheckObservation & { runtime?: never; branch?: never }
-    }
-  | { source: "executable"; payload: ObservationCorrection }
+  | { source: "executable"; payload: ExecutableResult | ObservationCorrection }
 
 export function monitorObservation({
   version: _version,
   ...payload
-}: DurableFrame): ObservationInput & { source: "monitor" } {
-  return { source: "monitor", payload }
+}: DurableFrame) {
+  return { source: "monitor" as const, payload }
 }

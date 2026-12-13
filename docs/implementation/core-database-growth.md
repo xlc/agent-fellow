@@ -1,6 +1,6 @@
 # Core database growth
 
-The local replay grew by **5,415 bytes and 3.86 observations per evaluated block**, including SQLite indexes and delivery history. At the replay's assumed cadence, that is about **188 MiB per day** or **5.50 GiB in 30 days** after WAL checkpointing. These figures apply to the fixture's workload. [Measurement script](../../scripts/measure-core.ts)
+The local replay grew by **5,752 bytes and 3.86 observations per evaluated block**, including SQLite indexes and delivery history. At the replay's assumed cadence, that is about **199 MiB per day** or **5.84 GiB in 30 days** after WAL checkpointing. These figures apply to the fixture's workload. [Measurement script](../../scripts/measure-core.ts)
 
 ## Reproduce
 
@@ -22,11 +22,11 @@ Measured on arm64 macOS with Bun 1.4.4. Database bytes are sampled after a trunc
 | Fork corrections | 25 | 250 |
 | Notification actions, including corrections | 24 | 204 |
 | Delivery attempts | 24 | 204 |
-| Database bytes | 2,859,008 | 27,467,776 |
-| WAL bytes before checkpoint | 844,632 | 3,431,992 |
-| Elapsed time | 0.66 s | 5.14 s |
+| Database bytes | 3,026,944 | 29,167,616 |
+| WAL bytes before checkpoint | 951,752 | 1,804,592 |
+| Elapsed time | 0.78 s | 6.10 s |
 
-Between samples, 4,545 evaluations added 17,550 observations and 24,608,768 database bytes. At 7,200 rounds per day, the same mix would add about 140,400 observations daily. Real chain cadence, enabled checks, result payload sizes, and delivery activity determine the actual growth rate.
+Between samples, 4,545 evaluations added 17,550 observations and 26,140,672 database bytes. At 7,200 rounds per day, the same mix would add about 140,400 observations daily. Real chain cadence, enabled checks, result payload sizes, and delivery activity determine the actual growth rate.
 
 ## Operation latency
 
@@ -34,13 +34,15 @@ Timings are milliseconds. Writes are sampled in the final 100 rounds of each his
 
 | Operation | 100 rounds, samples | Median | P95 | 1,000 rounds, samples | Median | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Record one result and its effects | 1,925 | 0.182 | 0.284 | 1,925 | 0.159 | 0.261 |
-| Apply a correction batch | 5 | 1.523 | 6.128 | 5 | 1.505 | 2.387 |
-| Claim a due delivery | 24 | 0.291 | 1.281 | 20 | 0.207 | 0.848 |
-| Read operator status | 25 | 0.634 | 0.731 | 25 | 0.653 | 0.833 |
-| Record a known-issue acknowledgment | 25 | 0.096 | 0.286 | 25 | 0.074 | 0.104 |
+| Record one result and its effects | 1,925 | 0.203 | 0.334 | 1,925 | 0.178 | 0.287 |
+| Apply a correction batch | 5 | 1.782 | 2.504 | 5 | 1.928 | 8.471 |
+| Claim a due delivery | 24 | 0.285 | 0.608 | 20 | 0.219 | 0.303 |
+| Read operator status | 25 | 0.761 | 1.087 | 25 | 0.669 | 0.813 |
+| Record a known-issue acknowledgment | 25 | 0.177 | 0.559 | 25 | 0.087 | 0.106 |
 
 Observed latencies stayed in the same range across these sample sizes. The correction sample is too small to estimate production tail latency. SQLite's operator queries use the check-sequence index for latest observations and the evidence index for per-chain delivery lookup. The delivery lookup sorts its matching rows, and the latest route query scans actions in row order. Reassess those queries if delivery history grows substantially. [Operator status queries](../../src/operator/status.ts#L155)
+
+Monitor startup uses the partial index on genesis and sequence to find the latest monitor receipt. SQLite can read it directly in descending sequence order. [Receipt lookup](../../src/db/core-repository.ts)
 
 ## Retention decision
 

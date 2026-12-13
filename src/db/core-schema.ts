@@ -42,6 +42,9 @@ export const observations = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.genesis, t.id] }),
     index("observations_check_sequence").on(t.genesis, t.checkId, t.sequence),
+    index("observations_monitor_sequence")
+      .on(t.genesis, t.sequence)
+      .where(sql`${t.scriptState} IS NULL`),
     index("observations_check_pass")
       .on(t.genesis, t.checkId, t.sequence)
       .where(sql`orphaned=0 AND script_state IS NOT 'pending'

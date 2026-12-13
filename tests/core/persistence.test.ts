@@ -1,9 +1,18 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { monitorObservation } from "../../src/core/observations.ts"
+import { openDatabase } from "../../src/db/connection.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
 import {
   actions,
@@ -14,12 +23,33 @@ import {
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import { genesis, monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
+function openPreObservationDatabase(path: string, directory: string) {
+  const source = fileURLToPath(new URL("../../drizzle/core/", import.meta.url))
+  const journal = JSON.parse(
+    readFileSync(join(source, "meta", "_journal.json"), "utf8"),
+  ) as { entries: { tag: string }[] }
+  const upgrade = journal.entries.findIndex(
+    ({ tag }) => tag === "0010_core_observation_payloads",
+  )
+  if (upgrade < 0) throw new Error("Observation migration is missing")
+  journal.entries = journal.entries.slice(0, upgrade)
+  const migrations = join(directory, "migrations")
+  mkdirSync(join(migrations, "meta"), { recursive: true })
+  writeFileSync(
+    join(migrations, "meta", "_journal.json"),
+    JSON.stringify(journal),
+  )
+  for (const { tag } of journal.entries)
+    copyFileSync(join(source, `${tag}.sql`), join(migrations, `${tag}.sql`))
+  return openDatabase(path, migrations, () => {})
+}
+
 test("core receipt and action history survive reopen as one transaction", () => {
   const dir = mkdtempSync(join(tmpdir(), "fellow-core-"))
   const path = join(dir, "agent.sqlite")
   const { result } = monitorReplayFixture()
   try {
-    const core = openCoreDatabase(path)
+    const core = openPreObservationDatabase(path, dir)
     try {
       const receipt: typeof observations.$inferInsert = {
         genesis,
@@ -81,10 +111,6 @@ test("core receipt and action history survive reopen as one transaction", () => 
           request: { source: result.id },
         })
         .run()
-      // Exercise the upgrade with a payload written by the former wire-shaped contract.
-      core.native.run(
-        "DELETE FROM __drizzle_migrations WHERE created_at=(SELECT max(created_at) FROM __drizzle_migrations)",
-      )
     } finally {
       core.close()
     }

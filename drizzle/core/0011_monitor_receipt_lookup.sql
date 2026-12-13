@@ -1,0 +1,1 @@
+CREATE INDEX `observations_monitor_sequence` ON `observations` (`genesis`,`sequence`) WHERE "observations"."script_state" IS NULL;

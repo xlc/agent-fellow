@@ -21,14 +21,13 @@ import {
   type BlockRef,
   type BlockWrites,
   ChainError,
-  type ChainHeadEvent,
+  type HeadEvent,
   type HeadSource,
   type Hex,
   type PinnedBlock,
   type PinnedHead,
   type RuntimeDescriptor,
   type StateSource,
-  type StorageGap,
   type WatchPlan,
 } from "./source.ts"
 import { StorageFeed } from "./storage-feed.ts"
@@ -76,20 +75,20 @@ export function openHeadSource(
   options: HeadSourceOptions,
   signal: AbortSignal,
 ): Promise<HeadSource> {
-  return openSource<never>(options, signal)
+  return openSource(options, signal, "heads")
 }
 
 export function openStateSource(
   options: ChainSourceOptions,
   signal: AbortSignal,
 ): Promise<StateSource> {
-  return openSource(options, signal, { kind: "storage-gap" } as const)
+  return openSource(options, signal, "storage")
 }
 
-async function openSource<Gap extends StorageGap>(
+async function openSource(
   options: ChainSourceOptions,
   signal: AbortSignal,
-  storageGap?: Gap,
+  mode: "heads" | "storage",
 ) {
   const limits = {
     request: positive(options.requestTimeoutMs, 10_000),
@@ -108,7 +107,7 @@ async function openSource<Gap extends StorageGap>(
     AbortSignal.timeout(limits.startup),
   ])
   checkSignal(startup)
-  let source: ChainSource<Gap> | undefined
+  let source: ChainSource | undefined
   const provider =
     "provider" in options
       ? options.provider
@@ -127,25 +126,16 @@ async function openSource<Gap extends StorageGap>(
             }
           },
         })
-  const client = createClient((receive) =>
-    provider((message) => {
-      if (
-        storageGap &&
-        "method" in message &&
-        message.method === "state_storage"
-      ) {
-        const subscription = storageSubscriptionKey(
-          message.params?.subscription,
-        )
-        if (subscription !== undefined)
-          return receive({
-            ...message,
-            params: { ...message.params, subscription },
-          })
-      }
-      receive(message)
-    }),
-  )
+  const client = createClient((receive) => {
+    if (mode === "heads") return provider(receive)
+    return provider((message) => {
+      if (!("method" in message) || message.method !== "state_storage")
+        return receive(message)
+      const subscription = storageSubscriptionKey(message.params?.subscription)
+      if (subscription === undefined) return receive(message)
+      receive({ ...message, params: { ...message.params, subscription } })
+    })
+  })
   try {
     const genesis = hash(
       await client.request("chainSpec_v1_genesisHash", [], startup),
@@ -153,7 +143,7 @@ async function openSource<Gap extends StorageGap>(
     checkSignal(startup)
     if (genesis !== expectedGenesisHash)
       throw new ChainError("genesis-mismatch", "Unexpected chain genesis hash")
-    source = new ChainSource(client, genesis, limits, storageGap)
+    source = new ChainSource(client, genesis, limits, mode)
     await source.start(options.probeWatch, startup)
     return source
   } catch (error) {
@@ -166,10 +156,10 @@ async function openSource<Gap extends StorageGap>(
   }
 }
 
-class ChainSource<Gap extends StorageGap> {
+class ChainSource {
   readonly #session = new AbortController()
   readonly #pins = new Map<Hex, Pin>()
-  readonly #headListeners = new Set<(event: ChainHeadEvent | Gap) => void>()
+  readonly #headListeners = new Set<(event: HeadEvent) => void>()
   readonly #writeListeners = new Set<() => void>()
   readonly #runtimes: RuntimeReader
   readonly #feed?: StorageFeed
@@ -194,12 +184,12 @@ class ChainSource<Gap extends StorageGap> {
       fetchConcurrency: number
       page: number
     },
-    storageGap?: Gap,
+    mode: "heads" | "storage",
   ) {
     this.#runtimes = new RuntimeReader(client, limits.request)
-    if (storageGap)
+    if (mode === "storage")
       this.#feed = new StorageFeed(limits.blocks, limits.bytes, (gap) => {
-        if (gap) this.#publish(storageGap)
+        if (gap) this.#publish({ kind: "storage-gap" })
         for (const notify of this.#writeListeners) notify()
       })
   }
@@ -284,13 +274,13 @@ class ChainSource<Gap extends StorageGap> {
     return this.#finalized
   }
 
-  async *heads(signal: AbortSignal): AsyncGenerator<ChainHeadEvent | Gap> {
+  async *heads(signal: AbortSignal): AsyncGenerator<HeadEvent> {
     const combined = AbortSignal.any([signal, this.#session.signal])
-    let pending: (ChainHeadEvent | Gap)[] | null = [
+    let pending: HeadEvent[] | null = [
       { kind: "finalized", block: this.getFinalizedHead() },
       this.getBestObservation(),
     ]
-    const push = (event: ChainHeadEvent | Gap) => {
+    const push = (event: HeadEvent) => {
       if (pending && pending.length < this.limits.pins) pending.push(event)
       else pending = null
     }
@@ -582,7 +572,7 @@ class ChainSource<Gap extends StorageGap> {
           const block = await ready
           checkSignal(this.#session.signal)
           const previous = kind === "best" ? this.#best?.block : this.#finalized
-          const event: ChainHeadEvent =
+          const event: HeadEvent =
             kind === "best" ? { kind, block, observedAt } : { kind, block }
           if (event.kind === "best") this.#best = event
           else this.#finalized = block
@@ -609,7 +599,7 @@ class ChainSource<Gap extends StorageGap> {
       })
   }
 
-  #publish(event: ChainHeadEvent | Gap): void {
+  #publish(event: HeadEvent): void {
     for (const listener of this.#headListeners) listener(event)
   }
 

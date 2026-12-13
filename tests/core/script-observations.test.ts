@@ -241,17 +241,19 @@ test("a completed executable survives restart and dispatch waits for branch clas
     })
 
     const fingerprint = findingFingerprint([[1, "reviewed"]])
+    const issue = {
+      id: "reviewed",
+      genesis,
+      checkId: "external",
+      revision: "1",
+      status: "error" as const,
+      fingerprint,
+    }
     const suppression = {
       ...config,
       knownIssues: [
-        {
-          id: "reviewed",
-          genesis,
-          checkId: "external",
-          revision: "1",
-          status: "error" as const,
-          fingerprint,
-        },
+        issue,
+        { ...issue, id: "reviewed-older-revision", revision: "0" },
       ],
     }
     const recordReviewed = () =>

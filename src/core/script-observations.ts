@@ -80,17 +80,16 @@ function reportLatestScriptResults(
 ) {
   const chain = config.chains.find((chain) => chain.genesis === genesis)
   if (!chain?.checks.length) return
-  const executable = new Set(chain.checks.map(({ id }) => id))
-  const checks = new Set<string>()
-  for (const issue of config.knownIssues)
+  const remaining = new Set(chain.checks.map(({ id }) => id))
+  for (const issue of config.knownIssues) {
+    const { checkId } = issue
+    // Several known issues can refer to the same executable check.
     if (
-      issue.genesis === genesis &&
-      issue.fingerprint !== undefined &&
-      executable.has(issue.checkId)
+      issue.genesis !== genesis ||
+      issue.fingerprint === undefined ||
+      !remaining.delete(checkId)
     )
-      checks.add(issue.checkId)
-
-  for (const checkId of checks) {
+      continue
     const result = latestCheckResult(
       core,
       { genesis, checkId },

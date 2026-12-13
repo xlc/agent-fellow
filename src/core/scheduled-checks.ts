@@ -57,6 +57,7 @@ export async function runScheduledChecks(
   async function follow() {
     let previous = source.getBestHead()
     for await (const event of source.heads(running)) {
+      if (event.kind === "storage-gap") continue
       if (event.kind !== "finalized") {
         const best = event.kind === "best" ? event.block : event.best.block
         if (

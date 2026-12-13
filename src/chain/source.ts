@@ -33,13 +33,11 @@ export type BestHeadEvent = {
   observedAt: number
 }
 
-export type ChainHeadEvent =
+export type HeadEvent =
   | BestHeadEvent
   | { kind: "finalized"; block: BlockRef }
   | { kind: "head-gap"; best: BestHeadEvent; finalized: BlockRef }
-
-export type StorageGap = { kind: "storage-gap" }
-export type HeadEvent = ChainHeadEvent | StorageGap
+  | { kind: "storage-gap" }
 
 export type BlockWrites = {
   readonly blockHash: Hex
@@ -81,7 +79,7 @@ export interface HeadSource {
   getBestObservation(): BestHeadEvent
   getBestHead(): BlockRef
   getFinalizedHead(): BlockRef
-  heads(signal: AbortSignal): AsyncIterable<ChainHeadEvent>
+  heads(signal: AbortSignal): AsyncIterable<HeadEvent>
   headerAt(hash: Hex, signal: AbortSignal): Promise<BlockRef>
   withHead<T>(
     hash: Hex,
@@ -91,8 +89,7 @@ export interface HeadSource {
   close(): void
 }
 
-export interface StateSource extends Omit<HeadSource, "heads" | "withHead"> {
-  heads(signal: AbortSignal): AsyncIterable<HeadEvent>
+export interface StateSource extends Omit<HeadSource, "withHead"> {
   writesAt(
     hash: Hex,
     watch: WatchPlan,

@@ -38,6 +38,10 @@ test("referendum alarms address their own instance and ID across rescheduling", 
     type: "system",
     value: { type: "Root", value: undefined },
   } as const
+  const signed = {
+    type: "system",
+    value: { type: "Signed", value: f.address(1) },
+  } as const
   const indexed = (
     pallet: typeof fellowship | typeof ambassador,
     height: number,
@@ -63,9 +67,10 @@ test("referendum alarms address their own instance and ID across rescheduling", 
   const scheduled = (
     pallet: typeof fellowship | typeof ambassador,
     index: number,
+    origin: typeof root | typeof signed = root,
   ) => ({
-    priority: 0,
-    origin: root,
+    priority: 128,
+    origin,
     call: {
       type: "Inline" as const,
       value: Uint8Array.of(
@@ -91,6 +96,16 @@ test("referendum alarms address their own instance and ID across rescheduling", 
       agenda(10, scheduled(fellowship, 7), scheduled(ambassador, 7)),
     ]),
   ).toEqual([ok])
+  expect(
+    f.run([
+      agenda(10, scheduled(fellowship, 7, signed), scheduled(ambassador, 7)),
+    ]),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: { count: 1, referenda: [{ pallet: fellowship, index: 7 }] },
+    },
+  ])
   expect(
     f.run([agenda(10, scheduled(ambassador, 7), scheduled(ambassador, 8))]),
   ).toMatchObject([

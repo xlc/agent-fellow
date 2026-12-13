@@ -45,7 +45,7 @@ function nudgeSelector(metadata: UnifiedMetadata, name: string) {
 
 export const referendaSchedulerAlarms = defineProfiledCheck(
   "error",
-  { ...frameProfile, chains: [collectivesGenesis] },
+  { ...frameProfile, chains: [collectivesGenesis], revision: "2" },
   (runtime, codecs) => {
     const { codeHash } = runtime.installed
     if (
@@ -82,7 +82,7 @@ export const referendaSchedulerAlarms = defineProfiledCheck(
             const invalid = storage
               .map(rows)
               .filter(
-                `${name} alarms without their scheduler call`,
+                `${name} alarms without an executable scheduler call`,
                 (record, [index]) => {
                   if (
                     record.type !== "Ongoing" ||
@@ -91,9 +91,14 @@ export const referendaSchedulerAlarms = defineProfiledCheck(
                     return false
                   const [, [height, slot]] = record.value.alarm
                   if (height === undefined || slot === undefined) return true
-                  const call = tasks.get([height])?.[slot]?.call
-                  if (call?.type !== "Inline") return true
-                  const bytes = call.value
+                  const task = tasks.get([height])?.[slot]
+                  if (
+                    task?.origin.type !== "system" ||
+                    task.origin.value.type !== "Root" ||
+                    task.call.type !== "Inline"
+                  )
+                    return true
+                  const bytes = task.call.value
                   return (
                     bytes.length !== 6 ||
                     bytes[0] !== pallet ||
@@ -123,14 +128,16 @@ export const referendaSchedulerAlarms = defineProfiledCheck(
               count,
               truncated: count > sampleLimit,
               referenda: instances
+                .values()
                 .flatMap(({ name, invalid }) =>
                   [...invalid.keys()]
                     .map(([index]) => index)
                     .sort((a, b) => a - b)
-                    .slice(0, sampleLimit)
+                    .values()
                     .map((index) => ({ pallet: name, index })),
                 )
-                .slice(0, sampleLimit),
+                .take(sampleLimit)
+                .toArray(),
             },
           }))
         })

@@ -285,9 +285,13 @@ test("same-block coverage changes retain covered keys and read widened ranges in
     },
   }
   raw.applyTransition(
-    await prepareStorage(target, { block, watch: previous }, watch, raw, {
-      checkpointHash: block.hash,
-    }),
+    await prepareStorage(
+      target,
+      { block, watch: previous },
+      watch,
+      raw,
+      "checkpoint",
+    ),
   )
   expect(requests).toEqual([
     {
@@ -348,11 +352,12 @@ test("complete empty feed avoids scans while a missing main scope or a wrong has
     },
   }
   await prepareStorage(target, previous, watch, raw)
+  await prepareStorage(target, previous, watch, raw, "checkpoint")
   await prepareStorage(target, { ...previous, block }, watch, raw, {
     feed: unused,
     waitMs: 0,
   })
-  expect(requests).toEqual([watch, watch, watch, watch])
+  expect(requests).toEqual([watch, watch, watch, watch, watch])
 })
 
 test("removing the last declaration can finish while the feed is silent", async () => {

@@ -494,8 +494,8 @@ export class MonitorTransitions {
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       let updates: StorageUpdates | undefined
-      if (run.recovery === "startup") {
-        updates = { checkpointHash: active.best.block.hash }
+      if (run.recovery === "startup" && best.hash === active.best.block.hash) {
+        updates = "checkpoint"
       } else if (run.recovery === null) {
         updates = {
           feed: source,

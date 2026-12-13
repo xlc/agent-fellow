@@ -61,7 +61,7 @@ function droppedRows(
 }
 
 export type StorageUpdates =
-  | { checkpointHash: Hex }
+  | "checkpoint"
   | { feed: Pick<StateSource, "writesAt">; waitMs: number }
 
 /** Reconcile at the pin. A matching checkpoint or direct-child feed can narrow the snapshot. */
@@ -78,16 +78,14 @@ export async function prepareStorage(
   if (target.empty) return droppedRows(parent, target, raw)
   let read = target
   const changes: StorageChange[] = []
-  const directChild =
+  if (updates === "checkpoint") {
+    if (previous.block.hash === block.block.hash)
+      read = pinnedReads(target, parent)
+  } else if (
+    updates &&
     block.block.parentHash === previous.block.hash &&
     block.block.number === previous.block.number + 1
-  if (updates && "checkpointHash" in updates) {
-    if (
-      updates.checkpointHash === block.block.hash &&
-      previous.block.hash === block.block.hash
-    )
-      read = pinnedReads(target, parent)
-  } else if (updates && directChild) {
+  ) {
     const writes = await updates.feed.writesAt(
       block.block.hash,
       watch,

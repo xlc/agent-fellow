@@ -21,7 +21,7 @@ import {
 import { hasConfiguredSuppression, KnownIssueReporter } from "./known-issues.ts"
 import { LogForwarder } from "./log-forwarding.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
-import type { ResultFrame } from "./protocol.ts"
+import type { MonitorReadiness, ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
 import {
@@ -114,13 +114,13 @@ export async function startService(
     }
     blockedMonitors.add(chain.genesis)
   }
-  let eventsReady = false
+  let transferMonitor: MonitorReadiness | undefined
   const notifications = new NotificationDispatcher(
     core,
     config,
     matrix,
     [...blockedMonitors],
-    () => eventsReady,
+    () => transferMonitor?.canSendEventNotices() ?? false,
   )
   const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
@@ -162,31 +162,25 @@ export async function startService(
               ? (line) => forwarding?.record("monitor", line, chain.genesis)
               : undefined,
             status(frame, session) {
+              if (frame.kind !== "health" || frame.state.kind !== "ready")
+                return
+              const { block, sequence } = frame.state
+              recordMonitorFinality(core, chain.genesis, frame.state)
+              ready({ block, sequence })
+              governance.ready(session, sequence)
               if (chain.genesis === assetHubGenesis) {
-                if (frame.kind === "evaluation" && frame.phase === "started")
-                  eventsReady = false
-                if (frame.kind === "health") {
-                  eventsReady = frame.state.kind === "ready"
-                  if (eventsReady) notifications.notify()
-                }
+                transferMonitor = session
+                notifications.notify()
               }
-              if (frame.kind === "health" && frame.state.kind === "ready") {
-                const { block, sequence } = frame.state
-                recordMonitorFinality(core, chain.genesis, frame.state)
-                ready({ block, sequence })
-                governance.ready(session, sequence)
-                for (const result of suppressed.values()) {
-                  if (
-                    result.sequence === sequence &&
-                    result.block.hash === block.hash
-                  )
-                    knownIssues.report(result)
-                }
-                suppressed.clear()
+              for (const result of suppressed.values()) {
+                if (
+                  result.sequence === sequence &&
+                  result.block.hash === block.hash
+                )
+                  knownIssues.report(result)
               }
+              suppressed.clear()
             },
-          }).finally(() => {
-            if (chain.genesis === assetHubGenesis) eventsReady = false
           })
         }),
       )

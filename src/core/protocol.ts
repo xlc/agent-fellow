@@ -274,6 +274,12 @@ export class MonitorReadiness {
     return Math.max(0, (this.runDeadline ?? this.heartbeatDeadline) - now)
   }
 
+  canSendEventNotices() {
+    return (
+      this.ready && this.runDeadline === undefined && this.remainingMs() > 0
+    )
+  }
+
   observe(frame: MonitorFrame) {
     if (frame.genesis !== this.genesis) {
       this.close()

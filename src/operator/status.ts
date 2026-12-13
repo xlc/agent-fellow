@@ -53,24 +53,30 @@ function readTransferCoverage(db: Database, best: BlockRef | null) {
     )
     .get()
   if (!progress || !best) return
-  const oldest =
-    progress.active && progress.through < best.number
-      ? db
-          .query<{ height: number; reason: string }, [number, number]>(
-            `WITH candidates(height) AS (
-       SELECT ?1 UNION SELECT height+1 FROM event_scans
-         WHERE height>=?1 AND height<?2 AND branch IN ('selected','finalized') AND error IS NULL
-     ) SELECT c.height, coalesce((SELECT error FROM event_scans e WHERE e.height=c.height
-       AND branch IN ('selected','finalized')), 'pending') AS reason
-     FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM event_scans e WHERE e.height=c.height
-       AND branch IN ('selected','finalized') AND error IS NULL)
-     ORDER BY c.height LIMIT 1`,
-          )
-          .get(progress.through + 1, best.number)
-      : null
-  const through = progress.active
-    ? (oldest?.height ?? best.number + 1) - 1
-    : progress.through
+  let through = progress.through
+  let oldestGap: { height: number; reason: string } | null = null
+  if (progress.active && through < best.number) {
+    // Merge the two indexed ranges so iteration can stop at the first gap.
+    const scans = db.query<
+      { height: number; error: string | null },
+      [number, number]
+    >(
+      `SELECT height, error FROM event_scans WHERE branch='finalized' AND height BETWEEN ?1 AND ?2
+       UNION ALL
+       SELECT height, error FROM event_scans WHERE branch='selected' AND height BETWEEN ?1 AND ?2
+       ORDER BY height`,
+    )
+    let reason = "pending"
+    for (const { height, error } of scans.iterate(through + 1, best.number)) {
+      if (height !== through + 1) break
+      if (error !== null) {
+        reason = error
+        break
+      }
+      through = height
+    }
+    if (through < best.number) oldestGap = { height: through + 1, reason }
+  }
   const recentFrom = Math.max(0, best.number - 99)
   const recent = db
     .query<{ matches: number; recovered: number }, [number, number]>(
@@ -83,7 +89,7 @@ function readTransferCoverage(db: Database, best: BlockRef | null) {
     active: Boolean(progress.active),
     start: progress.start,
     through: through >= progress.start ? through : null,
-    oldestGap: oldest ?? null,
+    oldestGap,
     recentFrom,
     matches: recent?.matches ?? 0,
     recovered: recent?.recovered ?? 0,

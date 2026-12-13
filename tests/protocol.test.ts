@@ -119,9 +119,11 @@ test("a durable event can advance receipt ordering without changing accounting r
   expect(received).toEqual(event)
   session.observe(received)
   expect(canPause()).toBe(true)
+  expect(session.canSendEventNotices()).toBe(true)
   session.observe(syncing)
   session.observe(received)
   expect(canPause()).toBe(false)
+  expect(session.canSendEventNotices()).toBe(false)
 })
 
 test("core frames require init first and bind ACKs and shutdown to its genesis", async () => {
@@ -392,6 +394,7 @@ test("heartbeats preserve session liveness but cannot renew any result or anothe
     ),
   ).toBe(true)
   elapsed = 190
+  expect(readiness.canSendEventNotices()).toBe(false)
   readiness.observe(heartbeat)
   readiness.observe(ready)
   expect(
@@ -540,11 +543,13 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   session.observe(ready)
   session.observe({ ...evaluation, phase: "started" })
   expect(eligible()).toBe(true)
+  expect(session.canSendEventNotices()).toBe(false)
   now = 8
   session.observe(heartbeat)
   expect(eligible()).toBe(true)
   session.observe({ ...evaluation, phase: "finished" })
   expect(eligible()).toBe(false)
+  expect(session.canSendEventNotices()).toBe(false)
   session.observe(ready)
   expect(eligible()).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
@@ -557,9 +562,11 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   expect(session.remainingMs()).toBe(10)
   session.observe(ready)
   expect(eligible()).toBe(true)
+  expect(session.canSendEventNotices()).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
   expect(() =>
     session.observe({ ...evaluation, phase: "started" }),
   ).toThrowErrorMatchingSnapshot()
   expect(session.remainingMs()).toBe(0)
+  expect(session.canSendEventNotices()).toBe(false)
 })

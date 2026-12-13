@@ -86,16 +86,6 @@ test("transfer coverage exposes a gap and requires paired restore even when disa
       observations: [],
       scanEvents: true,
     })
-    repo.recordEventScan(checkpoint, {
-      hash: first.hash,
-      height: first.number,
-      branch: "finalized",
-      minimum: "10000000000",
-      live: false,
-      matches: [],
-      error: "unavailable",
-      retryAt: 100,
-    })
     const next = repo.commitTransition({
       expected: checkpoint,
       best: head(tip),
@@ -144,17 +134,42 @@ test("transfer coverage exposes a gap and requires paired restore even when disa
       },
       deliveries: [],
     })
-    const status = await operatorStatus(enabled)
-    expect(status.chains[0]?.checkpoint).toMatchObject({
+    const status = async () =>
+      (await operatorStatus(enabled)).chains[0]?.checkpoint
+    expect(await status()).toMatchObject({
       sequence: next.sequence + 1,
       evaluationSequence: next.sequence,
       transferCoverage: {
         active: true,
         start: first.number,
         through: null,
-        oldestGap: { height: first.number, reason: "unavailable" },
+        oldestGap: { height: first.number, reason: "pending" },
         matches: 1,
       },
+    })
+    const missingScan = {
+      hash: first.hash,
+      height: first.number,
+      branch: "finalized" as const,
+      minimum: "10000000000",
+      live: false,
+      matches: [],
+      error: "unavailable",
+      retryAt: 100,
+    }
+    repo.recordEventScan(repo.readCheckpoint(), missingScan)
+    expect((await status())?.transferCoverage?.oldestGap).toEqual({
+      height: first.number,
+      reason: "unavailable",
+    })
+    repo.recordEventScan(repo.readCheckpoint(), {
+      ...missingScan,
+      error: null,
+      retryAt: null,
+    })
+    expect((await status())?.transferCoverage).toMatchObject({
+      through: tip.number,
+      oldestGap: null,
     })
     for (const enabled of [true, false])
       await expect(

@@ -22,7 +22,7 @@ import {
 } from "../../src/db/state-repository.ts"
 import { repairMonitor } from "../../src/operator/repair-monitor.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
-import { loopback, root } from "../fixtures/service-rpc.ts"
+import { loopback, root, scriptRoute } from "../fixtures/service-rpc.ts"
 
 test("a stopped monitor repair preserves receipts and replays an orphan correction after an interrupted install", async () => {
   const node = new RpcFixture()
@@ -49,14 +49,7 @@ test("a stopped monitor repair preserves receipts and replays an orphan correcti
         },
       ],
       dataDirectory: directory,
-      chatProviders: [
-        {
-          id: "ops",
-          kind: "script",
-          command: { runtime: "bun", entry: "notify.ts" },
-        },
-      ],
-      notifications: [{ id: "ops", providerId: "ops", destination: "room" }],
+      ...scriptRoute("notify.ts", "room"),
       rules: [
         {
           id: "ops",

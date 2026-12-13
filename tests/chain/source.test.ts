@@ -646,90 +646,72 @@ test("snapshot value pages use the configured concurrency and preserve pinned ke
   }
 })
 
-test("oversized RPC pages split at the same block and preserve coverage and key order", async () => {
-  const node = new RpcFixture()
-  node.maximumValueKeys = 1
-  const block = node.block(
-    7,
-    node.base,
-    {
-      "0xaa01": "0x01",
-      "0xaa02": "0x02",
-      "0xaa03": "0x03",
-    },
-    {
-      "0xaa01": "0x11",
-      "0xaa02": "0x12",
-    },
-  )
-  node.finalized = block
-  node.best = block
-  const source = await open(node, { pageSize: 5 })
-  const watch: WatchPlan = {
+test("split pages publish ordered pinned rows only after every part succeeds", async () => {
+  const first = main.key
+  const second = "0xaa02"
+  const values = {
+    [first]: "0x01",
+    [second]: "0x02",
+    "0xaa03": "0x03",
+  } as const
+  const childValues = { [first]: "0x11", [second]: "0x12" } as const
+  const tries = new Map<Hex | null, Record<string, Hex>>([
+    [null, values],
+    [child.childTrie, childValues],
+  ])
+  const plan: WatchPlan = {
     keys: [],
     mainTriePrefixes: ["0xaa"],
-    childTriePrefixes: [{ childTrie: "0xab", prefix: "0xaa" }],
+    childTriePrefixes: [{ childTrie: child.childTrie, prefix: "0xaa" }],
   }
-  try {
-    const rows = await collect(source, block.hash, watch)
-    expect(Object.entries(rows)).toEqual([
-      ["main:0xaa01", "0x01"],
-      ["main:0xaa02", "0x02"],
-      ["main:0xaa03", "0x03"],
-      ["0xab:0xaa01", "0x11"],
-      ["0xab:0xaa02", "0x12"],
-    ])
-    node.maximumValueKeys = 0
-    await expect(collect(source, block.hash, watch)).rejects.toMatchObject({
-      kind: "incomplete",
-    })
-  } finally {
-    source.close()
-  }
-})
-
-test("a failed split RPC page publishes no coverage and can be retried at the same block", async () => {
-  const keys = ["0xaa01", "0xaa02"] as const
-  const plan: WatchPlan = { keys: [], mainTriePrefixes: ["0xaa"] }
-  let omitSecond = true
+  let omitSecond = false
   let cancelSecond: AbortController | undefined
   const node = new RpcFixture({
-    async page(_block, _trie, prefix, cursor, size) {
-      return keys
+    async page(_block, trie, prefix, cursor, size) {
+      return (Object.keys(tries.get(trie) ?? {}) as Hex[])
         .filter(
           (key) => key.startsWith(prefix) && (cursor === null || key > cursor),
         )
         .slice(0, size)
     },
-    async values(_block, _trie, requested) {
+    async values(_block, trie, requested) {
       return requested.map((key) => {
-        if (key === keys[0]) return "0x01"
-        if (key !== keys[1]) return null
-        cancelSecond?.abort()
-        return omitSecond ? null : "0x02"
+        if (trie === null && key === second) {
+          cancelSecond?.abort()
+          if (omitSecond) return null
+        }
+        return tries.get(trie)?.[key] ?? null
       })
     },
   })
-  node.maximumValueKeys = 1
-  const source = await open(node, { pageSize: 2 })
+  const source = await open(node, { pageSize: 5 })
+  const block = node.base.hash
   try {
-    for (const kind of ["incomplete", "cancelled"] as const) {
+    for (const mode of ["oversized", "missing", "cancelled"] as const) {
       const stop = new AbortController()
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])
-      omitSecond = kind === "incomplete"
-      cancelSecond = kind === "cancelled" ? stop : undefined
+      node.maximumValueKeys = mode === "oversized" ? 0 : 1
+      omitSecond = mode === "missing"
+      cancelSecond = mode === "cancelled" ? stop : undefined
       const events: string[] = []
-      const snapshot = source.withBlock(node.base.hash, signal, async (pin) => {
+      const snapshot = source.withBlock(block, signal, async (pin) => {
         for await (const event of pin.snapshot(plan)) events.push(event.kind)
       })
-      await expect(snapshot).rejects.toMatchObject({ kind })
+      await expect(snapshot).rejects.toMatchObject({
+        kind: mode === "cancelled" ? mode : "incomplete",
+      })
       expect(events).toEqual([])
     }
     cancelSecond = undefined
-    expect(await collect(source, node.base.hash, plan)).toEqual({
-      "main:0xaa01": "0x01",
-      "main:0xaa02": "0x02",
-    })
+    const rows = await collect(source, block, plan)
+    expect(Object.entries(rows)).toEqual(
+      [...tries].flatMap(([trie, entries]) =>
+        Object.entries(entries).map(([key, value]): [string, Hex] => [
+          `${trie ?? "main"}:${key}`,
+          value,
+        ]),
+      ),
+    )
   } finally {
     source.close()
   }

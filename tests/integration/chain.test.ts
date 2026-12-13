@@ -35,6 +35,7 @@ import {
   loopback,
   readLog,
   root,
+  scriptRoute,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
 import { idKey } from "../reactive/fixture.ts"
@@ -92,6 +93,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
     console.log(JSON.stringify({status:"delivered",receipt:{messageId:deliveryId}}))`,
   )
   const pause = pauseFixture(node.base.hash, server.port)
+  const routeId = "fixture"
   const configure = (dataDirectory: string) =>
     writeFile(
       configFile,
@@ -100,21 +102,12 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           dataDirectory,
           dryRun: true,
           heartbeatTimeoutMs: 2000,
-          chatProviders: [
-            {
-              id: "fixture",
-              kind: "script",
-              command: { runtime: "bun", entry: notifier },
-            },
-          ],
-          notifications: [
-            { id: "fixture", providerId: "fixture", destination: "loopback" },
-          ],
+          ...scriptRoute(notifier, "loopback", routeId),
           rules: [
             {
               ...pause.rule,
               actions: [
-                { kind: "notify", notificationId: "fixture" },
+                { kind: "notify", notificationId: routeId },
                 pause.action,
               ],
             },
@@ -404,16 +397,7 @@ test("an account reference alert retains its block evidence after a fork and res
               },
             },
           ],
-          chatProviders: [
-            {
-              id: "ops",
-              kind: "script",
-              command: { runtime: "bun", entry: notifier },
-            },
-          ],
-          notifications: [
-            { id: "ops", providerId: "ops", destination: "loopback" },
-          ],
+          ...scriptRoute(notifier, "loopback"),
           rules: [
             {
               id: "account-alert",
@@ -960,14 +944,7 @@ test("service restart settles the original proposal while a superseding fork cor
     {
       dataDirectory: directory,
       dryRun: false,
-      chatProviders: [
-        {
-          id: "ops",
-          kind: "script",
-          command: { runtime: "bun", entry: notify },
-        },
-      ],
-      notifications: [{ id: "ops", providerId: "ops", destination: "local" }],
+      ...scriptRoute(notify, "local"),
       chains: [
         { ...pause.chain, governance: undefined },
         {

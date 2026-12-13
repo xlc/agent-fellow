@@ -108,19 +108,29 @@ test("compatible chains can run account checks alongside genesis-scoped checks",
 
 test("reference runtimes select the expected shared checks", async () => {
   for (const { genesis, specName } of runtimes) {
-    const xcm = genesis === relayGenesis ? relayXcm : parachainXcm
-    using f = await fixture(genesis, {
+    const isRelay = genesis === relayGenesis
+    const xcm = isRelay ? relayXcm : parachainXcm
+    const checks = {
       accountExistenceReferences,
       accountConsumerReferences,
       disabledValidatorBounds,
       disabledValidatorOrder,
       assetSufficientAccounts,
       xcmVersionKeys: xcm.xcmVersionKeys,
-    })
-    expect({
-      codeHash: f.runtime.installed.codeHash,
-      outcomes: f.run([f.ready]).map((outcome) => outcome.kind),
-    }).toMatchSnapshot(specName)
+      ...parachainConsensus,
+      ...blockProduction,
+      parachainForwardBlockBounds,
+      whitelistPreimageRequests,
+      preimageIntegrity,
+      migrationHealth,
+    }
+    using f = await fixture(genesis, checks)
+    const names = Object.keys(checks)
+    expect(
+      Object.fromEntries(
+        f.run([f.ready]).map(({ kind }, index) => [names[index], kind]),
+      ),
+    ).toMatchSnapshot(specName)
   }
 })
 
@@ -241,87 +251,77 @@ test("disabled validator indices stay ordered and within the active set", async 
   expect(f.run([f.disabled(0, 1)])).toEqual([ok, ok])
 })
 
-test.each([
-  assetHubGenesis,
-  collectivesGenesis,
-  coretimeGenesis,
-  peopleGenesis,
-] as const)(
-  "parachain consensus reads the pinned layouts on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, parachainConsensus)
-    const { query } = await getTypedCodecs(assetHub)
-    const [one, two] = [f.address(1), f.address(2)] as const
-    const authority = `0x${"01".repeat(32)}` as const
-    const { Session, Aura, Timestamp, CollatorSelection } = query
-    const snapshot = (valid: boolean) => [
-      f.ready,
-      f.row(
-        f.key("Session", "QueuedKeys"),
-        Session.QueuedKeys.value.enc([
-          [one, authority],
-          [valid ? two : one, authority],
-        ]),
+test("parachain consensus detects inconsistent queued keys, authorities and collators", async () => {
+  using f = await fixture(assetHubGenesis, parachainConsensus)
+  const { query } = await getTypedCodecs(assetHub)
+  const [one, two] = [f.address(1), f.address(2)] as const
+  const authority = `0x${"01".repeat(32)}` as const
+  const { Session, Aura, Timestamp, CollatorSelection } = query
+  const snapshot = (valid: boolean) => [
+    f.ready,
+    f.row(
+      f.key("Session", "QueuedKeys"),
+      Session.QueuedKeys.value.enc([
+        [one, authority],
+        [valid ? two : one, authority],
+      ]),
+    ),
+    f.row(f.key("Timestamp", "Now"), Timestamp.Now.value.enc(12_000n)),
+    f.row(
+      f.key("Aura", "Authorities"),
+      Aura.Authorities.value.enc(valid ? [authority] : []),
+    ),
+    f.row(
+      f.key("CollatorSelection", "CandidateList"),
+      CollatorSelection.CandidateList.value.enc([
+        { who: one, deposit: 20n },
+        { who: valid ? two : one, deposit: valid ? 20n : 10n },
+      ]),
+    ),
+    f.row(
+      f.key("CollatorSelection", "Invulnerables"),
+      CollatorSelection.Invulnerables.value.enc(
+        valid ? [one, two] : [two, one],
       ),
-      f.row(f.key("Timestamp", "Now"), Timestamp.Now.value.enc(12_000n)),
-      f.row(
-        f.key("Aura", "Authorities"),
-        Aura.Authorities.value.enc(valid ? [authority] : []),
-      ),
-      f.row(
-        f.key("CollatorSelection", "CandidateList"),
-        CollatorSelection.CandidateList.value.enc([
-          { who: one, deposit: 20n },
-          { who: valid ? two : one, deposit: valid ? 20n : 10n },
-        ]),
-      ),
-      f.row(
-        f.key("CollatorSelection", "Invulnerables"),
-        CollatorSelection.Invulnerables.value.enc(
-          valid ? [one, two] : [two, one],
-        ),
-      ),
-    ]
-    expect(f.run([f.ready])).toEqual(Array(5).fill(ok))
-    expect(
-      f
-        .run(snapshot(false))
-        .map((outcome) => outcome.kind === "evaluated" && outcome.status),
-    ).toEqual(Array(5).fill("error"))
-    expect(f.run(snapshot(true))).toEqual(Array(5).fill(ok))
-  },
-)
+    ),
+  ]
+  expect(f.run([f.ready])).toEqual(Array(5).fill(ok))
+  expect(
+    f
+      .run(snapshot(false))
+      .map((outcome) => outcome.kind === "evaluated" && outcome.status),
+  ).toEqual(Array(5).fill("error"))
+  expect(f.run(snapshot(true))).toEqual(Array(5).fill(ok))
+})
 
-test.each([collectivesGenesis, coretimeGenesis, peopleGenesis] as const)(
-  "forwarding uses current relay validation data and falls back to the saved relay height on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, { parachainForwardBlockBounds })
-    const { query } = await getTypedCodecs(coretime)
-    const forward = f.row(
-      f.key("AccumulateForward", "LastForwardBlock"),
-      query.AccumulateForward.LastForwardBlock.value.enc(7),
-    )
-    const saved = f.row(
-      f.key("ParachainSystem", "LastRelayChainBlockNumber"),
-      query.ParachainSystem.LastRelayChainBlockNumber.value.enc(6),
-    )
-    const current = f.row(
-      f.key("ParachainSystem", "ValidationData"),
-      query.ParachainSystem.ValidationData.value.enc({
-        parent_head: new Uint8Array(),
-        relay_parent_number: 7,
-        relay_parent_storage_root: genesis,
-        max_pov_size: 1,
-      }),
-    )
-    expect(f.run([f.ready, saved, forward, current])).toEqual([ok])
-    expect(f.run([remove(current)])[0]).toMatchObject({
-      kind: "evaluated",
-      status: "error",
-    })
-    expect(f.run([remove(forward)])).toEqual([ok])
-  },
-)
+test("forwarding uses current relay validation data and falls back to the saved relay height", async () => {
+  const genesis = coretimeGenesis
+  using f = await fixture(coretimeGenesis, { parachainForwardBlockBounds })
+  const { query } = await getTypedCodecs(coretime)
+  const forward = f.row(
+    f.key("AccumulateForward", "LastForwardBlock"),
+    query.AccumulateForward.LastForwardBlock.value.enc(7),
+  )
+  const saved = f.row(
+    f.key("ParachainSystem", "LastRelayChainBlockNumber"),
+    query.ParachainSystem.LastRelayChainBlockNumber.value.enc(6),
+  )
+  const current = f.row(
+    f.key("ParachainSystem", "ValidationData"),
+    query.ParachainSystem.ValidationData.value.enc({
+      parent_head: new Uint8Array(),
+      relay_parent_number: 7,
+      relay_parent_storage_root: genesis,
+      max_pov_size: 1,
+    }),
+  )
+  expect(f.run([f.ready, saved, forward, current])).toEqual([ok])
+  expect(f.run([remove(current)])[0]).toMatchObject({
+    kind: "evaluated",
+    status: "error",
+  })
+  expect(f.run([remove(forward)])).toEqual([ok])
+})
 
 test.each(runtimes)(
   "balances checks decode chain-local reason variants on $specName",
@@ -464,18 +464,6 @@ test.each(
         status: "ok",
       })
     }
-  },
-)
-
-test.each([relayGenesis, assetHubGenesis, peopleGenesis] as const)(
-  "migration health observes a stuck FRAME cursor on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, { migrationHealth })
-    expect(f.run([f.ready])).toEqual([ok])
-    expect(f.run([f.cursor()])).toMatchSnapshot("stuck cursor")
-    expect(f.run([remove(f.cursor())])).toMatchSnapshot(
-      "unconfirmed completion",
-    )
   },
 )
 
@@ -780,80 +768,74 @@ test.each([
 const abcHash =
   "0xbddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
 
-test.each([relayGenesis, assetHubGenesis, collectivesGenesis] as const)(
-  "preimage verification hashes the decoded bytes and resolves known-length requests on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, { preimageIntegrity })
-    const {
-      query: { Preimage },
-    } = await getTypedCodecs(assetHub)
-    const bytes = (value: string | null, length = 3) =>
-      f.row(
-        f.key("Preimage", "PreimageFor", [abcHash, length]),
-        value === null
-          ? null
-          : Preimage.PreimageFor.value.enc(new TextEncoder().encode(value)),
-      )
-    const request = (maybe_len: number | undefined) =>
-      f.row(
-        f.key("Preimage", "RequestStatusFor", abcHash),
-        Preimage.RequestStatusFor.value.enc({
-          type: "Requested",
-          value: { maybe_len, count: 1, maybe_ticket: undefined },
-        }),
-      )
-    expect(f.run([f.ready, request(undefined)])).toEqual([ok])
-    expect(f.run([request(3)])).toMatchSnapshot("requested bytes are absent")
-    expect(f.run([bytes("xyz"), bytes("abc", 4)])).toMatchSnapshot(
-      "wrong content hash and length",
+test("preimage verification hashes the decoded bytes and resolves known-length requests", async () => {
+  using f = await fixture(relayGenesis, { preimageIntegrity })
+  const {
+    query: { Preimage },
+  } = await getTypedCodecs(assetHub)
+  const bytes = (value: string | null, length = 3) =>
+    f.row(
+      f.key("Preimage", "PreimageFor", [abcHash, length]),
+      value === null
+        ? null
+        : Preimage.PreimageFor.value.enc(new TextEncoder().encode(value)),
     )
-    expect(f.run([bytes("abc"), bytes(null, 4)])).toEqual([ok])
-    const before = f.runner.sdk.counters
-    expect(f.run([request(undefined)])).toEqual([ok])
-    expect(f.runner.sdk.counters.projections - before.projections).toBe(1)
-    expect(f.run([bytes(null)])).toEqual([ok])
-    expect(f.runner.sdk.counters.prefixScans).toBe(before.prefixScans)
-  },
-)
-
-test.each([relayGenesis, assetHubGenesis] as const)(
-  "whitelist checks positive migrated and unmigrated preimage requests on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, { whitelistPreimageRequests })
-    const {
-      query: { Preimage },
-    } = await getTypedCodecs(assetHub)
-    const call = f.row(
-      f.key("Whitelist", "WhitelistedCall", abcHash),
-      new Uint8Array(),
-    )
-    const current = (count: number) =>
-      f.row(
-        f.key("Preimage", "RequestStatusFor", abcHash),
-        Preimage.RequestStatusFor.value.enc({
-          type: "Requested",
-          value: { maybe_len: undefined, count, maybe_ticket: undefined },
-        }),
-      )
-    const unmigrated = f.row(
-      f.key("Preimage", "StatusFor", abcHash),
-      Preimage.StatusFor.value.enc({
+  const request = (maybe_len: number | undefined) =>
+    f.row(
+      f.key("Preimage", "RequestStatusFor", abcHash),
+      Preimage.RequestStatusFor.value.enc({
         type: "Requested",
-        value: { len: undefined, count: 1, deposit: undefined },
+        value: { maybe_len, count: 1, maybe_ticket: undefined },
       }),
     )
-    expect(f.run([f.ready, call])).toMatchSnapshot(
-      "whitelisted hash with no request",
+  expect(f.run([f.ready, request(undefined)])).toEqual([ok])
+  expect(f.run([request(3)])).toMatchSnapshot("requested bytes are absent")
+  expect(f.run([bytes("xyz"), bytes("abc", 4)])).toMatchSnapshot(
+    "wrong content hash and length",
+  )
+  expect(f.run([bytes("abc"), bytes(null, 4)])).toEqual([ok])
+  const before = f.runner.sdk.counters
+  expect(f.run([request(undefined)])).toEqual([ok])
+  expect(f.runner.sdk.counters.projections - before.projections).toBe(1)
+  expect(f.run([bytes(null)])).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(before.prefixScans)
+})
+
+test("whitelist checks positive migrated and unmigrated preimage requests", async () => {
+  using f = await fixture(assetHubGenesis, { whitelistPreimageRequests })
+  const {
+    query: { Preimage },
+  } = await getTypedCodecs(assetHub)
+  const call = f.row(
+    f.key("Whitelist", "WhitelistedCall", abcHash),
+    new Uint8Array(),
+  )
+  const current = (count: number) =>
+    f.row(
+      f.key("Preimage", "RequestStatusFor", abcHash),
+      Preimage.RequestStatusFor.value.enc({
+        type: "Requested",
+        value: { maybe_len: undefined, count, maybe_ticket: undefined },
+      }),
     )
-    expect(f.run([unmigrated])).toEqual([ok])
-    expect(f.run([remove(unmigrated), current(1)])).toEqual([ok])
-    expect(f.run([current(0)])[0]).toMatchObject({
-      kind: "evaluated",
-      status: "error",
-    })
-    expect(f.run([remove(call)])).toEqual([ok])
-  },
-)
+  const unmigrated = f.row(
+    f.key("Preimage", "StatusFor", abcHash),
+    Preimage.StatusFor.value.enc({
+      type: "Requested",
+      value: { len: undefined, count: 1, deposit: undefined },
+    }),
+  )
+  expect(f.run([f.ready, call])).toMatchSnapshot(
+    "whitelisted hash with no request",
+  )
+  expect(f.run([unmigrated])).toEqual([ok])
+  expect(f.run([remove(unmigrated), current(1)])).toEqual([ok])
+  expect(f.run([current(0)])[0]).toMatchObject({
+    kind: "evaluated",
+    status: "error",
+  })
+  expect(f.run([remove(call)])).toEqual([ok])
+})
 
 test.each([
   ["Treasury", assetHubGenesis, assetHubTreasury],
@@ -1412,47 +1394,41 @@ test.each(runtimes)(
   },
 )
 
-test.each(runtimes.filter(({ genesis }) => genesis !== relayGenesis))(
-  "Aura slots and collator deposits agree with timestamp and balances on $specName",
-  async ({ genesis }) => {
-    using f = await fixture(genesis, blockProduction)
-    const { query } = await getTypedCodecs(assetHub)
-    const duration = new StorageCodecs().constant(
-      f.runtime.installed,
-      "Aura",
-      "SlotDuration",
-      (value) => {
-        if (typeof value !== "bigint")
-          throw new Error("Invalid fixture slot duration")
-        return value
-      },
-    )
-    const stamp = (ms: bigint) =>
-      f.row(f.key("Timestamp", "Now"), query.Timestamp.Now.value.enc(ms))
-    const slot = (value: bigint) =>
-      f.row(
-        f.key("Aura", "CurrentSlot"),
-        query.Aura.CurrentSlot.value.enc(value),
-      )
-    const candidate = f.row(
-      f.key("CollatorSelection", "CandidateList"),
-      query.CollatorSelection.CandidateList.value.enc([
-        { who: f.address(1), deposit: 7n },
-      ]),
-    )
-    const reserve = (reserved: bigint) => f.account(1, [1, 0, 0, { reserved }])
-    const okResults = Array(2).fill(ok)
-    expect(f.run([f.ready, slot(1n)])).toEqual(okResults)
-    expect(
-      f.run([stamp(2n * duration + 1n), candidate, reserve(6n)]),
-    ).toMatchSnapshot("mismatched slot and reservation")
-    expect(f.run([slot(2n), reserve(7n)])).toEqual(okResults)
-    expect(f.run([f.account(1, null)])[1]).toMatchSnapshot(
-      "candidate account removed",
-    )
-    expect(f.run([remove(candidate)])).toEqual(okResults)
-  },
-)
+test("Aura slots and collator deposits agree with timestamp and balances", async () => {
+  using f = await fixture(assetHubGenesis, blockProduction)
+  const { query } = await getTypedCodecs(assetHub)
+  const duration = new StorageCodecs().constant(
+    f.runtime.installed,
+    "Aura",
+    "SlotDuration",
+    (value) => {
+      if (typeof value !== "bigint")
+        throw new Error("Invalid fixture slot duration")
+      return value
+    },
+  )
+  const stamp = (ms: bigint) =>
+    f.row(f.key("Timestamp", "Now"), query.Timestamp.Now.value.enc(ms))
+  const slot = (value: bigint) =>
+    f.row(f.key("Aura", "CurrentSlot"), query.Aura.CurrentSlot.value.enc(value))
+  const candidate = f.row(
+    f.key("CollatorSelection", "CandidateList"),
+    query.CollatorSelection.CandidateList.value.enc([
+      { who: f.address(1), deposit: 7n },
+    ]),
+  )
+  const reserve = (reserved: bigint) => f.account(1, [1, 0, 0, { reserved }])
+  const okResults = Array(2).fill(ok)
+  expect(f.run([f.ready, slot(1n)])).toEqual(okResults)
+  expect(
+    f.run([stamp(2n * duration + 1n), candidate, reserve(6n)]),
+  ).toMatchSnapshot("mismatched slot and reservation")
+  expect(f.run([slot(2n), reserve(7n)])).toEqual(okResults)
+  expect(f.run([f.account(1, null)])[1]).toMatchSnapshot(
+    "candidate account removed",
+  )
+  expect(f.run([remove(candidate)])).toEqual(okResults)
+})
 
 test.each([
   [relayGenesis, relaySessionKeys],

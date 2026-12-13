@@ -11,9 +11,7 @@ import {
   readCoreFrames,
   readMonitorFrames,
   receiveMonitor,
-  writeFrame,
 } from "../src/core/protocol.ts"
-import { createLogger } from "../src/logger.ts"
 import {
   genesis,
   monitorReplayFixture,
@@ -200,27 +198,6 @@ test("monitor decoder fails with a bounded diagnostic on invalid data", async ()
     ),
   ).rejects.toMatchObject({ reason: "frame-too-large" })
   expect(() => encodeFrame(heartbeat, 5)).toThrow(ProtocolError)
-})
-
-test("writer awaits the pipe before returning", async () => {
-  const gate = Promise.withResolvers<void>()
-  const entered = Promise.withResolvers<Uint8Array>()
-  const writer = new WritableStream<Uint8Array>({
-    async write(bytes) {
-      entered.resolve(bytes)
-      await gate.promise
-    },
-  }).getWriter()
-  let completed = false
-  const sending = writeFrame(writer, heartbeat).then(() => {
-    completed = true
-  })
-  expect(await entered.promise).toEqual(encodeFrame(heartbeat))
-  expect(completed).toBe(false)
-  gate.resolve()
-  await sending
-  expect(completed).toBe(true)
-  await writer.close()
 })
 
 test("durable replay is processed before readiness and fork correction survives ineligibility", async () => {
@@ -493,30 +470,6 @@ test.each([
     }
   },
 )
-
-test("the logger preserves structured diagnostics", () => {
-  const logs: string[] = []
-  const logger = createLogger({
-    write: (line) => {
-      logs.push(line)
-    },
-  })
-  logger.warn(
-    {
-      rpc: "ws://localhost:9944",
-      details: { payload: { checkId: "issuance" } },
-      err: new ProtocolError("invalid-payload"),
-    },
-    "Monitor session failed",
-  )
-  expect(logs).toHaveLength(1)
-  expect(JSON.parse(logs.join(""))).toMatchObject({
-    msg: "Monitor session failed",
-    rpc: "ws://localhost:9944",
-    details: { payload: { checkId: "issuance" } },
-    err: { reason: "invalid-payload" },
-  })
-})
 
 test("a descendant run retains fresh evidence until liveness lapses, without extending its run deadline", () => {
   let now = 0

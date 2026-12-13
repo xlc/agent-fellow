@@ -87,23 +87,19 @@ test("--dry-run overrides live configuration before requiring signing credential
   }
 })
 
-test("the start script rejects unknown arguments", () => {
-  const result = runCli("--unknown")
+const missingConfig = "absent-config.ts"
 
-  expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toMatchSnapshot()
-})
-
-test("live governance cannot be enabled by negating the dry-run flag", () => {
-  const result = runCli("--no-dry-run")
-  expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toMatchSnapshot()
-})
-
-test("a dry-run flag after the argument terminator fails instead of being ignored", () => {
-  const result = runCli("--config", "absent-config.ts", "--", "--dry-run")
-  expect(result.exitCode).toBe(1)
-  expect(result.stderr.toString()).toMatchSnapshot()
+test("the start script rejects invalid arguments before loading configuration", () => {
+  for (const [name, ...args] of [
+    ["unknown option", "--unknown"],
+    ["negated dry-run", "--no-dry-run"],
+    ["dry-run after terminator", "--config", missingConfig, "--", "--dry-run"],
+    ["missing config argument", "--config"],
+  ] as const) {
+    const { exitCode, stderr } = runCli(...args)
+    expect(exitCode).toBe(1)
+    expect(stderr.toString()).toMatchSnapshot(name)
+  }
 })
 
 test("the start script resolves the config path from the caller's directory", async () => {
@@ -128,18 +124,8 @@ test("the default invocation shows help without loading a service", () => {
   expect(result.stdout.toString()).toMatchSnapshot()
 })
 
-test("an absent or invalid configuration exits before trying to start the core", () => {
-  const missingOption = runCli("--config")
-  expect(missingOption.exitCode).toBe(1)
-  const missingFile = Bun.spawnSync(
-    [
-      execPath,
-      join(projectRoot, "src/main.ts"),
-      "--config",
-      "absent-config.ts",
-    ],
-    { cwd: projectRoot },
-  )
+test("an absent configuration file exits before trying to start the core", () => {
+  const missingFile = runCli("--config", missingConfig)
   expect(missingFile.exitCode).toBe(1)
   expect(diagnostics(missingFile.stderr.toString())).toMatchSnapshot()
 })

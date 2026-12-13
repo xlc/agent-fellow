@@ -28,6 +28,7 @@ import {
   classifyScriptResults,
   recordScriptResult,
 } from "../../src/core/script-observations.ts"
+import type { DatabaseConnection } from "../../src/db/connection.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { actions } from "../../src/db/core-schema.ts"
 import {
@@ -44,6 +45,16 @@ import {
 import { loopback } from "../fixtures/service-rpc.ts"
 
 const fixture = monitorReplayFixture()
+const member = "member"
+const track = 19
+const proposal = {
+  genesis: otherGenesis,
+  track,
+  origin: "0xaa",
+  call: "0x0102",
+  enactment: { kind: "after", blocks: 1 },
+} as const
+
 function settings(targetGenesis: SubmissionEvidence["genesis"] = otherGenesis) {
   const { result } = fixture
   return validateConfig(
@@ -67,7 +78,7 @@ function settings(targetGenesis: SubmissionEvidence["genesis"] = otherGenesis) {
           genesis: targetGenesis,
           rpc: "ws://target",
           label: "Target",
-          governance: { track: 19, allowProposal: true, allowVote: true },
+          governance: { track, allowProposal: true, allowVote: true },
         },
       ],
       rules: [
@@ -96,9 +107,30 @@ function liveSettings(targetGenesis?: SubmissionEvidence["genesis"]) {
   config.dryRun = false
   const target = config.chains[1]?.governance
   if (!target) throw new Error("Missing target")
-  target.proxyFor = "member"
+  target.proxyFor = member
   target.signer = { secretEnv: "UNUSED" }
   return { config, target }
+}
+
+function readyPlan(
+  core: DatabaseConnection,
+  config: ReturnType<typeof settings>,
+  result = fixture.result,
+) {
+  const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
+  handleResult(core, config, result)
+  session.observe(result)
+  session.observe(fixture.ready)
+  const action = core.db.select({ id: actions.id }).from(actions).get()
+  if (!action) throw new Error("Missing Pause plan")
+  return {
+    session,
+    claim: {
+      actionId: action.id,
+      evidence: result.id,
+      revision: result.revision,
+    },
+  }
 }
 test("only the current rule, session, revision and receipt can authorize a dry-run decision", () => {
   const { result, oldResult, ready, correction, replacement, heartbeat } =
@@ -269,15 +301,14 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
   const directory = mkdtempSync(join(tmpdir(), "fellow-pause-"))
   const path = join(directory, "agent.sqlite")
   let core = openCoreDatabase(path)
-  const { result, ready, replacement } = fixture
+  const { result, replacement } = fixture
   const { config, target } = liveSettings()
-  const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
   const now = result.observedAt
   const delegate = result.block.hash
   const signed: SubmissionEvidence = {
     genesis: otherGenesis,
     delegate,
-    proxyFor: "member",
+    proxyFor: member,
     nonce: 5,
     extrinsicHash: otherGenesis,
     runtime: otherGenesis,
@@ -294,16 +325,7 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
     },
   }
   try {
-    handleResult(core, config, result)
-    session.observe(result)
-    session.observe(ready)
-    const action = core.db.select().from(actions).get()
-    if (!action) throw new Error("Missing live plan")
-    const claim = {
-      actionId: action.id,
-      evidence: result.id,
-      revision: result.revision,
-    }
+    const { session, claim } = readyPlan(core, config)
     const reserve = (key = delegate) =>
       reserveGovernanceAttempt(
         core,
@@ -351,7 +373,9 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
     core.close()
     core = openCoreDatabase(path)
     expect(discardUnsignedAttempts(core)).toBe(0)
-    expect(() => selectPoll(core, action.id, 8)).toThrowErrorMatchingSnapshot()
+    expect(() =>
+      selectPoll(core, claim.actionId, 8),
+    ).toThrowErrorMatchingSnapshot()
     expect(outstandingSubmissions(core)).toMatchObject([
       { id, reservation: { evidence: result.id }, signed },
     ])
@@ -372,7 +396,9 @@ test("reopening releases unsigned reservations and preserves a possibly broadcas
       status: "superseded",
       referendumIndex: 7,
     })
-    expect(() => selectPoll(core, action.id, 8)).toThrowErrorMatchingSnapshot()
+    expect(() =>
+      selectPoll(core, claim.actionId, 8),
+    ).toThrowErrorMatchingSnapshot()
   } finally {
     core.close()
     rmSync(directory, { recursive: true, force: true })
@@ -386,9 +412,8 @@ test("restart settles a signed attempt from the configured RPC after the signer 
   const directory = mkdtempSync(join(tmpdir(), "fellow-history-"))
   const path = join(directory, "agent.sqlite")
   let core = openCoreDatabase(path)
-  const { result, ready } = fixture
+  const { result } = fixture
   const { config } = liveSettings(node.base.hash)
-  const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
   const operation = {
     kind: "note-preimage",
     callHash: otherGenesis,
@@ -396,16 +421,7 @@ test("restart settles a signed attempt from the configured RPC after the signer 
   } as const
   const signal = AbortSignal.timeout(4000)
   try {
-    handleResult(core, config, result)
-    session.observe(result)
-    session.observe(ready)
-    const action = core.db.select().from(actions).get()
-    if (!action) throw new Error("Missing action")
-    const claim = {
-      actionId: action.id,
-      evidence: result.id,
-      revision: result.revision,
-    }
+    const { session, claim } = readyPlan(core, config)
     const delegate = result.block.hash
     const id = reserveGovernanceAttempt(
       core,
@@ -420,7 +436,7 @@ test("restart settles a signed attempt from the configured RPC after the signer 
     const signed: SubmissionEvidence = {
       genesis: node.base.hash,
       delegate,
-      proxyFor: "member",
+      proxyFor: member,
       nonce: 0,
       extrinsicHash: otherGenesis,
       runtime: otherGenesis,
@@ -476,21 +492,11 @@ test("restart settles a signed attempt from the configured RPC after the signer 
 })
 
 test("selecting an existing referendum during preparation cancels obsolete proposal work", () => {
-  const { result, ready } = fixture
+  const { result } = fixture
   const { config } = liveSettings()
   const core = openCoreDatabase(":memory:")
   try {
-    handleResult(core, config, result)
-    const action = core.db.select().from(actions).get()
-    if (!action) throw new Error("Missing plan")
-    const claim = {
-      actionId: action.id,
-      evidence: result.id,
-      revision: result.revision,
-    }
-    const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
-    session.observe(result)
-    session.observe(ready)
+    const { session, claim } = readyPlan(core, config)
     const operation = {
       kind: "note-preimage",
       callHash: otherGenesis,
@@ -508,7 +514,7 @@ test("selecting an existing referendum during preparation cancels obsolete propo
       )
     const id = reserve()
     if (!id) throw new Error("Missing attempt")
-    selectPoll(core, action.id, 7)
+    selectPoll(core, claim.actionId, 7)
     expect(
       persistSignedAttempt(
         core,
@@ -518,7 +524,7 @@ test("selecting an existing referendum during preparation cancels obsolete propo
         {
           genesis: otherGenesis,
           delegate: otherGenesis,
-          proxyFor: "member",
+          proxyFor: member,
           nonce: 1,
           runtime: otherGenesis,
           extrinsicHash: otherGenesis,
@@ -539,7 +545,7 @@ test("selecting an existing referendum during preparation cancels obsolete propo
         session,
         claim,
         otherGenesis,
-        { kind: "vote", index, account: "member", vote: "aye" },
+        { kind: "vote", index, account: member, vote: "aye" },
         result.observedAt,
       )
     expect(vote(8)).toBeNull()
@@ -563,18 +569,13 @@ test.each([
     const { config } = liveSettings()
     config.freshnessMs = 10000
     const result = { ...fixture.result, observedAt: Date.now() }
-    const session = new MonitorReadiness(result.genesis, 1000, 1000, () => 0)
     const operation = {
       kind: "note-preimage",
       callHash: otherGenesis,
       length: 4,
     } as const
     try {
-      handleResult(core, config, result)
-      session.observe(result)
-      session.observe(fixture.ready)
-      const action = core.db.select().from(actions).get()
-      if (!action) throw new Error("Missing live action")
+      const { session, claim } = readyPlan(core, config, result)
       let signed = false
       let called = false
       const client: SubmissionClient = {
@@ -635,11 +636,7 @@ test.each([
           core,
           config,
           session,
-          {
-            actionId: action.id,
-            evidence: result.id,
-            revision: result.revision,
-          },
+          claim,
           { operation },
           client,
           { blockHash: otherGenesis, current: () => true },
@@ -709,13 +706,6 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
     )
     if (!readyClaim) throw new Error("Missing live claim")
     const { claim } = readyClaim
-    const proposal = {
-      genesis: otherGenesis,
-      track: 19,
-      origin: "0xaa",
-      call: "0x0102",
-      enactment: { kind: "after", blocks: 1 },
-    } as const
     let fresh = true
     const view: GovernanceView = {
       genesis: otherGenesis,
@@ -734,7 +724,7 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
         yield { kind: "complete", blockHash: otherGenesis }
       },
       async poll(index, terms, account) {
-        expect([index, terms, account]).toEqual([7, proposal, "member"])
+        expect([index, terms, account]).toEqual([7, proposal, member])
         return {
           kind: "ongoing",
           votable: true,
@@ -761,7 +751,7 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
       async prepareCall({ operation }) {
         expect(operation).toEqual({
           kind: "vote",
-          account: "member",
+          account: member,
           index: 7,
           vote: "aye",
         })
@@ -819,19 +809,12 @@ test("dry run exports each current unsigned step without using signing or broadc
   config.freshnessMs = 10_000
   const targetConfig = config.chains[1]?.governance
   if (!targetConfig) throw new Error("Missing target")
-  targetConfig.proxyFor = "member"
+  targetConfig.proxyFor = member
   const core = openCoreDatabase(":memory:")
   const { result } = fixture
   const session = new MonitorReadiness(result.genesis, 10_000, 10_000)
   const signal = AbortSignal.timeout(4_000)
   const lines: string[] = []
-  const proposal = {
-    genesis: otherGenesis,
-    track: 19,
-    origin: "0xaa",
-    call: "0x0102",
-    enactment: { kind: "after", blocks: 1 },
-  } as const
   let fresh = true
   let invalidatePreparation = true
   let poll = false
@@ -880,7 +863,7 @@ test("dry run exports each current unsigned step without using signing or broadc
       }
     },
     async prepareCall({ operation }, context, blockHash) {
-      expect(context.proxyFor).toBe("member")
+      expect(context.proxyFor).toBe(member)
       expect(blockHash).toBe(view.blockHash)
       fresh = !invalidatePreparation
       return {
@@ -923,8 +906,8 @@ test("dry run exports each current unsigned step without using signing or broadc
       evidence: result.id,
       targetGenesis: otherGenesis,
       targetBlock: otherGenesis,
-      proxyFor: "member",
-      operation: { kind: "submit", track: 19 },
+      proxyFor: member,
+      operation: { kind: "submit", track },
       callData: "0x0102",
       unsignedExtrinsic: "0x0c040102",
     })
@@ -947,7 +930,7 @@ test("dry run exports each current unsigned step without using signing or broadc
     const operation = {
       kind: "vote",
       index: 7,
-      account: "member",
+      account: member,
       vote: "aye",
     } as const
     config.dryRun = false
@@ -966,7 +949,7 @@ test("dry run exports each current unsigned step without using signing or broadc
         operation,
         genesis: otherGenesis,
         delegate: otherGenesis,
-        proxyFor: "member",
+        proxyFor: member,
         nonce: 0,
         extrinsicHash: otherGenesis,
         runtime: otherGenesis,

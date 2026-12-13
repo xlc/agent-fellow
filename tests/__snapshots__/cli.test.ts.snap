@@ -9,18 +9,23 @@ exports[`--dry-run overrides live configuration before requiring signing credent
 ]
 `;
 
-exports[`the start script rejects unknown arguments 1`] = `
+exports[`the start script rejects invalid arguments before loading configuration: unknown option 1`] = `
 "Unknown argument: unknown
 "
 `;
 
-exports[`live governance cannot be enabled by negating the dry-run flag 1`] = `
+exports[`the start script rejects invalid arguments before loading configuration: negated dry-run 1`] = `
 "Set dryRun to false in the configuration to enable live governance
 "
 `;
 
-exports[`a dry-run flag after the argument terminator fails instead of being ignored 1`] = `
+exports[`the start script rejects invalid arguments before loading configuration: dry-run after terminator 1`] = `
 "Unexpected positional argument
+"
+`;
+
+exports[`the start script rejects invalid arguments before loading configuration: missing config argument 1`] = `
+"Not enough arguments following: config
 "
 `;
 
@@ -44,7 +49,7 @@ Options:
 "
 `;
 
-exports[`an absent or invalid configuration exits before trying to start the core 1`] = `
+exports[`an absent configuration file exits before trying to start the core 1`] = `
 [
   {
     "level": 50,

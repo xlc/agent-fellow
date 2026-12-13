@@ -2,10 +2,18 @@ import type { Database } from "bun:sqlite"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { JsonRpcRequest } from "@polkadot-api/substrate-client"
+import type { ConfigInput } from "../../src/config.ts"
 import { notificationRequestSchema } from "../../src/notifications/protocol.ts"
 import type { RpcFixture } from "../chain/rpc-fixture.ts"
 
 export const root = fileURLToPath(new URL("../../", import.meta.url))
+
+export function scriptRoute(entry: string, destination: string, id = "ops") {
+  return {
+    chatProviders: [{ id, kind: "script", command: { runtime: "bun", entry } }],
+    notifications: [{ id, providerId: id, destination }],
+  } satisfies Pick<ConfigInput, "chatProviders" | "notifications">
+}
 
 export function loopback(
   node: RpcFixture,

@@ -11,6 +11,7 @@ import {
   deliveredNotifications,
   launchCli,
   loopback,
+  scriptRoute,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
 
@@ -206,14 +207,7 @@ test("a second chain delivers through an outage while the CLI recovers an offlin
             },
           ],
         })),
-        chatProviders: [
-          {
-            id: "ops",
-            kind: "script",
-            command: { runtime: "bun", entry: notifier },
-          },
-        ],
-        notifications: [{ id: "ops", providerId: "ops", destination }],
+        ...scriptRoute(notifier, destination),
         rules: sources.map((source) => ({
           id: source.genesis,
           sourceGenesis: source.genesis,

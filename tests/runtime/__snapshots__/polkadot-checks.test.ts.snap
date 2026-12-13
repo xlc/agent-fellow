@@ -1,5 +1,115 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`reference runtimes select the expected shared checks: statemint 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "evaluated",
+  "auraAuthoritiesPresent": "evaluated",
+  "auraSlotTimestamp": "evaluated",
+  "collatorCandidateDepositOrder": "evaluated",
+  "collatorCandidateDepositsCovered": "evaluated",
+  "collatorCandidateIds": "evaluated",
+  "disabledValidatorBounds": "evaluated",
+  "disabledValidatorOrder": "evaluated",
+  "invulnerableCollatorOrder": "evaluated",
+  "migrationHealth": "evaluated",
+  "parachainForwardBlockBounds": "unsupported",
+  "preimageIntegrity": "evaluated",
+  "queuedValidatorIds": "evaluated",
+  "whitelistPreimageRequests": "evaluated",
+  "xcmVersionKeys": "evaluated",
+}
+`;
+
+exports[`reference runtimes select the expected shared checks: polkadot 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "unsupported",
+  "auraAuthoritiesPresent": "unsupported",
+  "auraSlotTimestamp": "unsupported",
+  "collatorCandidateDepositOrder": "unsupported",
+  "collatorCandidateDepositsCovered": "unsupported",
+  "collatorCandidateIds": "unsupported",
+  "disabledValidatorBounds": "evaluated",
+  "disabledValidatorOrder": "evaluated",
+  "invulnerableCollatorOrder": "unsupported",
+  "migrationHealth": "evaluated",
+  "parachainForwardBlockBounds": "unsupported",
+  "preimageIntegrity": "evaluated",
+  "queuedValidatorIds": "unsupported",
+  "whitelistPreimageRequests": "evaluated",
+  "xcmVersionKeys": "evaluated",
+}
+`;
+
+exports[`reference runtimes select the expected shared checks: coretime-polkadot 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "unsupported",
+  "auraAuthoritiesPresent": "evaluated",
+  "auraSlotTimestamp": "evaluated",
+  "collatorCandidateDepositOrder": "evaluated",
+  "collatorCandidateDepositsCovered": "evaluated",
+  "collatorCandidateIds": "evaluated",
+  "disabledValidatorBounds": "evaluated",
+  "disabledValidatorOrder": "evaluated",
+  "invulnerableCollatorOrder": "evaluated",
+  "migrationHealth": "unsupported",
+  "parachainForwardBlockBounds": "evaluated",
+  "preimageIntegrity": "unsupported",
+  "queuedValidatorIds": "evaluated",
+  "whitelistPreimageRequests": "unsupported",
+  "xcmVersionKeys": "evaluated",
+}
+`;
+
+exports[`reference runtimes select the expected shared checks: people-polkadot 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "unsupported",
+  "auraAuthoritiesPresent": "evaluated",
+  "auraSlotTimestamp": "evaluated",
+  "collatorCandidateDepositOrder": "evaluated",
+  "collatorCandidateDepositsCovered": "evaluated",
+  "collatorCandidateIds": "evaluated",
+  "disabledValidatorBounds": "evaluated",
+  "disabledValidatorOrder": "evaluated",
+  "invulnerableCollatorOrder": "evaluated",
+  "migrationHealth": "evaluated",
+  "parachainForwardBlockBounds": "evaluated",
+  "preimageIntegrity": "unsupported",
+  "queuedValidatorIds": "evaluated",
+  "whitelistPreimageRequests": "unsupported",
+  "xcmVersionKeys": "evaluated",
+}
+`;
+
+exports[`reference runtimes select the expected shared checks: collectives 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "unsupported",
+  "auraAuthoritiesPresent": "evaluated",
+  "auraSlotTimestamp": "evaluated",
+  "collatorCandidateDepositOrder": "evaluated",
+  "collatorCandidateDepositsCovered": "evaluated",
+  "collatorCandidateIds": "evaluated",
+  "disabledValidatorBounds": "evaluated",
+  "disabledValidatorOrder": "evaluated",
+  "invulnerableCollatorOrder": "evaluated",
+  "migrationHealth": "unsupported",
+  "parachainForwardBlockBounds": "evaluated",
+  "preimageIntegrity": "evaluated",
+  "queuedValidatorIds": "evaluated",
+  "whitelistPreimageRequests": "unsupported",
+  "xcmVersionKeys": "evaluated",
+}
+`;
+
 exports[`disabled validator indices stay ordered and within the active set: out of bounds and out of order 1`] = `
 [
   {
@@ -11,63 +121,6 @@ exports[`disabled validator indices stay ordered and within the active set: out 
     "kind": "evaluated",
     "message": "Expected undefined, received [ 2, 0 ]",
     "status": "error",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: stuck cursor 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected undefined, received 'frame-migrations'",
-    "status": "error",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: unconfirmed completion 1`] = `
-[
-  {
-    "kind": "unsupported",
-    "reason": "The migration has no verified completion evidence",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: stuck cursor 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected undefined, received 'frame-migrations'",
-    "status": "error",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: unconfirmed completion 1`] = `
-[
-  {
-    "kind": "unsupported",
-    "reason": "The migration has no verified completion evidence",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: stuck cursor 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected undefined, received 'frame-migrations'",
-    "status": "error",
-  },
-]
-`;
-
-exports[`migration health observes a stuck FRAME cursor on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: unconfirmed completion 1`] = `
-[
-  {
-    "kind": "unsupported",
-    "reason": "The migration has no verified completion evidence",
   },
 ]
 `;
@@ -162,7 +215,7 @@ exports[`scheduler tracks named tasks and live retry slots on 0x46ee89aa2eedd13e
 ]
 `;
 
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: requested bytes are absent 1`] = `
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests: requested bytes are absent 1`] = `
 [
   {
     "kind": "evaluated",
@@ -172,7 +225,7 @@ exports[`preimage verification hashes the decoded bytes and resolves known-lengt
 ]
 `;
 
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: wrong content hash and length 1`] = `
+exports[`preimage verification hashes the decoded bytes and resolves known-length requests: wrong content hash and length 1`] = `
 [
   {
     "kind": "evaluated",
@@ -182,57 +235,7 @@ exports[`preimage verification hashes the decoded bytes and resolves known-lengt
 ]
 `;
 
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: requested bytes are absent 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 0, missingBytes: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong content hash and length 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 2, missingBytes: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: requested bytes are absent 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 0, missingBytes: 1 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`preimage verification hashes the decoded bytes and resolves known-length requests on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: wrong content hash and length 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { invalidBytes: 0, missingBytes: 0 }, received { invalidBytes: 2, missingBytes: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`whitelist checks positive migrated and unmigrated preimage requests on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: whitelisted hash with no request 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`whitelist checks positive migrated and unmigrated preimage requests on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: whitelisted hash with no request 1`] = `
+exports[`whitelist checks positive migrated and unmigrated preimage requests: whitelisted hash with no request 1`] = `
 [
   {
     "kind": "evaluated",
@@ -648,7 +651,7 @@ exports[`proxy and multisig verify runtime ordering and per-owner reserve covera
 ]
 `;
 
-exports[`Aura slots and collator deposits agree with timestamp and balances on statemint: mismatched slot and reservation 1`] = `
+exports[`Aura slots and collator deposits agree with timestamp and balances: mismatched slot and reservation 1`] = `
 [
   {
     "kind": "evaluated",
@@ -663,76 +666,7 @@ exports[`Aura slots and collator deposits agree with timestamp and balances on s
 ]
 `;
 
-exports[`Aura slots and collator deposits agree with timestamp and balances on statemint: candidate account removed 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected 0, received 1",
-  "status": "error",
-}
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on coretime-polkadot: mismatched slot and reservation 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 2n, received 1n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on coretime-polkadot: candidate account removed 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected 0, received 1",
-  "status": "error",
-}
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on people-polkadot: mismatched slot and reservation 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 2n, received 1n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on people-polkadot: candidate account removed 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected 0, received 1",
-  "status": "error",
-}
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on collectives: mismatched slot and reservation 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected 2n, received 1n",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected 0, received 1",
-    "status": "error",
-  },
-]
-`;
-
-exports[`Aura slots and collator deposits agree with timestamp and balances on collectives: candidate account removed 1`] = `
+exports[`Aura slots and collator deposits agree with timestamp and balances: candidate account removed 1`] = `
 {
   "kind": "evaluated",
   "message": "Expected 0, received 1",
@@ -778,74 +712,4 @@ exports[`session key index matches exact key types and bytes on 0x68d56f15f85d31
     "status": "error",
   },
 ]
-`;
-
-exports[`reference runtimes select the expected shared checks: statemint 1`] = `
-{
-  "codeHash": "0x5b3096591215e8965fcd3a1b20ebe4d982443dcc6262021bd597cdd84d4bd136",
-  "outcomes": [
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-  ],
-}
-`;
-
-exports[`reference runtimes select the expected shared checks: polkadot 1`] = `
-{
-  "codeHash": "0xc39acd52d281ad84224d45c78da39901dd37f2f80a9c2b85b03d0e902c6b762b",
-  "outcomes": [
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "unsupported",
-    "evaluated",
-  ],
-}
-`;
-
-exports[`reference runtimes select the expected shared checks: coretime-polkadot 1`] = `
-{
-  "codeHash": "0xb6bfe3e544de019e7a5abea2c4e9aefe62552ca188846653969a53aa46ab8dd1",
-  "outcomes": [
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "unsupported",
-    "evaluated",
-  ],
-}
-`;
-
-exports[`reference runtimes select the expected shared checks: people-polkadot 1`] = `
-{
-  "codeHash": "0x6f96c88d96d805c540ead12493eb85e69390050f146b784eb694efbf6b9828e3",
-  "outcomes": [
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "unsupported",
-    "evaluated",
-  ],
-}
-`;
-
-exports[`reference runtimes select the expected shared checks: collectives 1`] = `
-{
-  "codeHash": "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
-  "outcomes": [
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "evaluated",
-    "unsupported",
-    "evaluated",
-  ],
-}
 `;

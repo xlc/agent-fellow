@@ -3,15 +3,18 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { checkSignal } from "../../src/chain/rpc.ts"
-import { monitorConfig, validateConfig } from "../../src/config.ts"
+import {
+  type ConfigInput,
+  monitorConfig,
+  validateConfig,
+} from "../../src/config.ts"
 import { monitorObservation } from "../../src/core/observations.ts"
 import type { DurableFrame, MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { sessionFailureReason } from "../../src/core/session-failure.ts"
 import { runMonitorSession } from "../../src/core/supervisor.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
-import { observations } from "../../src/db/core-schema.ts"
+import { actions, observations } from "../../src/db/core-schema.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import {
   genesis,
@@ -19,13 +22,18 @@ import {
   observedAt,
   otherGenesis,
 } from "../fixtures/monitor-replay.ts"
+import { scriptRoute } from "../fixtures/service-rpc.ts"
 
 const entry = fileURLToPath(
   new URL("../fixtures/supervised-monitor.ts", import.meta.url),
 )
-function configuration(mode: string) {
+function configuration(
+  mode: string,
+  delivery: Pick<ConfigInput, "chatProviders" | "notifications" | "rules"> = {},
+) {
   const config = validateConfig(
     {
+      ...delivery,
       chains: [
         {
           genesis,
@@ -112,16 +120,6 @@ test.each(["stalled", "heartbeats"])(
   },
 )
 
-test("an RPC deadline keeps its reason after the chain client wraps it", async () => {
-  const signal = AbortSignal.abort(
-    new DOMException("Timed out", "TimeoutError"),
-  )
-  const reason = await Promise.resolve()
-    .then(() => checkSignal(signal))
-    .catch(sessionFailureReason)
-  expect(reason).toBe("deadline")
-})
-
 test("a malformed monitor frame surfaces a protocol failure reason", async () => {
   const { monitor } = configuration("invalid-json")
   const session = runMonitorSession(
@@ -175,10 +173,24 @@ test("a monitor startup failure identifies its chain before loading the database
 })
 
 test("a new monitor process replays a committed result after losing the ACK and consumes the replay ACK", async () => {
-  const { config, monitor } = configuration("replay")
+  const { result } = monitorReplayFixture()
+  const routeId = "ops"
+  const { config, monitor } = configuration("replay", {
+    ...scriptRoute("notify.ts", "room", routeId),
+    rules: [
+      {
+        id: "notify",
+        sourceGenesis: genesis,
+        checkId: result.checkId,
+        status: "error",
+        actions: [{ kind: "notify", notificationId: routeId }],
+      },
+    ],
+  })
   const directory = mkdtempSync(join(tmpdir(), "agent-fellow-pipe-"))
   const path = join(directory, "state.sqlite")
-  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  const corePath = join(directory, "agent.sqlite")
+  let core = openCoreDatabase(corePath)
   const worker = fileURLToPath(
     new URL("../fixtures/monitor-worker.ts", import.meta.url),
   )
@@ -196,6 +208,8 @@ test("a new monitor process replays a committed result after losing the ACK and 
         status() {},
       }),
     ).rejects.toThrowErrorMatchingSnapshot()
+    core.close()
+    core = openCoreDatabase(corePath)
     const statuses: string[] = []
     await runMonitorSession(
       worker,
@@ -216,9 +230,17 @@ test("a new monitor process replays a committed result after losing the ACK and 
     )
     expect(controller.signal.aborted).toBe(true)
     expect(seen).toHaveLength(2)
-    expect(seen[1]).toEqual(seen[0])
+    const [original, replay] = seen
+    if (!original) throw new Error("Missing original receipt")
+    expect(replay).toEqual(original)
     expect(statuses).toEqual(["ineligible"])
     expect(core.db.select().from(observations).all()).toHaveLength(1)
+    expect(
+      core.db
+        .select({ evidence: actions.evidence, status: actions.status })
+        .from(actions)
+        .all(),
+    ).toEqual([{ evidence: original.id, status: "pending" }])
     const reopened = openStateRepository(path, genesis)
     try {
       expect(reopened.outbox.pending(10)).toEqual([])

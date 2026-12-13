@@ -45,8 +45,10 @@ I decoded the five tracked SCALE metadata snapshots. All five contain `System.Ev
 
 ### Example notice
 
-> **Large DOT transfer · Polkadot Asset Hub · Provisional**  
-> 1,250,000 DOT from `<sender>` to `<recipient>` · Threshold 1,000,000 DOT  
+> **Large DOT transfer · Polkadot Asset Hub · Provisional**
+>
+> 1,250,000 DOT from `<sender>` to `<recipient>` · Threshold 1,000,000 DOT
+>
 > Block `#12345678` (`<block hash>`) · Event `42` · Extrinsic `5`
 
 ### Detection, coverage, and recovery

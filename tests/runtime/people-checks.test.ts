@@ -231,8 +231,11 @@ test("identity reserves cover registrations, pending fees and sub-account deposi
     },
   ])
   expect(f.run([registration(null)])).toEqual([ok])
+  expect(f.run([reserved(1, 0n)])).toMatchObject([
+    { status: "error", details: { count: 1 } },
+  ])
   expect(
-    f.run([remove(registration(null)), remove(reserved(1, 55n))]),
+    f.run([remove(registration(null)), remove(reserved(1, 0n))]),
   ).toMatchObject([
     {
       status: "error",

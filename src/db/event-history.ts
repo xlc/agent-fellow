@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lte, ne, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm"
 import type { Hex } from "../types.ts"
 import type { DatabaseConnection } from "./connection.ts"
 import { eventProgress, eventScans } from "./monitor-schema.ts"
@@ -38,7 +38,10 @@ export class EventHistory {
       })
       .from(eventScans)
       .where(
-        and(ne(eventScans.branch, "finalized"), gt(eventScans.height, after)),
+        and(
+          inArray(eventScans.branch, ["selected", "orphaned"]),
+          gt(eventScans.height, after),
+        ),
       )
       .all()
   }
@@ -47,17 +50,18 @@ export class EventHistory {
   configure(enabled: boolean, height: number) {
     const current = this.progress()
     if ((current?.active ?? false) === enabled) return
-    if (enabled) {
-      const start = Math.max(height, 1)
-      this.db
-        .insert(eventProgress)
-        .values({ singleton: 1, start, through: start - 1, active: true })
-        .onConflictDoUpdate({
-          target: eventProgress.singleton,
-          set: { start, through: start - 1, active: true },
-        })
-        .run()
-    } else this.db.update(eventProgress).set({ active: false }).run()
+    if (!enabled) {
+      this.db.update(eventProgress).set({ active: false }).run()
+      return
+    }
+    const start = Math.max(height, 1)
+    const through = Math.max(start - 1, current?.through ?? 0)
+    const progress = { start, through, active: true }
+    this.db
+      .insert(eventProgress)
+      .values({ singleton: 1, ...progress })
+      .onConflictDoUpdate({ target: eventProgress.singleton, set: progress })
+      .run()
   }
 
   branches(changes: readonly EventBranch[]) {

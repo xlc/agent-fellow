@@ -164,6 +164,50 @@ function pending(repo: StateRepository) {
     .map(({ frame }) => decodeMonitorReceipt(frame, repo.genesis))
 }
 
+test("reenabling transfer scans at a covered finalized head preserves scan coverage", () => {
+  const { repo } = openFixture()
+  const block = next(base, 2)
+  const at = head(block)
+  const generation = load(repo, block, [])
+  const checkpoint = repo.activateGeneration({
+    expected: repo.readCheckpoint(),
+    best: at,
+    finalized: block,
+    generation,
+    changes: [],
+    path: [],
+    observations: [],
+    results: [],
+    scanEvents: true,
+  })
+  repo.recordEventScan(checkpoint, {
+    hash: block.hash,
+    height: block.number,
+    branch: "finalized",
+    minimum: "100",
+    live: true,
+    matches: [],
+    error: null,
+    retryAt: null,
+  })
+  expect(repo.events.read(block.hash)).toBeUndefined()
+  const through = repo.events.progress()?.through
+  expect(through).toBe(block.number)
+  for (const scanEvents of [false, true]) {
+    repo.commitTransition({
+      expected: repo.readCheckpoint(),
+      best: at,
+      finalized: block,
+      anchor: block,
+      path: [],
+      changes: [],
+      results: [],
+      scanEvents,
+    })
+  }
+  expect(repo.events.progress()).toMatchObject({ active: true, through })
+})
+
 test("read-only inspection bounds raw reads to the active generation, prefix and trie", () => {
   const { repo, path } = openFixture()
   coldStart(repo, [

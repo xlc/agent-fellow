@@ -4,7 +4,6 @@ import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
-import type { JsonValue } from "../../src/types.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import {
   peopleV271CodeHash,
@@ -151,55 +150,70 @@ export const identityDepositsCovered = defineProfiledCheck(
         mainTriePrefixes: [registrations.prefix, subs.prefix, accounts.prefix],
       },
       build({ storage, computed }) {
-        const deposits = storage.groupSums(
-          "identity deposits and pending judgement fees",
-          registrations,
-          (registration, [owner]) => {
-            const fees = registration.judgements.reduce(
-              (total, [, judgement]) =>
-                judgement.type === "FeePaid" ? total + judgement.value : total,
-              0n,
-            )
-            return [owner, [registration.deposit, fees]]
-          },
-        )
-        const subDeposits = storage.groupSums(
-          "identity sub-account deposits",
-          subs,
-          ([amount], [owner]) => [owner, [amount]],
-        )
+        const deposits = storage
+          .map(registrations)
+          .map(
+            "identity deposits and pending judgement fees",
+            ({ deposit, judgements }) => ({
+              identity: deposit,
+              fees: judgements.reduce(
+                (total, [, judgement]) =>
+                  judgement.type === "FeePaid"
+                    ? total + judgement.value
+                    : total,
+                0n,
+              ),
+            }),
+          )
+        const subDeposits = storage.map(subs)
         const balances = storage.map(accounts)
-        const owners = computed("identity deposit owners", () =>
-          [...new Set([...deposits.keys(), ...subDeposits.keys()])].sort(),
+        const reservedFor = (owner: [string]) =>
+          balances.get(owner)?.data.reserved ?? 0n
+        const underfunded = deposits.filter(
+          "underfunded identity registrations",
+          ({ identity, fees }, owner) =>
+            identity + fees + (subDeposits.get(owner)?.[0] ?? 0n) >
+            reservedFor(owner),
+        )
+        const underfundedSubs = subDeposits.filter(
+          "underfunded sub-account deposits without a registration",
+          ([amount], owner) =>
+            !deposits.has(owner) && amount > reservedFor(owner),
+        )
+        const registrationFailures = underfunded.count(
+          "underfunded registration count",
+        )
+        const subFailures = underfundedSubs.count(
+          "underfunded sub-account deposit count",
         )
         return computed("identity deposit coverage", () => {
-          const sampleLimit = 5
-          const samples: JsonValue[] = []
-          let count = 0
-          for (const account of owners.get()) {
-            const [identity = 0n, fees = 0n] = deposits.get(account)
-            const [subs = 0n] = subDeposits.get(account)
-            const reserved = balances.get([account])?.data.reserved ?? 0n
-            const required = identity + fees + subs
-            if (required <= reserved) continue
-            count++
-            if (samples.length < sampleLimit)
-              samples.push({
-                account,
-                required: String(required),
-                reserved: String(reserved),
-                identity: String(identity),
-                fees: String(fees),
-                subs: String(subs),
-              })
-          }
-          return expect(count).toEqual(0, () => ({
-            details: {
-              count,
-              truncated: count > sampleLimit,
-              accounts: samples,
-            },
-          }))
+          const count = registrationFailures.get() + subFailures.get()
+          return expect(count).toEqual(0, () => {
+            const sampleLimit = 5
+            const owners = [...underfunded.keys(), ...underfundedSubs.keys()]
+              .map(([account]) => account)
+              .sort()
+              .slice(0, sampleLimit)
+            return {
+              details: {
+                count,
+                truncated: count > sampleLimit,
+                accounts: owners.map((account) => {
+                  const owner: [string] = [account]
+                  const { identity = 0n, fees = 0n } = deposits.get(owner) ?? {}
+                  const subs = subDeposits.get(owner)?.[0] ?? 0n
+                  return {
+                    account,
+                    required: String(identity + fees + subs),
+                    reserved: String(reservedFor(owner)),
+                    identity: String(identity),
+                    fees: String(fees),
+                    subs: String(subs),
+                  }
+                }),
+              },
+            }
+          })
         })
       },
     }

@@ -126,13 +126,6 @@ export function encodeFrame(
   return bytes
 }
 
-export async function writeFrame(
-  writer: WritableStreamDefaultWriter<Uint8Array>,
-  frame: MonitorFrame | CoreFrame,
-) {
-  await writer.write(encodeFrame(frame))
-}
-
 async function* lines(chunks: AsyncIterable<Uint8Array>, maxBytes: number) {
   let buffer: Uint8Array | undefined
   let used = 0

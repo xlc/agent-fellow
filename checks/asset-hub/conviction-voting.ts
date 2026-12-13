@@ -1,9 +1,14 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import {
+  assetHubV271CodeHash,
+  polkadotV270CodeHash,
+} from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const ConvictionVoting = assetHubStorage.entries.ConvictionVoting
@@ -57,5 +62,97 @@ export const convictionClassLocks = assetHubStorage.checks(profile)(
         new Set(locks.map(([classId]) => classId)).size !== locks.length,
     )
     return () => expect(failures()).toEqual(0n)
+  },
+)
+
+const votingLockId = "0x7079636f6e766f74"
+const sampleLimit = 5
+
+function classMaximum(locks: readonly (readonly [number, bigint])[] = []) {
+  let maximum = 0n
+  for (const [, amount] of locks) {
+    if (amount > maximum) maximum = amount
+  }
+  return maximum
+}
+
+function votingLockAmounts(
+  locks: readonly { id: string; amount: bigint }[] = [],
+) {
+  return locks
+    .filter(({ id }) => id === votingLockId)
+    .map(({ amount }) => amount)
+}
+
+export const convictionVotingLockCoverage = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const { codeHash } = runtime.installed
+    if (
+      codeHash !== assetHubV271CodeHash &&
+      codeHash !== polkadotV270CodeHash(assetHubGenesis)
+    )
+      throw new ChainError(
+        "unsupported",
+        "Conviction voting lock semantics are unreviewed for this runtime",
+      )
+    const classLocks = keyedStorage(
+      ConvictionVoting.ClassLocksFor.resolve(runtime, codecs),
+    )
+    const balanceLocks = keyedStorage(
+      assetHubStorage.entries.Balances.Locks.resolve(runtime, codecs),
+    )
+    return {
+      data: {
+        keys: [],
+        mainTriePrefixes: [classLocks.prefix, balanceLocks.prefix],
+      },
+      build({ storage, computed }) {
+        const classes = storage.map(classLocks)
+        const balances = storage.map(balanceLocks)
+        const mismatches = classes.filter(
+          "class locks without matching native lock",
+          (records, key) => {
+            const amounts = votingLockAmounts(balances.get(key))
+            return (
+              amounts.length > 1 || (amounts[0] ?? 0n) !== classMaximum(records)
+            )
+          },
+        )
+        const orphans = balances.filter(
+          "native voting locks without class records",
+          (records, key) => {
+            const amounts = votingLockAmounts(records)
+            return (
+              (amounts.length > 1 || (amounts[0] ?? 0n) > 0n) &&
+              !classes.has(key)
+            )
+          },
+        )
+        const mismatchCount = mismatches.count("voting lock mismatches")
+        const orphanCount = orphans.count("orphan voting locks")
+        return computed("conviction voting lock coverage", () => {
+          const count = mismatchCount.get() + orphanCount.get()
+          return expect(count).toEqual(0, () => ({
+            details: {
+              count,
+              truncated: count > sampleLimit,
+              accounts: [...mismatches.keys(), ...orphans.keys()]
+                .map(([account]) => account)
+                .sort()
+                .slice(0, sampleLimit)
+                .map((account) => ({
+                  account,
+                  expected: classMaximum(classes.get([account])).toString(),
+                  recorded: votingLockAmounts(balances.get([account])).map(
+                    String,
+                  ),
+                })),
+            },
+          }))
+        })
+      },
+    }
   },
 )

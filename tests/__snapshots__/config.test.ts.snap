@@ -28,6 +28,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "collator-candidate-deposits-covered",
       "collator-candidate-ids",
       "conviction-class-locks",
+      "conviction-voting-lock-coverage",
       "conviction-voting-records",
       "dap-allocation-total",
       "dap-budget-recipients",

@@ -65,6 +65,15 @@ exports[`conviction voting checks reject misordered votes, self-delegation and r
 ]
 `;
 
+exports[`conviction class lock maximum follows both storage maps: unreviewed lock semantics 1`] = `
+[
+  {
+    "kind": "unsupported",
+    "reason": "Conviction voting lock semantics are unreviewed for this runtime",
+  },
+]
+`;
+
 exports[`Asset Hub bounty checks reconcile payouts, parents, approvals and allocations: bounty fees, missing references and invalid child totals 1`] = `
 [
   {

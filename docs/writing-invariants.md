@@ -138,6 +138,8 @@ Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membershi
 
 The Asset Hub conviction voting checks require strictly increasing vote indices and distinct class lock IDs and report self-delegations. [Conviction voting checks](../checks/asset-hub/conviction-voting.ts)
 
+The opt-in `conviction-voting-lock-coverage` check compares each account's maximum cached class lock with its `pyconvot` lock in Balances. It reports duplicate native voting locks and positive locks without a counterpart. The runtime profiles cover Asset Hub v2.7.0 and v2.7.1. At finalized Asset Hub block 24,346,347, an independent read of 12,667 class-lock rows and 4,270 native lock rows agreed with preflight. The 3,243 nonzero class-lock accounts matched their native locks. [Coverage check](../checks/asset-hub/conviction-voting.ts) · [Pinned runtime identity](invariant-coverage-inventory.md#finalized-inventory-on-13-december-2026)
+
 At finalized Collectives block 10,308,924, the check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed.
 
 `preimage-integrity` checks each stored preimage’s Blake2-256 digest and decoded byte length. It requires stored bytes when the current request status names a length. A request-only update reuses the check result for unchanged preimage bytes. `whitelist-preimage-requests` accepts a positive pending request before the bytes arrive. [Shared preimage checks](../checks/shared/preimage.ts)

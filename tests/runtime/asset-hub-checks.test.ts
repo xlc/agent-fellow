@@ -9,7 +9,11 @@ import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
 import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import * as bounties from "../../checks/asset-hub/bounties.ts"
-import * as convictionVoting from "../../checks/asset-hub/conviction-voting.ts"
+import {
+  convictionClassLocks,
+  convictionVotingLockCoverage,
+  convictionVotingRecords,
+} from "../../checks/asset-hub/conviction-voting.ts"
 import { delegatedStakingIntegrity } from "../../checks/asset-hub/delegated-staking.ts"
 import * as electionChecks from "../../checks/asset-hub/election.ts"
 import {
@@ -423,7 +427,10 @@ test("vesting joins schedules to locks at the pinned relay clock", async () => {
 })
 
 test("conviction voting checks reject misordered votes, self-delegation and repeated locks", async () => {
-  using f = await fixture(assetHubGenesis, convictionVoting)
+  using f = await fixture(assetHubGenesis, {
+    convictionClassLocks,
+    convictionVotingRecords,
+  })
   const {
     query: { ConvictionVoting },
   } = await getTypedCodecs(assetHub)
@@ -480,6 +487,88 @@ test("conviction voting checks reject misordered votes, self-delegation and repe
   expect(
     f.run([remove(casting([])), remove(delegating(first)), remove(locks([]))]),
   ).toEqual(okResults)
+})
+
+test("conviction class lock maximum follows both storage maps", async () => {
+  using f = await fixture(assetHubGenesis, { convictionVotingLockCoverage })
+  const { query } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const lock = (id: `0x${string}`, amount: bigint) => ({
+    id,
+    amount,
+    reasons: { type: "All" as const, value: undefined },
+  })
+  const native = (...amounts: bigint[]) =>
+    f.row(
+      f.key("Balances", "Locks", account),
+      query.Balances.Locks.value.enc([
+        lock("0x76657374696e6720", 60n),
+        ...amounts.map((amount) => lock("0x7079636f6e766f74", amount)),
+      ]),
+    )
+  const classes = (...amounts: bigint[]) =>
+    f.row(
+      f.key("ConvictionVoting", "ClassLocksFor", account),
+      query.ConvictionVoting.ClassLocksFor.value.enc(
+        amounts.map((amount, index) => [index + 1, amount]),
+      ),
+    )
+  const steps = [
+    [[10n, 30n], [30n]],
+    [undefined, [10n]],
+    [[10n], undefined],
+    [undefined, [10n, 10n]],
+    [null, [10n]],
+    [[2n], null],
+    [[0n], []],
+    [[30n], [30n]],
+    [null, []],
+  ] as const
+  let classAmounts: readonly bigint[] = []
+  let nativeAmounts: readonly bigint[] = []
+  expect(f.run([f.ready])).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  for (const [classChange, nativeChange] of steps) {
+    const rows = []
+    if (classChange !== undefined) {
+      classAmounts = classChange ?? []
+      rows.push(
+        classChange === null ? remove(classes()) : classes(...classChange),
+      )
+    }
+    if (nativeChange !== undefined) {
+      nativeAmounts = nativeChange ?? []
+      rows.push(
+        nativeChange === null ? remove(native()) : native(...nativeChange),
+      )
+    }
+    const maximum =
+      classAmounts.toSorted((a, b) => (a === b ? 0 : a > b ? -1 : 1))[0] ?? 0n
+    const [outcome] = f.run(rows)
+    if ((nativeAmounts[0] ?? 0n) === maximum && nativeAmounts.length <= 1) {
+      expect(outcome).toEqual(ok)
+    } else {
+      expect(outcome).toMatchObject({
+        kind: "evaluated",
+        status: "error",
+        details: {
+          count: 1,
+          truncated: false,
+          accounts: [
+            {
+              account,
+              expected: String(maximum),
+              recorded: nativeAmounts.map(String),
+            },
+          ],
+        },
+      })
+    }
+  }
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+  expect(f.run([], f.withCodeHash(`0x${"ff".repeat(32)}`))).toMatchSnapshot(
+    "unreviewed lock semantics",
+  )
 })
 
 test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocations", async () => {

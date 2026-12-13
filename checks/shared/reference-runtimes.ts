@@ -8,6 +8,9 @@ import {
 import { ChainError, type Hex } from "../../src/chain/source.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
 
+export const assetHubV271CodeHash =
+  "0x5b9c371580ba56cbd513442d2b47008edfd90902b7912596c7ff765e5ad50ce4"
+
 const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
   [
     assetHubGenesis,

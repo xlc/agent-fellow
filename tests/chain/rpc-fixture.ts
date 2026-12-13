@@ -121,6 +121,7 @@ export class RpcFixture {
   readonly connections = new Set<(message: JsonRpcMessage) => void>()
   best: FixtureBlock
   finalized: FixtureBlock
+  genesisHash?: Hex
   discard = 0
   storageSubscriptionId: string | number = "storage"
   pauseStorage = false
@@ -280,7 +281,7 @@ export class RpcFixture {
     try {
       switch (method) {
         case "chainSpec_v1_genesisHash":
-          ok(this.base.hash)
+          ok(this.genesisHash ?? this.base.hash)
           break
         case "state_subscribeStorage":
           ok(this.storageSubscriptionId)

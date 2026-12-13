@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { nativeTransferSchema } from "../chain/events.ts"
 import { blockIdentitySchema, hashSchema, idSchema } from "../types.ts"
 
 const receipt = z.strictObject({ messageId: z.string().min(1) })
@@ -27,30 +28,52 @@ const notice = z.discriminatedUnion("kind", [
     originalReceipt: receipt.optional(),
     replacement: blockIdentitySchema,
   }),
+  z.strictObject({
+    kind: z.literal("event"),
+    change: z.enum(["initial", "orphaned", "reinstated"]),
+    source: blockIdentitySchema,
+    transfer: nativeTransferSchema,
+    minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
+    branch: z.enum(["selected", "orphaned", "finalized"]),
+    originalDeliveryId: idSchema.optional(),
+  }),
 ])
 
-export const notificationDeliverySchema = z.strictObject({
+const delivery = z.strictObject({
   deliveryId: idSchema,
   notificationId: idSchema,
   destination: z.string().min(1),
   genesis: hashSchema,
   label: z.string().min(1),
-  checkId: idSchema,
-  revision: idSchema,
-  incidentId: idSchema,
+  checkId: idSchema.optional(),
+  revision: idSchema.optional(),
+  incidentId: idSchema.optional(),
   notice,
 })
-export const notificationRequestSchema = z.discriminatedUnion("operation", [
-  notificationDeliverySchema.extend({
-    operation: z.literal("send"),
-    attemptId: idSchema,
-  }),
-  notificationDeliverySchema.extend({
-    attemptId: idSchema,
-    operation: z.literal("reconcile"),
-    sendAttemptId: idSchema,
-  }),
-])
+function validEvidence({
+  notice,
+  incidentId,
+  revision,
+  checkId,
+}: z.output<typeof delivery>) {
+  return notice.kind === "event"
+    ? !incidentId && !revision && !checkId
+    : !!incidentId && !!revision && !!checkId
+}
+export const notificationDeliverySchema = delivery.refine(validEvidence)
+export const notificationRequestSchema = z
+  .discriminatedUnion("operation", [
+    delivery.extend({
+      operation: z.literal("send"),
+      attemptId: idSchema,
+    }),
+    delivery.extend({
+      attemptId: idSchema,
+      operation: z.literal("reconcile"),
+      sendAttemptId: idSchema,
+    }),
+  ])
+  .refine(validEvidence)
 export const notificationResultSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("delivered"),
@@ -65,6 +88,10 @@ export const notificationResultSchema = z.discriminatedUnion("status", [
 ])
 
 export type NotificationDelivery = z.output<typeof notificationDeliverySchema>
+export type EventNotice = Extract<
+  NotificationDelivery["notice"],
+  { kind: "event" }
+>
 export type NotificationRequest = z.output<typeof notificationRequestSchema>
 export type NotificationResult = z.output<typeof notificationResultSchema>
 

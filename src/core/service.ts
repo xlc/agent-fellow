@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import { type Config, monitorConfig } from "../config.ts"
 import {
   latestMonitorReceipt,
@@ -113,9 +114,14 @@ export async function startService(
     }
     blockedMonitors.add(chain.genesis)
   }
-  const notifications = new NotificationDispatcher(core, config, matrix, [
-    ...blockedMonitors,
-  ])
+  let eventsReady = false
+  const notifications = new NotificationDispatcher(
+    core,
+    config,
+    matrix,
+    [...blockedMonitors],
+    () => eventsReady,
+  )
   const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
   const forwarding = config.logForwarding.length
@@ -156,6 +162,14 @@ export async function startService(
               ? (line) => forwarding?.record("monitor", line, chain.genesis)
               : undefined,
             status(frame, session) {
+              if (chain.genesis === assetHubGenesis) {
+                if (frame.kind === "evaluation" && frame.phase === "started")
+                  eventsReady = false
+                if (frame.kind === "health") {
+                  eventsReady = frame.state.kind === "ready"
+                  if (eventsReady) notifications.notify()
+                }
+              }
               if (frame.kind === "health" && frame.state.kind === "ready") {
                 const { block, sequence } = frame.state
                 recordMonitorFinality(core, chain.genesis, frame.state)
@@ -171,6 +185,8 @@ export async function startService(
                 suppressed.clear()
               }
             },
+          }).finally(() => {
+            if (chain.genesis === assetHubGenesis) eventsReady = false
           })
         }),
       )

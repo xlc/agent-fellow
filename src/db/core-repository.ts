@@ -4,6 +4,7 @@ import { and, desc, eq, type SQL, sql } from "drizzle-orm"
 import { applyIncident } from "../core/incidents.ts"
 import {
   monitorPayload,
+  type ObservationEvent,
   type ObservationInput,
   type ObservationResult,
 } from "../core/observations.ts"
@@ -95,8 +96,26 @@ export function latestCheckResult(
   return frame?.kind === "result" ? frame : undefined
 }
 
+export function latestEvent(core: DatabaseConnection, event: ObservationEvent) {
+  const payload = core.db
+    .select({ payload: observations.payload })
+    .from(observations)
+    .where(
+      and(
+        eq(observations.genesis, event.genesis),
+        sql`json_extract(${observations.payload},'$.kind')='event'`,
+        sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
+        sql`json_extract(${observations.payload},'$.transfer.index')=${event.transfer.index}`,
+      ),
+    )
+    .orderBy(desc(observations.sequence))
+    .limit(1)
+    .get()?.payload
+  return payload?.kind === "event" ? payload : undefined
+}
+
 type ReceiptOptions = {
-  apply?: (observation: Observation) => undefined
+  apply?: (observation: Observation, firstEvent?: boolean) => undefined
   receivedAt?: number
 }
 
@@ -143,6 +162,49 @@ export function recordObservation(
         )
           throw new Error("Conflicting monitor receipt ID")
         return false
+      }
+      if (frame.kind === "event") {
+        const position = latestMonitorReceipt(core, frame.genesis)
+        if (
+          position &&
+          (position.sequence > frame.sequence ||
+            (position.sequence === frame.sequence &&
+              !isDeepStrictEqual(position.block, frame.block)))
+        )
+          throw new Error("Conflicting event checkpoint")
+        const previous = latestEvent(core, frame)
+        if (
+          (!previous &&
+            (frame.branch === "orphaned" ||
+              (frame.live && !isDeepStrictEqual(frame.block, frame.source)) ||
+              BigInt(frame.transfer.amount) < BigInt(frame.minimum))) ||
+          (previous &&
+            (previous.sequence >= frame.sequence ||
+              previous.branch === "finalized" ||
+              previous.branch === frame.branch ||
+              previous.minimum !== frame.minimum ||
+              previous.live !== frame.live ||
+              !isDeepStrictEqual(previous.source, frame.source) ||
+              !isDeepStrictEqual(previous.transfer, frame.transfer)))
+        )
+          throw new Error("Invalid event branch update")
+        const observation: Observation = {
+          genesis: frame.genesis,
+          id: frame.id,
+          sequence: frame.sequence,
+          blockHash: frame.block.hash,
+          blockNumber: frame.block.number,
+          checkId: null,
+          revision: null,
+          scriptState: null,
+          observedAt: receivedAt,
+          payload: frame,
+          orphaned: frame.branch === "orphaned",
+          incidentId: null,
+        }
+        core.db.insert(observations).values(observation).run()
+        apply?.(observation, !previous)
+        return true
       }
       let corrected: Observation | null = null
       if (frame.kind === "correction") {

@@ -12,7 +12,11 @@ type Ready = Pick<ReadyCheckpoint, "block" | "finalized">
 export class MonitorOutput {
   #tail = Promise.resolve()
   #cursor?: OutboxCursor
-  #target?: { sequence: number; ready: Ready | null }
+  #target?: {
+    sequence: number
+    evaluationSequence: number
+    ready: Ready | null
+  }
   #draining?: Promise<void>
   #ineligible = false
 
@@ -66,8 +70,12 @@ export class MonitorOutput {
   }
 
   /** Wake after commit. Startup replay passes null until a fresh evaluation commits. */
-  publish(sequence: number, ready: Ready | null) {
-    this.#target = { sequence, ready }
+  publish(
+    sequence: number,
+    ready: Ready | null,
+    evaluationSequence = sequence,
+  ) {
+    this.#target = { sequence, evaluationSequence, ready }
     this.#draining ??= Promise.resolve().then(() => this.#drain())
     return this.#draining
   }
@@ -92,7 +100,7 @@ export class MonitorOutput {
             state: {
               kind: "ready",
               ...target.ready,
-              sequence: target.sequence,
+              sequence: target.evaluationSequence,
             },
           })
         })

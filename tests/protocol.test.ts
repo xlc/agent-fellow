@@ -4,6 +4,7 @@ import {
   type CoreFrame,
   type DurableFrame,
   decodeMonitorReceipt,
+  type EventFrame,
   encodeFrame,
   type MonitorFrame,
   MonitorReadiness,
@@ -80,6 +81,47 @@ test("monitor frames round-trip all outcomes across split UTF-8 and combined inp
       ),
     ),
   ).toEqual(frames)
+})
+
+test("a durable event can advance receipt ordering without changing accounting readiness", () => {
+  const session = new MonitorReadiness(genesis, 100, 100, () => 0)
+  const event: EventFrame = {
+    kind: "event",
+    version,
+    genesis,
+    id: "event-a",
+    sequence: result.sequence + 1,
+    block: result.block,
+    source: result.block,
+    live: true,
+    branch: "selected",
+    minimum: "10",
+    transfer: {
+      index: 0,
+      phase: { type: "Initialization" },
+      from: "Alice",
+      to: "Bob",
+      amount: "10",
+    },
+  }
+  session.observe(result)
+  session.observe(ready)
+  const canPause = () =>
+    session.allowsAccountingViolation(
+      result,
+      result.checkId,
+      result.revision,
+      10,
+      result.observedAt,
+    )
+  expect(canPause()).toBe(true)
+  const received = decodeMonitorReceipt(encodeFrame(event), genesis)
+  expect(received).toEqual(event)
+  session.observe(received)
+  expect(canPause()).toBe(true)
+  session.observe(syncing)
+  session.observe(received)
+  expect(canPause()).toBe(false)
 })
 
 test("core frames require init first and bind ACKs and shutdown to its genesis", async () => {

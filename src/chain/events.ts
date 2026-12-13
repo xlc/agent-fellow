@@ -33,13 +33,14 @@ const transfer = z.object({
   amount: z.bigint().nonnegative(),
 })
 
-export type NativeTransfer = {
-  index: number
-  phase: z.output<typeof phase>
-  from: string
-  to: string
-  amount: string
-}
+export const nativeTransferSchema = z.strictObject({
+  index: z.int().nonnegative(),
+  phase,
+  from: z.string().min(1).max(64),
+  to: z.string().min(1).max(64),
+  amount: z.string().regex(/^(?:0|[1-9][0-9]{0,38})$/),
+})
+export type NativeTransfer = z.output<typeof nativeTransferSchema>
 
 export function eventDecoder(encoded: Uint8Array) {
   const metadata = unifyMetadata(decAnyMetadata(encoded))

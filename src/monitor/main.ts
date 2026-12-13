@@ -32,10 +32,29 @@ export async function followSelectedHeads(
   let wake = Promise.withResolvers<void>()
   let finalityDirty = true
   let candidate: MonitorCheckpoint | undefined
+  let verified: BlockRef | undefined
+  let published = 0
   const notify = () => wake.resolve()
   const fail = (error: unknown) => stop.abort(error)
   const revoke = () => {
     void output.revoke().catch(fail)
+  }
+  function publishReady() {
+    if (!candidate || !verified || finalityDirty) return
+    const position = repo.readCheckpoint()
+    const active = position.active
+    if (active?.best.block.hash !== source.getBestHead().hash || !active) return
+    published = position.sequence
+    void output
+      .publish(
+        position.sequence,
+        {
+          block: identity(active.best.block),
+          finalized: identity(active.finalized),
+        },
+        candidate.sequence,
+      )
+      .catch(fail)
   }
   async function receive() {
     for await (const event of source.heads(signal)) {
@@ -59,6 +78,8 @@ export async function followSelectedHeads(
             AbortSignal.any([signal, scan.signal]),
           )
           scan = undefined
+          if (scanned && repo.readCheckpoint().sequence > published)
+            publishReady()
           if (
             scanned ||
             buffer.pending ||
@@ -90,7 +111,6 @@ export async function followSelectedHeads(
         signal,
         AbortSignal.timeout(monitorLimits.evaluationTimeoutMs),
       ])
-      let finalized: BlockRef | undefined
       try {
         if (buffer.pending) {
           await buffer.runNext(bounded, async (run) => {
@@ -104,21 +124,12 @@ export async function followSelectedHeads(
         }
         const boundary = source.getFinalizedHead()
         finalityDirty = false
-        finalized = await writer.advanceFinality(boundary, bounded)
+        verified = await writer.advanceFinality(boundary, bounded)
         bounded.throwIfAborted()
       } finally {
         await output.evaluation("finished")
       }
-      if (candidate && finalized && !finalityDirty) {
-        const committed = candidate.active?.best.block
-        if (committed?.hash === source.getBestHead().hash)
-          void output
-            .publish(candidate.sequence, {
-              block: identity(committed),
-              finalized: identity(finalized),
-            })
-            .catch(fail)
-      }
+      publishReady()
     }
   }
   signal.addEventListener("abort", notify, { once: true })

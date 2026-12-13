@@ -468,8 +468,11 @@ export class StateRepository {
         .set({ finalized })
         .where(eq(checkpoint.singleton, 1))
         .run()
-      if (eventBranches?.length) this.events.branches(eventBranches)
-      return { ...current, active: { ...active, finalized } }
+      const scans = eventBranches?.length
+        ? this.events.branches(eventBranches)
+        : []
+      const sequence = this.commitEventReceipts(current, scans)
+      return { ...current, sequence, active: { ...active, finalized } }
     })
   }
 
@@ -520,16 +523,27 @@ export class StateRepository {
       throw new Error("Monitor result sequence exhausted")
     for (const change of input.changes) this.writeRaw(generation, change)
     this.assertRuntimes(input.best.runtimes)
-    this.writeResults(sequence, input, retainedHeight, repair?.orphaned)
+    const ordinal = this.writeResults(
+      sequence,
+      input,
+      retainedHeight,
+      repair?.orphaned,
+    )
     if (input.scanEvents !== undefined)
       this.events.configure(input.scanEvents, input.best.block.number)
-    if (input.eventBranches?.length) this.events.branches(input.eventBranches)
+    if (input.eventBranches?.length)
+      this.writeEventReceipts(
+        sequence,
+        input.best.block,
+        this.events.branches(input.eventBranches),
+        ordinal,
+      )
     if (input.syncEvent)
       this.db.insert(syncEvents).values(input.syncEvent).run()
     const active = { generation, best: input.best, finalized: input.finalized }
     this.db
       .update(checkpoint)
-      .set({ ...active, sequence })
+      .set({ ...active, sequence, evaluationSequence: sequence })
       .where(eq(checkpoint.singleton, 1))
       .run()
     return { genesis: this.genesis, sequence, active }
@@ -537,13 +551,61 @@ export class StateRepository {
 
   recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
     this.transaction(() => {
-      this.expectCheckpoint(expected)
-      this.events.record(scan)
+      const current = this.expectCheckpoint(expected)
+      const stored = this.events.record(scan)
+      if (stored) this.commitEventReceipts(current, [stored])
     })
   }
 
   compactEventScans() {
     return this.transaction(() => this.events.compact())
+  }
+
+  private commitEventReceipts(
+    current: MonitorCheckpoint,
+    scans: readonly EventScan[],
+  ) {
+    if (!scans.some(({ matches }) => matches.length)) return current.sequence
+    const active = this.requireActive(current)
+    const sequence = current.sequence + 1
+    if (!Number.isSafeInteger(sequence))
+      throw new Error("Monitor result sequence exhausted")
+    this.writeEventReceipts(sequence, active.best.block, scans, 0)
+    this.db
+      .update(checkpoint)
+      .set({ sequence })
+      .where(eq(checkpoint.singleton, 1))
+      .run()
+    return sequence
+  }
+
+  private writeEventReceipts(
+    sequence: number,
+    best: BlockRef,
+    scans: readonly EventScan[],
+    start: number,
+  ) {
+    let ordinal = start
+    for (const scan of scans) {
+      for (const transfer of scan.matches) {
+        this.outbox.enqueue(
+          {
+            version: PROTOCOL_VERSION,
+            genesis: this.genesis,
+            sequence,
+            block: { hash: best.hash, number: best.number },
+            kind: "event",
+            id: `${this.genesis}:${sequence}:${ordinal}`,
+            source: { hash: scan.hash, number: scan.height },
+            transfer,
+            minimum: scan.minimum,
+            branch: scan.branch,
+            live: scan.live,
+          },
+          ordinal++,
+        )
+      }
+    }
   }
 
   private writeResults(
@@ -611,6 +673,7 @@ export class StateRepository {
           .run()
       }
     }
+    return ordinal
   }
 
   private writeRaw(generation: string, change: StorageChange) {

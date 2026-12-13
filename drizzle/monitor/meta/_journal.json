@@ -15,6 +15,13 @@
       "when": 1797162033617,
       "tag": "0001_event_scans",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797162661704,
+      "tag": "0002_evaluation_position",
+      "breakpoints": true
     }
   ]
 }

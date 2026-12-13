@@ -18,6 +18,7 @@ import {
   recoverNotifications,
 } from "./actions.ts"
 import { issueForResult } from "./chat-commands.ts"
+import { eventRoute } from "./event-notices.ts"
 import {
   runBundledNotification,
   runPlainNotification,
@@ -68,6 +69,7 @@ export class NotificationDispatcher {
     private readonly config: Config,
     private readonly matrix = new Map<string, MatrixCommands>(),
     private readonly blockedMonitors: readonly Hex[] = [],
+    private readonly eventsReady = () => true,
   ) {}
 
   notify() {
@@ -79,7 +81,7 @@ export class NotificationDispatcher {
     text: string,
     signal: AbortSignal,
   ): Promise<boolean | undefined> {
-    const due = nextNotificationDue(this.core, this.blockedMonitors)
+    const due = this.#nextDue()
     if (this.#delivering || (due != null && due <= Date.now())) return
     const route = this.config.notifications.find(
       ({ id }) => id === notificationId,
@@ -127,6 +129,8 @@ export class NotificationDispatcher {
         Date.now(),
         this.config.knownIssues,
         this.blockedMonitors,
+        eventRoute(this.config)?.route,
+        this.eventsReady(),
       )
       if (!claimed) {
         await this.#wait(signal)
@@ -188,7 +192,7 @@ export class NotificationDispatcher {
   }
 
   #wait(signal: AbortSignal): Promise<void> {
-    const due = nextNotificationDue(this.core, this.blockedMonitors)
+    const due = this.#nextDue()
     return new Promise((resolve) => {
       const wake = () => {
         clearTimeout(timer)
@@ -207,5 +211,14 @@ export class NotificationDispatcher {
       signal.addEventListener("abort", wake, { once: true })
       if (signal.aborted) wake()
     })
+  }
+
+  #nextDue() {
+    return nextNotificationDue(
+      this.core,
+      this.blockedMonitors,
+      eventRoute(this.config)?.route,
+      this.eventsReady(),
+    )
   }
 }

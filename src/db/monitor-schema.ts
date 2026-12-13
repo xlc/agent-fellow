@@ -35,6 +35,7 @@ export const checkpoint = sqliteTable(
     best: text({ mode: "json" }).$type<HeadContext>(),
     finalized: text({ mode: "json" }).$type<BlockRef>(),
     sequence: integer().notNull(),
+    evaluationSequence: integer("evaluation_sequence").notNull().default(0),
   },
   (t) => [
     check("checkpoint_singleton", sql`${t.singleton} = 1`),

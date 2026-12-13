@@ -65,6 +65,7 @@ export function updatePausePlans(
 ) {
   if (observation.scriptState !== null) return
   const frame = observation.payload
+  if (frame.kind === "event") return
   if (frame.kind === "correction") {
     core.native.run(
       "UPDATE actions SET status='superseded' WHERE kind='pause' AND status IN ('pending','blocked','dry-run') AND genesis=? AND evidence=?",
@@ -153,7 +154,9 @@ function authorizedPlan(
   now: number,
 ) {
   const frame = row.payload
-  if (frame.kind !== "result" || !row.checkId || !revision) return
+  if (frame.kind !== "result" || !row.checkId || !revision || !row.incident)
+    return
+  const incident = row.incident
   if (
     !session.allowsAccountingViolation(
       frame,
@@ -165,7 +168,7 @@ function authorizedPlan(
   )
     return
   return configuredPlans(config, frame).find(
-    (plan) => planKey(row.incident, plan) === row.identity,
+    (plan) => planKey(incident, plan) === row.identity,
   )
 }
 

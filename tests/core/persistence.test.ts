@@ -122,6 +122,9 @@ test("core receipt and action history survive reopen as one transaction", () => 
       expect(recordFrame(reopened, result)).toBe(false)
       expect(reopened.db.select().from(actions).get()?.evidence).toBe(result.id)
       expect(reopened.db.select().from(attempts).get()?.status).toBe("running")
+      expect(reopened.native.query("PRAGMA foreign_key_check").all()).toEqual(
+        [],
+      )
     } finally {
       reopened.close()
     }

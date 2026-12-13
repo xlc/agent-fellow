@@ -1,5 +1,5 @@
 import type { CheckOutcome, Hex } from "../types.ts"
-import type { DurableFrame } from "./protocol.ts"
+import type { DurableFrame, EventFrame } from "./protocol.ts"
 
 type ObservationIdentity = {
   id: string
@@ -30,10 +30,17 @@ export type ObservationCorrection = ObservationIdentity & {
   orphanedResultId: string
 }
 
-export type ObservationPayload = ObservationResult | ObservationCorrection
+export type ObservationEvent = Omit<EventFrame, "version">
+export type ObservationPayload =
+  | ObservationResult
+  | ObservationCorrection
+  | ObservationEvent
 
 export type ObservationInput =
-  | { source: "monitor"; payload: MonitorResult | ObservationCorrection }
+  | {
+      source: "monitor"
+      payload: MonitorResult | ObservationCorrection | ObservationEvent
+    }
   | { source: "executable"; payload: ExecutableResult | ObservationCorrection }
 
 export function monitorPayload({

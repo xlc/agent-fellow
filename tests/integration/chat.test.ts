@@ -170,7 +170,8 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
 
     observe("other-revision", 6, violation, "3")
     const send = claimNotification(core, 42)?.request
-    if (!send) throw new Error("Other revision did not alert")
+    if (send?.notice.kind !== "alert")
+      throw new Error("Other revision did not alert")
     expect(send.notice.resultId).toBe("other-revision")
     finishNotification(
       core,

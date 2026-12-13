@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import {
   type AnySQLiteColumn,
+  check,
   foreignKey,
   index,
   integer,
@@ -45,6 +46,14 @@ export const observations = sqliteTable(
     index("observations_monitor_sequence")
       .on(t.genesis, t.sequence)
       .where(sql`${t.scriptState} IS NULL`),
+    index("observations_event_sequence")
+      .on(
+        t.genesis,
+        sql`json_extract(${t.payload},'$.source.hash')`,
+        sql`json_extract(${t.payload},'$.transfer.index')`,
+        t.sequence,
+      )
+      .where(sql`json_extract(${t.payload},'$.kind')='event'`),
     index("observations_check_pass")
       .on(t.genesis, t.checkId, t.sequence)
       .where(sql`orphaned=0 AND script_state IS NOT 'pending'
@@ -86,9 +95,7 @@ export const actions = sqliteTable(
   {
     id: text().primaryKey().notNull(),
     dedupKey: text("dedup_key").notNull(),
-    incidentId: text("incident_id")
-      .references(() => incidents.id)
-      .notNull(),
+    incidentId: text("incident_id").references(() => incidents.id),
     ruleId: text("rule_id").notNull(),
     genesis: text().$type<Hex>().notNull(),
     evidence: text().notNull(),
@@ -115,6 +122,13 @@ export const actions = sqliteTable(
     }).$type<JsonValue>(),
   },
   (t) => [
+    check(
+      "actions_evidence_scope",
+      sql`CASE
+      WHEN json_extract(${t.intent},'$.notice.kind')='event' THEN
+        ${t.incidentId} IS NULL AND ${t.kind} IN ('notify','correction')
+      ELSE ${t.incidentId} IS NOT NULL END`,
+    ),
     foreignKey({
       columns: [t.genesis, t.evidence],
       foreignColumns: [observations.genesis, observations.id],

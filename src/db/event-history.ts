@@ -61,17 +61,20 @@ export class EventHistory {
   }
 
   branches(changes: readonly EventBranch[]) {
-    for (const { hash, branch } of changes)
+    const updated = changes.flatMap(({ hash, branch }) =>
       this.db
         .update(eventScans)
         .set({ branch })
         .where(eq(eventScans.hash, hash))
-        .run()
+        .returning()
+        .all(),
+    )
     this.compact()
+    return updated
   }
 
   record(scan: EventScan) {
-    this.db
+    const stored = this.db
       .insert(eventScans)
       .values(scan)
       .onConflictDoUpdate({
@@ -79,8 +82,10 @@ export class EventHistory {
         set: scan,
         setWhere: sql`${eventScans.error} is not null`,
       })
-      .run()
+      .returning()
+      .get()
     this.compact()
+    return stored
   }
 
   compact(): boolean {

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { nativeTransferSchema } from "../chain/events.ts"
 import { monitorConfigSchema } from "../config.ts"
 import {
   blockIdentitySchema,
@@ -41,6 +42,24 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     orphanedResultId: idSchema,
   }),
+  z
+    .strictObject({
+      ...envelope,
+      ...checkpoint,
+      kind: z.literal("event"),
+      id: idSchema,
+      source: blockIdentitySchema,
+      transfer: nativeTransferSchema,
+      minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
+      branch: z.enum(["selected", "orphaned", "finalized"]),
+      live: z.boolean(),
+    })
+    .refine(
+      ({ source, block, branch }) =>
+        branch === "orphaned" ||
+        source.number < block.number ||
+        sameBlock(source, block),
+    ),
   z.strictObject({
     ...envelope,
     kind: z.literal("health"),
@@ -86,8 +105,9 @@ export type CoreFrame = z.output<typeof coreFrameSchema>
 export type ResultFrame = Extract<MonitorFrame, { kind: "result" }>
 export type DurableFrame = Extract<
   MonitorFrame,
-  { kind: "result" | "correction" }
+  { kind: "result" | "correction" | "event" }
 >
+export type EventFrame = Extract<DurableFrame, { kind: "event" }>
 type AckFrame = Extract<CoreFrame, { kind: "ack" }>
 export type ReadyCheckpoint = Extract<
   Extract<MonitorFrame, { kind: "health" }>["state"],
@@ -219,9 +239,16 @@ export function decodeMonitorReceipt(
   if (newline < 0) throw new ProtocolError("truncated-frame")
   if (newline !== bytes.length - 1) throw new ProtocolError("unexpected-frame")
   const frame = parseMonitorLine(bytes.subarray(0, newline), genesis)
-  if (frame.kind !== "result" && frame.kind !== "correction")
-    throw new ProtocolError("unexpected-frame")
+  if (!isDurable(frame)) throw new ProtocolError("unexpected-frame")
   return frame
+}
+
+function isDurable(frame: MonitorFrame): frame is DurableFrame {
+  return (
+    frame.kind === "result" ||
+    frame.kind === "correction" ||
+    frame.kind === "event"
+  )
 }
 
 type Checkpoint = Pick<ResultFrame, "sequence" | "block">
@@ -262,6 +289,8 @@ export class MonitorReadiness {
     switch (frame.kind) {
       case "heartbeat":
         this.heartbeatDeadline = now + this.heartbeatTimeoutMs
+        return
+      case "event":
         return
       case "evaluation": {
         const entering = frame.phase === "started"
@@ -361,7 +390,7 @@ export async function receiveMonitor(
   try {
     for await (const frame of readMonitorFrames(input, readiness.genesis)) {
       readiness.observe(frame)
-      if (frame.kind === "result" || frame.kind === "correction") {
+      if (isDurable(frame)) {
         await handlers.record(frame)
         await handlers.ack({
           version: PROTOCOL_VERSION,

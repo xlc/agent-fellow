@@ -15,6 +15,34 @@ const blockLabel = (block: { number: number; hash: string }) =>
 
 export function renderNotification(delivery: NotificationDelivery) {
   const { notice } = delivery
+  if (notice.kind === "event") {
+    function dot(plancks: string) {
+      const padded = plancks.padStart(11, "0")
+      const fraction = padded.slice(-10).replace(/0+$/, "")
+      return fraction
+        ? `${padded.slice(0, -10)}.${fraction}`
+        : padded.slice(0, -10)
+    }
+    const title =
+      notice.change === "orphaned"
+        ? "DOT transfer orphaned"
+        : notice.change === "reinstated"
+          ? "DOT transfer reinstated"
+          : "Large DOT transfer"
+    const lines = [
+      title,
+      `${singleLine(delivery.label, 96)} ${delivery.genesis}`,
+      `${dot(notice.transfer.amount)} DOT (minimum ${dot(notice.minimum)} DOT)`,
+      `From ${singleLine(notice.transfer.from, 64)} to ${singleLine(notice.transfer.to, 64)}`,
+      `Observed block ${blockLabel(notice.source)}`,
+      `Event ${notice.transfer.index}${notice.transfer.phase.type === "ApplyExtrinsic" ? `, extrinsic ${notice.transfer.phase.value}` : ""}`,
+      `Branch ${notice.branch === "selected" ? "provisional" : notice.branch}`,
+      `Delivery ${delivery.deliveryId}`,
+    ]
+    if (notice.originalDeliveryId)
+      lines.push(`Original delivery ${notice.originalDeliveryId}`)
+    return lines.join("\n")
+  }
   const title =
     notice.kind === "correction"
       ? "Fork correction"

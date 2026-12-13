@@ -63,7 +63,7 @@ function nextAlert(
   return history.lastFinishedAt <= reminderCutoff ? "reminder" : null
 }
 
-function queueDelivery(
+export function queueDelivery(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
   action: Pick<
@@ -80,9 +80,14 @@ function queueDelivery(
     .values({
       ...action,
       id: delivery.deliveryId,
-      incidentId: delivery.incidentId,
+      incidentId: delivery.incidentId ?? null,
       genesis: delivery.genesis,
-      kind: delivery.notice.kind === "alert" ? "notify" : "correction",
+      kind:
+        delivery.notice.kind === "alert" ||
+        (delivery.notice.kind === "event" &&
+          delivery.notice.change === "initial")
+          ? "notify"
+          : "correction",
       destination: delivery.destination,
       intent: delivery,
       status: "pending",
@@ -192,7 +197,7 @@ export function orphanCorrection(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
 ): ObservationCorrection | null {
-  if (delivery.notice.kind !== "alert") return null
+  if (delivery.notice.kind !== "alert" || !delivery.checkId) return null
   const original = core.db
     .select({
       orphaned: observations.orphaned,

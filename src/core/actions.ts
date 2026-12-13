@@ -1,4 +1,4 @@
-import { and, eq, notInArray, or, sql } from "drizzle-orm"
+import { and, eq, isNotNull, ne, notInArray, or, sql } from "drizzle-orm"
 import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
@@ -11,6 +11,7 @@ import {
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
+import { eventNotice, syncEventDelivery } from "./event-notices.ts"
 import { hasConfiguredSuppression } from "./known-issues.ts"
 
 const notificationEvidence = and(
@@ -18,14 +19,36 @@ const notificationEvidence = and(
   eq(observations.id, actions.evidence),
 )
 
-function dispatchableNotifications(blockedMonitors: readonly Hex[]) {
+type EventRoute = Pick<Notification, "id" | "providerId" | "destination">
+
+function dispatchableNotifications(
+  blockedMonitors: readonly Hex[],
+  eventRoute?: EventRoute,
+  eventsReady = true,
+) {
   return and(
     sql`${actions.kind} IN ('notify','correction')`,
     sql`${actions.status} IN ('pending','unknown')`,
     sql`${observations.scriptState} IS NOT 'pending' AND ${observations.scriptState} IS NOT 'recheck'`,
+    eventsReady
+      ? undefined
+      : or(isNotNull(actions.incidentId), ne(actions.status, "pending")),
+    or(
+      isNotNull(actions.incidentId),
+      ne(actions.kind, "notify"),
+      ne(actions.status, "pending"),
+      eventRoute &&
+        and(
+          eq(actions.notificationProviderId, eventRoute.providerId),
+          eq(actions.destination, eventRoute.destination),
+          sql`json_extract(${actions.intent},'$.notificationId')=${eventRoute.id}`,
+        ),
+    ),
     blockedMonitors.length
       ? or(
-          sql`${actions.kind} != 'notify' OR ${actions.status} != 'pending' OR ${observations.scriptState} IS NOT NULL`,
+          and(isNotNull(actions.incidentId), ne(actions.kind, "notify")),
+          ne(actions.status, "pending"),
+          isNotNull(observations.scriptState),
           notInArray(actions.genesis, [...blockedMonitors]),
         )
       : undefined,
@@ -35,12 +58,14 @@ function dispatchableNotifications(blockedMonitors: readonly Hex[]) {
 export function nextNotificationDue(
   core: DatabaseConnection,
   blockedMonitors: readonly Hex[] = [],
+  eventRoute?: EventRoute,
+  eventsReady = true,
 ) {
   return core.db
     .select({ due: sql<number | null>`min(${actions.nextAttemptAt})` })
     .from(actions)
     .innerJoin(observations, notificationEvidence)
-    .where(dispatchableNotifications(blockedMonitors))
+    .where(dispatchableNotifications(blockedMonitors, eventRoute, eventsReady))
     .get()?.due
 }
 
@@ -50,6 +75,8 @@ export function claimNotification(
   now: number,
   knownIssues: readonly KnownIssue[] = [],
   blockedMonitors: readonly Hex[] = [],
+  eventRoute?: EventRoute,
+  eventsReady = true,
 ): { request: NotificationRequest; providerId: string | null } | null {
   return core.native
     .transaction(() => {
@@ -59,7 +86,7 @@ export function claimNotification(
         .innerJoin(observations, notificationEvidence)
         .where(
           and(
-            dispatchableNotifications(blockedMonitors),
+            dispatchableNotifications(blockedMonitors, eventRoute, eventsReady),
             sql`${actions.nextAttemptAt}<=${now}`,
           ),
         )
@@ -70,18 +97,25 @@ export function claimNotification(
         )
         .limit(1)
       let row = due.get()
+      let event: ReturnType<typeof syncEventDelivery> | undefined
       // Pending sends can be dropped. Unknown sends still need reconciliation.
-      while (
-        row?.action.kind === "notify" &&
-        row.action.status === "pending" &&
-        row.evidence.kind === "result" &&
-        hasConfiguredSuppression(knownIssues, row.evidence)
-      ) {
-        core.db
-          .update(actions)
-          .set({ status: "superseded", nextAttemptAt: null })
-          .where(eq(actions.id, row.action.id))
-          .run()
+      while (row?.action.status === "pending") {
+        if (row.evidence.kind === "event") {
+          event = syncEventDelivery(core, row.evidence, now)
+          const current = due.get()
+          if (current?.action.id === row.action.id) break
+          event = undefined
+        } else if (
+          row.action.kind === "notify" &&
+          row.evidence.kind === "result" &&
+          hasConfiguredSuppression(knownIssues, row.evidence)
+        ) {
+          core.db
+            .update(actions)
+            .set({ status: "superseded", nextAttemptAt: null })
+            .where(eq(actions.id, row.action.id))
+            .run()
+        } else break
         row = due.get()
       }
       if (!row) return null
@@ -107,6 +141,12 @@ export function claimNotification(
         request = reconcileRequest(original, attemptId)
       } else {
         const delivery = notificationDeliverySchema.parse(action.intent)
+        if (event && delivery.notice.kind === "event")
+          delivery.notice = eventNotice(
+            event,
+            delivery.notice.change,
+            delivery.notice.originalDeliveryId,
+          )
         const correction = orphanCorrection(core, delivery)
         if (correction && delivery.notice.kind === "alert")
           delivery.notice.branch = {
@@ -211,6 +251,21 @@ export function finishNotification(
         .set({ status, nextAttemptAt })
         .where(eq(actions.id, action.id))
         .run()
+      if (request.notice.kind === "event") {
+        const evidence = core.db
+          .select({ payload: observations.payload })
+          .from(observations)
+          .where(
+            and(
+              eq(observations.genesis, action.genesis),
+              eq(observations.id, action.evidence),
+            ),
+          )
+          .get()?.payload
+        if (evidence?.kind !== "event")
+          throw new Error("Missing transfer delivery evidence")
+        syncEventDelivery(core, evidence, now)
+      }
       return true
     })
     .immediate()

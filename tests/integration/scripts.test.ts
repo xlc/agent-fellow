@@ -245,6 +245,7 @@ test("a second chain delivers through an outage while the CLI recovers an offlin
     await until("independent chain alert", () =>
       deliveredNotifications(db).some((r) => r.genesis === other.base.hash),
     )
+    if (alert.notice.kind !== "alert") throw new Error("Expected script alert")
     expect(
       db
         .query("SELECT script_state FROM observations WHERE id=?")

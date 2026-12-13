@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { nativeTransferSchema } from "../chain/events.ts"
+import { transferEvidenceSchema } from "../chain/event-evidence.ts"
 import { monitorConfigSchema } from "../config.ts"
 import {
   blockIdentitySchema,
@@ -42,16 +42,12 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     orphanedResultId: idSchema,
   }),
-  z
-    .strictObject({
+  transferEvidenceSchema
+    .extend({
       ...envelope,
       ...checkpoint,
       kind: z.literal("event"),
       id: idSchema,
-      source: blockIdentitySchema,
-      transfer: nativeTransferSchema,
-      minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
-      branch: z.enum(["selected", "orphaned", "finalized"]),
       live: z.boolean(),
     })
     .refine(

@@ -96,16 +96,23 @@ export function latestCheckResult(
   return frame?.kind === "result" ? frame : undefined
 }
 
-export function latestEvent(core: DatabaseConnection, event: ObservationEvent) {
+export function latestEvent(
+  core: DatabaseConnection,
+  {
+    genesis,
+    source,
+    transfer,
+  }: Pick<ObservationEvent, "genesis" | "source" | "transfer">,
+) {
   const payload = core.db
     .select({ payload: observations.payload })
     .from(observations)
     .where(
       and(
-        eq(observations.genesis, event.genesis),
+        eq(observations.genesis, genesis),
         sql`json_extract(${observations.payload},'$.kind')='event'`,
-        sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
-        sql`json_extract(${observations.payload},'$.transfer.index')=${event.transfer.index}`,
+        sql`json_extract(${observations.payload},'$.source.hash')=${source.hash}`,
+        sql`json_extract(${observations.payload},'$.transfer.index')=${transfer.index}`,
       ),
     )
     .orderBy(desc(observations.sequence))

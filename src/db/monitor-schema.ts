@@ -10,7 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core"
-import type { NativeTransfer } from "../chain/events.ts"
+import type { NativeTransfer } from "../chain/event-evidence.ts"
 import type { BlockRef } from "../chain/source.ts"
 import type { Hex, JsonValue } from "../types.ts"
 import type {

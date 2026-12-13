@@ -12,35 +12,24 @@ import {
 } from "@polkadot-api/substrate-bindings"
 import { z } from "zod"
 import { decodeStorageValue } from "./codecs.ts"
+import { eventPhaseSchema, type NativeTransfer } from "./event-evidence.ts"
 import { bytes, fromHex } from "./rpc.ts"
 import { ChainError } from "./source.ts"
 
-const phase = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ApplyExtrinsic"), value: z.int().nonnegative() }),
-  z.object({ type: z.literal("Initialization") }),
-  z.object({ type: z.literal("Finalization") }),
-])
 const runtimeEvent = z.object({
   type: z.string(),
   value: z.object({ type: z.string(), value: z.unknown().optional() }),
 })
 export type RuntimeEvent = z.output<typeof runtimeEvent>
 
-const records = z.array(z.object({ phase, event: runtimeEvent }))
+const records = z.array(
+  z.object({ phase: eventPhaseSchema, event: runtimeEvent }),
+)
 const transfer = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
   amount: z.bigint().nonnegative(),
 })
-
-export const nativeTransferSchema = z.strictObject({
-  index: z.int().nonnegative(),
-  phase,
-  from: z.string().min(1).max(64),
-  to: z.string().min(1).max(64),
-  amount: z.string().regex(/^(?:0|[1-9][0-9]{0,38})$/),
-})
-export type NativeTransfer = z.output<typeof nativeTransferSchema>
 
 export function eventDecoder(encoded: Uint8Array) {
   const metadata = unifyMetadata(decAnyMetadata(encoded))

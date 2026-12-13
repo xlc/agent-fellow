@@ -244,7 +244,7 @@ test("a stopped monitor repair preserves receipts and replays an orphan correcti
       sequence: 1,
     })
     handleResult(core, config, violation, 11)
-    expect(nextNotificationDue(core, [genesis])).toBeNull()
+    expect(nextNotificationDue(core, { blockedMonitors: [genesis] })).toBeNull()
     const delivery = claimNotification(core, 11)
     if (!delivery) throw new Error("Missing original notification")
     finishNotification(

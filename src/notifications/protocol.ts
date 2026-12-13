@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { nativeTransferSchema } from "../chain/events.ts"
+import { transferEvidenceSchema } from "../chain/event-evidence.ts"
 import { blockIdentitySchema, hashSchema, idSchema } from "../types.ts"
 
 const receipt = z.strictObject({ messageId: z.string().min(1) })
@@ -28,13 +28,9 @@ const notice = z.discriminatedUnion("kind", [
     originalReceipt: receipt.optional(),
     replacement: blockIdentitySchema,
   }),
-  z.strictObject({
+  transferEvidenceSchema.extend({
     kind: z.literal("event"),
     change: z.enum(["initial", "orphaned", "reinstated"]),
-    source: blockIdentitySchema,
-    transfer: nativeTransferSchema,
-    minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
-    branch: z.enum(["selected", "orphaned", "finalized"]),
     originalDeliveryId: idSchema.optional(),
   }),
 ])

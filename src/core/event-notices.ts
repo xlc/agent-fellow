@@ -1,7 +1,6 @@
 import { and, eq, sql } from "drizzle-orm"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { latestEvent } from "../db/core-repository.ts"
 import { actions } from "../db/core-schema.ts"
 import {
   type EventNotice,
@@ -21,7 +20,7 @@ function scope(event: ObservationEvent) {
   return ["event", event.genesis, event.source.hash, event.transfer.index]
 }
 
-export function eventNotice(
+function eventNotice(
   event: ObservationEvent,
   change: EventNotice["change"],
   originalDeliveryId?: string,
@@ -75,11 +74,9 @@ export function queueInitialEvent(
 /** Reconcile durable delivery intent to the occurrence's latest visible branch. */
 export function syncEventDelivery(
   core: DatabaseConnection,
-  evidence: ObservationEvent,
+  event: ObservationEvent,
   now: number,
 ) {
-  const event = latestEvent(core, evidence)
-  if (!event) throw new Error("Missing transfer evidence")
   const base = scope(event)
   const prefix = JSON.stringify(base).slice(0, -1)
   const history = core.db
@@ -94,8 +91,9 @@ export function syncEventDelivery(
     .orderBy(sql`rowid DESC`)
     .all()
   const initial = history.find(({ kind }) => kind === "notify")
-  if (!initial) return event
+  if (!initial) return
   const last = history.find(({ status }) => status === "done")
+  const pending = history.find(({ status }) => status === "pending")
   const uncertain = history.some(
     ({ status }) => status === "running" || status === "unknown",
   )
@@ -103,35 +101,25 @@ export function syncEventDelivery(
     last && notificationDeliverySchema.parse(last.intent).notice
   const lastOrphaned =
     lastNotice?.kind === "event" && lastNotice.change === "orphaned"
-  const desired: EventNotice["change"] | undefined =
-    event.branch === "orphaned"
-      ? last && !lastOrphaned
-        ? "orphaned"
-        : undefined
-      : lastOrphaned
-        ? "reinstated"
-        : !last
-          ? "initial"
-          : undefined
-  let queued = false
-  for (const row of history) {
-    if (row.status !== "pending") continue
-    const notice = notificationDeliverySchema.parse(row.intent).notice
-    if (
-      !queued &&
-      !uncertain &&
-      notice.kind === "event" &&
-      notice.change === desired
-    ) {
-      queued = true
-    } else
-      core.db
-        .update(actions)
-        .set({ status: "superseded", nextAttemptAt: null })
-        .where(eq(actions.id, row.id))
-        .run()
+  let desired: EventNotice["change"] | undefined
+  if (!uncertain) {
+    if (event.branch === "orphaned") {
+      if (last && !lastOrphaned) desired = "orphaned"
+    } else if (lastOrphaned) desired = "reinstated"
+    else if (!last) desired = "initial"
   }
-  if (queued || uncertain || !desired) return event
+
+  // The receipt and attempt transactions keep at most one pending action per occurrence.
+  if (pending) {
+    const notice = notificationDeliverySchema.parse(pending.intent).notice
+    if (notice.kind === "event" && notice.change === desired) return
+    core.db
+      .update(actions)
+      .set({ status: "superseded", nextAttemptAt: null })
+      .where(eq(actions.id, pending.id))
+      .run()
+  }
+  if (!desired) return
   if (desired === "initial") {
     if (initial.status === "superseded")
       core.db
@@ -139,7 +127,7 @@ export function syncEventDelivery(
         .set({ status: "pending", nextAttemptAt: now })
         .where(eq(actions.id, initial.id))
         .run()
-    return event
+    return
   }
   const delivery = notificationDeliverySchema.parse(initial.intent)
   queueDelivery(
@@ -162,5 +150,4 @@ export function syncEventDelivery(
       notificationProviderId: initial.notificationProviderId,
     },
   )
-  return event
 }

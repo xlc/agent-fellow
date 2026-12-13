@@ -1,5 +1,5 @@
 import type { Hex } from "../types.ts"
-import type { NativeTransfer } from "./events.ts"
+import type { NativeTransfer } from "./event-evidence.ts"
 
 export type { Hex }
 

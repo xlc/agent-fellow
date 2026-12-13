@@ -159,7 +159,9 @@ try {
           blocks++
           for (;;) {
             const started = performance.now()
-            const work = claimNotification(core, time, config.knownIssues)
+            const work = claimNotification(core, time, {
+              knownIssues: config.knownIssues,
+            })
             if (!work) break
             if (recent) claim.push(performance.now() - started)
             finishNotification(

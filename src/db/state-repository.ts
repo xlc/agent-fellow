@@ -550,10 +550,12 @@ export class StateRepository {
   }
 
   recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
-    this.transaction(() => {
+    return this.transaction(() => {
       const current = this.expectCheckpoint(expected)
       const stored = this.events.record(scan)
-      if (stored) this.commitEventReceipts(current, [stored])
+      return stored
+        ? { ...current, sequence: this.commitEventReceipts(current, [stored]) }
+        : current
     })
   }
 

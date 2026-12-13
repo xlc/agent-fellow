@@ -245,7 +245,7 @@ test("configured suppression keeps a specific finding quiet and preserves alert 
       expect(core.db.select().from(observations).all()).toHaveLength(1)
 
       const claim = () =>
-        claimNotification(core, reviewed.observedAt, knownIssues)?.request
+        claimNotification(core, reviewed.observedAt, { knownIssues })?.request
       if (previous === "unknown") {
         const lookup = claim()
         if (!lookup)

@@ -1,6 +1,7 @@
-import { and, eq, isNotNull, ne, notInArray, or, sql } from "drizzle-orm"
+import { and, eq, isNotNull, notInArray, or, sql } from "drizzle-orm"
 import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { latestEvent } from "../db/core-repository.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
 import {
   type NotificationRequest,
@@ -11,7 +12,7 @@ import {
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
-import { eventNotice, syncEventDelivery } from "./event-notices.ts"
+import { syncEventDelivery } from "./event-notices.ts"
 import { hasConfiguredSuppression } from "./known-issues.ts"
 
 const notificationEvidence = and(
@@ -19,53 +20,56 @@ const notificationEvidence = and(
   eq(observations.id, actions.evidence),
 )
 
-type EventRoute = Pick<Notification, "id" | "providerId" | "destination">
+type NotificationScope = {
+  blockedMonitors?: readonly Hex[]
+  eventRoute?: Pick<Notification, "id" | "providerId" | "destination">
+  eventsReady?: boolean
+}
 
-function dispatchableNotifications(
-  blockedMonitors: readonly Hex[],
-  eventRoute?: EventRoute,
+function dispatchableNotifications({
+  blockedMonitors = [],
+  eventRoute,
   eventsReady = true,
-) {
+}: NotificationScope) {
+  const belongsToIncident = isNotNull(actions.incidentId)
+  const correction = eq(actions.kind, "correction")
+  const matchesRoute =
+    eventRoute &&
+    and(
+      eq(actions.notificationProviderId, eventRoute.providerId),
+      eq(actions.destination, eventRoute.destination),
+      sql`json_extract(${actions.intent},'$.notificationId')=${eventRoute.id}`,
+    )
+  const eventSendAllowed = eventsReady
+    ? or(correction, matchesRoute)
+    : undefined
+  const monitorSendAllowed = blockedMonitors.length
+    ? or(
+        and(belongsToIncident, correction),
+        isNotNull(observations.scriptState),
+        notInArray(actions.genesis, [...blockedMonitors]),
+      )
+    : undefined
   return and(
     sql`${actions.kind} IN ('notify','correction')`,
     sql`${actions.status} IN ('pending','unknown')`,
     sql`${observations.scriptState} IS NOT 'pending' AND ${observations.scriptState} IS NOT 'recheck'`,
-    eventsReady
-      ? undefined
-      : or(isNotNull(actions.incidentId), ne(actions.status, "pending")),
     or(
-      isNotNull(actions.incidentId),
-      ne(actions.kind, "notify"),
-      ne(actions.status, "pending"),
-      eventRoute &&
-        and(
-          eq(actions.notificationProviderId, eventRoute.providerId),
-          eq(actions.destination, eventRoute.destination),
-          sql`json_extract(${actions.intent},'$.notificationId')=${eventRoute.id}`,
-        ),
+      eq(actions.status, "unknown"),
+      and(or(belongsToIncident, eventSendAllowed), monitorSendAllowed),
     ),
-    blockedMonitors.length
-      ? or(
-          and(isNotNull(actions.incidentId), ne(actions.kind, "notify")),
-          ne(actions.status, "pending"),
-          isNotNull(observations.scriptState),
-          notInArray(actions.genesis, [...blockedMonitors]),
-        )
-      : undefined,
   )
 }
 
 export function nextNotificationDue(
   core: DatabaseConnection,
-  blockedMonitors: readonly Hex[] = [],
-  eventRoute?: EventRoute,
-  eventsReady = true,
+  scope: NotificationScope = {},
 ) {
   return core.db
     .select({ due: sql<number | null>`min(${actions.nextAttemptAt})` })
     .from(actions)
     .innerJoin(observations, notificationEvidence)
-    .where(dispatchableNotifications(blockedMonitors, eventRoute, eventsReady))
+    .where(dispatchableNotifications(scope))
     .get()?.due
 }
 
@@ -73,10 +77,12 @@ export function nextNotificationDue(
 export function claimNotification(
   core: DatabaseConnection,
   now: number,
-  knownIssues: readonly KnownIssue[] = [],
-  blockedMonitors: readonly Hex[] = [],
-  eventRoute?: EventRoute,
-  eventsReady = true,
+  {
+    knownIssues = [],
+    ...scope
+  }: NotificationScope & {
+    knownIssues?: readonly KnownIssue[]
+  } = {},
 ): { request: NotificationRequest; providerId: string | null } | null {
   return core.native
     .transaction(() => {
@@ -86,7 +92,7 @@ export function claimNotification(
         .innerJoin(observations, notificationEvidence)
         .where(
           and(
-            dispatchableNotifications(blockedMonitors, eventRoute, eventsReady),
+            dispatchableNotifications(scope),
             sql`${actions.nextAttemptAt}<=${now}`,
           ),
         )
@@ -97,25 +103,18 @@ export function claimNotification(
         )
         .limit(1)
       let row = due.get()
-      let event: ReturnType<typeof syncEventDelivery> | undefined
       // Pending sends can be dropped. Unknown sends still need reconciliation.
-      while (row?.action.status === "pending") {
-        if (row.evidence.kind === "event") {
-          event = syncEventDelivery(core, row.evidence, now)
-          const current = due.get()
-          if (current?.action.id === row.action.id) break
-          event = undefined
-        } else if (
-          row.action.kind === "notify" &&
-          row.evidence.kind === "result" &&
-          hasConfiguredSuppression(knownIssues, row.evidence)
-        ) {
-          core.db
-            .update(actions)
-            .set({ status: "superseded", nextAttemptAt: null })
-            .where(eq(actions.id, row.action.id))
-            .run()
-        } else break
+      while (
+        row?.action.status === "pending" &&
+        row.action.kind === "notify" &&
+        row.evidence.kind === "result" &&
+        hasConfiguredSuppression(knownIssues, row.evidence)
+      ) {
+        core.db
+          .update(actions)
+          .set({ status: "superseded", nextAttemptAt: null })
+          .where(eq(actions.id, row.action.id))
+          .run()
         row = due.get()
       }
       if (!row) return null
@@ -141,18 +140,22 @@ export function claimNotification(
         request = reconcileRequest(original, attemptId)
       } else {
         const delivery = notificationDeliverySchema.parse(action.intent)
-        if (event && delivery.notice.kind === "event")
-          delivery.notice = eventNotice(
-            event,
-            delivery.notice.change,
-            delivery.notice.originalDeliveryId,
-          )
-        const correction = orphanCorrection(core, delivery)
-        if (correction && delivery.notice.kind === "alert")
-          delivery.notice.branch = {
-            kind: "orphaned",
-            replacement: correction.block,
-          }
+        if (delivery.notice.kind === "event") {
+          // Event receipts already reconciled the pending action. Sample the branch for its label.
+          const event = latestEvent(core, {
+            genesis: delivery.genesis,
+            ...delivery.notice,
+          })
+          if (!event) throw new Error("Missing transfer delivery evidence")
+          delivery.notice.branch = event.branch
+        } else if (delivery.notice.kind === "alert") {
+          const correction = orphanCorrection(core, delivery)
+          if (correction)
+            delivery.notice.branch = {
+              kind: "orphaned",
+              replacement: correction.block,
+            }
+        }
         request = { ...delivery, attemptId, operation: "send" }
       }
       core.db
@@ -252,19 +255,12 @@ export function finishNotification(
         .where(eq(actions.id, action.id))
         .run()
       if (request.notice.kind === "event") {
-        const evidence = core.db
-          .select({ payload: observations.payload })
-          .from(observations)
-          .where(
-            and(
-              eq(observations.genesis, action.genesis),
-              eq(observations.id, action.evidence),
-            ),
-          )
-          .get()?.payload
-        if (evidence?.kind !== "event")
-          throw new Error("Missing transfer delivery evidence")
-        syncEventDelivery(core, evidence, now)
+        const event = latestEvent(core, {
+          genesis: request.genesis,
+          ...request.notice,
+        })
+        if (!event) throw new Error("Missing transfer delivery evidence")
+        syncEventDelivery(core, event, now)
       }
       return true
     })

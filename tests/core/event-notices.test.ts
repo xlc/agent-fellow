@@ -4,6 +4,7 @@ import { validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
+  nextNotificationDue,
   recoverNotifications,
 } from "../../src/core/actions.ts"
 import { type EventFrame, PROTOCOL_VERSION } from "../../src/core/protocol.ts"
@@ -85,7 +86,7 @@ test("transfer notices follow confirmed provider state through replay, uncertain
   const config = settings("review")
   const [route] = config.notifications
   const claim = (now: number) =>
-    claimNotification(core, now, [], [], route)?.request
+    claimNotification(core, now, { eventRoute: route })?.request
   function accept(request: NonNullable<ReturnType<typeof claim>>, now: number) {
     finishNotification(
       core,
@@ -98,7 +99,9 @@ test("transfer notices follow confirmed provider state through replay, uncertain
   const initial = frame(1, "selected")
   expect(handleResult(core, config, initial, 1)).toBe(true)
   expect(handleResult(core, config, initial, 2)).toBe(false)
-  expect(claimNotification(core, 3, [], [], route, false)).toBeNull()
+  expect(
+    claimNotification(core, 3, { eventRoute: route, eventsReady: false }),
+  ).toBeNull()
   handleResult(core, config, frame(2, "orphaned"), 4)
   expect(claim(5)).toBeUndefined()
   handleResult(core, config, frame(3, "selected"), 6)
@@ -111,12 +114,22 @@ test("transfer notices follow confirmed provider state through replay, uncertain
   })
   handleResult(core, settings("review", "moved"), frame(4, "orphaned"), 8)
   recoverNotifications(core, 9)
-  const uncertain = claimNotification(core, 10, [], [])?.request
+  const blockedMonitors = [assetHubGenesis] as const
+  const uncertain = claimNotification(core, 10, {
+    blockedMonitors,
+    eventsReady: false,
+  })?.request
   if (!uncertain) throw new Error("Expected original attempt reconciliation")
   expect(uncertain.operation).toBe("reconcile")
   expect(uncertain.deliveryId).toBe(first.deliveryId)
   accept(uncertain, 11)
-  const correction = claimNotification(core, 12)?.request
+  expect(nextNotificationDue(core, { blockedMonitors })).toBeNull()
+  expect(claimNotification(core, 12, { blockedMonitors })).toBeNull()
+  handleResult(core, config, frame(5, "selected"), 13)
+  expect(nextNotificationDue(core)).toBeNull()
+  expect(claim(14)).toBeUndefined()
+  handleResult(core, config, frame(6, "orphaned"), 15)
+  const correction = claimNotification(core, 16)?.request
   if (!correction) throw new Error("Expected orphan correction in shadow mode")
   expect(correction.destination).toBe("ops")
   expect(correction.notice).toMatchObject({
@@ -124,27 +137,32 @@ test("transfer notices follow confirmed provider state through replay, uncertain
     change: "orphaned",
     originalDeliveryId: first.deliveryId,
   })
-  handleResult(core, config, frame(5, "selected"), 13)
-  accept(correction, 14)
-  handleResult(core, config, frame(6, "finalized"), 15)
-  const reinstatement = claim(16)
+  handleResult(core, config, frame(7, "selected"), 17)
+  accept(correction, 18)
+  handleResult(core, config, frame(8, "finalized"), 19)
+  const reinstatement = claim(20)
   if (!reinstatement) throw new Error("Expected reinstatement")
   expect(reinstatement.notice).toMatchObject({
     kind: "event",
     change: "reinstated",
     branch: "finalized",
   })
-  accept(reinstatement, 17)
-  expect(claim(18)).toBeUndefined()
+  accept(reinstatement, 21)
+  expect(claim(22)).toBeUndefined()
   expect(core.db.select().from(incidents).all()).toEqual([])
   expect(
     core.db
-      .select({ kind: actions.kind })
+      .select({ kind: actions.kind, status: actions.status })
       .from(actions)
       .all()
-      .map(({ kind }) => kind)
+      .map(({ kind, status }) => `${kind}:${status}`)
       .sort(),
-  ).toEqual(["correction", "correction", "notify"])
+  ).toEqual([
+    "correction:done",
+    "correction:done",
+    "correction:superseded",
+    "notify:done",
+  ])
 })
 
 test("recovered and shadow matches are recorded without an action or source-block checkpoint confusion", () => {

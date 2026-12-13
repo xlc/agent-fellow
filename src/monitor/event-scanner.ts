@@ -31,17 +31,17 @@ export class EventScanner {
     private readonly minimum: string,
   ) {}
 
-  async scan(caller: AbortSignal): Promise<boolean> {
+  async scan(caller: AbortSignal) {
     const expected = this.repo.readCheckpoint()
     const progress = this.repo.events.progress()
-    if (!expected.active || !progress?.active) return false
+    if (!expected.active || !progress?.active) return
     const {
       best: { block: best },
       finalized,
     } = expected.active
     const first = progress.through + 1
     if (first > best.number || best.hash !== this.source.getBestHead().hash)
-      return false
+      return
 
     const signal = AbortSignal.any([
       caller,
@@ -52,12 +52,21 @@ export class EventScanner {
     try {
       target = await this.target(best, finalized, first, now, signal)
     } catch (error) {
-      if (caller.aborted || error instanceof ChainError) return false
+      if (caller.aborted || error instanceof ChainError) return
       throw error
     }
-    if (!target || caller.aborted) return false
+    if (!target || caller.aborted) return
 
-    let scan: EventScan
+    const scan: EventScan = {
+      hash: target.hash,
+      height: target.number,
+      branch: target.number <= finalized.number ? "finalized" : "selected",
+      minimum: this.minimum,
+      live: target.hash === best.hash,
+      matches: [],
+      error: null,
+      retryAt: null,
+    }
     try {
       const block =
         target.hash === best.hash
@@ -71,30 +80,15 @@ export class EventScanner {
       const transfers = await this.source.nativeTransfers(block, signal)
       signal.throwIfAborted()
       const minimum = BigInt(this.minimum)
-      scan = {
-        hash: target.hash,
-        height: target.number,
-        branch: target.number <= finalized.number ? "finalized" : "selected",
-        minimum: this.minimum,
-        live: target.hash === best.hash,
-        matches: transfers.filter(({ amount }) => BigInt(amount) >= minimum),
-        error: null,
-        retryAt: null,
-      }
+      scan.matches = transfers.filter(({ amount }) => BigInt(amount) >= minimum)
     } catch (error) {
-      if (caller.aborted) return false
-      scan = this.failed(
-        target.hash,
-        target.number,
-        finalized.number,
-        now,
-        error,
-      )
+      if (caller.aborted) return
+      scan.live = false
+      scan.error = error instanceof ChainError ? error.kind : "incomplete"
+      scan.retryAt = now + monitorLimits.eventRetryMs
     }
-    if (caller.aborted || best.hash !== this.source.getBestHead().hash)
-      return false
-    this.repo.recordEventScan(expected, scan)
-    return true
+    if (caller.aborted || best.hash !== this.source.getBestHead().hash) return
+    return this.repo.recordEventScan(expected, scan)
   }
 
   private async target(
@@ -122,25 +116,6 @@ export class EventScanner {
           ? await this.source.finalizedHashAt(height, finalized, signal)
           : await ancestry.hashAt(height)
       if (hash && due(hash)) return { hash, number: height }
-    }
-  }
-
-  private failed(
-    hash: BlockRef["hash"],
-    height: number,
-    finalized: number,
-    now: number,
-    error: unknown,
-  ): EventScan {
-    return {
-      hash,
-      height,
-      branch: height <= finalized ? "finalized" : "selected",
-      minimum: this.minimum,
-      live: false,
-      matches: [],
-      error: error instanceof ChainError ? error.kind : "incomplete",
-      retryAt: now + monitorLimits.eventRetryMs,
     }
   }
 }

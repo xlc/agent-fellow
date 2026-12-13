@@ -281,7 +281,9 @@ test("a completed executable survives restart and dispatch waits for branch clas
     await classifyScriptResults(core, suppression, source, signal, report)
     expect(reports).toEqual([latestPass, latestViolation])
     expect(
-      claimNotification(core, Date.now(), suppression.knownIssues),
+      claimNotification(core, Date.now(), {
+        knownIssues: suppression.knownIssues,
+      }),
     ).toBeNull()
 
     const interrupted = recordReviewed()

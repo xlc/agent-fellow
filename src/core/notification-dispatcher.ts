@@ -63,6 +63,7 @@ function bundledInvocation(
 export class NotificationDispatcher {
   #wake: (() => void) | undefined
   #delivering = false
+  readonly #eventRoute
 
   constructor(
     private readonly core: DatabaseConnection,
@@ -70,7 +71,9 @@ export class NotificationDispatcher {
     private readonly matrix = new Map<string, MatrixCommands>(),
     private readonly blockedMonitors: readonly Hex[] = [],
     private readonly eventsReady = () => true,
-  ) {}
+  ) {
+    this.#eventRoute = eventRoute(config)?.route
+  }
 
   notify() {
     this.#wake?.()
@@ -124,14 +127,10 @@ export class NotificationDispatcher {
     if (signal.aborted) return
     recoverNotifications(this.core, Date.now())
     while (!signal.aborted) {
-      const claimed = claimNotification(
-        this.core,
-        Date.now(),
-        this.config.knownIssues,
-        this.blockedMonitors,
-        eventRoute(this.config)?.route,
-        this.eventsReady(),
-      )
+      const claimed = claimNotification(this.core, Date.now(), {
+        ...this.#deliveryScope(),
+        knownIssues: this.config.knownIssues,
+      })
       if (!claimed) {
         await this.#wait(signal)
         continue
@@ -214,11 +213,14 @@ export class NotificationDispatcher {
   }
 
   #nextDue() {
-    return nextNotificationDue(
-      this.core,
-      this.blockedMonitors,
-      eventRoute(this.config)?.route,
-      this.eventsReady(),
-    )
+    return nextNotificationDue(this.core, this.#deliveryScope())
+  }
+
+  #deliveryScope() {
+    return {
+      blockedMonitors: this.blockedMonitors,
+      eventRoute: this.#eventRoute,
+      eventsReady: this.eventsReady(),
+    }
   }
 }

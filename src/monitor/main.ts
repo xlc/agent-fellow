@@ -1,6 +1,5 @@
 import { openStateSource } from "../chain/client.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
-import type { MonitorCheckpoint } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import { MonitorTransitions } from "./checkpoint.ts"
@@ -31,19 +30,18 @@ export async function followSelectedHeads(
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
   let finalityDirty = true
-  let candidate: MonitorCheckpoint | undefined
-  let verified: BlockRef | undefined
+  let evaluationSequence: number | undefined
+  let verified = false
   let published = 0
   const notify = () => wake.resolve()
   const fail = (error: unknown) => stop.abort(error)
   const revoke = () => {
     void output.revoke().catch(fail)
   }
-  function publishReady() {
-    if (!candidate || !verified || finalityDirty) return
-    const position = repo.readCheckpoint()
+  function publishReady(position = repo.readCheckpoint()) {
+    if (evaluationSequence === undefined || !verified || finalityDirty) return
     const active = position.active
-    if (active?.best.block.hash !== source.getBestHead().hash || !active) return
+    if (!active || active.best.block.hash !== source.getBestHead().hash) return
     published = position.sequence
     void output
       .publish(
@@ -52,7 +50,7 @@ export async function followSelectedHeads(
           block: identity(active.best.block),
           finalized: identity(active.finalized),
         },
-        candidate.sequence,
+        evaluationSequence,
       )
       .catch(fail)
   }
@@ -62,7 +60,7 @@ export async function followSelectedHeads(
       if (event.kind === "finalized" || event.kind === "head-gap")
         finalityDirty = true
       const superseded = event.kind !== "finalized" && buffer.observe(event)
-      if (superseded) candidate = undefined
+      if (superseded) evaluationSequence = undefined
       if (event.kind === "finalized" || superseded) revoke()
       notify()
     }
@@ -78,8 +76,7 @@ export async function followSelectedHeads(
             AbortSignal.any([signal, scan.signal]),
           )
           scan = undefined
-          if (scanned && repo.readCheckpoint().sequence > published)
-            publishReady()
+          if (scanned && scanned.sequence > published) publishReady(scanned)
           if (
             scanned ||
             buffer.pending ||
@@ -117,14 +114,14 @@ export async function followSelectedHeads(
             const commit = await writer.prepare(run)
             return () => {
               const checkpoint = commit()
-              candidate = checkpoint
+              evaluationSequence = checkpoint.sequence
               void output.publish(checkpoint.sequence, null).catch(fail)
             }
           })
         }
         const boundary = source.getFinalizedHead()
         finalityDirty = false
-        verified = await writer.advanceFinality(boundary, bounded)
+        verified = Boolean(await writer.advanceFinality(boundary, bounded))
         bounded.throwIfAborted()
       } finally {
         await output.evaluation("finished")

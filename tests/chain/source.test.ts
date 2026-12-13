@@ -49,6 +49,7 @@ test("reads the same transfer indexes from a feed, pinned state and retained his
   const vector: Hex = `0x08${record}${record}`
   const block = node.block(2, node.base, { [key]: vector }, {}, 2)
   const feedBlock = node.block(3, node.base, {}, {}, 2)
+  const cleared = node.block(4, node.base, { [key]: vector }, {}, 2)
   const source = await open(node)
   const signal = AbortSignal.timeout(3000)
   try {
@@ -65,14 +66,14 @@ test("reads the same transfer indexes from a feed, pinned state and retained his
       if (head.kind === "best" && head.block.hash === block.hash) break
     }
     expect(await source.nativeTransfers(block, signal)).toEqual(retained)
+    const watch = { keys: [{ key, childTrie: null }], mainTriePrefixes: [] }
     node.writes(feedBlock, [[key, vector]])
-    await source.writesAt(
-      feedBlock.hash,
-      { keys: [{ key, childTrie: null }], mainTriePrefixes: [] },
-      50,
-      signal,
-    )
+    await source.writesAt(feedBlock.hash, watch, 50, signal)
     expect(await source.nativeTransfers(feedBlock, signal)).toEqual(retained)
+
+    node.writes(cleared, [[key, null]])
+    await source.writesAt(cleared.hash, watch, 50, signal)
+    expect(await source.nativeTransfers(cleared, signal)).toEqual([])
   } finally {
     source.close()
   }

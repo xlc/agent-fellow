@@ -9,6 +9,7 @@ import type { Hex } from "../types.ts"
 import { asBytes } from "./bytes.ts"
 import type { DatabaseConnection } from "./connection.ts"
 import { resultOutbox } from "./monitor-schema.ts"
+import type { MonitorPosition } from "./state-types.ts"
 
 export type OutboxCursor = {
   readonly sequence: number
@@ -18,6 +19,12 @@ type PendingFrame = OutboxCursor & {
   readonly id: string
   readonly frame: Uint8Array
 }
+type Receipt = {
+  [Kind in DurableFrame["kind"]]: Omit<
+    Extract<DurableFrame, { kind: Kind }>,
+    keyof MonitorPosition | "version" | "genesis" | "id"
+  >
+}[DurableFrame["kind"]]
 
 function encodeOutboxFrame(frame: DurableFrame) {
   try {
@@ -52,23 +59,27 @@ export class Outbox {
     return this.connection.db
   }
 
-  enqueue(frame: DurableFrame, ordinal: number) {
+  enqueue(
+    { block: { hash, number }, sequence }: MonitorPosition,
+    ordinal: number,
+    receipt: Receipt,
+  ) {
     if (!this.connection.native.inTransaction)
       throw new Error("Outbox enqueue requires an active commit")
-    if (frame.genesis !== this.genesis || frame.version !== PROTOCOL_VERSION) {
-      throw new Error(
-        "Outbox frame belongs to a different chain or protocol version",
-      )
-    }
+    const id = `${this.genesis}:${sequence}:${ordinal}`
+    const frame = encodeOutboxFrame({
+      ...receipt,
+      version: PROTOCOL_VERSION,
+      genesis: this.genesis,
+      id,
+      sequence,
+      block: { hash, number },
+    })
     this.db
       .insert(resultOutbox)
-      .values({
-        id: frame.id,
-        sequence: frame.sequence,
-        ordinal,
-        frame: Buffer.from(encodeOutboxFrame(frame)),
-      })
+      .values({ id, sequence, ordinal, frame: Buffer.from(frame) })
       .run()
+    return id
   }
 
   pending(

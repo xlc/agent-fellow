@@ -22,27 +22,26 @@ const notificationEvidence = and(
 
 type NotificationScope = {
   blockedMonitors?: readonly Hex[]
-  eventRoute?: Pick<Notification, "id" | "providerId" | "destination">
-  eventsReady?: boolean
+  eventDelivery?: {
+    initialRoute?: Pick<Notification, "id" | "providerId" | "destination">
+  }
 }
 
 function dispatchableNotifications({
   blockedMonitors = [],
-  eventRoute,
-  eventsReady = true,
+  eventDelivery,
 }: NotificationScope) {
   const belongsToIncident = isNotNull(actions.incidentId)
   const correction = eq(actions.kind, "correction")
+  const route = eventDelivery?.initialRoute
   const matchesRoute =
-    eventRoute &&
+    route &&
     and(
-      eq(actions.notificationProviderId, eventRoute.providerId),
-      eq(actions.destination, eventRoute.destination),
-      sql`json_extract(${actions.intent},'$.notificationId')=${eventRoute.id}`,
+      eq(actions.notificationProviderId, route.providerId),
+      eq(actions.destination, route.destination),
+      sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
     )
-  const eventSendAllowed = eventsReady
-    ? or(correction, matchesRoute)
-    : undefined
+  const eventSendAllowed = eventDelivery && or(correction, matchesRoute)
   const monitorSendAllowed = blockedMonitors.length
     ? or(
         and(belongsToIncident, correction),

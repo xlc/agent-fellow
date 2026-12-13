@@ -408,28 +408,17 @@ class ChainSource {
       }
     }
     const decoder = this.#events.decoder
-    const watch = {
-      keys: [{ key: decoder.key, childTrie: null }],
-      mainTriePrefixes: [],
-    }
-    const writes = this.#feed?.get(block.hash, watch)
-    const change = writes?.changes.find(({ key }) => key === decoder.key)
-    if (change) return decoder.nativeTransfers(change.value)
+    const value = this.#feed?.changedValue(block.hash, decoder.key)
+    if (value !== undefined) return decoder.nativeTransfers(value)
 
     if (this.#pins.has(block.hash)) {
-      return this.withBlock(block.hash, signal, async (pin) => {
-        let value: Uint8Array | null | undefined
-        for await (const page of pin.snapshot(watch)) {
-          if (page.kind === "rows") {
-            for (const row of page.rows) value = row.value
-          } else if (page.blockHash === block.hash && value !== undefined) {
-            return decoder.nativeTransfers(value)
-          }
-        }
-        throw new ChainError(
-          "incomplete",
-          "System.Events storage read did not complete",
+      return this.withHead(block.hash, signal, async (pin) => {
+        const value = await this.#storageReader().readMainValue(
+          pin.block.hash,
+          decoder.key,
+          pin.signal,
         )
+        return decoder.nativeTransfers(value)
       })
     }
 
@@ -454,9 +443,7 @@ class ChainSource {
     work: (block: PinnedBlock) => Promise<T>,
   ): Promise<T> {
     return this.withHead(blockHash, signal, ({ block, signal }) => {
-      const reader = this.#reader
-      if (!reader)
-        throw new ChainError("unavailable", "Pinned storage is unavailable")
+      const reader = this.#storageReader()
       return work({
         block,
         signal,
@@ -465,6 +452,12 @@ class ChainSource {
         executionRuntime: () => this.#executionRuntime(block, signal),
       })
     })
+  }
+
+  #storageReader() {
+    if (!this.#reader)
+      throw new ChainError("unavailable", "Pinned storage is unavailable")
+    return this.#reader
   }
 
   async withHead<T>(

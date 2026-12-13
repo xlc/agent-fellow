@@ -142,6 +142,13 @@ export class StorageReader {
     private readonly follow?: FollowResponse,
   ) {}
 
+  async readMainValue(block: Hex, key: Hex, signal: AbortSignal) {
+    const [row] = await this.#readValues(block, null, [key], signal)
+    if (!row)
+      throw new ChainError("incomplete", "Storage response omitted a key")
+    return row.value
+  }
+
   async *snapshot(
     blockHash: Hex,
     watch: WatchPlan,
@@ -396,23 +403,36 @@ export class StorageReader {
     keys: Hex[],
     signal: AbortSignal,
   ) {
-    // Each item counts as an operation. Serialize batches to stay within the follow budget.
+    // Each item counts as an operation against the follow budget.
     for (let offset = 0; offset < keys.length; offset += 16) {
-      const batch = keys.slice(offset, offset + 16)
-      const deadline = AbortSignal.any([
+      yield await this.#readValues(
+        blockHash,
+        childTrie,
+        keys.slice(offset, offset + 16),
         signal,
-        AbortSignal.timeout(this.requestTimeoutMs),
-      ])
-      const previous = this.#previous
-      const result = previous.then(() =>
-        this.#readBatch(blockHash, childTrie, batch, deadline),
       )
-      this.#previous = result.then(
-        () => undefined,
-        () => undefined,
-      )
-      yield await abortable(result, deadline)
     }
+  }
+
+  #readValues(
+    block: Hex,
+    childTrie: Hex | null,
+    keys: Hex[],
+    signal: AbortSignal,
+  ) {
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(this.requestTimeoutMs),
+    ])
+    // Snapshots and exact reads share the same operation budget.
+    const result = this.#previous.then(() =>
+      this.#readBatch(block, childTrie, keys, deadline),
+    )
+    this.#previous = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return abortable(result, deadline)
   }
 
   async #readBatch(

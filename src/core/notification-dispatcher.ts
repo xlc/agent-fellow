@@ -70,7 +70,7 @@ export class NotificationDispatcher {
     private readonly config: Config,
     private readonly matrix = new Map<string, MatrixCommands>(),
     private readonly blockedMonitors: readonly Hex[] = [],
-    private readonly eventsReady = () => true,
+    private readonly eventsReady = () => false,
   ) {
     this.#eventRoute = eventRoute(config)?.route
   }
@@ -219,8 +219,9 @@ export class NotificationDispatcher {
   #deliveryScope() {
     return {
       blockedMonitors: this.blockedMonitors,
-      eventRoute: this.#eventRoute,
-      eventsReady: this.eventsReady(),
+      eventDelivery: this.eventsReady()
+        ? { initialRoute: this.#eventRoute }
+        : undefined,
     }
   }
 }

@@ -79,13 +79,16 @@ export function syncEventDelivery(
 ) {
   const base = scope(event)
   const prefix = JSON.stringify(base).slice(0, -1)
+  // The comma bounds this event index independently of longer indices such as 10 and 11.
+  const lowerBound = `${prefix},`
+  const upperBound = `${prefix}-`
   const history = core.db
     .select()
     .from(actions)
     .where(
       and(
         eq(actions.genesis, event.genesis),
-        sql`${actions.dedupKey} >= ${`${prefix},`} AND ${actions.dedupKey} < ${`${prefix}-`}`,
+        sql`${actions.dedupKey} >= ${lowerBound} AND ${actions.dedupKey} < ${upperBound}`,
       ),
     )
     .orderBy(sql`rowid DESC`)

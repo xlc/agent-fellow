@@ -64,6 +64,11 @@ export class StorageFeed {
     this.#store(blockHash, batch)
   }
 
+  changedValue(blockHash: Hex, key: Hex): Uint8Array | null | undefined {
+    const value = this.#blocks.get(blockHash)?.changes.get(key)
+    return typeof value === "string" ? fromHex(value) : value
+  }
+
   get(blockHash: Hex, watch: WatchPlan): BlockWrites | undefined {
     const batch = this.#blocks.get(blockHash)
     if (batch === undefined) return undefined

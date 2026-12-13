@@ -8,7 +8,6 @@ import type {
   RuntimeDescriptor,
   StorageChange,
 } from "../chain/source.ts"
-import { PROTOCOL_VERSION } from "../core/protocol.ts"
 import {
   blockIdentitySchema,
   type Hex,
@@ -44,6 +43,7 @@ import {
   type GenerationActivation,
   type MigrationObservation,
   type MonitorCheckpoint,
+  type MonitorPosition,
   type ObservationChange,
   type Rollback,
   type RuntimeIdentity,
@@ -523,8 +523,9 @@ export class StateRepository {
       throw new Error("Monitor result sequence exhausted")
     for (const change of input.changes) this.writeRaw(generation, change)
     this.assertRuntimes(input.best.runtimes)
+    const position = { sequence, block: input.best.block }
     const ordinal = this.writeResults(
-      sequence,
+      position,
       input,
       retainedHeight,
       repair?.orphaned,
@@ -533,8 +534,7 @@ export class StateRepository {
       this.events.configure(input.scanEvents, input.best.block.number)
     if (input.eventBranches?.length)
       this.writeEventReceipts(
-        sequence,
-        input.best.block,
+        position,
         this.events.branches(input.eventBranches),
         ordinal,
       )
@@ -572,7 +572,7 @@ export class StateRepository {
     const sequence = current.sequence + 1
     if (!Number.isSafeInteger(sequence))
       throw new Error("Monitor result sequence exhausted")
-    this.writeEventReceipts(sequence, active.best.block, scans, 0)
+    this.writeEventReceipts({ sequence, block: active.best.block }, scans, 0)
     this.db
       .update(checkpoint)
       .set({ sequence })
@@ -582,54 +582,38 @@ export class StateRepository {
   }
 
   private writeEventReceipts(
-    sequence: number,
-    best: BlockRef,
+    position: MonitorPosition,
     scans: readonly EventScan[],
     start: number,
   ) {
     let ordinal = start
     for (const scan of scans) {
       for (const transfer of scan.matches) {
-        this.outbox.enqueue(
-          {
-            version: PROTOCOL_VERSION,
-            genesis: this.genesis,
-            sequence,
-            block: { hash: best.hash, number: best.number },
-            kind: "event",
-            id: `${this.genesis}:${sequence}:${ordinal}`,
-            source: { hash: scan.hash, number: scan.height },
-            transfer,
-            minimum: scan.minimum,
-            branch: scan.branch,
-            live: scan.live,
-          },
-          ordinal++,
-        )
+        this.outbox.enqueue(position, ordinal++, {
+          kind: "event",
+          source: { hash: scan.hash, number: scan.height },
+          transfer,
+          minimum: scan.minimum,
+          branch: scan.branch,
+          live: scan.live,
+        })
       }
     }
   }
 
   private writeResults(
-    sequence: number,
+    position: MonitorPosition,
     input: Evaluation,
     retainedHeight: number,
     repairedOrphans: FinalizedRepair["orphaned"] = [],
   ) {
-    const { hash, number } = input.best.block
-    const envelope = {
-      version: PROTOCOL_VERSION,
-      genesis: this.genesis,
-      sequence,
-      block: { hash, number },
-    } as const
+    const { hash, number } = position.block
     let ordinal = 0
-    const nextId = () => `${this.genesis}:${sequence}:${ordinal}`
     const correct = (orphanedResultId: string) =>
-      this.outbox.enqueue(
-        { ...envelope, kind: "correction", id: nextId(), orphanedResultId },
-        ordinal++,
-      )
+      this.outbox.enqueue(position, ordinal++, {
+        kind: "correction",
+        orphanedResultId,
+      })
     for (const orphan of repairedOrphans) {
       if (orphan.hash === hash || orphan.number > number)
         throw new Error("Invalid repaired orphan")
@@ -663,11 +647,10 @@ export class StateRepository {
       if (checks.has(result.checkId))
         throw new Error("Duplicate result for a check in one commit")
       checks.add(result.checkId)
-      const id = nextId()
-      this.outbox.enqueue(
-        { ...result, ...envelope, kind: "result", id },
-        ordinal++,
-      )
+      const id = this.outbox.enqueue(position, ordinal++, {
+        ...result,
+        kind: "result",
+      })
       if (number > input.finalized.number) {
         this.db
           .insert(retractableResults)

@@ -39,7 +39,7 @@ Each chain monitor owns:
 
 Use `data/agent.sqlite` for core records and `data/chains/<genesis-hash>/state.sqlite` for each monitored chain. Identify chains by genesis hash, with names used only as labels.
 
-Governance-only connections can query specific finalized storage without starting a monitor. Ordinary owner-written executable checks remain subprocesses with their own configured schedules.
+Governance-only connections can query specific finalized storage without starting a monitor. Owner-written executable checks run as subprocesses on their configured schedules. Their chain session verifies genesis, follows heads, and retains the selected block for the run. Reactive monitors also subscribe to storage changes and read pinned storage and runtime metadata.
 
 Use Pino for structured logs. Monitor stdout carries protocol messages; monitor logs go to stderr.
 

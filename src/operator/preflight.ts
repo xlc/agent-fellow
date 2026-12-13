@@ -1,7 +1,7 @@
 import { constants } from "node:fs"
 import { access, mkdir, mkdtemp, rmdir, stat } from "node:fs/promises"
 import { join } from "node:path"
-import { openStateSource } from "../chain/client.ts"
+import { openHeadSource, openStateSource } from "../chain/client.ts"
 import { ChainError } from "../chain/source.ts"
 import {
   type Command,
@@ -93,19 +93,22 @@ export async function checkOperatorStartup(
   for (const { chain, invariants } of probes) {
     const registry = invariants && new InvariantRegistry(invariants)
     try {
-      const source = await openStateSource(
-        {
-          expectedGenesisHash: chain.genesis,
-          endpoint: chain.rpc,
-          requestTimeoutMs: chain.connectionTimeoutMs,
-          startupTimeoutMs: chain.connectionTimeoutMs,
-          probeWatch: registry
-            ? async (block) =>
-                (await registry.prepareAt(chain.genesis, block)).watch
-            : undefined,
-        },
-        signal,
-      )
+      const options = {
+        expectedGenesisHash: chain.genesis,
+        endpoint: chain.rpc,
+        requestTimeoutMs: chain.connectionTimeoutMs,
+        startupTimeoutMs: chain.connectionTimeoutMs,
+      }
+      const source = registry
+        ? await openStateSource(
+            {
+              ...options,
+              probeWatch: async (block) =>
+                (await registry.prepareAt(chain.genesis, block)).watch,
+            },
+            signal,
+          )
+        : await openHeadSource(options, signal)
       source.close()
     } catch (error) {
       signal.throwIfAborted()
@@ -120,7 +123,9 @@ export async function checkOperatorStartup(
         kind === "deadline"
       )
         throw new ConfigurationError(
-          `Chain ${chain.label} failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node.`,
+          registry
+            ? `Chain ${chain.label} failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node.`
+            : `Chain ${chain.label} failed its RPC capability check. Verify chain-head and historical header reads on the configured node.`,
         )
       throw new ConfigurationError(
         `Chain ${chain.label} could not initialize RPC. Check that its WebSocket endpoint is reachable from the service and the node is synchronized.`,

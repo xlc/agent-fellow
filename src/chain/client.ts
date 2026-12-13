@@ -21,11 +21,14 @@ import {
   type BlockRef,
   type BlockWrites,
   ChainError,
-  type HeadEvent,
+  type ChainHeadEvent,
+  type HeadSource,
   type Hex,
   type PinnedBlock,
+  type PinnedHead,
   type RuntimeDescriptor,
   type StateSource,
+  type StorageGap,
   type WatchPlan,
 } from "./source.ts"
 import { StorageFeed } from "./storage-feed.ts"
@@ -47,17 +50,20 @@ type Pin = {
   header?: Promise<BlockRef>
 }
 
-export type ChainSourceOptions = {
+type HeadSourceOptions = {
   expectedGenesisHash: Hex
-  probeWatch?: (block: PinnedBlock) => WatchPlan | Promise<WatchPlan>
   requestTimeoutMs?: number
   startupTimeoutMs?: number
   maxPinnedBlocks?: number
+} & ({ endpoint: string } | { provider: JsonRpcProvider })
+
+export type ChainSourceOptions = HeadSourceOptions & {
+  probeWatch?: (block: PinnedBlock) => WatchPlan | Promise<WatchPlan>
   maxBufferedBlocks?: number
   maxBufferedBytes?: number
   fetchConcurrency?: number
   pageSize?: number
-} & ({ endpoint: string } | { provider: JsonRpcProvider })
+}
 
 function positive(value: number | undefined, fallback: number): number {
   if (value === undefined) return fallback
@@ -66,10 +72,25 @@ function positive(value: number | undefined, fallback: number): number {
   return value
 }
 
-export async function openStateSource(
+export function openHeadSource(
+  options: HeadSourceOptions,
+  signal: AbortSignal,
+): Promise<HeadSource> {
+  return openSource<never>(options, signal)
+}
+
+export function openStateSource(
   options: ChainSourceOptions,
   signal: AbortSignal,
 ): Promise<StateSource> {
+  return openSource(options, signal, { kind: "storage-gap" } as const)
+}
+
+async function openSource<Gap extends StorageGap>(
+  options: ChainSourceOptions,
+  signal: AbortSignal,
+  storageGap?: Gap,
+) {
   const limits = {
     request: positive(options.requestTimeoutMs, 10_000),
     startup: positive(options.startupTimeoutMs, 30_000),
@@ -87,7 +108,7 @@ export async function openStateSource(
     AbortSignal.timeout(limits.startup),
   ])
   checkSignal(startup)
-  let source: ChainSource | undefined
+  let source: ChainSource<Gap> | undefined
   const provider =
     "provider" in options
       ? options.provider
@@ -108,7 +129,11 @@ export async function openStateSource(
         })
   const client = createClient((receive) =>
     provider((message) => {
-      if ("method" in message && message.method === "state_storage") {
+      if (
+        storageGap &&
+        "method" in message &&
+        message.method === "state_storage"
+      ) {
         const subscription = storageSubscriptionKey(
           message.params?.subscription,
         )
@@ -128,7 +153,7 @@ export async function openStateSource(
     checkSignal(startup)
     if (genesis !== expectedGenesisHash)
       throw new ChainError("genesis-mismatch", "Unexpected chain genesis hash")
-    source = new ChainSource(client, genesis, limits)
+    source = new ChainSource(client, genesis, limits, storageGap)
     await source.start(options.probeWatch, startup)
     return source
   } catch (error) {
@@ -141,13 +166,13 @@ export async function openStateSource(
   }
 }
 
-class ChainSource implements StateSource {
+class ChainSource<Gap extends StorageGap> {
   readonly #session = new AbortController()
   readonly #pins = new Map<Hex, Pin>()
-  readonly #headListeners = new Set<(event: HeadEvent) => void>()
+  readonly #headListeners = new Set<(event: ChainHeadEvent | Gap) => void>()
   readonly #writeListeners = new Set<() => void>()
   readonly #runtimes: RuntimeReader
-  readonly #feed: StorageFeed
+  readonly #feed?: StorageFeed
   #stopFeed?: () => void
   #follow?: FollowResponse
   #reader?: StorageReader
@@ -169,19 +194,21 @@ class ChainSource implements StateSource {
       fetchConcurrency: number
       page: number
     },
+    storageGap?: Gap,
   ) {
     this.#runtimes = new RuntimeReader(client, limits.request)
-    this.#feed = new StorageFeed(limits.blocks, limits.bytes, (gap) => {
-      if (gap) this.#publish({ kind: "storage-gap" })
-      for (const notify of this.#writeListeners) notify()
-    })
+    if (storageGap)
+      this.#feed = new StorageFeed(limits.blocks, limits.bytes, (gap) => {
+        if (gap) this.#publish(storageGap)
+        for (const notify of this.#writeListeners) notify()
+      })
   }
 
   async start(
     probeWatch: ChainSourceOptions["probeWatch"],
     signal: AbortSignal,
   ): Promise<void> {
-    await this.#subscribeStorage(signal)
+    if (this.#feed) await this.#subscribeStorage(this.#feed, signal)
     const follow = this.client.chainHead(
       false,
       (event) => this.#onFollow(event),
@@ -198,23 +225,22 @@ class ChainSource implements StateSource {
       },
     )
     this.#follow = follow
-    const reader = new StorageReader(
-      this.client,
-      this.limits.page,
-      this.limits.request,
-      this.limits.fetchConcurrency,
-      follow,
-    )
+    const reader =
+      this.#feed &&
+      new StorageReader(
+        this.client,
+        this.limits.page,
+        this.limits.request,
+        this.limits.fetchConcurrency,
+        follow,
+      )
     this.#reader = reader
     const combined = AbortSignal.any([signal, this.#session.signal])
     while (!this.#best || !this.#finalized) {
       await waitForChange(this.#headListeners, combined)
     }
     const target = this.#best.block
-    await this.withBlock(target.hash, combined, async (pinned) => {
-      const watch = (await probeWatch?.(pinned)) ?? emptyWatch
-      await reader.probe(target.hash, watch, pinned.signal)
-      await pinned.runtime()
+    const verifyHeader = async (pinned: PinnedHead) => {
       const historical = await readRpcHeader(
         this.client,
         target.hash,
@@ -230,6 +256,13 @@ class ChainSource implements StateSource {
           "Header methods disagree about the selected block",
         )
       }
+    }
+    if (!reader) return this.withHead(target.hash, combined, verifyHeader)
+    await this.withBlock(target.hash, combined, async (pinned) => {
+      await verifyHeader(pinned)
+      const watch = (await probeWatch?.(pinned)) ?? emptyWatch
+      await reader.probe(target.hash, watch, pinned.signal)
+      await pinned.runtime()
     })
   }
 
@@ -251,13 +284,13 @@ class ChainSource implements StateSource {
     return this.#finalized
   }
 
-  async *heads(signal: AbortSignal): AsyncGenerator<HeadEvent> {
+  async *heads(signal: AbortSignal): AsyncGenerator<ChainHeadEvent | Gap> {
     const combined = AbortSignal.any([signal, this.#session.signal])
-    let pending: HeadEvent[] | null = [
+    let pending: (ChainHeadEvent | Gap)[] | null = [
       { kind: "finalized", block: this.getFinalizedHead() },
       this.getBestObservation(),
     ]
-    const push = (event: HeadEvent) => {
+    const push = (event: ChainHeadEvent | Gap) => {
       if (pending && pending.length < this.limits.pins) pending.push(event)
       else pending = null
     }
@@ -318,7 +351,7 @@ class ChainSource implements StateSource {
     const wait = AbortSignal.any([combined, deadline])
     for (;;) {
       checkSignal(combined)
-      const batch = this.#feed.get(target, watch)
+      const batch = this.#feed?.get(target, watch)
       if (batch) return batch
       if (waitMs === 0 || deadline.aborted) break
       try {
@@ -340,14 +373,32 @@ class ChainSource implements StateSource {
     return this.#hold(target)
   }
 
-  async withBlock<T>(
+  withBlock<T>(
     blockHash: Hex,
     signal: AbortSignal,
     work: (block: PinnedBlock) => Promise<T>,
   ): Promise<T> {
+    return this.withHead(blockHash, signal, ({ block, signal }) => {
+      const reader = this.#reader
+      if (!reader)
+        throw new ChainError("unavailable", "Pinned storage is unavailable")
+      return work({
+        block,
+        signal,
+        snapshot: (watch) => reader.snapshot(block.hash, watch, signal),
+        runtime: () => this.#runtimes.read(block.hash, signal),
+        executionRuntime: () => this.#executionRuntime(block, signal),
+      })
+    })
+  }
+
+  async withHead<T>(
+    blockHash: Hex,
+    signal: AbortSignal,
+    work: (head: PinnedHead) => Promise<T>,
+  ): Promise<T> {
     const target = hash(blockHash)
     const pin = this.#pins.get(target)
-    const reader = this.#reader
     const scope = new AbortController()
     const combined = AbortSignal.any([
       signal,
@@ -355,7 +406,7 @@ class ChainSource implements StateSource {
       scope.signal,
     ])
     checkSignal(combined)
-    if (!pin || !reader)
+    if (!pin)
       throw new ChainError(
         "unavailable",
         "The requested block has no active pin",
@@ -369,13 +420,7 @@ class ChainSource implements StateSource {
       )
       checkSignal(combined)
       const result = await abortable(
-        work({
-          block,
-          signal: combined,
-          snapshot: (watch) => reader.snapshot(target, watch, combined),
-          runtime: () => this.#runtimes.read(target, combined),
-          executionRuntime: () => this.#executionRuntime(block, combined),
-        }),
+        work({ block, signal: combined }),
         combined,
       )
       checkSignal(combined)
@@ -393,7 +438,7 @@ class ChainSource implements StateSource {
     this.#session.abort(reason)
     this.#headListeners.clear()
     this.#writeListeners.clear()
-    this.#feed.clear()
+    this.#feed?.clear()
     this.#pins.clear()
     this.#stopFeed?.()
     this.#follow?.unfollow()
@@ -408,7 +453,7 @@ class ChainSource implements StateSource {
     ])
   }
 
-  #subscribeStorage(signal: AbortSignal): Promise<void> {
+  #subscribeStorage(feed: StorageFeed, signal: AbortSignal): Promise<void> {
     const subscribed = new Promise<void>((resolve, reject) => {
       this.client._request<unknown, unknown>("state_subscribeStorage", [], {
         onSuccess: (id, subscribe) => {
@@ -424,7 +469,7 @@ class ChainSource implements StateSource {
           }
           const unsubscribe = subscribe(key, {
             next: (event) => {
-              if (!this.#session.signal.aborted) this.#feed.accept(event)
+              if (!this.#session.signal.aborted) feed.accept(event)
             },
             error: (cause) => {
               this.close(
@@ -458,7 +503,7 @@ class ChainSource implements StateSource {
           if (!finalized || this.#finalizedHash)
             throw new ChainError("incomplete", "Invalid follow initialization")
           this.#pins.set(finalized, { kept: true, readers: 0 })
-          for (const previous of hashes) this.#feed.retire(previous)
+          for (const previous of hashes) this.#feed?.retire(previous)
           this.#unpin(hashes)
           this.#finalizedHash = finalized
           this.#queueHead("finalized", finalized)
@@ -537,7 +582,7 @@ class ChainSource implements StateSource {
           const block = await ready
           checkSignal(this.#session.signal)
           const previous = kind === "best" ? this.#best?.block : this.#finalized
-          const event: HeadEvent =
+          const event: ChainHeadEvent =
             kind === "best" ? { kind, block, observedAt } : { kind, block }
           if (event.kind === "best") this.#best = event
           else this.#finalized = block
@@ -564,7 +609,7 @@ class ChainSource implements StateSource {
       })
   }
 
-  #publish(event: HeadEvent): void {
+  #publish(event: ChainHeadEvent | Gap): void {
     for (const listener of this.#headListeners) listener(event)
   }
 
@@ -594,7 +639,7 @@ class ChainSource implements StateSource {
     // The last published heads stay readable while replacement headers resolve.
     if (this.#best?.block.hash === block || this.#finalized?.hash === block)
       return
-    this.#feed.retire(block)
+    this.#feed?.retire(block)
     this.#pins.delete(block)
     this.#unpin([block])
   }

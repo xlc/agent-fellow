@@ -6,7 +6,7 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 ## Planned
 
-- [Architecture follow-up plan](implementation/architecture-follow-up.md) covers executable RPC access, core observations, and database growth.
+- [Architecture follow-up plan](implementation/architecture-follow-up.md) covers core observations and database growth.
 
 ## Blocked
 

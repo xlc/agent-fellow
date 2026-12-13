@@ -1,11 +1,11 @@
 import { setImmediate as yieldTurn } from "node:timers/promises"
 import { and, eq, sql } from "drizzle-orm"
-import type { BlockRef, Hex, StateSource } from "../chain/source.ts"
+import { TargetAncestry } from "../chain/ancestry.ts"
+import type { BlockRef, HeadSource, Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { latestCheckResult, recordFrame } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
-import { TargetAncestry } from "../monitor/synchronizer.ts"
 import type { CheckOutcome } from "../types.ts"
 import { enqueueAlerts } from "./alerts.ts"
 import { applyIncident } from "./incidents.ts"
@@ -110,7 +110,7 @@ export async function classifyScriptResults(
   core: DatabaseConnection,
   config: Config,
   source: Pick<
-    StateSource,
+    HeadSource,
     "genesisHash" | "getBestHead" | "getFinalizedHead" | "headerAt"
   >,
   signal: AbortSignal,

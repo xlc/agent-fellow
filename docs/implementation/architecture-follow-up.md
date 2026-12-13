@@ -4,20 +4,8 @@ Keep one monitor writer per chain and keep rule evaluation, signing, and deliver
 
 | Order | Work | Depends on |
 | --- | --- | --- |
-| 4 | [Give executable checks a head and pin session](#4-give-executable-checks-a-head-and-pin-session) | Independent |
 | 5 | [Separate core observations from monitor frames](#5-separate-core-observations-from-monitor-frames) | Use the existing receipt recovery contract |
 | 6 | [Measure core database growth](#6-measure-core-database-growth) | Independent. Any later compaction must preserve the receipt recovery and observation contracts. |
-
-## 4. Give executable checks a head and pin session
-
-The scheduler uses chain identity, heads, ancestry, and a retained block while the executable runs. Its current startup also requires wildcard storage and runtime metadata RPCs. [Executable scheduler](../../src/core/scheduled-checks.ts) · [Chain client](../../src/chain/client.ts)
-
-1. **Define the smaller chain contract.** Expose genesis, best and finalized heads, historical headers, and a pin callback with a block reference and cancellation signal. Reuse the current best, finalized, and head-gap event shapes. Keep storage reads, runtime metadata, and storage-gap events on the monitor contract.
-2. **Share the chain lifecycle.** Use one internal implementation for genesis verification, follow events, historical header validation, deadlines, pin ownership, and disconnect handling. Move the historical and pinned header agreement probe into common startup. Only the monitor opener subscribes to wildcard storage, before it follows heads, then probes storage and runtime metadata on the verified pin. Choose the opener at the call site without exposing a config flag.
-3. **Update the consumers.** Use the head-only opener for the executable session and its persisted evidence recovery. Probe the narrower contract for executable-only preflight and the full contract for a monitored chain, with role-specific diagnostics. Place the shared ancestry helper with chain code and leave monitor rollback planning in the monitor.
-4. **Test the capability boundary.** Have the fixture reject storage subscription, storage reads, and metadata methods. Verify executable-only preflight and scheduling work, and assert none of those RPCs were requested. Verify the script receives the selected hash, keeps its pin through execution, and can correct the result after a fork and restart. Exercise identity mismatch, inconsistent headers, cancellation, and monitor failure when wildcard storage is unavailable. [Chain source tests](../../tests/chain/source.test.ts) · [Executable observation tests](../../tests/core/script-observations.test.ts) · [Operator preflight tests](../../tests/integration/operator.test.ts)
-
-**Acceptance.** Executable checks and their preflight can run with the supported head and header methods. Reactive monitors still subscribe to the full node's storage-change feed. Both paths use the same pin accounting and bounded retry behavior.
 
 ## 5. Separate core observations from monitor frames
 

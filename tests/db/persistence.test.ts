@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { migrationProgress as migrationProgressCheck } from "../../checks/shared/migration-health.ts"
 import { inspectState } from "../../scripts/inspect-state.ts"
+import { TargetAncestry } from "../../src/chain/ancestry.ts"
 import type {
   BlockRef,
   RuntimeDescriptor,
@@ -29,7 +30,7 @@ import {
 } from "../../src/db/state-types.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { downloadGeneration } from "../../src/monitor/snapshot.ts"
-import { planRollback, TargetAncestry } from "../../src/monitor/synchronizer.ts"
+import { planRollback } from "../../src/monitor/synchronizer.ts"
 import {
   migrationProgress,
   migrationStateSchema,

@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises"
-import { openStateSource } from "../chain/client.ts"
+import { openHeadSource } from "../chain/client.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { ResultFrame } from "./protocol.ts"
@@ -22,7 +22,7 @@ export async function runScheduledChecks(
   ready: () => void,
   report?: (frame: ResultFrame) => void,
 ) {
-  const source = await openStateSource(
+  const source = await openHeadSource(
     {
       endpoint: chain.rpc,
       expectedGenesisHash: chain.genesis,
@@ -57,7 +57,6 @@ export async function runScheduledChecks(
   async function follow() {
     let previous = source.getBestHead()
     for await (const event of source.heads(running)) {
-      if (event.kind === "storage-gap") continue
       if (event.kind !== "finalized") {
         const best = event.kind === "best" ? event.block : event.best.block
         if (
@@ -76,7 +75,7 @@ export async function runScheduledChecks(
       running.throwIfAborted()
       const start = performance.now()
       const selected = source.getBestObservation()
-      await source.withBlock(selected.block.hash, running, async (pin) => {
+      await source.withHead(selected.block.hash, running, async (pin) => {
         const { hash, number } = pin.block
         const outcome = await runCheck(
           check.command,

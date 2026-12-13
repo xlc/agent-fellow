@@ -16,6 +16,7 @@ import {
 
 test("the core schedules one pinned executable per interval and corrects a fork during its run", async () => {
   const node = new RpcFixture()
+  node.unsupportedMethod = "state_subscribeStorage"
   const left = node.block(2, node.base)
   const right = node.block(3, node.base)
   node.select(left)
@@ -128,6 +129,14 @@ test("the core schedules one pinned executable per interval and corrects a fork 
       },
     ])
     expect(node.connections.size).toBe(1)
+    expect(
+      node.requests.filter(
+        ({ method }) =>
+          method.startsWith("state_") ||
+          method.startsWith("childstate_") ||
+          method === "chainHead_v1_storage",
+      ),
+    ).toEqual([])
   } finally {
     stop.abort()
     await service

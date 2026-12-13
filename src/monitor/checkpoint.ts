@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { TargetAncestry } from "../chain/ancestry.ts"
 import {
   type BlockRef,
   ChainError,
@@ -33,7 +34,6 @@ import {
   orphanedResults,
   planRollback,
   rollbackFrom,
-  TargetAncestry,
   UnusableRollback,
 } from "./synchronizer.ts"
 import { prepareStorage, type StorageUpdates } from "./transition.ts"

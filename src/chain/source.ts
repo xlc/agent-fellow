@@ -33,11 +33,13 @@ export type BestHeadEvent = {
   observedAt: number
 }
 
-export type HeadEvent =
+export type ChainHeadEvent =
   | BestHeadEvent
   | { kind: "finalized"; block: BlockRef }
   | { kind: "head-gap"; best: BestHeadEvent; finalized: BlockRef }
-  | { kind: "storage-gap" }
+
+export type StorageGap = { kind: "storage-gap" }
+export type HeadEvent = ChainHeadEvent | StorageGap
 
 export type BlockWrites = {
   readonly blockHash: Hex
@@ -59,9 +61,12 @@ export type RuntimeDescriptor = {
   readonly metadata: Uint8Array
 }
 
-export interface PinnedStorage {
+export interface PinnedHead {
   readonly block: BlockRef
   readonly signal: AbortSignal
+}
+
+export interface PinnedStorage extends PinnedHead {
   // Rows are provisional until the iterator yields its completion event.
   snapshot(watch: WatchPlan): AsyncIterable<SnapshotEvent>
 }
@@ -71,13 +76,23 @@ export interface PinnedBlock extends PinnedStorage {
   executionRuntime(): Promise<RuntimeDescriptor | null>
 }
 
-export interface StateSource {
+export interface HeadSource {
   readonly genesisHash: Hex
   getBestObservation(): BestHeadEvent
   getBestHead(): BlockRef
   getFinalizedHead(): BlockRef
-  heads(signal: AbortSignal): AsyncIterable<HeadEvent>
+  heads(signal: AbortSignal): AsyncIterable<ChainHeadEvent>
   headerAt(hash: Hex, signal: AbortSignal): Promise<BlockRef>
+  withHead<T>(
+    hash: Hex,
+    signal: AbortSignal,
+    work: (head: PinnedHead) => Promise<T>,
+  ): Promise<T>
+  close(): void
+}
+
+export interface StateSource extends Omit<HeadSource, "heads" | "withHead"> {
+  heads(signal: AbortSignal): AsyncIterable<HeadEvent>
   writesAt(
     hash: Hex,
     watch: WatchPlan,
@@ -91,7 +106,6 @@ export interface StateSource {
     signal: AbortSignal,
     work: (block: PinnedBlock) => Promise<T>,
   ): Promise<T>
-  close(): void
 }
 
 export type ChainErrorKind =

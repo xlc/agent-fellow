@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
+import { TargetAncestry } from "../../src/chain/ancestry.ts"
 import { openStateSource } from "../../src/chain/client.ts"
 import type { StateSource } from "../../src/chain/source.ts"
 import { sessionFailureReason } from "../../src/core/session-failure.ts"
 import { BestHeadBuffer, type HeadRun } from "../../src/monitor/head-buffer.ts"
-import { TargetAncestry } from "../../src/monitor/synchronizer.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 
 test("checks a pinned branch against its tip and parent without RPC and reuses historical headers", async () => {

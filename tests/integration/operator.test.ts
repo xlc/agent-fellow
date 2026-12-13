@@ -442,6 +442,20 @@ test("startup verifies the RPC genesis for an executable-only chain", async () =
     ).rejects.toThrowErrorMatchingInlineSnapshot(
       `"Chain Executable fixture has the wrong RPC genesis. Use an endpoint for ${otherGenesis}."`,
     )
+    const [chain] = config.chains
+    if (!chain) throw new Error("Missing executable fixture chain")
+    chain.genesis = node.base.hash
+    node.unsupportedMethod = "state_subscribeStorage"
+    node.requests.length = 0
+    await checkOperatorStartup(config, AbortSignal.timeout(3000))
+    expect(
+      node.requests.filter(
+        ({ method }) =>
+          method.startsWith("state_") ||
+          method.startsWith("childstate_") ||
+          method === "chainHead_v1_storage",
+      ),
+    ).toEqual([])
   } finally {
     await server.stop(true)
     await rm(directory, { recursive: true, force: true })

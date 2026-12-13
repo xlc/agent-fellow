@@ -29,9 +29,13 @@ import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
 import * as reviveChecks from "../../checks/asset-hub/revive.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
-import { voterListIntegrity } from "../../checks/asset-hub/voter-list.ts"
+import {
+  stakingVoterMembership,
+  voterListIntegrity,
+} from "../../checks/asset-hub/voter-list.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
+import { assetHubV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -1455,6 +1459,75 @@ test("Revive checks bytecode, both reference types and both account mappings", a
     ]),
   ).toEqual(okResults)
   expect(f.runner.sdk.counters.projections - projections).toBe(1)
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+})
+
+test("staking voters can stay in the rebag queue until their list entries are installed", async () => {
+  using f = await fixture(assetHubGenesis, { stakingVoterMembership })
+  const runtime = f.withCodeHash(assetHubV271CodeHash)
+  const {
+    query: { Staking, VoterList },
+  } = await getTypedCodecs(assetHub)
+  const nominatorAccount = f.address(1)
+  const validatorAccount = f.address(2)
+  const nominator = f.row(
+    f.key("Staking", "Nominators", nominatorAccount),
+    Staking.Nominators.value.enc({
+      targets: [validatorAccount],
+      submitted_in: 1,
+      suppressed: false,
+    }),
+  )
+  const validator = f.row(
+    f.key("Staking", "Validators", validatorAccount),
+    Staking.Validators.value.enc({ commission: 0, blocked: false }),
+  )
+  const node = (id: string) =>
+    f.row(
+      f.key("VoterList", "ListNodes", id),
+      VoterList.ListNodes.value.enc({
+        id,
+        prev: undefined,
+        next: undefined,
+        bag_upper: 100n,
+        score: 100n,
+      }),
+    )
+  const pending = f.row(
+    f.key("VoterList", "PendingRebag", validatorAccount),
+    VoterList.PendingRebag.value.enc(null),
+  )
+  expect(
+    f.run(
+      [f.ready, nominator, validator, node(nominatorAccount), pending],
+      runtime,
+    ),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(
+    f.run([remove(node(nominatorAccount)), node(f.address(3))], runtime),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: { count: 1, accounts: [nominatorAccount] },
+    },
+  ])
+  expect(
+    f.run(
+      [node(nominatorAccount), remove(pending), node(validatorAccount)],
+      runtime,
+    ),
+  ).toEqual([ok])
+  expect(f.run([remove(validator)], runtime)).toEqual([ok])
+  expect(
+    f.run([validator, remove(node(validatorAccount))], runtime),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: { count: 1, accounts: [validatorAccount] },
+    },
+  ])
+  expect(f.run([pending], runtime)).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

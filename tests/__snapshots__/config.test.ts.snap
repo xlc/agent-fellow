@@ -68,6 +68,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "staking-era-bounds",
       "staking-ledger-total",
       "staking-registry-counts",
+      "staking-voter-membership",
       "total-issuance",
       "treasury-integrity",
       "unincluded-segment-bandwidth",

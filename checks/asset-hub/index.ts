@@ -26,7 +26,7 @@ import { psmIntegrity } from "./psm.ts"
 import * as reviveChecks from "./revive.ts"
 import * as staking from "./staking.ts"
 import * as vesting from "./vesting.ts"
-import { voterListIntegrity } from "./voter-list.ts"
+import { stakingVoterMembership, voterListIntegrity } from "./voter-list.ts"
 
 export default checksFor(
   assetHubGenesis,
@@ -44,7 +44,7 @@ export default checksFor(
   staking,
   reviveChecks,
   electionChecks,
-  { voterListIntegrity },
+  { stakingVoterMembership, voterListIntegrity },
   {
     delegatedStakingAgentStakeCoverage,
     delegatedStakingHoldCoverage,

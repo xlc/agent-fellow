@@ -78,7 +78,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `TransactionPayment` | All five | — | Derive multiplier bounds from the configured updater and replay fee charging, refund and credit settlement. Include alternate-asset and gas paths only where wired. |
 | `Treasury` | Asset Hub, Relay | Asset Hub | Reconcile active proposal deposits and spend windows with configured currencies and paymasters. Exercise pending, paid, failed, and voided payouts. |
 | `Vesting` | Asset Hub, Relay | Asset Hub | Compare unvested amount with the matching lock under the chain's clock. Cover delayed unlock and prove whether Relay vesting records are active or retained. |
-| `VoterList` | Asset Hub, Relay | Asset Hub | Qualify eligible account membership beyond the internal topology check. Watch the runtime's election lock and pending rebag semantics separately for each chain. |
+| `VoterList` | Asset Hub, Relay | Asset Hub | Asset Hub verifies that every staking voter has a node or is queued. A reverse scan remains diagnostic because a locked removal can leave a node until auto-rebagging. Review Relay independently. [Voter membership check](../checks/asset-hub/voter-list.ts) |
 | `Whitelist` | Asset Hub, Relay | Asset Hub, Relay | Combine provable request owners by hash. Replay deferred dispatch expiry, whitelist admission and request release before narrowing the candidate set. |
 | `XcmpQueue` | All parachains | All parachains | Confirm which channel IDs and capacity limits mirror `ParachainSystem`; replay channel close and queued page drainage without requiring immediate equality. |
 

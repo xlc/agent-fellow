@@ -293,6 +293,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "collator-candidate-ids",
       "disabled-validator-bounds",
       "disabled-validator-order",
+      "identity-deposits-covered",
       "identity-judgement-order",
       "identity-sub-accounts",
       "identity-username-references",

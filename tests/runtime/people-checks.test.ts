@@ -65,7 +65,11 @@ test("People asset holds distinguish nested reason variants", async () => {
 })
 
 test("identity checks reconcile sub-accounts and username owners through changes", async () => {
-  using f = await fixture(peopleGenesis, identity)
+  using f = await fixture(peopleGenesis, {
+    identityJudgementOrder: identity.identityJudgementOrder,
+    identitySubAccounts: identity.identitySubAccounts,
+    identityUsernameReferences: identity.identityUsernameReferences,
+  })
   const { query } = await getTypedCodecs(people)
   const { Identity } = query
   const [parent, child, other] = [f.address(1), f.address(2), f.address(3)]
@@ -160,6 +164,95 @@ test("identity judgements require strictly increasing registrar indices", async 
   expect(f.run([registration([5, 2])])).toMatchSnapshot("unsorted judgements")
   expect(f.run([registration([5, 5])])).toMatchSnapshot("duplicate registrar")
   expect(f.run([remove(registration([]))])).toEqual([ok])
+})
+
+test("identity reserves cover registrations, pending fees and sub-account deposits by owner", async () => {
+  using f = await fixture(peopleGenesis, {
+    identityDepositsCovered: identity.identityDepositsCovered,
+  })
+  const { query } = await getTypedCodecs(people)
+  const owner = f.address(1)
+  const child = f.address(2)
+  const data = { type: "None", value: undefined } as const
+  const registration = (fee: bigint | null) =>
+    f.row(
+      f.key("Identity", "IdentityOf", owner),
+      query.Identity.IdentityOf.value.enc({
+        deposit: 40n,
+        judgements: [
+          [
+            3,
+            fee === null
+              ? { type: "KnownGood", value: undefined }
+              : { type: "FeePaid", value: fee },
+          ],
+          [4, { type: "KnownGood", value: undefined }],
+        ],
+        info: {
+          display: data,
+          legal: data,
+          web: data,
+          matrix: data,
+          email: data,
+          pgp_fingerprint: undefined,
+          image: data,
+          twitter: data,
+          github: data,
+          discord: data,
+        },
+      }),
+    )
+  const sub = f.row(
+    f.key("Identity", "SubsOf", owner),
+    query.Identity.SubsOf.value.enc([15n, [child]]),
+  )
+  const reserved = (id: number, amount: bigint) =>
+    f.account(id, [1, 0, 0, { reserved: amount }])
+  expect(f.run([f.ready, registration(5n), sub, reserved(1, 60n)])).toEqual([
+    ok,
+  ])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([reserved(1, 55n), reserved(2, 60n)])).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        accounts: [
+          {
+            account: owner,
+            identity: "40",
+            fees: "5",
+            subs: "15",
+            required: "60",
+            reserved: "55",
+          },
+        ],
+      },
+    },
+  ])
+  expect(f.run([registration(null)])).toEqual([ok])
+  expect(
+    f.run([remove(registration(null)), remove(reserved(1, 55n))]),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        accounts: [
+          {
+            account: owner,
+            identity: "0",
+            fees: "0",
+            subs: "15",
+            required: "15",
+            reserved: "0",
+          },
+        ],
+      },
+    },
+  ])
+  expect(f.run([remove(sub)])).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
 test("People checks reconcile Coinage assets, counted keys and uploaded chunk pages", async () => {

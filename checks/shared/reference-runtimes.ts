@@ -14,6 +14,8 @@ export const relayV271CodeHash: Hex =
   "0xc4ccdfaab6c20220f4a0aecaa28123370a162a66b13235cb614c80fdefa0f545"
 export const collectivesV271CodeHash: Hex =
   "0x677c37ba6c04a28e4385000e6e1c2e4aa31fd6e0a4c30c9c7c69fabb503ab981"
+export const peopleV271CodeHash: Hex =
+  "0x6cdccc98a5b2d94a626dbd07b2279c42d859c7642fe2ee65dcdde3051e5c496d"
 
 const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
   [

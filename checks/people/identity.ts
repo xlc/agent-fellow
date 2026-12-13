@@ -1,9 +1,15 @@
 import { people } from "../../.papi/descriptors/dist/index.js"
 import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import type { JsonValue } from "../../src/types.ts"
 import { frameProfile } from "../shared/frame-check.ts"
+import {
+  peopleV271CodeHash,
+  polkadotV270CodeHash,
+} from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [peopleGenesis] as const }
 const { entries, checks } = await storageFor(people)
@@ -117,5 +123,85 @@ export const identityJudgementOrder = checks(profile)(
       return false
     })
     return () => expect(misordered()).toEqual(0n)
+  },
+)
+export const identityDepositsCovered = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    const { codeHash } = runtime.installed
+    if (
+      codeHash !== peopleV271CodeHash &&
+      codeHash !== polkadotV270CodeHash(peopleGenesis)
+    )
+      throw new ChainError(
+        "unsupported",
+        "Identity deposit semantics are unreviewed for this runtime",
+      )
+    const registrations = keyedStorage(
+      Identity.IdentityOf.resolve(runtime, codecs),
+    )
+    const subs = keyedStorage(Identity.SubsOf.resolve(runtime, codecs))
+    const accounts = keyedStorage(
+      entries.System.Account.resolve(runtime, codecs),
+    )
+    return {
+      data: {
+        keys: [],
+        mainTriePrefixes: [registrations.prefix, subs.prefix, accounts.prefix],
+      },
+      build({ storage, computed }) {
+        const deposits = storage.groupSums(
+          "identity deposits and pending judgement fees",
+          registrations,
+          (registration, [owner]) => {
+            const fees = registration.judgements.reduce(
+              (total, [, judgement]) =>
+                judgement.type === "FeePaid" ? total + judgement.value : total,
+              0n,
+            )
+            return [owner, [registration.deposit, fees]]
+          },
+        )
+        const subDeposits = storage.groupSums(
+          "identity sub-account deposits",
+          subs,
+          ([amount], [owner]) => [owner, [amount]],
+        )
+        const balances = storage.map(accounts)
+        const owners = computed("identity deposit owners", () =>
+          [...new Set([...deposits.keys(), ...subDeposits.keys()])].sort(),
+        )
+        return computed("identity deposit coverage", () => {
+          const sampleLimit = 5
+          const samples: JsonValue[] = []
+          let count = 0
+          for (const account of owners.get()) {
+            const [identity = 0n, fees = 0n] = deposits.get(account)
+            const [subs = 0n] = subDeposits.get(account)
+            const reserved = balances.get([account])?.data.reserved ?? 0n
+            const required = identity + fees + subs
+            if (required <= reserved) continue
+            count++
+            if (samples.length < sampleLimit)
+              samples.push({
+                account,
+                required: String(required),
+                reserved: String(reserved),
+                identity: String(identity),
+                fees: String(fees),
+                subs: String(subs),
+              })
+          }
+          return expect(count).toEqual(0, () => ({
+            details: {
+              count,
+              truncated: count > sampleLimit,
+              accounts: samples,
+            },
+          }))
+        })
+      },
+    }
   },
 )

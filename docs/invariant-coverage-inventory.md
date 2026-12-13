@@ -168,7 +168,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `ChunksManager` | Yes | Confirm page number and hash ownership through upload, replacement and removal. Join a commitment to its caller's storage registration only if its source namespace is provable. |
 | `Coinage` | Yes | Resolve each qualifying asset instance and pot contribution to the configured asset or member collection. Exercise creation, unload and destruction before proving supply or balance bounds. |
 | `DummyDim` | — | Trace the runtime's configured use of reserved identifiers and its `People` map. Qualify disjointness and ownership at the exact allocation boundary. |
-| `Identity` | Yes | Add payer-level deposit coverage for identity, subs and applicable username records. Replay granted usernames, expiry and already-refunded records. |
+| `Identity` | Yes | Identity, pending judgement fees, and sub-account deposits matched the independent pinned reserve calculation. Prove username liability ownership through grant, expiry and refund before adding it. [Identity checks](../checks/people/identity.ts) |
 | `Members` | — | Reconcile identifier and ring membership with collections, generation and pending suspension or deletion. Resolve notifier inputs once stable members and queued changes can be distinguished. |
 | `MembersNotifier` | — | Join subscriptions and pending or sealed pages with the matching local `Members` collection and batch sequence. Replay batching, reinitialization and retention without requiring simultaneous delivery to a remote chain. |
 | `People` | Yes | Check reciprocal account, alias and personal ID relations by lifecycle. Resolve `Members` collection and identifier ownership with exact type conversions. |

@@ -50,6 +50,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "migration-progress",
       "multi-asset-bounty-registry",
       "multisig-integrity",
+      "native-reserve-obligations-covered",
       "nft-ownership",
       "nomination-pools-integrity",
       "permanent-index-deposits",

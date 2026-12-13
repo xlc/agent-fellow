@@ -48,7 +48,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Aura` | All parachains | All parachains | Reconcile active authorities with the deployed Session key path after rotation. Replay queued keys, first block and a session boundary. |
 | `AuraExt` | All parachains | — | Trace cached authorities and relay-slot timing against `Aura` and `ParachainSystem`. Replay the boundary where cached and active authorities can differ. |
 | `Authorship` | All five | — | Replay the consensus digest to author resolution and the configured downstream reward or collator update. Check `Author` lifetime before designing a state predicate. |
-| `Balances` | All five | All five | Reconcile reason-specific holds, locks, and combined reserve obligations with pallet records and the runtime account store. Qualify each reason and accounting bucket separately. |
+| `Balances` | All five | All five | Asset Hub reconciles voting locks, delegation holds, and joint Proxy and Multisig reserves against the native account store. Qualify additional reason owners and accounting buckets separately. [Joint reserve check](../checks/asset-hub/reserves.ts) |
 | `Bounties` | Asset Hub, Relay | Asset Hub | Resolve approvals and child obligations to the originating bounty and verify deposit or pot backing by lifecycle. Confirm which Relay paths are active. |
 | `ChildBounties` | Asset Hub, Relay | Asset Hub | Reconcile parent IDs, live child counts and curator fees by payout state. Exercise mixed storage versions and parent close. |
 | `Claims` | Asset Hub, Relay | — | Reconcile `Total` with the live `Claims` map and verify vesting, signing and preclaim references by lifecycle. Trace minting or migration wiring before joining claim balances to native issuance. |

@@ -22,6 +22,7 @@ import * as electionChecks from "./election.ts"
 import * as nftChecks from "./nft-ownership.ts"
 import { nominationPoolsIntegrity } from "./nomination-pools.ts"
 import { psmIntegrity } from "./psm.ts"
+import { nativeReserveObligationsCovered } from "./reserves.ts"
 import * as reviveChecks from "./revive.ts"
 import * as staking from "./staking.ts"
 import * as vesting from "./vesting.ts"
@@ -52,4 +53,5 @@ export default checksFor(
     psmIntegrity,
   },
   { schedulerIntegrity, treasuryIntegrity, referendaIntegrity },
+  { nativeReserveObligationsCovered },
 )

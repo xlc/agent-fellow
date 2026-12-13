@@ -26,6 +26,7 @@ import {
 } from "../../checks/asset-hub/nft-ownership.ts"
 import { nominationPoolsIntegrity } from "../../checks/asset-hub/nomination-pools.ts"
 import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
+import { nativeReserveObligationsCovered } from "../../checks/asset-hub/reserves.ts"
 import * as reviveChecks from "../../checks/asset-hub/revive.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
@@ -1002,6 +1003,103 @@ test("delegation agents back active and unlocking stake after pending obligation
       remove(ledger(account, 40n, 20n)),
     ]),
   ).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+})
+
+test("native reserves cover holds and disjoint deposits charged to the same payer", async () => {
+  using f = await fixture(assetHubGenesis, { nativeReserveObligationsCovered })
+  const {
+    query: { Balances, Multisig, Proxy: proxyQuery },
+  } = await getTypedCodecs(assetHub)
+  const payer = f.address(1)
+  const delegate = f.address(2)
+  const multisigAccount = f.address(3)
+  const reserved = (owner: number, value: bigint) =>
+    f.account(owner, [1, 0, 0, { reserved: value }])
+  const hold = (amount: bigint) =>
+    f.row(
+      f.key("Balances", "Holds", payer),
+      Balances.Holds.value.enc([{ id: sessionReason, amount }]),
+    )
+  const proxy = f.row(
+    f.key("Proxy", "Proxies", payer),
+    proxyQuery.Proxies.value.enc([
+      [
+        {
+          delegate,
+          proxy_type: { type: "NonTransfer", value: undefined },
+          delay: 0,
+        },
+      ],
+      25n,
+    ]),
+  )
+  const announcement = f.row(
+    f.key("Proxy", "Announcements", delegate),
+    proxyQuery.Announcements.value.enc([
+      [{ real: payer, call_hash: relayGenesis, height: 7 }],
+      7n,
+    ]),
+  )
+  const multisig = f.row(
+    f.key("Multisig", "Multisigs", multisigAccount, relayGenesis),
+    Multisig.Multisigs.value.enc({
+      when: { height: 2, index: 1 },
+      deposit: 20n,
+      depositor: payer,
+      approvals: [payer],
+    }),
+  )
+
+  expect(
+    f.run([
+      f.ready,
+      reserved(1, 100n),
+      reserved(2, 7n),
+      announcement,
+      proxy,
+      hold(60n),
+    ]),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([multisig])).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        jointOnly: 1,
+        accounts: [
+          {
+            account: payer,
+            required: "105",
+            reserved: "100",
+            held: "60",
+            proxy: "25",
+            announcement: "0",
+            multisig: "20",
+          },
+        ],
+      },
+    },
+  ])
+  expect(f.run([reserved(1, 106n)])).toEqual([ok])
+  expect(f.run([remove(reserved(2, 7n))])).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        jointOnly: 0,
+        accounts: [{ account: delegate, required: "7", reserved: "0" }],
+      },
+    },
+  ])
+  expect(f.run([remove(announcement), hold(62n)])).toMatchObject([
+    {
+      status: "error",
+      details: { accounts: [{ account: payer, required: "107" }] },
+    },
+  ])
+  expect(f.run([remove(multisig)])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

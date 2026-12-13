@@ -10,6 +10,7 @@ import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
+import { paraSessionValidatorGroups } from "../../checks/relay/para-session-groups.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
 import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
@@ -23,6 +24,69 @@ import {
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
+
+test("Relay Scheduler groups match the current parachain session through rotation", async () => {
+  using f = await fixture(relayGenesis, { paraSessionValidatorGroups })
+  const runtime = f.withCodeHash(relayV271CodeHash)
+  const { query } = await getTypedCodecs(relay)
+  const current = (index: number) =>
+    f.row(
+      f.key("ParasShared", "CurrentSessionIndex"),
+      query.ParasShared.CurrentSessionIndex.value.enc(index),
+    )
+  const live = (groups: number[][]) =>
+    f.row(
+      f.key("ParaScheduler", "ValidatorGroups"),
+      query.ParaScheduler.ValidatorGroups.value.enc(groups),
+    )
+  const stored = (index: number, groups: number[][]) =>
+    f.row(
+      f.key("ParaSessionInfo", "Sessions", index),
+      query.ParaSessionInfo.Sessions.value.enc({
+        active_validator_indices: [0, 1, 2, 3],
+        random_seed: relayGenesis,
+        dispute_period: 6,
+        validators: [],
+        discovery_keys: [],
+        assignment_keys: [],
+        validator_groups: groups,
+        n_cores: groups.length,
+        zeroth_delay_tranche_width: 0,
+        relay_vrf_modulo_samples: 0,
+        n_delay_tranches: 0,
+        no_show_slots: 0,
+        needed_approvals: 0,
+      }),
+    )
+  const first = [
+    [0, 1],
+    [2, 3],
+  ]
+  const second = [
+    [2, 3],
+    [0, 1],
+  ]
+  expect(f.run([f.ready], runtime)).toEqual([ok])
+  expect(f.run([current(8), live(first), stored(8, first)], runtime)).toEqual([
+    ok,
+  ])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([live(second)], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: { session: 8, liveGroups: 2, retainedGroups: 2 },
+    },
+  ])
+  expect(f.run([current(9), stored(9, second)], runtime)).toEqual([ok])
+  expect(f.run([remove(stored(8, first))], runtime)).toEqual([ok])
+  expect(f.run([remove(stored(9, second))], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: { session: 9, retainedGroups: null },
+    },
+  ])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+})
 
 test("relay reserve backing retains a registrar deposit until its pending refund is paid", async () => {
   using f = await fixture(relayGenesis, { nativeReserveObligationsCovered })

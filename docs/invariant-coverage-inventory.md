@@ -130,8 +130,8 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `OnDemand` | — | Trace orders and credits to eligible paras and assigned supply; reconcile revenue or credit backing only where ownership and settlement are represented locally. |
 | `ParaInclusion` | — | Resolve live pending availability candidates to the configured scheduling core and retained para/session data. Replay inclusion, timeout and reassignment. |
 | `ParaInherent` | — | Check transition-scoped included candidates and votes in a replay with `ParaInclusion` and `ParasDisputes`. Identify marker lifetime before attempting a durable join. |
-| `ParaScheduler` | — | Join core descriptors, schedules and validator groups to `Paras`, `Configuration`, and retained session data with core reuse and rotation fixtures. |
-| `ParaSessionInfo` | — | Derive dimensions and index bounds from each stored session's validator set. Reconcile its keys with `ParasShared` or `Session` only when both rows refer to that session. |
+| `ParaScheduler` | — | Relay v2.7.1 reconciles all validator groups with the current retained parachain session. Audit core descriptors, schedules, and inclusion across reuse. [Session groups check](../checks/relay/para-session-groups.ts) |
+| `ParaSessionInfo` | — | Current validator group linkage is covered. Derive dimensions and index bounds for retained candidate sessions and audit session-specific key mappings. [Session groups check](../checks/relay/para-session-groups.ts) |
 | `Paras` | Yes | Extend the code bucket check to reference counts only after enumerating current, future and retained code owners. Verify registrar and messaging lifecycle transitions. |
 | `ParasDisputes` | — | Resolve disputes and backers to the same retained session and candidate domain. Exercise pruning or late arrival before requiring a counterpart. |
 | `ParasShared` | Yes | Relate active indices and keys to the correct retained para session. Exercise pending session changes and distinct candidate and scheduling parents. |

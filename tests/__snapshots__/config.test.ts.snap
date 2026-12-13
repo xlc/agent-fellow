@@ -229,6 +229,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "native-reserve-obligations-covered",
       "offence-forwarding-pages",
       "offence-report-references",
+      "para-session-validator-groups",
       "parachain-pvf-votes",
       "parachain-registrations",
       "parachain-validation-code",

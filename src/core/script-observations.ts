@@ -7,7 +7,7 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import { latestCheckResult, recordObservation } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import type { CheckOutcome } from "../types.ts"
-import { applyObservedIncident } from "./incidents.ts"
+import { applyIncident } from "./incidents.ts"
 import type { ObservationResult } from "./observations.ts"
 import { applyObservationRules } from "./rules.ts"
 
@@ -151,11 +151,11 @@ export async function classifyScriptResults(
             const observation = update.returning().get()
             if (observation?.payload.kind !== "result")
               throw new Error("Missing executable observation")
-            applyObservedIncident(core, observation)
+            const incidentId = applyIncident(core, observation.payload)
             applyObservationRules(
               core,
               config,
-              observation,
+              { ...observation, incidentId },
               Date.now(),
               canonical,
             )

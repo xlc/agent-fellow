@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { incidents, observations } from "../db/core-schema.ts"
-import type { ObservationResult } from "./observations.ts"
+import type { ObservationPayload, ObservationResult } from "./observations.ts"
 
 function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
   core.db
@@ -67,19 +67,17 @@ function correctIncidents(core: DatabaseConnection, source: ObservationResult) {
       .run()
 }
 
-export function applyObservedIncident(
+export function applyIncident(
   core: DatabaseConnection,
-  observation: Observation,
+  frame: ObservationPayload,
   corrected: Observation | null = null,
-) {
+): string | null {
   if (corrected?.payload.kind === "result") {
     if (corrected.payload.outcome.kind === "evaluated")
       correctIncidents(core, corrected.payload)
-    observation.incidentId = corrected.incidentId
-    return
+    return corrected.incidentId
   }
-  const frame = observation.payload
-  if (frame.kind !== "result" || frame.outcome.kind !== "evaluated") return
+  if (frame.kind !== "result" || frame.outcome.kind !== "evaluated") return null
   const scope = and(
     eq(incidents.genesis, frame.genesis),
     eq(incidents.checkId, frame.checkId),
@@ -91,7 +89,7 @@ export function applyObservedIncident(
     .where(scope)
     .get()?.id
   if (frame.outcome.status === "ok") {
-    if (!incidentId) return
+    if (!incidentId) return null
     resolveOnPass(core, incidentId, frame.id)
   } else if (!incidentId) {
     incidentId = crypto.randomUUID()
@@ -116,5 +114,5 @@ export function applyObservedIncident(
       ),
     )
     .run()
-  observation.incidentId = incidentId
+  return incidentId
 }

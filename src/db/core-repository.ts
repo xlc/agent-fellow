@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, type SQL, sql } from "drizzle-orm"
-import { applyObservedIncident } from "../core/incidents.ts"
+import { applyIncident } from "../core/incidents.ts"
 import {
   monitorObservation,
   type ObservationInput,
@@ -209,8 +209,8 @@ export function recordObservation(
       }
       core.db.insert(observations).values(observation).run()
       if (scriptState !== "pending") {
-        applyObservedIncident(core, observation, corrected)
-        apply?.(observation)
+        const incidentId = applyIncident(core, frame, corrected)
+        apply?.({ ...observation, incidentId })
       }
       return true
     })

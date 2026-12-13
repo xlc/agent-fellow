@@ -1,44 +1,79 @@
-import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import { relay } from "../../.papi/descriptors/dist/index.js"
+import {
+  assetHubGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
-import { keyedStorage } from "../../src/invariants/papi-storage.ts"
+import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import type { JsonValue } from "../../src/types.ts"
-import { frameProfile } from "../shared/frame-check.ts"
+import { frameProfile } from "./frame-check.ts"
 import {
   assetHubV271CodeHash,
   polkadotV270CodeHash,
-} from "../shared/reference-runtimes.ts"
+  relayV271CodeHash,
+} from "./reference-runtimes.ts"
 
 const sampleLimit = 5
+const relayStorage = await storageFor(relay)
+const pendingRefundsLayout =
+  "0x24e2888e25413685b6367ac2f87490da82066d47e7e5a61668d4ae327fed905f"
 
 export const nativeReserveObligationsCovered = defineProfiledCheck(
   "error",
-  { ...frameProfile, chains: [assetHubGenesis] },
+  { ...frameProfile, chains: [assetHubGenesis, relayGenesis] },
   (runtime, codecs) => {
+    const onRelay = runtime.genesis === relayGenesis
     const { codeHash } = runtime.installed
-    if (
-      codeHash !== assetHubV271CodeHash &&
-      codeHash !== polkadotV270CodeHash(assetHubGenesis)
-    )
+    const supported = onRelay
+      ? codeHash === relayV271CodeHash
+      : codeHash === assetHubV271CodeHash ||
+        codeHash === polkadotV270CodeHash(assetHubGenesis)
+    if (!supported)
       throw new ChainError(
         "unsupported",
         "Native reserve obligations are unreviewed for this runtime",
       )
-    const {
-      Balances,
-      Multisig,
-      Proxy: proxyStorage,
-      System,
-    } = assetHubStorage.entries
-    const accountRows = keyedStorage(System.Account.resolve(runtime, codecs))
-    const holds = keyedStorage(Balances.Holds.resolve(runtime, codecs))
-    const proxies = keyedStorage(proxyStorage.Proxies.resolve(runtime, codecs))
-    const announcements = keyedStorage(
-      proxyStorage.Announcements.resolve(runtime, codecs),
+
+    const entries = onRelay ? relayStorage.entries : assetHubStorage.entries
+    const accountRows = keyedStorage(
+      entries.System.Account.resolve(runtime, codecs),
     )
-    const multisigs = keyedStorage(Multisig.Multisigs.resolve(runtime, codecs))
+    const holds = keyedStorage<[string], readonly { amount: bigint }[]>(
+      entries.Balances.Holds.resolve(runtime, codecs),
+    )
+    const proxies = keyedStorage<[string], readonly [unknown, bigint]>(
+      entries.Proxy.Proxies.resolve(runtime, codecs),
+    )
+    const announcements = keyedStorage(
+      entries.Proxy.Announcements.resolve(runtime, codecs),
+    )
+    const multisigs = keyedStorage(
+      entries.Multisig.Multisigs.resolve(runtime, codecs),
+    )
+    const registrar = onRelay
+      ? relayStorage.entries.Registrar.Paras.resolve(runtime, codecs)
+      : undefined
+    const registrations = registrar && keyedStorage(registrar)
+    const refunds = onRelay
+      ? codecs.get(runtime.installed, "Registrar", "PendingRefunds")
+      : undefined
+    if (refunds && refunds.layout !== pendingRefundsLayout)
+      throw new ChainError(
+        "unsupported",
+        "Unknown Registrar.PendingRefunds layout",
+      )
+    // Both entries store ParaInfo. Validate the new entry's layout before reusing the value codec.
+    const pendingRefunds =
+      registrar &&
+      refunds &&
+      keyedStorage({
+        ...refunds,
+        key: (id: number) => refunds.key(id),
+        decode: registrar.decode,
+      })
     return {
       data: {
         keys: [],
@@ -48,6 +83,9 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
           proxies.prefix,
           announcements.prefix,
           multisigs.prefix,
+          ...(registrations && pendingRefunds
+            ? [registrations.prefix, pendingRefunds.prefix]
+            : []),
         ],
       },
       build({ storage, computed }) {
@@ -68,12 +106,28 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
           multisigs,
           ({ depositor, deposit }) => [depositor, [deposit]],
         )
+        const registeredByAccount =
+          registrations &&
+          storage.groupSums(
+            "para registration deposits by manager",
+            registrations,
+            ({ manager, deposit }) => [manager, [deposit]],
+          )
+        const refundsByAccount =
+          pendingRefunds &&
+          storage.groupSums(
+            "pending para refunds by manager",
+            pendingRefunds,
+            ({ manager, deposit }) => [manager, [deposit]],
+          )
         const payers = computed("native deposit payers", () =>
           [
             ...new Set([
               ...proxiesByAccount.keys(),
               ...announcementsByAccount.keys(),
               ...multisigsByAccount.keys(),
+              ...(registeredByAccount?.keys() ?? []),
+              ...(refundsByAccount?.keys() ?? []),
             ]),
           ].sort(),
         )
@@ -91,13 +145,17 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
               0n,
             )
             const proxyTotal = proxy + announcement
-            const required = proxyTotal + multisig + held
+            const [registration = 0n] = registeredByAccount?.get(account) ?? []
+            const [refund = 0n] = refundsByAccount?.get(account) ?? []
+            const registrarTotal = registration + refund
+            const required = proxyTotal + multisig + held + registrarTotal
             if (required <= reserved) continue
             count++
             if (
               proxyTotal <= reserved &&
               multisig <= reserved &&
-              held <= reserved
+              held <= reserved &&
+              registrarTotal <= reserved
             )
               jointOnly++
             if (samples.length < sampleLimit) {
@@ -109,6 +167,12 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
                 proxy: proxy.toString(),
                 announcement: announcement.toString(),
                 multisig: multisig.toString(),
+                ...(onRelay
+                  ? {
+                      registration: registration.toString(),
+                      pendingRefund: refund.toString(),
+                    }
+                  : {}),
               })
             }
           }

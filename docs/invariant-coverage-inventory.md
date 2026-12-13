@@ -48,7 +48,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Aura` | All parachains | All parachains | Reconcile active authorities with the deployed Session key path after rotation. Replay queued keys, first block and a session boundary. |
 | `AuraExt` | All parachains | — | Trace cached authorities and relay-slot timing against `Aura` and `ParachainSystem`. Replay the boundary where cached and active authorities can differ. |
 | `Authorship` | All five | — | Replay the consensus digest to author resolution and the configured downstream reward or collator update. Check `Author` lifetime before designing a state predicate. |
-| `Balances` | All five | All five | Asset Hub reconciles voting locks, delegation holds, and joint Proxy and Multisig reserves against the native account store. Qualify additional reason owners and accounting buckets separately. [Joint reserve check](../checks/asset-hub/reserves.ts) |
+| `Balances` | All five | All five | Asset Hub reconciles voting locks, delegation holds, and joint Proxy and Multisig reserves against the native account store. Qualify additional reason owners and accounting buckets separately. [Joint reserve check](../checks/shared/native-reserves.ts) |
 | `Bounties` | Asset Hub, Relay | Asset Hub | Resolve approvals and child obligations to the originating bounty and verify deposit or pot backing by lifecycle. Confirm which Relay paths are active. |
 | `ChildBounties` | Asset Hub, Relay | Asset Hub | Reconcile parent IDs, live child counts and curator fees by payout state. Exercise mixed storage versions and parent close. |
 | `Claims` | Asset Hub, Relay | — | Reconcile `Total` with the live `Claims` map and verify vesting, signing and preclaim references by lifecycle. Trace minting or migration wiring before joining claim balances to native issuance. |
@@ -137,7 +137,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `ParasShared` | Yes | Relate active indices and keys to the correct retained para session. Exercise pending session changes and distinct candidate and scheduling parents. |
 | `ParasSlashing` | — | Check queued participant indices against the recorded validator count and `ParaSessionInfo`, then trace delivery to Offences or forwarding where configured. |
 | `RcMigrator` | — | Match account entries, counters, and completion markers within the local migration. Trace storage creation and cleanup; verify migrated balances with pinned transition evidence using the existing data boundary. |
-| `Registrar` | Yes | Add manager deposits to joint native reserve coverage and join active registrations to `Paras` only at lifecycle points that require both. |
+| `Registrar` | Yes | Relay v2.7.1 joint reserves include live registration and pending-refund deposits. Join active registrations to `Paras` only at lifecycle points that require both. [Joint reserve check](../checks/shared/native-reserves.ts) |
 | `Slots` | — | Reconcile current leases and their deposit owners with the phase-specific `Paras` lifecycle and reserve records. Exercise expired leases and retained history. |
 | `StakingAhClient` | Yes | Check local active and buffered set application to Session and offence queue progress. Keep remote report matching in coordinated validation. |
 | `XcmPallet` | Yes | Qualify Relay-specific query, trapped-asset and deferred version lifecycles, then join any supported local backing to the appropriate currency adapter. |

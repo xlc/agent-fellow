@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test"
+import {
+  Blake2256,
+  decAnyMetadata,
+  metadata,
+} from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { relay } from "../../.papi/descriptors/dist/index.js"
 import * as relayConsensus from "../../checks/relay/consensus.ts"
@@ -7,7 +12,10 @@ import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
 import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
+import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
+import { relayV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import exampleConfig from "../../config.example.ts"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
   relayGenesis,
@@ -15,6 +23,81 @@ import {
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
+
+test("relay reserve backing retains a registrar deposit until its pending refund is paid", async () => {
+  using f = await fixture(relayGenesis, { nativeReserveObligationsCovered })
+  const layout = decAnyMetadata(f.runtime.installed.metadata)
+  if (layout.metadata.tag !== "v14")
+    throw new Error("Expected Relay reference metadata v14")
+  const registrar = layout.metadata.value.pallets.find(
+    ({ name }) => name === "Registrar",
+  )?.storage
+  const paras = registrar?.items.find(({ name }) => name === "Paras")
+  if (!registrar || !paras) throw new Error("Missing Registrar fixture")
+  registrar.items.push({ ...paras, name: "PendingRefunds" })
+  const bytes = metadata.enc(layout)
+  const runtime = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      metadata: bytes,
+      metadataHash: toHex(Blake2256(bytes)),
+      codeHash: relayV271CodeHash,
+    },
+  }
+  const { query } = await getTypedCodecs(relay)
+  const account = f.address(1)
+  const para = 2001
+  const deposit = query.Registrar.Paras.value.enc({
+    manager: account,
+    deposit: 30n,
+    locked: undefined,
+  })
+  const active = f.row(f.key("Registrar", "Paras", para), deposit)
+  const pending = f.row(
+    new StorageCodecs()
+      .get(runtime.installed, "Registrar", "PendingRefunds")
+      .key(para),
+    deposit,
+  )
+  const reserved = (amount: bigint) =>
+    f.account(1, [1, 0, 0, { reserved: amount }])
+  const proxy = f.row(
+    f.key("Proxy", "Proxies", account),
+    query.Proxy.Proxies.value.enc([
+      [
+        {
+          delegate: f.address(2),
+          proxy_type: { type: "Any", value: undefined },
+          delay: 0,
+        },
+      ],
+      40n,
+    ]),
+  )
+
+  expect(f.run([f.ready, reserved(70n), proxy, active], runtime)).toEqual([ok])
+  expect(f.run([remove(active), pending], runtime)).toEqual([ok])
+  expect(f.run([reserved(60n)], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        jointOnly: 1,
+        accounts: [
+          {
+            account,
+            required: "70",
+            reserved: "60",
+            registration: "0",
+            pendingRefund: "30",
+          },
+        ],
+      },
+    },
+  ])
+  expect(f.run([remove(pending), reserved(40n)], runtime)).toEqual([ok])
+})
 
 test("relay authority and BABE checks report invalid state and clear on replacement data", async () => {
   using f = await fixture(relayGenesis, relayConsensus)

@@ -224,6 +224,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "migration-health",
       "mmr-peak-positions",
       "multisig-integrity",
+      "native-reserve-obligations-covered",
       "offence-forwarding-pages",
       "offence-report-references",
       "parachain-pvf-votes",

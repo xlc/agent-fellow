@@ -26,12 +26,12 @@ import {
 } from "../../checks/asset-hub/nft-ownership.ts"
 import { nominationPoolsIntegrity } from "../../checks/asset-hub/nomination-pools.ts"
 import { psmIntegrity } from "../../checks/asset-hub/psm.ts"
-import { nativeReserveObligationsCovered } from "../../checks/asset-hub/reserves.ts"
 import * as reviveChecks from "../../checks/asset-hub/revive.ts"
 import * as staking from "../../checks/asset-hub/staking.ts"
 import * as vesting from "../../checks/asset-hub/vesting.ts"
 import { voterListIntegrity } from "../../checks/asset-hub/voter-list.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
+import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,

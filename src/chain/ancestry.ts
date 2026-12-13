@@ -43,11 +43,15 @@ export class TargetAncestry {
   }
 
   async contains(block: Pick<BlockRef, "number" | "hash">): Promise<boolean> {
+    return (await this.hashAt(block.number)) === block.hash
+  }
+
+  async hashAt(height: number): Promise<Hex | undefined> {
     checkSignal(this.signal)
-    if (!Number.isSafeInteger(block.number) || block.number < 0)
+    if (!Number.isSafeInteger(height) || height < 0)
       throw new RangeError("Invalid block number")
-    if (block.number > this.tip.number) return false
-    while (!this.#hashes.has(block.number)) {
+    if (height > this.tip.number) return undefined
+    while (!this.#hashes.has(height)) {
       const child = this.#oldest
       const parent = await this.source.headerAt(child.parentHash, this.signal)
       checkSignal(this.signal)
@@ -63,6 +67,6 @@ export class TargetAncestry {
       if (parent.number > 0)
         this.#hashes.set(parent.number - 1, parent.parentHash)
     }
-    return this.includesKnown(block)
+    return this.#hashes.get(height)
   }
 }

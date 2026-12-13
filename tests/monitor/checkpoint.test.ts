@@ -19,6 +19,7 @@ import type {
   StorageChange,
   WatchPlan,
 } from "../../src/chain/source.ts"
+import { ChainError } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
@@ -31,6 +32,7 @@ import {
   MonitorTransitions,
   prepareGeneration,
 } from "../../src/monitor/checkpoint.ts"
+import { EventScanner } from "../../src/monitor/event-scanner.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
 import { followSelectedHeads } from "../../src/monitor/main.ts"
 import { MonitorOutput } from "../../src/monitor/output.ts"
@@ -110,6 +112,87 @@ function configuration(node: RpcFixture) {
   if (!chain) throw new Error("Missing test configuration")
   return monitorConfig(cfg, chain)
 }
+
+test("scans a skipped transfer, preserves a finalized gap and reuses a returning event before finality", async () => {
+  const node = new RpcFixture()
+  const first = node.block(2, node.base)
+  const gap = node.block(3, first)
+  const transfer = node.block(4, gap)
+  const left = node.block(5, transfer)
+  const right = node.block(6, gap)
+  const signal = AbortSignal.timeout(5000)
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const repo = openStateRepository(":memory:", node.base.hash)
+  const read = spyOn(source, "nativeTransfers").mockImplementation(
+    async (block) => {
+      if (block.hash === gap.hash)
+        throw new ChainError("unavailable", "Fixture state was pruned")
+      if (block.hash !== transfer.hash) return []
+      return ["41", "42", "43"].map((amount, index) => ({
+        amount,
+        index,
+        from: "Alice",
+        to: "Bob",
+        phase: { type: "Initialization" },
+      }))
+    },
+  )
+  const writer = new MonitorTransitions(
+    repo,
+    source,
+    new InvariantRegistry([sum]),
+    {
+      ...configuration(node),
+      largeTransferMinimum: "42",
+    },
+  )
+  const scanner = new EventScanner(repo, source, "42")
+  async function select(block: FixtureBlock) {
+    node.select(block)
+    await waitForHead(source, "best", block.hash, signal)
+    await source.withBlock(block.hash, signal, async (pin) => {
+      const commit = await writer.prepare({
+        head: source.getBestObservation(),
+        recovery: "head-gap",
+        check: () => pin.signal.throwIfAborted(),
+        pin,
+      })
+      commit()
+    })
+  }
+  try {
+    for (const block of [first, gap, transfer, left, right])
+      node.announce(block)
+    await select(first)
+    await scanner.scan(signal)
+    await select(left)
+    for (let i = 0; i < 4; i++) await scanner.scan(signal)
+    const match = repo.events.read(transfer.hash)
+    expect(match?.matches.map(({ amount }) => amount)).toEqual(["42", "43"])
+    expect(match?.live).toBe(false)
+    await select(right)
+    expect(repo.events.read(transfer.hash)?.branch).toBe("orphaned")
+    await select(left)
+    await scanner.scan(signal)
+    expect(repo.events.read(transfer.hash)).toEqual(match)
+    expect(
+      read.mock.calls.filter(([block]) => block.hash === transfer.hash),
+    ).toHaveLength(1)
+    node.finalize(left, [right])
+    await waitForHead(source, "finalized", left.hash, signal)
+    await writer.advanceFinality(source.getFinalizedHead(), signal)
+    expect(repo.events.progress()?.through).toBe(first.number)
+    expect(repo.events.read(gap.hash)?.error).toBe("unavailable")
+    expect(repo.events.read(transfer.hash)?.branch).toBe("finalized")
+  } finally {
+    writer.dispose()
+    repo.close()
+    source.close()
+  }
+})
 
 test.each(["direct", "net"] as const)(
   "same-block restart reads only added watches and preserves the %s rollback edge",

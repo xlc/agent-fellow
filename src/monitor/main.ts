@@ -4,6 +4,7 @@ import type { MonitorCheckpoint } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import { MonitorTransitions } from "./checkpoint.ts"
+import { EventScanner } from "./event-scanner.ts"
 import { BestHeadBuffer } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
 import { type MonitorWork, serveMonitor } from "./monitor.ts"
@@ -21,6 +22,11 @@ export async function followSelectedHeads(
   const stop = new AbortController()
   const signal = AbortSignal.any([session.signal, stop.signal])
   const writer = new MonitorTransitions(repo, source, registry, config)
+  const events =
+    config.largeTransferMinimum === undefined
+      ? undefined
+      : new EventScanner(repo, source, config.largeTransferMinimum)
+  let scan: AbortController | undefined
   const buffer = new BestHeadBuffer(source)
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
@@ -33,6 +39,7 @@ export async function followSelectedHeads(
   }
   async function receive() {
     for await (const event of source.heads(signal)) {
+      scan?.abort()
       if (event.kind === "finalized" || event.kind === "head-gap")
         finalityDirty = true
       const superseded = event.kind !== "finalized" && buffer.observe(event)
@@ -46,6 +53,22 @@ export async function followSelectedHeads(
     for (;;) {
       signal.throwIfAborted()
       if (!buffer.pending && !finalityDirty) {
+        if (events) {
+          scan = new AbortController()
+          const scanned = await events.scan(
+            AbortSignal.any([signal, scan.signal]),
+          )
+          scan = undefined
+          if (
+            scanned ||
+            buffer.pending ||
+            finalityDirty ||
+            repo.compactEventScans()
+          ) {
+            await Bun.sleep(0)
+            continue
+          }
+        }
         // Reclaim one batch at a time until caught up, yielding to incoming heads between batches.
         if (
           repo.cleanup(
@@ -57,7 +80,9 @@ export async function followSelectedHeads(
           continue
         }
         wake = Promise.withResolvers<void>()
-        await wake.promise
+        await (events
+          ? Promise.race([wake.promise, Bun.sleep(monitorLimits.eventReadMs)])
+          : wake.promise)
         continue
       }
       await output.evaluation("started")

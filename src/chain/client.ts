@@ -365,6 +365,35 @@ class ChainSource {
     return this.#hold(target)
   }
 
+  async finalizedHashAt(
+    height: number,
+    boundary: BlockRef,
+    caller: AbortSignal,
+  ) {
+    if (!Number.isSafeInteger(height) || height < 0 || height > boundary.number)
+      throw new RangeError("Block height is outside the finalized range")
+    const signal = this.#deadline(
+      AbortSignal.any([caller, this.#session.signal]),
+    )
+    checkSignal(signal)
+    if (height === boundary.number) return boundary.hash
+    try {
+      const raw = await this.client.request<unknown>(
+        "chain_getBlockHash",
+        [height],
+        signal,
+      )
+      if (raw === null)
+        throw new ChainError(
+          "unavailable",
+          "Finalized block hash is unavailable",
+        )
+      return hash(raw)
+    } catch (error) {
+      throw rpcFailure(error, signal)
+    }
+  }
+
   async nativeTransfers(block: BlockRef, caller: AbortSignal) {
     const signal = this.#deadline(
       AbortSignal.any([caller, this.#session.signal]),

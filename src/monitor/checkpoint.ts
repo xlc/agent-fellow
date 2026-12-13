@@ -28,6 +28,7 @@ import type {
   PreparedInvariants,
 } from "../runtime/registry.ts"
 import type { JsonValue } from "../types.ts"
+import { classifyEventScans } from "./event-scanner.ts"
 import type { HeadRun } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
 import { addressId } from "./prefix-index.ts"
@@ -120,6 +121,7 @@ export async function prepareGeneration(
   run: HeadRun,
   registry: InvariantRegistry,
   batchSize: number,
+  scanEvents = false,
 ) {
   const finalized = source.getFinalizedHead()
   const prepare = (base: PinnedBlock) =>
@@ -131,6 +133,7 @@ export async function prepareGeneration(
       batchSize,
       base,
       finalized,
+      scanEvents,
     )
   // Pin the earlier block as the rollback baseline before the snapshot starts.
   return finalized.number >= run.pin.block.number
@@ -146,6 +149,7 @@ async function preparePinnedGeneration(
   batchSize: number,
   base: PinnedBlock,
   initialFinality: BlockRef,
+  scanEvents: boolean,
 ) {
   const expected = repo.readCheckpoint()
   const { pin } = run
@@ -211,6 +215,12 @@ async function preparePinnedGeneration(
       }
     }
     const check = await confirmFinality(source, run, ancestry, initialFinality)
+    const eventBranches = await classifyEventScans(
+      repo,
+      ancestry,
+      prior?.finalized.number ?? -1,
+      finalized.number,
+    )
     return () => {
       try {
         run.check()
@@ -243,6 +253,8 @@ async function preparePinnedGeneration(
           changes: [],
           path: activationPath,
           orphans,
+          eventBranches,
+          scanEvents,
           syncEvent: prior
             ? { reason: "rebuild", from: prior.best.block, to: best }
             : undefined,
@@ -368,6 +380,12 @@ export class MonitorTransitions {
           return
         throw new ChainError("incomplete", "Conflicting finalized ancestry")
       }
+      const eventBranches = await classifyEventScans(
+        repo,
+        applied,
+        old.number,
+        finalized.number,
+      )
       const newer: Rollback[] = []
       let endpoint = active.best
       while (endpoint.block.number > finalized.number) {
@@ -403,6 +421,7 @@ export class MonitorTransitions {
                 observations: edge.observations,
               },
               descriptors(prepared),
+              eventBranches,
             )
           })
           return finalized
@@ -411,7 +430,13 @@ export class MonitorTransitions {
         endpoint = edge.from
       }
       signal.throwIfAborted()
-      repo.advanceFinality(expected, finalized)
+      repo.advanceFinality(
+        expected,
+        finalized,
+        undefined,
+        undefined,
+        eventBranches,
+      )
       return finalized
     } finally {
       release?.()
@@ -441,6 +466,7 @@ export class MonitorTransitions {
       run,
       registry,
       monitorLimits.snapshotBatchSize,
+      this.config.largeTransferMinimum !== undefined,
     )
     return () => {
       const { runner, checkpoint } = activate()
@@ -518,6 +544,12 @@ export class MonitorTransitions {
         ancestry,
         active.finalized,
       )
+      const eventBranches = await classifyEventScans(
+        repo,
+        ancestry,
+        active.finalized.number,
+        active.finalized.number,
+      )
       return () => {
         try {
           check()
@@ -581,6 +613,8 @@ export class MonitorTransitions {
             observations: changedObservations,
             results,
             orphans,
+            eventBranches,
+            scanEvents: this.config.largeTransferMinimum !== undefined,
             syncEvent: skipped
               ? {
                   reason: run.recovery ?? "reconcile",

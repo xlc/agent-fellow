@@ -6,6 +6,7 @@ import type {
 } from "../chain/source.ts"
 import type { ResultFrame } from "../core/protocol.ts"
 import type { Hex, JsonValue } from "../types.ts"
+import type { EventBranch } from "./event-history.ts"
 
 export type RuntimeIdentity = `${Hex}:${Hex}`
 
@@ -93,6 +94,8 @@ export type Evaluation = {
   /** IDs above expected finality that verified target ancestry proves were orphaned. */
   readonly orphans?: readonly string[]
   readonly syncEvent?: SyncEvent
+  readonly eventBranches?: readonly EventBranch[]
+  readonly scanEvents?: boolean
 }
 
 export type TransitionCommit = Evaluation & {

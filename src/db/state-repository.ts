@@ -23,6 +23,11 @@ import {
   readDatabaseSnapshot,
 } from "./connection.ts"
 import {
+  type EventBranch,
+  EventHistory,
+  type EventScan,
+} from "./event-history.ts"
+import {
   appliedTransitions,
   checkpoint,
   generations,
@@ -176,6 +181,7 @@ function checkIdentity(native: Database, tables: Set<string>, genesis: Hex) {
 
 export class StateRepository {
   readonly outbox: Outbox
+  readonly events: EventHistory
   private readonly imports = new Set<string>()
   private readonly upsertRaw
   private readonly deleteRaw
@@ -186,6 +192,7 @@ export class StateRepository {
     readonly genesis: Hex,
   ) {
     this.outbox = new Outbox(connection, genesis)
+    this.events = new EventHistory(connection)
     const native = connection.native
     this.upsertRaw = native.query(
       "INSERT INTO raw_storage (generation, trie, key, value) VALUES (?1, ?2, ?3, ?4) " +
@@ -443,6 +450,7 @@ export class StateRepository {
     finalized: BlockRef,
     rebase?: StagedRollback,
     metadata?: readonly RuntimeDescriptor[],
+    eventBranches?: readonly EventBranch[],
   ): MonitorCheckpoint {
     return this.transaction(() => {
       const current = this.expectCheckpoint(expected)
@@ -460,6 +468,7 @@ export class StateRepository {
         .set({ finalized })
         .where(eq(checkpoint.singleton, 1))
         .run()
+      if (eventBranches?.length) this.events.branches(eventBranches)
       return { ...current, active: { ...active, finalized } }
     })
   }
@@ -512,6 +521,9 @@ export class StateRepository {
     for (const change of input.changes) this.writeRaw(generation, change)
     this.assertRuntimes(input.best.runtimes)
     this.writeResults(sequence, input, retainedHeight, repair?.orphaned)
+    if (input.scanEvents !== undefined)
+      this.events.configure(input.scanEvents, input.best.block.number)
+    if (input.eventBranches?.length) this.events.branches(input.eventBranches)
     if (input.syncEvent)
       this.db.insert(syncEvents).values(input.syncEvent).run()
     const active = { generation, best: input.best, finalized: input.finalized }
@@ -521,6 +533,17 @@ export class StateRepository {
       .where(eq(checkpoint.singleton, 1))
       .run()
     return { genesis: this.genesis, sequence, active }
+  }
+
+  recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
+    this.transaction(() => {
+      this.expectCheckpoint(expected)
+      this.events.record(scan)
+    })
+  }
+
+  compactEventScans() {
+    return this.transaction(() => this.events.compact())
   }
 
   private writeResults(

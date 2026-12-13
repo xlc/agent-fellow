@@ -91,6 +91,11 @@ export interface HeadSource {
 }
 
 export interface StateSource extends Omit<HeadSource, "withHead"> {
+  finalizedHashAt(
+    height: number,
+    boundary: BlockRef,
+    signal: AbortSignal,
+  ): Promise<Hex>
   nativeTransfers(
     block: BlockRef,
     signal: AbortSignal,

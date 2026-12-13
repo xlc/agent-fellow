@@ -10,6 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core"
+import type { NativeTransfer } from "../chain/events.ts"
 import type { BlockRef } from "../chain/source.ts"
 import type { Hex, JsonValue } from "../types.ts"
 import type {
@@ -141,3 +142,25 @@ export const syncEvents = sqliteTable("sync_events", {
   from: text("from_block", { mode: "json" }).$type<BlockRef>().notNull(),
   to: text("to_block", { mode: "json" }).$type<BlockRef>().notNull(),
 })
+
+export const eventProgress = sqliteTable("event_progress", {
+  singleton: integer().primaryKey(),
+  start: integer().notNull(),
+  through: integer().notNull(),
+  active: integer({ mode: "boolean" }).notNull(),
+})
+
+export const eventScans = sqliteTable(
+  "event_scans",
+  {
+    hash: text().$type<Hex>().primaryKey().notNull(),
+    height: integer().notNull(),
+    branch: text({ enum: ["selected", "orphaned", "finalized"] }).notNull(),
+    minimum: text().notNull(),
+    live: integer({ mode: "boolean" }).notNull(),
+    matches: text({ mode: "json" }).$type<NativeTransfer[]>().notNull(),
+    error: text(),
+    retryAt: integer("retry_at"),
+  },
+  (t) => [index("event_scans_branch_height").on(t.branch, t.height)],
+)

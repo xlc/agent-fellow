@@ -4,6 +4,12 @@ This plan tracks remaining V1 work, blockers, and acceptance criteria. The [arch
 
 Provisioning chat accounts, administering live deployments, and setting host-specific budgets are outside this plan’s scope.
 
+## Pilot verification
+
+### Outstanding event notifications
+
+Measure representative shadow traffic and obtain the owner's threshold and review destination before enabling live transfer notices. [Pilot findings and remaining work](implementation/outstanding-event-notifications.md)
+
 ## Blocked
 
 ### Live Fellowship Pause adapter

@@ -137,11 +137,7 @@ export class ReactiveSdk {
     }
   }
 
-  observeResult(
-    scope: Scope,
-    id: string,
-    value: Value<CheckOutcome>,
-  ): () => void {
+  observeResult(scope: Scope, id: string, value: Value<CheckOutcome>): void {
     if (scope.work !== this.#work)
       throw new Error("Result requires a branch scope")
     scope.assertBuilding()
@@ -163,7 +159,7 @@ export class ReactiveSdk {
         })
       },
     )
-    return scope.own(() => {
+    scope.own(() => {
       stop()
       this.#results.delete(id)
     })

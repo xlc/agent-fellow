@@ -60,7 +60,7 @@ export type ObservationChange =
   | MigrationObservation
   | { readonly id: string; readonly observation: null }
 
-export type RollbackLink = {
+type RollbackLink = {
   readonly kind: "direct" | "net"
   readonly from: HeadContext
   readonly to: BlockRef

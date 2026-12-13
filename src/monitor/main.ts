@@ -111,7 +111,7 @@ export async function followSelectedHeads(
   }
 }
 
-export const startMonitor: MonitorWork = async (session) => {
+const startMonitor: MonitorWork = async (session) => {
   const { config, repo, signal } = session
   const registry = new InvariantRegistry(await loadInvariants(config))
   const { active } = repo.readCheckpoint()

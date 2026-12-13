@@ -105,7 +105,7 @@ export interface StateSource extends Omit<HeadSource, "withHead"> {
   ): Promise<T>
 }
 
-export type ChainErrorKind =
+type ChainErrorKind =
   | "genesis-mismatch"
   | "session-lost"
   | "unavailable"

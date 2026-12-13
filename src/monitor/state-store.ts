@@ -19,7 +19,7 @@ type ChangeListener = (
   previous: Uint8Array | null,
 ) => void
 
-export type StateDelta = {
+type StateDelta = {
   readonly changes: readonly StorageChange[]
   readonly undo: readonly StorageChange[]
 }

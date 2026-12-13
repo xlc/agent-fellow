@@ -285,24 +285,6 @@ export class StateRepository {
       .map(({ id, state }) => ({ id, observation: state }))
   }
 
-  readRuntime(
-    identity: RuntimeIdentity,
-  ): Omit<RuntimeDescriptor, "blockHash"> | undefined {
-    const row = this.db
-      .select()
-      .from(runtimeMetadata)
-      .where(eq(runtimeMetadata.id, identity))
-      .get()
-    if (!row) return undefined
-    return {
-      codeHash: row.codeHash,
-      metadataHash: row.metadataHash,
-      specName: row.specName,
-      specVersion: row.specVersion,
-      metadata: asBytes(row.metadata),
-    }
-  }
-
   *iterateRetractableResults(afterHeight = -1) {
     const finalized = this.readCheckpoint().active?.finalized.number ?? -1
     const statement = this.native.prepare<

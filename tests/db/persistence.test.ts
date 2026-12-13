@@ -16,6 +16,7 @@ import {
   PROTOCOL_VERSION,
   readMonitorFrames,
 } from "../../src/core/protocol.ts"
+import { readDatabaseSnapshot } from "../../src/db/connection.ts"
 import {
   openStateRepository,
   type StateRepository,
@@ -458,6 +459,14 @@ test("same-head watch refresh replaces the final undo and retains the original r
     specVersion: 1,
   }
   const oldRuntime = runtimeIdentity(metadata)
+  const storedMetadata = () =>
+    readDatabaseSnapshot(fixture.path, (db) =>
+      db
+        .query<{ metadata: Uint8Array }, [typeof oldRuntime]>(
+          "SELECT metadata FROM runtime_metadata WHERE id = ?",
+        )
+        .get(oldRuntime),
+    )
   const generation = load(repo, base, original)
   const initial = repo.activateGeneration({
     expected: repo.readCheckpoint(),
@@ -519,9 +528,7 @@ test("same-head watch refresh replaces the final undo and retains the original r
   expect(rollback.observations).toEqual([observation(null)])
   expect(apply(snapshot(reopened), rollback.undo)).toEqual(apply(original, []))
   expect(reopened.cleanup(5, 0)).toBe(0)
-  expect(reopened.readRuntime(oldRuntime)?.metadata).toEqual(
-    Uint8Array.of(0, 1),
-  )
+  expect(storedMetadata()?.metadata).toEqual(metadata.metadata)
   expect(reopened.advanceFinality(refreshed, best).sequence).toBe(
     refreshed.sequence,
   )
@@ -529,7 +536,7 @@ test("same-head watch refresh replaces the final undo and retains the original r
   while (reopened.cleanup(2, 0)) {
     /* Drain bounded cleanup. */
   }
-  expect(reopened.readRuntime(oldRuntime)).toBeUndefined()
+  expect(storedMetadata()).toBeNull()
   expect(reopened.outbox.pending(10)).toHaveLength(2)
 })
 

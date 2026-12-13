@@ -15,7 +15,7 @@ export type OutboxCursor = {
   readonly sequence: number
   readonly ordinal: number
 }
-export type PendingFrame = OutboxCursor & {
+type PendingFrame = OutboxCursor & {
   readonly id: string
   readonly frame: Uint8Array
 }

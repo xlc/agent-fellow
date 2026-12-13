@@ -29,7 +29,7 @@ export interface ReactiveMap<K, V> {
 }
 
 type MemberListener = (id: Hex, active: boolean) => void
-export type CollectionSource<K, V> = {
+type CollectionSource<K, V> = {
   readonly membership: Dependency
   presenceDependency(id: Hex): Dependency
   encode(key: K): Hex

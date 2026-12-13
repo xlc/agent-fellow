@@ -11,7 +11,7 @@ export class SettlementFailure extends Error {
   }
 }
 
-export type WorkCounters = {
+type WorkCounters = {
   decodes: number
   projections: number
   membershipEdits: number
@@ -183,7 +183,7 @@ export class WorkQueue {
 }
 
 export class Scope {
-  readonly #disposers = new Set<() => void>()
+  #disposers: (() => void)[] = []
   readonly #lifetime = createAtom("scope lifetime")
   #active = true
 
@@ -222,20 +222,18 @@ export class Scope {
     }
   }
 
-  own(dispose: () => void): () => void {
+  own(dispose: () => void): void {
     this.assertActive()
-    const release = () => {
-      if (this.#disposers.delete(release)) dispose()
-    }
-    this.#disposers.add(release)
-    return release
+    this.#disposers.push(dispose)
   }
 
   dispose(): void {
     if (!this.#active) return
     runInAction(() => {
       this.#active = false
-      for (const release of this.#disposers) release()
+      const disposers = this.#disposers
+      this.#disposers = []
+      for (const dispose of disposers) dispose()
       this.#lifetime.reportChanged()
     })
   }

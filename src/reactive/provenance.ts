@@ -123,7 +123,7 @@ function closesIncrementalCycle(owner: Operator, target: Operator): boolean {
 }
 
 export type TraceLimits = { readonly nodes?: number; readonly edges?: number }
-export type Explanation = {
+type Explanation = {
   readonly nodes: readonly {
     readonly id: number
     readonly name: string

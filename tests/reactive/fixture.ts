@@ -6,7 +6,7 @@ import type { MapDescriptor } from "../../src/reactive/storage.ts"
 import type { CheckOutcome } from "../../src/types.ts"
 
 export const full: WatchPlan = { keys: [], mainTriePrefixes: ["0x"] }
-export const blockHash: Hex = "0x01"
+const blockHash: Hex = "0x01"
 export const coverage = { blockHash, covered: full }
 export const codec = {
   identity: "fixture byte",

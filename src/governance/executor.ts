@@ -24,7 +24,7 @@ type AuthorizedTarget = NonNullable<
   ReturnType<typeof eligibleOperation>
 >["target"]
 
-export type PreparedCall = {
+type PreparedCall = {
   callData: Hex
   extrinsicVersion: 4 | 5
 }
@@ -51,7 +51,7 @@ type TransactionContext = Pick<
 >
 
 /** A verified target adapter checks funds and mortality before preparing the signature. */
-export type PreparedTransaction = {
+type PreparedTransaction = {
   evidence: TransactionContext
   /** Synchronous check of the target subscription after asynchronous work. */
   current(): boolean

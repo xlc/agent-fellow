@@ -5,6 +5,7 @@ import {
   openStateSource,
 } from "../../src/chain/client.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
+import { eventDecoder } from "../../src/chain/events.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StateSource, WatchPlan } from "../../src/chain/source.ts"
 import { RpcFixture } from "./rpc-fixture.ts"
@@ -34,6 +35,48 @@ function open(node: RpcFixture, overrides: Partial<ChainSourceOptions> = {}) {
     AbortSignal.timeout(3000),
   )
 }
+
+test("reads the same transfer indexes from a feed, pinned state and retained history using the parent runtime", async () => {
+  const node = new RpcFixture()
+  const metadata = new Uint8Array(
+    await Bun.file(
+      new URL("../../.papi/metadata/asset-hub.scale", import.meta.url),
+    ).arrayBuffer(),
+  )
+  node.base.metadata = toHex(metadata)
+  const { key } = eventDecoder(metadata)
+  const record = `00020000000a02${"01".repeat(32)}${"02".repeat(32)}2a${"00".repeat(15)}00`
+  const vector: Hex = `0x08${record}${record}`
+  const block = node.block(2, node.base, { [key]: vector }, {}, 2)
+  const feedBlock = node.block(3, node.base, {}, {}, 2)
+  const source = await open(node)
+  const signal = AbortSignal.timeout(3000)
+  try {
+    const retained = await source.nativeTransfers(block, signal)
+    expect(
+      retained.map(({ index, phase, amount }) => ({ index, phase, amount })),
+    ).toEqual([
+      { index: 0, phase: { type: "ApplyExtrinsic", value: 2 }, amount: "42" },
+      { index: 1, phase: { type: "ApplyExtrinsic", value: 2 }, amount: "42" },
+    ])
+    node.announce(block)
+    node.select(block)
+    for await (const head of source.heads(signal)) {
+      if (head.kind === "best" && head.block.hash === block.hash) break
+    }
+    expect(await source.nativeTransfers(block, signal)).toEqual(retained)
+    node.writes(feedBlock, [[key, vector]])
+    await source.writesAt(
+      feedBlock.hash,
+      { keys: [{ key, childTrie: null }], mainTriePrefixes: [] },
+      50,
+      signal,
+    )
+    expect(await source.nativeTransfers(feedBlock, signal)).toEqual(retained)
+  } finally {
+    source.close()
+  }
+})
 
 async function collect(
   source: StateSource,

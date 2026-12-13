@@ -6,6 +6,7 @@ import {
   type SubstrateClient,
 } from "@polkadot-api/substrate-client"
 import { getWsProvider, WsEvent } from "@polkadot-api/ws-provider"
+import { eventDecoder } from "./events.ts"
 import { RuntimeReader, readRpcHeader } from "./read-runtime.ts"
 import {
   abortable,
@@ -162,6 +163,7 @@ class ChainSource {
   readonly #headListeners = new Set<(event: HeadEvent) => void>()
   readonly #writeListeners = new Set<() => void>()
   readonly #runtimes: RuntimeReader
+  #events?: { metadata: Hex; decoder: ReturnType<typeof eventDecoder> }
   readonly #feed?: StorageFeed
   #stopFeed?: () => void
   #follow?: FollowResponse
@@ -361,6 +363,60 @@ class ChainSource {
   retainBlock(target: Hex) {
     checkSignal(this.#session.signal)
     return this.#hold(target)
+  }
+
+  async nativeTransfers(block: BlockRef, caller: AbortSignal) {
+    const signal = this.#deadline(
+      AbortSignal.any([caller, this.#session.signal]),
+    )
+    const runtime = await this.#executionRuntime(block, signal)
+    if (!runtime)
+      throw new ChainError("unsupported", "Genesis has no execution runtime")
+    if (this.#events?.metadata !== runtime.metadataHash) {
+      this.#events = {
+        metadata: runtime.metadataHash,
+        decoder: eventDecoder(runtime.metadata),
+      }
+    }
+    const decoder = this.#events.decoder
+    const watch = {
+      keys: [{ key: decoder.key, childTrie: null }],
+      mainTriePrefixes: [],
+    }
+    const writes = this.#feed?.get(block.hash, watch)
+    const change = writes?.changes.find(({ key }) => key === decoder.key)
+    if (change) return decoder.nativeTransfers(change.value)
+
+    if (this.#pins.has(block.hash)) {
+      return this.withBlock(block.hash, signal, async (pin) => {
+        let value: Uint8Array | null | undefined
+        for await (const page of pin.snapshot(watch)) {
+          if (page.kind === "rows") {
+            for (const row of page.rows) value = row.value
+          } else if (page.blockHash === block.hash && value !== undefined) {
+            return decoder.nativeTransfers(value)
+          }
+        }
+        throw new ChainError(
+          "incomplete",
+          "System.Events storage read did not complete",
+        )
+      })
+    }
+
+    try {
+      const raw = await this.client.request<unknown>(
+        "state_getStorage",
+        [decoder.key, block.hash],
+        signal,
+      )
+      // A null result needs an independent state-availability check on this block.
+      if (raw === null) await this.#runtimes.read(block.hash, signal)
+      checkSignal(signal)
+      return decoder.nativeTransfers(raw === null ? null : fromHex(bytes(raw)))
+    } catch (error) {
+      throw rpcFailure(error, signal)
+    }
   }
 
   withBlock<T>(

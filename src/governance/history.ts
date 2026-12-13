@@ -1,22 +1,9 @@
-import {
-  denormalizeLookup,
-  getDynamicBuilder,
-  getLookupCodecBuilder,
-  getLookupFn,
-} from "@polkadot-api/metadata-builders"
-import {
-  AccountId,
-  Blake2256,
-  decAnyMetadata,
-  Storage,
-  unifyMetadata,
-} from "@polkadot-api/substrate-bindings"
+import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import type { SubstrateClient } from "@polkadot-api/substrate-client"
 import { z } from "zod"
-import { decodeStorageValue } from "../chain/codecs.ts"
+import { eventDecoder } from "../chain/events.ts"
 import { collectivesGenesis } from "../chain/polkadot-genesis.ts"
 import { bytes, decodeRpcHeader, fromHex, hash, toHex } from "../chain/rpc.ts"
-import { ChainError } from "../chain/source.ts"
 import { fellowshipReceipt } from "./fellowship-receipt.ts"
 import { fellowshipReferenda } from "./fellowship-referenda.ts"
 import type { FinalizedBody, FinalizedHistory } from "./reconcile.ts"
@@ -91,11 +78,6 @@ export async function finalizedBlocks(
   } satisfies FinalizedHistory
 }
 
-export type RuntimeEvent = {
-  type: string
-  value: { type: string; value?: unknown }
-}
-
 /** Events live at the included block. Its parent supplies the runtime that emitted them. */
 export async function extrinsicEvents(
   client: SubstrateClient,
@@ -106,32 +88,12 @@ export async function extrinsicEvents(
   const encoded = fromHex(
     bytes(await client.request("state_getMetadata", [body.parentHash], signal)),
   )
-  const metadata = unifyMetadata(decAnyMetadata(encoded))
-  const system = metadata.pallets.find(
-    (pallet) => pallet.name === "System",
-  )?.storage
-  const entry = system?.items.find((item) => item.name === "Events")
-  if (!system || entry?.type.tag !== "plain")
-    throw new ChainError(
-      "unsupported",
-      "System.Events is absent or not plain storage in the execution metadata",
-    )
-  const key = Storage(system.prefix)("Events").enc()
+  const { key, decode } = eventDecoder(encoded)
   const raw = bytes(
     await client.request("state_getStorage", [key, body.block.hash], signal),
   )
-  // DispatchError.Module stores a pallet index and four error bytes, including padding.
-  // Preserve their wire layout when verifying that the entire event vector round-trips.
-  const { ss58Prefix } = getDynamicBuilder(getLookupFn(metadata))
-  const codec = getLookupCodecBuilder(
-    denormalizeLookup(metadata.lookup),
-    AccountId(ss58Prefix),
-  )(entry.type.value)
-  const records = decodeStorageValue(codec, fromHex(raw))
-  const events: RuntimeEvent[] = []
-  for (const { phase, event } of records) {
-    if (phase.type === "ApplyExtrinsic" && phase.value === index)
-      events.push(event)
-  }
+  const events = decode(fromHex(raw)).flatMap(({ phase, event }) =>
+    phase.type === "ApplyExtrinsic" && phase.value === index ? [event] : [],
+  )
   return { executionMetadataHash: toHex(Blake2256(encoded)), events }
 }

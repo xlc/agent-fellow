@@ -1,11 +1,11 @@
 import { z } from "zod"
+import type { RuntimeEvent } from "../chain/events.ts"
 import { hashSchema } from "../types.ts"
 import {
   accountId,
   type FellowshipView,
   fellowshipCall,
 } from "./fellowship-referenda.ts"
-import type { RuntimeEvent } from "./history.ts"
 import type { EventReceipt, Operation } from "./reconcile.ts"
 import { referendumCallIdentity } from "./referenda.ts"
 

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { AccountId } from "@polkadot-api/substrate-bindings"
+import type { RuntimeEvent } from "../../src/chain/events.ts"
 import { fromHex, toHex } from "../../src/chain/rpc.ts"
 import { fellowshipReceipt } from "../../src/governance/fellowship-receipt.ts"
-import type { RuntimeEvent } from "../../src/governance/history.ts"
 import {
   callIdentity,
   type ReferendumCandidate,

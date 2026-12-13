@@ -1,4 +1,5 @@
 import type { Hex } from "../types.ts"
+import type { NativeTransfer } from "./events.ts"
 
 export type { Hex }
 
@@ -90,6 +91,10 @@ export interface HeadSource {
 }
 
 export interface StateSource extends Omit<HeadSource, "withHead"> {
+  nativeTransfers(
+    block: BlockRef,
+    signal: AbortSignal,
+  ): Promise<NativeTransfer[]>
   writesAt(
     hash: Hex,
     watch: WatchPlan,

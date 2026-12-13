@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { checksByGenesis } from "../checks/index.ts"
+import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
 import {
   type ConfigInput,
   loadConfig,
@@ -64,6 +65,81 @@ function settings(): ConfigInput {
     ],
   }
 }
+
+test("large transfer settings use exact plancks and keep delivery routes in the core", () => {
+  const input = (
+    genesis: string,
+    minimumDot: string,
+    notificationId?: string,
+  ) => ({
+    chains: [
+      {
+        genesis,
+        label: "Asset Hub",
+        rpc: "ws://localhost:9944",
+        monitor: {
+          invariants: [
+            { module: "checks/issuance.ts", checks: [{ id: "issuance" }] },
+          ],
+          largeTransfers: { minimumDot, notificationId },
+        },
+      },
+    ],
+    chatProviders: [{ id: "chat", kind: "slack", botTokenEnv: "CHAT_TOKEN" }],
+    notifications: [
+      { id: "review", providerId: "chat", destination: "slack:C0123456789" },
+    ],
+  })
+  const routed = validateConfig(
+    input(assetHubGenesis, "1000000.0000000001", "review"),
+    import.meta.dir,
+  )
+  const shadow = validateConfig(
+    input(assetHubGenesis, "0.0000000001"),
+    import.meta.dir,
+  )
+  expect(
+    [routed, shadow].map((config) => {
+      const chain = config.chains[0]
+      if (!chain) throw new Error("Missing Asset Hub fixture")
+      return [
+        chain.monitor?.largeTransfers,
+        monitorConfig(config, chain).largeTransferMinimum,
+      ]
+    }),
+  ).toMatchInlineSnapshot(`
+    [
+      [
+        {
+          "minimumPlancks": "10000000000000001",
+          "notificationId": "review",
+        },
+        "10000000000000001",
+      ],
+      [
+        {
+          "minimumPlancks": "1",
+          "notificationId": undefined,
+        },
+        "1",
+      ],
+    ]
+  `)
+  for (const invalid of [
+    "0",
+    "0.00000000001",
+    "-1",
+    "1e5",
+    "34028236692093846346337460743.1768211456",
+  ])
+    expect(() =>
+      validateConfig(input(assetHubGenesis, invalid), import.meta.dir),
+    ).toThrow()
+  expect(() => validateConfig(input(source, "1"), import.meta.dir)).toThrow()
+  expect(() =>
+    validateConfig(input(assetHubGenesis, "1", "missing"), import.meta.dir),
+  ).toThrow()
+})
 
 test("Matrix homeserver URLs use a canonical device identity", () => {
   const config = validateConfig(

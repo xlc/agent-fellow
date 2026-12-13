@@ -2,6 +2,7 @@ import { dirname, extname, isAbsolute, join, resolve } from "node:path"
 import { execPath } from "node:process"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
+import { assetHubGenesis } from "./chain/polkadot-genesis.ts"
 import {
   matrixBaseUrl,
   slackChannelId,
@@ -124,7 +125,31 @@ const invariantGroupSchema = z.strictObject({
   checks: z.array(invariantOptionsSchema).min(1),
 })
 
+const maxBalance = 2n ** 128n - 1n
+const plancks = z
+  .string()
+  .refine(
+    (value) => /^[1-9][0-9]{0,38}$/.test(value) && BigInt(value) <= maxBalance,
+  )
+const minimumDot = z
+  .string()
+  .regex(/^[0-9]{1,29}(?:\.[0-9]{1,10})?$/)
+  .transform((value) => {
+    const point = value.indexOf(".")
+    const whole = point === -1 ? value : value.slice(0, point)
+    const fraction = point === -1 ? "" : value.slice(point + 1)
+    return BigInt(whole + fraction.padEnd(10, "0")).toString()
+  })
+  .pipe(plancks)
+
 const monitorSchema = z.strictObject({
+  largeTransfers: z
+    .strictObject({ minimumDot, notificationId: idSchema.optional() })
+    .transform(({ minimumDot, notificationId }) => ({
+      minimumPlancks: minimumDot,
+      notificationId,
+    }))
+    .optional(),
   invariants: z
     .array(invariantGroupSchema)
     .default([])
@@ -460,6 +485,17 @@ export function validateConfig(
         `Invalid destination at notifications.${index}.destination`,
       )
   }
+  for (const [index, chain] of config.chains.entries()) {
+    const detector = chain.monitor?.largeTransfers
+    if (!detector) continue
+    const field = `chains.${index}.monitor.largeTransfers`
+    if (chain.genesis !== assetHubGenesis)
+      throw new ConfigurationError(`Asset Hub is required at ${field}`)
+    if (detector.notificationId && !notifications.has(detector.notificationId))
+      throw new ConfigurationError(
+        `Unknown notification at ${field}.notificationId`,
+      )
+  }
   for (const [index, forwarding] of config.logForwarding.entries()) {
     const field = `logForwarding.${index}`
     if (!notifications.has(forwarding.notificationId))
@@ -610,6 +646,7 @@ export const monitorConfigSchema = z.strictObject({
   heartbeatTimeoutMs: milliseconds,
   connectionTimeoutMs: milliseconds,
   invariants: z.array(invariantSchema.extend({ module: absolutePath })).min(1),
+  largeTransferMinimum: plancks.optional(),
 })
 
 export type MonitorConfig = z.output<typeof monitorConfigSchema>
@@ -631,6 +668,9 @@ export function monitorConfig(
     ),
     connectionTimeoutMs: chain.connectionTimeoutMs,
     invariants: chain.monitor.invariants,
+    ...(chain.monitor.largeTransfers && {
+      largeTransferMinimum: chain.monitor.largeTransfers.minimumPlancks,
+    }),
   }
 }
 

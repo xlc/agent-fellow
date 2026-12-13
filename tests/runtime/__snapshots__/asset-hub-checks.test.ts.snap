@@ -169,6 +169,191 @@ exports[`Delegated Staking reconciles each agent's assigned delegations: overlap
 ]
 `;
 
+exports[`delegation holds follow each delegator and ignore unrelated hold reasons: insufficient backing and an orphaned hold 1`] = `
+[
+  {
+    "details": {
+      "accounts": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "expected": "10",
+          "held": "9",
+          "holdCount": 1,
+        },
+        {
+          "account": "13dh9e6R4KNFrcSTZzidnuD2CpbwABXG6fEhzdTXEahwG9h",
+          "expected": "0",
+          "held": "20",
+          "holdCount": 1,
+        },
+      ],
+      "count": 2,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation holds follow each delegator and ignore unrelated hold reasons: duplicate holds with the correct total 1`] = `
+[
+  {
+    "details": {
+      "accounts": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "expected": "9",
+          "held": "9",
+          "holdCount": 2,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation agents back active and unlocking stake after pending obligations: overspent unlock 1`] = `
+[
+  {
+    "details": {
+      "agents": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "controller": "13dh9e6R4KNFrcSTZzidnuD2CpbwABXG6fEhzdTXEahwG9h",
+          "ledgerStash": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "ledgerTotal": "61",
+          "pendingSlash": "25",
+          "stakeable": "60",
+          "unclaimedWithdrawals": "15",
+          "validator": false,
+          "virtual": true,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation agents back active and unlocking stake after pending obligations: wrong ledger stash 1`] = `
+[
+  {
+    "details": {
+      "agents": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "controller": "13dh9e6R4KNFrcSTZzidnuD2CpbwABXG6fEhzdTXEahwG9h",
+          "ledgerStash": "14x3Dxe85yYtHRABrVaTBrK2ojQQEmnPeVMZVSgnMNZQhPf",
+          "ledgerTotal": "60",
+          "pendingSlash": "25",
+          "stakeable": "60",
+          "unclaimedWithdrawals": "15",
+          "validator": false,
+          "virtual": true,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation agents back active and unlocking stake after pending obligations: missing virtual staker 1`] = `
+[
+  {
+    "details": {
+      "agents": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "controller": "13dh9e6R4KNFrcSTZzidnuD2CpbwABXG6fEhzdTXEahwG9h",
+          "ledgerStash": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "ledgerTotal": "60",
+          "pendingSlash": "25",
+          "stakeable": "60",
+          "unclaimedWithdrawals": "15",
+          "validator": false,
+          "virtual": false,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation agents back active and unlocking stake after pending obligations: agent is a validator 1`] = `
+[
+  {
+    "details": {
+      "agents": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "controller": "13dh9e6R4KNFrcSTZzidnuD2CpbwABXG6fEhzdTXEahwG9h",
+          "ledgerStash": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "ledgerTotal": "60",
+          "pendingSlash": "25",
+          "stakeable": "60",
+          "unclaimedWithdrawals": "15",
+          "validator": true,
+          "virtual": true,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`delegation agents back active and unlocking stake after pending obligations: unbonded agent 1`] = `
+[
+  {
+    "details": {
+      "agents": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "controller": null,
+          "ledgerStash": null,
+          "ledgerTotal": null,
+          "pendingSlash": "25",
+          "stakeable": "60",
+          "unclaimedWithdrawals": "15",
+          "validator": false,
+          "virtual": true,
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
 exports[`nomination pools reconcile derived accounts, membership and active plus unlocking stake: wrong total and membership with an incorrect reverse lookup 1`] = `
 [
   {

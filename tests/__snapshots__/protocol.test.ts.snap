@@ -27,7 +27,7 @@ exports[`stale and conflicting ready checkpoints cannot authorize a previously o
 
 exports[`stale and conflicting ready checkpoints cannot authorize a previously observed violation 2`] = `"Monitor protocol failure (unexpected-checkpoint)"`;
 
-exports[`failure (Broken ACK pipe) revokes readiness before transport cleanup 1`] = `"Broken ACK pipe"`;
+exports[`failure (unexpected) revokes readiness before transport cleanup 1`] = `"Broken ACK pipe"`;
 
 exports[`failure (invalid-json) revokes readiness before transport cleanup 1`] = `"Monitor protocol failure (invalid-json)"`;
 

@@ -12,8 +12,8 @@ import { preflightRuntime } from "../../src/operator/runtime-preflight.ts"
 import { loopback, root } from "../fixtures/service-rpc.ts"
 import { chopsticksFork } from "./chopsticks-fork.ts"
 
-test("preflight reads a non-best Chopsticks overlay at its requested hash", async () => {
-  const { node, left, close } = chopsticksFork()
+test("preflight and monitor read Chopsticks sibling overlays at the requested hashes", async () => {
+  const { node, left, right, reference, close } = chopsticksFork()
   const server = loopback(node)
   try {
     const genesis = node.base.hash
@@ -44,22 +44,16 @@ test("preflight reads a non-best Chopsticks overlay at its requested hash", asyn
       AbortSignal.timeout(3000),
     )
     expect(report.block.hash).toBe(left.hash)
-    expect(report.checks[0]?.outcome).toEqual({
+    const total = (await reference(left.hash)).reduce(
+      (sum, row) => sum + BigInt(row.value),
+      0n,
+    )
+    expect(report.checks[0]?.outcome).toMatchObject({
       kind: "runnable",
       status: "error",
-      message: "Expected less than 257n, received 319n",
-      details: { total: "319" },
+      details: { total: String(total) },
     })
-  } finally {
-    await server.stop(true)
-    await close()
-  }
-})
-
-test("reads Chopsticks sibling overlays under Node while Bun follows independent heads and finality", async () => {
-  const { node, left, right, close } = chopsticksFork()
-  const signal = AbortSignal.timeout(4500)
-  try {
+    const signal = AbortSignal.timeout(4500)
     const watch = { keys: [], mainTriePrefixes: ["0xaa" as const] }
     const source = await openStateSource(
       {
@@ -123,7 +117,14 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
           }
         })
       }
-      expect(cached()).toEqual(await snapshot(node.base))
+      async function verifyState(block: BlockRef) {
+        const expected = Object.fromEntries(
+          (await reference(block.hash)).map(({ key, value }) => [key, value]),
+        )
+        expect(await snapshot(block)).toEqual(expected)
+        expect(cached()).toEqual(expected)
+      }
+      await verifyState(node.base)
       node.announce(left)
       node.announce(right)
       node.writes(left, [
@@ -142,23 +143,14 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
           .slice(requestsBeforeFeed)
           .some((request) => request.method === "state_getKeysPaged"),
       ).toBe(false)
-      expect(cached()).toEqual(await snapshot(left))
-      expect(cached()).toEqual({
-        "0xaa01": "0x10",
-        "0xaa02": "0xff",
-        "0xaa03": "0x30",
-      })
+      await verifyState(left)
       node.select(right)
       expect((await events.next()).value).toMatchObject({
         kind: "best",
         block: { hash: right.hash },
       })
       await transition(left, right)
-      expect(cached()).toEqual(await snapshot(right))
-      expect(cached()).toEqual({
-        "0xaa01": "0x20",
-        "0xaa04": "0x40",
-      })
+      await verifyState(right)
       expect(source.getFinalizedHead().hash).toBe(node.base.hash)
       node.finalize(right, [left])
       expect((await events.next()).value).toMatchObject({
@@ -171,6 +163,7 @@ test("reads Chopsticks sibling overlays under Node while Bun follows independent
       source.close()
     }
   } finally {
+    await server.stop(true)
     await close()
   }
-})
+}, 10_000)

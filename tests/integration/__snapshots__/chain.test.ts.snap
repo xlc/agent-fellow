@@ -1,3 +1,3 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`an account reference alert retains its block evidence after a fork and restart: result lookup is scoped to its chain 1`] = `"Result not found for this chain"`;
+exports[`account and voting lock findings retain their evidence across a fork and restart: result lookup is scoped to its chain 1`] = `"Result not found for this chain"`;

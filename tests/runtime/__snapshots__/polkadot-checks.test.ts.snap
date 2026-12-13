@@ -674,27 +674,63 @@ exports[`Aura slots and collator deposits agree with timestamp and balances: can
 }
 `;
 
-exports[`session key index matches exact key types and bytes on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: bundle with no owners 1`] = `
+exports[`parachain Session defers mixed key layouts and then checks both key types on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: legacy bundle without owners 1`] = `
 [
   {
     "kind": "evaluated",
     "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 0 }",
     "status": "error",
   },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
 ]
 `;
 
-exports[`session key index matches exact key types and bytes on 0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3: wrong validator and unregistered key type 1`] = `
+exports[`parachain Session defers mixed key layouts and then checks both key types on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong legacy owner and unregistered key type 1`] = `
 [
   {
     "kind": "evaluated",
     "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 2 }",
     "status": "error",
   },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
 ]
 `;
 
-exports[`session key index matches exact key types and bytes on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: bundle with no owners 1`] = `
+exports[`parachain Session defers mixed key layouts and then checks both key types on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: legacy bundle without owners 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`parachain Session defers mixed key layouts and then checks both key types on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: wrong legacy owner and unregistered key type 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 2 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`relay Session key index matches exact key types and bytes: bundle with no owners 1`] = `
 [
   {
     "kind": "evaluated",
@@ -704,7 +740,7 @@ exports[`session key index matches exact key types and bytes on 0x68d56f15f85d31
 ]
 `;
 
-exports[`session key index matches exact key types and bytes on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong validator and unregistered key type 1`] = `
+exports[`relay Session key index matches exact key types and bytes: wrong validator and unregistered key type 1`] = `
 [
   {
     "kind": "evaluated",

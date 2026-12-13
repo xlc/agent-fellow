@@ -6,6 +6,8 @@ import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import type { Hex } from "../../src/types.ts"
 import type { chopsticksStorage } from "../chain/chopsticks-fork.ts"
 
+export const convictionVotingLockId = "0x7079636f6e766f74"
+
 export const assetHubBlock = {
   number: 24_216_168,
   hash: "0xfe20cf39964872059c525c9de86eac46f7feebf4121b89e6ebf546d8ae74592c",

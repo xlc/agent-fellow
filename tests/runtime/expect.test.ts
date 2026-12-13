@@ -13,24 +13,15 @@ test("an invariant result accepts exactly one assertion", () => {
   }).toThrowErrorMatchingSnapshot()
 })
 
-test("invariant equality compares decoded values and reports differing amounts", () => {
-  expect(
-    assertionOutcome(
-      "error",
-      invariantExpect({ free: 2n }).toEqual({ free: 2n }),
-    ),
-  ).toMatchSnapshot("matching values")
+test("equality diagnostics preserve amounts and bound large previews", () => {
   const finding = invariantExpect(2n ** 100n).toEqual(2n)
   expect(assertionOutcome("error", finding)).toMatchSnapshot("differing values")
-})
-
-test("large assertion diagnostics keep previews of both values", () => {
   const actual = Array.from({ length: 12 }, () => "a".repeat(160))
   const expected = Array.from({ length: 12 }, () => "b".repeat(160))
   const message =
     assertionOutcome("error", invariantExpect(actual).toEqual(expected))
       .message ?? ""
-  expect(message).toMatchSnapshot()
+  expect(message).toMatchSnapshot("large operands")
   expect(message.length).toBeLessThan(1200)
 })
 

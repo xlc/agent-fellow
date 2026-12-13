@@ -14,6 +14,7 @@ import {
   readMonitorFrames,
   receiveMonitor,
 } from "../src/core/protocol.ts"
+import { sessionFailureReason } from "../src/core/session-failure.ts"
 import {
   genesis,
   monitorReplayFixture,
@@ -32,6 +33,22 @@ const {
   correction,
   replacementReady,
 } = monitorReplayFixture()
+const freshnessMs = 30
+const malformedMonitorLine = "{broken:private:fixture-secret}\n"
+
+function eligible(
+  readiness: MonitorReadiness,
+  frame = result,
+  now = frame.observedAt,
+) {
+  return readiness.allowsAccountingViolation(
+    frame,
+    result.checkId,
+    frame.revision,
+    freshnessMs,
+    now,
+  )
+}
 
 async function* chunks(...values: Uint8Array[]) {
   yield* values
@@ -106,23 +123,15 @@ test("a durable event can advance receipt ordering without changing accounting r
   }
   session.observe(result)
   session.observe(ready)
-  const canPause = () =>
-    session.allowsAccountingViolation(
-      result,
-      result.checkId,
-      result.revision,
-      10,
-      result.observedAt,
-    )
-  expect(canPause()).toBe(true)
+  expect(eligible(session)).toBe(true)
   const received = decodeMonitorReceipt(encodeFrame(event), genesis)
   expect(received).toEqual(event)
   session.observe(received)
-  expect(canPause()).toBe(true)
+  expect(eligible(session)).toBe(true)
   expect(session.canSendEventNotices()).toBe(true)
   session.observe(syncing)
   session.observe(received)
-  expect(canPause()).toBe(false)
+  expect(eligible(session)).toBe(false)
   expect(session.canSendEventNotices()).toBe(false)
 })
 
@@ -202,7 +211,7 @@ test("core frames require init first and bind ACKs and shutdown to its genesis",
 
 test("monitor decoder fails with a bounded diagnostic on invalid data", async () => {
   const invalid: [string, string][] = [
-    ["{broken:private:fixture-secret}\n", "invalid-json"],
+    [malformedMonitorLine, "invalid-json"],
     [
       `${JSON.stringify({ ...heartbeat, version: 9 })}\n`,
       "incompatible-version",
@@ -269,14 +278,6 @@ test("durable replay is processed before readiness and fork correction survives 
   const acked: string[] = []
   const durable = new Map<string, DurableFrame>()
   const corrected: string[] = []
-  const eligible = (frame: typeof result, revision = "2") =>
-    readiness.allowsAccountingViolation(
-      frame,
-      "issuance",
-      revision,
-      200,
-      observedAt,
-    )
   let observedStatus = 0
   const received = receiveMonitor(
     chunks(
@@ -303,7 +304,7 @@ test("durable replay is processed before readiness and fork correction survives 
         if (durable.has(frame.id)) return
         durable.set(frame.id, frame)
         if (frame.kind === "correction") {
-          expect(eligible(result)).toBe(false)
+          expect(eligible(readiness)).toBe(false)
           corrected.push(frame.orphanedResultId)
         }
       },
@@ -314,11 +315,11 @@ test("durable replay is processed before readiness and fork correction survives 
       onStatus() {
         observedStatus++
         if (observedStatus === 1) {
-          expect(eligible(result)).toBe(true)
-          expect(eligible(oldResult, "1")).toBe(false)
+          expect(eligible(readiness)).toBe(true)
+          expect(eligible(readiness, oldResult)).toBe(false)
         }
         if (observedStatus === 3) {
-          expect(eligible(replacement)).toBe(false)
+          expect(eligible(readiness, replacement)).toBe(false)
         }
       },
     },
@@ -326,7 +327,7 @@ test("durable replay is processed before readiness and fork correction survives 
   await firstFrame.promise
   expect(observedStatus).toBe(0)
   expect(acked).toEqual([])
-  expect(eligible(result)).toBe(false)
+  expect(eligible(readiness)).toBe(false)
   firstReceipt.resolve()
   await expect(received).rejects.toMatchObject({ reason: "session-closed" })
   expect(acked).toEqual([
@@ -339,7 +340,7 @@ test("durable replay is processed before readiness and fork correction survives 
   expect(corrected).toEqual([result.id])
   expect(durable.size).toBe(4)
   expect(observedStatus).toBe(3)
-  expect(eligible(result)).toBe(false)
+  expect(eligible(readiness)).toBe(false)
 })
 
 test("heartbeats preserve session liveness but cannot renew any result or another chain", () => {
@@ -352,91 +353,40 @@ test("heartbeats preserve session liveness but cannot renew any result or anothe
     () => elapsed,
   )
   const otherResult: typeof result = { ...result, genesis: otherGenesis }
-  expect(ready.kind).toBe("health")
   independent.observe({ ...ready, genesis: otherGenesis })
   readiness.observe(ready)
+  expect(eligible(readiness, result, observedAt - 1)).toBe(false)
   expect(
     readiness.allowsAccountingViolation(
       result,
-      "issuance",
-      "2",
-      30,
-      observedAt - 1,
-    ),
-  ).toBe(false)
-  expect(
-    readiness.allowsAccountingViolation(
-      result,
-      "issuance",
+      result.checkId,
       "wrong",
-      30,
+      freshnessMs,
       observedAt,
     ),
   ).toBe(false)
   elapsed = 90
   readiness.observe(heartbeat)
-  expect(
-    readiness.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt + 31,
-    ),
-  ).toBe(false)
-  expect(
-    readiness.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt + 30,
-    ),
-  ).toBe(true)
+  expect(eligible(readiness, result, observedAt + freshnessMs + 1)).toBe(false)
+  expect(eligible(readiness, result, observedAt + freshnessMs)).toBe(true)
   elapsed = 190
   expect(readiness.canSendEventNotices()).toBe(false)
   readiness.observe(heartbeat)
   readiness.observe(ready)
-  expect(
-    readiness.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt,
-    ),
-  ).toBe(false)
-  expect(
-    independent.allowsAccountingViolation(
-      otherResult,
-      "issuance",
-      "2",
-      30,
-      observedAt,
-    ),
-  ).toBe(true)
-  expect(
-    independent.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt,
-    ),
-  ).toBe(false)
+  expect(eligible(readiness)).toBe(false)
+  expect(eligible(independent, otherResult)).toBe(true)
+  expect(eligible(independent)).toBe(false)
 })
 
 test("a failed correction receipt closes readiness and leaves its frame unacknowledged", async () => {
   const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
   readiness.observe(ready)
-  const eligible = () =>
-    readiness.allowsAccountingViolation(result, "issuance", "2", 30, observedAt)
-  expect(eligible()).toBe(true)
+  expect(eligible(readiness)).toBe(true)
   const acked: string[] = []
   await expect(
     receiveMonitor(chunks(encodeFrame(correction)), readiness, {
       async record() {
-        expect(eligible()).toBe(false)
+        expect(eligible(readiness)).toBe(false)
         throw new Error("Receipt failed")
       },
       async ack(frame) {
@@ -446,7 +396,7 @@ test("a failed correction receipt closes readiness and leaves its frame unacknow
     }),
   ).rejects.toThrowErrorMatchingSnapshot()
   expect(acked).toEqual([])
-  expect(eligible()).toBe(false)
+  expect(eligible(readiness)).toBe(false)
 })
 
 test("stale and conflicting ready checkpoints cannot authorize a previously observed violation", () => {
@@ -455,15 +405,7 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
   readiness.observe(correction)
   expect(() => readiness.observe(ready)).toThrowErrorMatchingSnapshot()
   readiness.observe(replacementReady)
-  expect(
-    readiness.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt,
-    ),
-  ).toBe(false)
+  expect(eligible(readiness)).toBe(false)
 
   const conflicting = new MonitorReadiness(genesis, 100, 500, () => 0)
   conflicting.observe(result)
@@ -480,23 +422,15 @@ test("stale and conflicting ready checkpoints cannot authorize a previously obse
       },
     }),
   ).toThrowErrorMatchingSnapshot()
-  expect(
-    conflicting.allowsAccountingViolation(
-      result,
-      "issuance",
-      "2",
-      30,
-      observedAt,
-    ),
-  ).toBe(false)
+  expect(eligible(conflicting)).toBe(false)
 })
 
 test.each([
-  { bytes: encodeFrame(oldResult), message: "Broken ACK pipe" },
-  { bytes: Buffer.from("{broken}\n"), message: "invalid-json" },
+  { bytes: encodeFrame(oldResult), reason: "unexpected" },
+  { bytes: Buffer.from(malformedMonitorLine), reason: "invalid-json" },
 ])(
-  "failure ($message) revokes readiness before transport cleanup",
-  async ({ bytes }) => {
+  "failure ($reason) revokes readiness before transport cleanup",
+  async ({ bytes, reason }) => {
     const readiness = new MonitorReadiness(genesis, 100, 500, () => 0)
     const closing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -518,18 +452,11 @@ test.each([
     })
     await closing.promise
     try {
-      expect(
-        readiness.allowsAccountingViolation(
-          result,
-          "issuance",
-          "2",
-          30,
-          observedAt,
-        ),
-      ).toBe(false)
+      expect(eligible(readiness)).toBe(false)
     } finally {
       release.resolve()
       await expect(received).rejects.toThrowErrorMatchingSnapshot()
+      expect(await received.catch(sessionFailureReason)).toBe(reason)
     }
   },
 )
@@ -538,30 +465,28 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   let now = 0
   const session = new MonitorReadiness(genesis, 10, 50, () => now)
   const evaluation = { version, genesis, kind: "evaluation" } as const
-  const eligible = () =>
-    session.allowsAccountingViolation(result, "issuance", "2", 30, observedAt)
   session.observe(ready)
   session.observe({ ...evaluation, phase: "started" })
-  expect(eligible()).toBe(true)
+  expect(eligible(session)).toBe(true)
   expect(session.canSendEventNotices()).toBe(false)
   now = 8
   session.observe(heartbeat)
-  expect(eligible()).toBe(true)
+  expect(eligible(session)).toBe(true)
   session.observe({ ...evaluation, phase: "finished" })
-  expect(eligible()).toBe(false)
+  expect(eligible(session)).toBe(false)
   expect(session.canSendEventNotices()).toBe(false)
   session.observe(ready)
-  expect(eligible()).toBe(true)
+  expect(eligible(session)).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
   now = 30
-  expect(eligible()).toBe(false)
+  expect(eligible(session)).toBe(false)
   session.observe(heartbeat)
-  expect(eligible()).toBe(false)
+  expect(eligible(session)).toBe(false)
   expect(session.remainingMs()).toBe(28)
   session.observe({ ...evaluation, phase: "finished" })
   expect(session.remainingMs()).toBe(10)
   session.observe(ready)
-  expect(eligible()).toBe(true)
+  expect(eligible(session)).toBe(true)
   expect(session.canSendEventNotices()).toBe(true)
   session.observe({ ...evaluation, phase: "started" })
   expect(() =>

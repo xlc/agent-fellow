@@ -1498,11 +1498,18 @@ test.each([
       }),
     )
 
+    const legacyOwner = owner("aura", aura)
+    const staleOwner = owner("xxxx", aura)
+    expect(f.run([f.ready, bundle(aura)])).toMatchSnapshot(
+      "legacy bundle without owners",
+    )
+    expect(f.run([owner("aura", aura, other), staleOwner])).toMatchSnapshot(
+      "wrong legacy owner and unregistered key type",
+    )
     expect(
       f.run([
-        f.ready,
-        bundle(aura),
-        owner("aura", aura),
+        legacyOwner,
+        remove(staleOwner),
         queued(query.Session.QueuedKeys.value.enc([[account, relayGenesis]])),
       ]),
     ).toEqual([ok, ok])
@@ -1510,17 +1517,12 @@ test.each([
       { kind: "deferred" },
       { kind: "deferred" },
     ])
-    expect(
-      f.run(
-        [
-          upgradedMarker,
-          bundle(extended),
-          owner("audi", discovery),
-          queued(Buffer.concat([Uint8Array.of(4), pair])),
-        ],
-        runtime,
-      ),
-    ).toEqual([ok, ok])
+    const upgradedRows = [
+      bundle(extended),
+      owner("audi", discovery),
+      queued(Buffer.concat([Uint8Array.of(4), pair])),
+    ]
+    expect(f.run([upgradedMarker, ...upgradedRows], runtime)).toEqual([ok, ok])
     expect(
       f.run(
         [
@@ -1530,64 +1532,53 @@ test.each([
         runtime,
       ),
     ).toMatchObject([{ status: "error" }, { status: "error" }])
+    expect(f.run([...upgradedRows, legacyOwner].map(remove), runtime)).toEqual([
+      ok,
+      ok,
+    ])
   },
 )
 
-test.each([
-  [relayGenesis, relaySessionKeys],
-  [assetHubGenesis, parachainSessionKeys],
-] as const)(
-  "session key index matches exact key types and bytes on %s",
-  async (genesis, check) => {
-    using f = await fixture(genesis, { check })
-    const { query: r } = await getTypedCodecs(relay)
-    const { query: p } = await getTypedCodecs(assetHub)
-    const scope = genesis === relayGenesis ? r.Session : p.Session
-    const validator = f.address(1)
-    const other = f.address(2)
-    const beefy = `0x${"22".repeat(33)}` as const
-    const bundle = f.row(
-      f.key("Session", "NextKeys", validator),
-      genesis === relayGenesis
-        ? r.Session.NextKeys.value.enc({
-            grandpa: relayGenesis,
-            babe: relayGenesis,
-            para_validator: relayGenesis,
-            para_assignment: relayGenesis,
-            authority_discovery: relayGenesis,
-            beefy,
-          })
-        : p.Session.NextKeys.value.enc(relayGenesis),
+test("relay Session key index matches exact key types and bytes", async () => {
+  using f = await fixture(relayGenesis, { relaySessionKeys })
+  const {
+    query: { Session },
+  } = await getTypedCodecs(relay)
+  const validator = f.address(1)
+  const other = f.address(2)
+  const beefy = `0x${"22".repeat(33)}` as const
+  const bundle = f.row(
+    f.key("Session", "NextKeys", validator),
+    Session.NextKeys.value.enc({
+      grandpa: relayGenesis,
+      babe: relayGenesis,
+      para_validator: relayGenesis,
+      para_assignment: relayGenesis,
+      authority_discovery: relayGenesis,
+      beefy,
+    }),
+  )
+  const owner = (type: string, key: Hex, account = validator) =>
+    f.row(
+      f.key("Session", "KeyOwner", [
+        toHex(Buffer.from(type)),
+        Uint8Array.fromHex(key.slice(2)),
+      ]),
+      Session.KeyOwner.value.enc(account),
     )
-    const owner = (type: string, key: Hex, account = validator) =>
-      f.row(
-        f.key("Session", "KeyOwner", [
-          toHex(Buffer.from(type)),
-          Uint8Array.fromHex(key.slice(2)),
-        ]),
-        scope.KeyOwner.value.enc(account),
-      )
-    const expected =
-      genesis === relayGenesis
-        ? [
-            ...["gran", "babe", "para", "asgn", "audi"].map((type) =>
-              owner(type, relayGenesis),
-            ),
-            owner("beef", beefy),
-          ]
-        : [owner("aura", relayGenesis)]
-    const wrong = owner(
-      genesis === relayGenesis ? "beef" : "aura",
-      genesis === relayGenesis ? beefy : relayGenesis,
-      other,
-    )
-    const stale = owner("xxxx", relayGenesis)
-    expect(f.run([f.ready, bundle])).toMatchSnapshot("bundle with no owners")
-    expect(f.run(expected)).toEqual([ok])
-    expect(f.run([wrong, stale])).toMatchSnapshot(
-      "wrong validator and unregistered key type",
-    )
-    expect(f.run([...expected, remove(stale)])).toEqual([ok])
-    expect(f.run([remove(bundle), ...expected.map(remove)])).toEqual([ok])
-  },
-)
+  const expected = [
+    ...["gran", "babe", "para", "asgn", "audi"].map((type) =>
+      owner(type, relayGenesis),
+    ),
+    owner("beef", beefy),
+  ]
+  const wrong = owner("beef", beefy, other)
+  const stale = owner("xxxx", relayGenesis)
+  expect(f.run([f.ready, bundle])).toMatchSnapshot("bundle with no owners")
+  expect(f.run(expected)).toEqual([ok])
+  expect(f.run([wrong, stale])).toMatchSnapshot(
+    "wrong validator and unregistered key type",
+  )
+  expect(f.run([...expected, remove(stale)])).toEqual([ok])
+  expect(f.run([remove(bundle), ...expected.map(remove)])).toEqual([ok])
+})

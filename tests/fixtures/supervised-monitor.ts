@@ -16,10 +16,6 @@ for await (const frame of readCoreFrames(Bun.stdin.stream())) {
     continue
   }
   const mode = frame.config.invariants[0]?.settings
-  if (mode === "invalid-json") {
-    writeSync(1, "{broken:private:fixture-secret}\n")
-    continue
-  }
   if (mode === "healthy") {
     writeSync(2, '{"level":40,"time":0,')
     writeSync(2, '"msg":"Fixture monitor diagnostic"}\n')

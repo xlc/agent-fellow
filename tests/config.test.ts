@@ -18,10 +18,10 @@ import {
   loadInvariants,
 } from "../src/invariants/definition.ts"
 
-const source =
-  "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-const target =
-  "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+import {
+  genesis as source,
+  otherGenesis as target,
+} from "./fixtures/monitor-replay.ts"
 
 function settings(): ConfigInput {
   return {
@@ -273,7 +273,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
 test("duplicate genesis hashes are rejected after normalization", () => {
   const config = settings()
   config.chains.push({
-    genesis: `0x${"A".repeat(64)}`,
+    genesis: `0x${source.slice(2).toUpperCase()}`,
     label: "Duplicate",
     rpc: "ws://localhost:9944",
   })

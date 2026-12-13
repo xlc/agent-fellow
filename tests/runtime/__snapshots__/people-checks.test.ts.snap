@@ -4,10 +4,6 @@ exports[`identity checks reconcile sub-accounts and username owners through chan
 [
   {
     "kind": "evaluated",
-    "status": "ok",
-  },
-  {
-    "kind": "evaluated",
     "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 1, wrongParents: 0 }",
     "status": "error",
   },
@@ -21,10 +17,6 @@ exports[`identity checks reconcile sub-accounts and username owners through chan
 
 exports[`identity checks reconcile sub-accounts and username owners through changes: wrong sub-account parent and pending username with wrong primary owner 1`] = `
 [
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
   {
     "kind": "evaluated",
     "message": "Expected { missingChild: 0, wrongParents: 0 }, received { missingChild: 0, wrongParents: 1 }",
@@ -46,8 +38,12 @@ exports[`identity checks reconcile sub-accounts and username owners through chan
 }
 `;
 
-exports[`identity judgements require strictly increasing registrar indices: unsorted judgements 1`] = `
+exports[`identity registrations keep judgements ordered and reserve their deposits and fees: registrar order 4, 3 1`] = `
 [
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
   {
     "kind": "evaluated",
     "message": "Expected 0n, received 1n",
@@ -56,8 +52,12 @@ exports[`identity judgements require strictly increasing registrar indices: unso
 ]
 `;
 
-exports[`identity judgements require strictly increasing registrar indices: duplicate registrar 1`] = `
+exports[`identity registrations keep judgements ordered and reserve their deposits and fees: registrar order 4, 4 1`] = `
 [
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
   {
     "kind": "evaluated",
     "message": "Expected 0n, received 1n",

@@ -29,6 +29,7 @@ import type { GovernanceView } from "../../src/governance/proposals.ts"
 import { monitorLimits } from "../../src/monitor/limits.ts"
 import { chopsticksFork, chopsticksStorage } from "../chain/chopsticks-fork.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
+import { convictionVotingLockId } from "../fixtures/asset-hub.ts"
 import { otherGenesis } from "../fixtures/monitor-replay.ts"
 
 import {
@@ -321,16 +322,32 @@ test("the service CLI records a provisional violation, corrects the orphan and r
   }
 }, 20000)
 
-test("an account reference alert retains its block evidence after a fork and restart", async () => {
+test("account and voting lock findings retain their evidence across a fork and restart", async () => {
   const metadata = await assetHub.getMetadata()
   const runtime = { metadata, metadataHash: toHex(Blake2256(metadata)) }
   const codecs = new StorageCodecs()
   const {
-    query: { System },
+    query: { Balances, ConvictionVoting, System },
   } = await getTypedCodecs(assetHub)
   const account = AccountId(0).dec(new Uint8Array(32).fill(1))
   const key = codecs.get(runtime, "System", "Account").key(account)
   const upgrade = codecs.get(runtime, "System", "LastRuntimeUpgrade").key()
+  const classes = codecs
+    .get(runtime, "ConvictionVoting", "ClassLocksFor")
+    .key(account)
+  const locks = codecs.get(runtime, "Balances", "Locks").key(account)
+  const expectedLock = 30n
+  const insufficientLock = 10n
+  const nativeLock = (amount: bigint) =>
+    toHex(
+      Balances.Locks.value.enc([
+        {
+          id: convictionVotingLockId,
+          amount,
+          reasons: { type: "All", value: undefined },
+        },
+      ]),
+    )
   const encodedAccount = (providers: number) =>
     toHex(
       System.Account.value.enc({
@@ -348,7 +365,9 @@ test("an account reference alert retains its block evidence after a fork and res
     page: (block, _, prefix, cursor, size) =>
       storage.page(block, prefix, cursor, size),
   })
-  const { hash: genesis } = node.base
+  const genesis = assetHubGenesis
+  node.genesisHash = genesis
+  const baseline = node.base.hash
   const left = node.block(2, node.base)
   const right = node.block(3, node.base)
   const server = loopback(node)
@@ -357,9 +376,11 @@ test("an account reference alert retains its block evidence after a fork and res
   const log = Bun.file(join(directory, "service.log"))
   let child: ReturnType<typeof launchCli> | undefined
   try {
-    for (const block of [node.base, left, right])
+    for (const block of [node.base, left, right]) {
       block.metadata = toHex(metadata)
-    await storage.overlay(genesis, [
+      block.code = assetHubV271CodeHash
+    }
+    await storage.overlay(baseline, [
       [
         upgrade,
         toHex(
@@ -370,15 +391,26 @@ test("an account reference alert retains its block evidence after a fork and res
         ),
       ],
       [key, encodedAccount(1)],
+      [
+        classes,
+        toHex(ConvictionVoting.ClassLocksFor.value.enc([[1, expectedLock]])),
+      ],
+      [locks, nativeLock(expectedLock)],
     ])
-    await storage.overlay(left.hash, [[key, encodedAccount(0)]], genesis)
-    await storage.overlay(right.hash, [], genesis)
+    const changes: Parameters<typeof node.writes>[1] = [
+      [key, encodedAccount(0)],
+      [locks, nativeLock(insufficientLock)],
+    ]
+    await storage.overlay(left.hash, changes, baseline)
+    await storage.overlay(right.hash, [], baseline)
     const notifier = join(directory, "notify.ts")
     await writeFile(
       notifier,
       'console.log(JSON.stringify({status:"delivered"}))',
     )
     const checkId = "account-consumer-references"
+    const votingCheckId = "conviction-voting-lock-coverage"
+    const routeId = "ops"
     await writeFile(
       config,
       "export default " +
@@ -393,20 +425,20 @@ test("an account reference alert retains its block evidence after a fork and res
                 invariants: [
                   {
                     module: join(root, "checks/asset-hub/index.ts"),
-                    checks: [{ id: checkId }],
+                    checks: [{ id: checkId }, { id: votingCheckId }],
                   },
                 ],
               },
             },
           ],
-          ...scriptRoute(notifier, "loopback"),
+          ...scriptRoute(notifier, "loopback", routeId),
           rules: [
             {
               id: "account-alert",
               sourceGenesis: genesis,
               checkId,
               status: "error",
-              actions: [{ kind: "notify", notificationId: "ops" }],
+              actions: [{ kind: "notify", notificationId: routeId }],
             },
           ],
         }),
@@ -417,14 +449,23 @@ test("an account reference alert retains its block evidence after a fork and res
       (await readLog(log)).some(
         (row) => row.msg === "Chain session ready" && row.block?.hash === hash,
       )
-    await until("initial account check", () => readyAt(genesis))
+    await until("initial checks", () => readyAt(baseline))
     using db = new Database(path, { readonly: true })
     db.exec("PRAGMA busy_timeout = 2000")
     const deliveries = () => deliveredNotifications(db)
+    const votingResult = db.query<{ id: string }, [string, string]>(
+      "SELECT id FROM observations WHERE check_id=? AND block_hash=? AND json_extract(payload,'$.kind')='result'",
+    )
     node.announce(left)
     node.announce(right)
+    node.writes(left, changes)
     node.select(left)
-    await until("provisional account alert", () => deliveries().length === 1)
+    await until(
+      "provisional account alert and voting result",
+      () =>
+        deliveries().length === 1 &&
+        votingResult.get(votingCheckId, left.hash) !== null,
+    )
     const [alert] = deliveries()
     if (alert?.notice.kind !== "alert")
       throw new Error("Expected account alert")
@@ -458,135 +499,10 @@ test("an account reference alert retains its block evidence after a fork and res
         },
       },
     })
-    node.select(right)
-    await until("account alert correction", () => deliveries().length === 2)
-    expect(deliveries()[1]?.notice).toMatchObject({
-      kind: "correction",
-      originalDeliveryId: alert.deliveryId,
-      replacement: { hash: right.hash },
-    })
-    const orphanedEvidence = { ...evidence, orphaned: true }
-    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
-    child.kill("SIGTERM")
-    expect(await child.exited).toBe(0)
-    await Bun.write(log, "")
-    child = launchCli(config, log)
-    await until("account check after restart", () => readyAt(right.hash))
-    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
-  } finally {
-    child?.kill("SIGTERM")
-    await child?.exited
-    await server.stop(true)
-    await storage.close()
-    await rm(directory, { recursive: true, force: true })
-  }
-}, 20000)
-
-test("voting lock reconciliation preserves a finding across a fork and restart", async () => {
-  const metadata = await assetHub.getMetadata()
-  const runtime = { metadata, metadataHash: toHex(Blake2256(metadata)) }
-  const codecs = new StorageCodecs()
-  const { query } = await getTypedCodecs(assetHub)
-  const account = AccountId(0).dec(new Uint8Array(32).fill(1))
-  const classes = codecs
-    .get(runtime, "ConvictionVoting", "ClassLocksFor")
-    .key(account)
-  const locks = codecs.get(runtime, "Balances", "Locks").key(account)
-  const upgrade = codecs.get(runtime, "System", "LastRuntimeUpgrade").key()
-  const directory = await mkdtemp(join(tmpdir(), "fellow-voting-locks-"))
-  const storage = chopsticksStorage()
-  const node = new RpcFixture({
-    values: (block, _, keys) => storage.values(block, keys),
-    page: (block, _, prefix, cursor, size) =>
-      storage.page(block, prefix, cursor, size),
-  })
-  node.genesisHash = assetHubGenesis
-  const left = node.block(2, node.base)
-  const right = node.block(3, node.base)
-  const nativeLock = (amount: bigint) =>
-    toHex(
-      query.Balances.Locks.value.enc([
-        {
-          id: "0x7079636f6e766f74",
-          amount,
-          reasons: { type: "All", value: undefined },
-        },
-      ]),
-    )
-  const server = loopback(node)
-  const path = join(directory, "agent.sqlite")
-  const config = join(directory, "config.ts")
-  const log = Bun.file(join(directory, "service.log"))
-  let child: ReturnType<typeof launchCli> | undefined
-  try {
-    for (const block of [node.base, left, right]) {
-      block.metadata = toHex(metadata)
-      block.code = assetHubV271CodeHash
-    }
-    await storage.overlay(node.base.hash, [
-      [
-        upgrade,
-        toHex(
-          query.System.LastRuntimeUpgrade.value.enc({
-            spec_name: "fixture",
-            spec_version: node.base.version,
-          }),
-        ),
-      ],
-      [
-        classes,
-        toHex(query.ConvictionVoting.ClassLocksFor.value.enc([[1, 30n]])),
-      ],
-      [locks, nativeLock(30n)],
-    ])
-    await storage.overlay(left.hash, [[locks, nativeLock(10n)]], node.base.hash)
-    await storage.overlay(right.hash, [], node.base.hash)
-    await Bun.write(
-      config,
-      "export default " +
-        JSON.stringify({
-          dryRun: true,
-          dataDirectory: directory,
-          chains: [
-            {
-              genesis: assetHubGenesis,
-              label: "Asset Hub fixture",
-              rpc: `ws://127.0.0.1:${server.port}`,
-              monitor: {
-                invariants: [
-                  {
-                    module: join(root, "checks/asset-hub/index.ts"),
-                    checks: [{ id: "conviction-voting-lock-coverage" }],
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-    )
-    child = launchCli(config, log)
-    const until = waitForCli(() => ({ exitCode: child?.exitCode ?? null }), log)
-    const readyAt = async (hash: string) =>
-      (await readLog(log)).some(
-        (row) => row.msg === "Chain session ready" && row.block?.hash === hash,
-      )
-    await until("initial voting lock check", () => readyAt(node.base.hash))
-    using db = new Database(path, { readonly: true })
-    db.exec("PRAGMA busy_timeout = 2000")
-    const resultAt = (block: BlockRef) =>
-      db
-        .query<{ payload: string }, [string]>(
-          "SELECT payload FROM observations WHERE json_extract(payload, '$.block.hash') = ? AND json_extract(payload, '$.kind') = 'result'",
-        )
-        .get(block.hash)
-    node.announce(left)
-    node.announce(right)
-    node.select(left)
-    node.writes(left, [[locks, nativeLock(10n)]])
-    await until("voting lock finding", () => resultAt(left) !== null)
-    const { id } = JSON.parse(resultAt(left)?.payload ?? "{}")
-    const finding = inspectResult(path, assetHubGenesis, id)
-    expect(finding).toMatchObject({
+    const voteFinding = votingResult.get(votingCheckId, left.hash)
+    if (!voteFinding) throw new Error("Missing voting lock finding")
+    const votingEvidence = inspectResult(path, genesis, voteFinding.id)
+    expect(votingEvidence).toMatchObject({
       orphaned: false,
       result: {
         block: { hash: left.hash },
@@ -594,23 +510,44 @@ test("voting lock reconciliation preserves a finding across a fork and restart",
           status: "error",
           details: {
             count: 1,
-            accounts: [{ account, expected: "30", recorded: ["10"] }],
+            accounts: [
+              {
+                account,
+                expected: String(expectedLock),
+                recorded: [String(insufficientLock)],
+              },
+            ],
           },
         },
       },
     })
     node.select(right)
-    await until("replacement voting lock check", () => resultAt(right) !== null)
-    expect(JSON.parse(resultAt(right)?.payload ?? "{}")).toMatchObject({
-      outcome: { status: "ok" },
+    await until(
+      "account correction and voting replacement",
+      () =>
+        deliveries().length === 2 &&
+        votingResult.get(votingCheckId, right.hash) !== null,
+    )
+    expect(deliveries()[1]?.notice).toMatchObject({
+      kind: "correction",
+      originalDeliveryId: alert.deliveryId,
+      replacement: { hash: right.hash },
+    })
+    const orphanedEvidence = { ...evidence, orphaned: true }
+    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
+    const replacement = votingResult.get(votingCheckId, right.hash)
+    if (!replacement) throw new Error("Missing replacement voting result")
+    expect(inspectResult(path, genesis, replacement.id)).toMatchObject({
+      result: { outcome: { status: "ok" } },
     })
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
     await Bun.write(log, "")
     child = launchCli(config, log)
-    await until("voting lock check after restart", () => readyAt(right.hash))
-    expect(inspectResult(path, assetHubGenesis, id)).toEqual({
-      ...finding,
+    await until("checks after restart", () => readyAt(right.hash))
+    expect(inspectResult(path, genesis, resultId)).toEqual(orphanedEvidence)
+    expect(inspectResult(path, genesis, voteFinding.id)).toEqual({
+      ...votingEvidence,
       orphaned: true,
     })
   } finally {

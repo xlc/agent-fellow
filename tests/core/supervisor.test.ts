@@ -120,20 +120,6 @@ test.each(["stalled", "heartbeats"])(
   },
 )
 
-test("a malformed monitor frame surfaces a protocol failure reason", async () => {
-  const { monitor } = configuration("invalid-json")
-  const session = runMonitorSession(
-    entry,
-    genesis,
-    monitor,
-    AbortSignal.timeout(2500),
-    { record() {}, status() {} },
-  )
-  await expect(session.catch(sessionFailureReason)).resolves.toBe(
-    "invalid-json",
-  )
-})
-
 test("a monitor startup failure identifies its chain before loading the database", async () => {
   const { monitor } = configuration("healthy")
   const directory = mkdtempSync(join(tmpdir(), "fellow-monitor-identity-"))

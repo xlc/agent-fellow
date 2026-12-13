@@ -85,54 +85,66 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
 })
 test("the notifier receives literal arguments and reconciles by the same delivery ID", async () => {
-  const notification =
-    notifier(`const [flag, operation, destination, deliveryId, message, extra] = Bun.argv.slice(2)
-    if (process.env.PROVIDER !== "fixture" || process.env.SIGNER || flag !== "--fixture") process.exit(1)
-    if (destination !== "--ops room; untouched" || extra !== undefined || await Bun.stdin.text() !== "") process.exit(1)
-    if (operation === "send") {
-      if (!message?.includes("Observed block #12") || !message.includes("Result result-1")) process.exit(1)
-      if (!message.includes("Imbalance � literal")) process.exit(1)
-    } else if (operation !== "reconcile" || message !== undefined) process.exit(1)
-    console.log(JSON.stringify({status:"delivered",receipt:{messageId:operation + "/" + deliveryId}}))`)
-  notification.command.args = ["--fixture"]
-  const signal = AbortSignal.timeout(3000)
-  const env = { PROVIDER: "fixture", SIGNER: "test-only" }
   const delivery = {
     ...send,
     destination: "--ops room; untouched",
     notice: { ...send.notice, message: "Imbalance \0 literal" },
   }
+  const expected = {
+    flag: "--fixture",
+    token: "fixture",
+    destination: delivery.destination,
+    included: [
+      `Observed block #${delivery.notice.block.number}`,
+      `Result ${delivery.notice.resultId}`,
+      delivery.notice.message.replace("\0", "�"),
+    ],
+  }
+  const notification = notifier(`const expected = ${JSON.stringify(expected)}
+    const [flag, operation, destination, deliveryId, message, extra] = Bun.argv.slice(2)
+    if (process.env.PROVIDER !== expected.token || process.env.SIGNER || flag !== expected.flag) process.exit(1)
+    if (destination !== expected.destination || extra !== undefined || await Bun.stdin.text() !== "") process.exit(1)
+    if (operation === "send") {
+      if (!expected.included.every(part => message?.includes(part))) process.exit(1)
+    } else if (operation !== "reconcile" || message !== undefined) process.exit(1)
+    console.log(JSON.stringify({status:"delivered",receipt:{messageId:operation + "/" + deliveryId}}))`)
+  notification.command.args = [expected.flag]
+  const signal = AbortSignal.timeout(3000)
+  const env = { PROVIDER: expected.token, SIGNER: "test-only" }
   expect(await runScript(notification, delivery, signal, env)).toEqual({
     status: "delivered",
-    receipt: { messageId: "send/delivery" },
+    receipt: { messageId: `send/${delivery.deliveryId}` },
   })
   const reconcile = reconcileRequest(delivery, "lookup-2")
   expect(await runScript(notification, reconcile, signal, env)).toEqual({
     status: "delivered",
-    receipt: { messageId: "reconcile/delivery" },
+    receipt: { messageId: `reconcile/${delivery.deliveryId}` },
   })
 })
-test("destinations that cannot be passed literally fail before notifying", async () => {
+test("invalid destinations and missing commands fail before sending", async () => {
   const notification = notifier(
     'console.log(JSON.stringify({status:"delivered"}))',
   )
   const signal = AbortSignal.timeout(3000)
-  for (const destination of ["room\0other", "room\uD800"]) {
+  const missing = notifier("")
+  missing.command.runtime = "exec"
+  missing.command.entry = join(missing.command.cwd, "missing")
+  for (const [provider, destination] of [
+    [notification, "room\0other"],
+    [notification, "room\uD800"],
+    [missing, send.destination],
+  ] as const) {
     const request = { ...send, destination }
-    expect(await runScript(notification, request, signal)).toEqual({
+    expect(await runScript(provider, request, signal)).toEqual({
       status: "permanent",
     })
     expect(
-      await runScript(
-        notification,
-        reconcileRequest(request, "lookup"),
-        signal,
-      ),
+      await runScript(provider, reconcileRequest(request, "lookup"), signal),
     ).toEqual({ status: "unknown" })
   }
 })
 
-test("a malformed or crashed send remains uncertain and a failed lookup cannot establish non-delivery", async () => {
+test("a crashed, malformed or timed-out send remains uncertain, while a retry receipt keeps its delay", async () => {
   const signal = AbortSignal.timeout(3000)
   for (const output of [
     "process.exit(2)",
@@ -143,25 +155,13 @@ test("a malformed or crashed send remains uncertain and a failed lookup cannot e
       status: "unknown",
     })
   }
-  const missing = notifier("")
-  missing.command.runtime = "exec"
-  missing.command.entry = join(missing.command.cwd, "missing")
-  expect(await runScript(missing, send, signal)).toEqual({
-    status: "permanent",
-  })
-  expect(
-    await runScript(missing, reconcileRequest(send, "lookup"), signal),
-  ).toEqual({ status: "unknown" })
-})
-
-test("preserves an explicit retry delay and treats a timeout after spawn as uncertain", async () => {
-  const signal = AbortSignal.timeout(3000)
+  const retryAfterMs = 1730
   const retry = notifier(
-    'console.log(JSON.stringify({status:"retryable",retryAfterMs:1730}))',
+    `console.log(JSON.stringify({status:"retryable",retryAfterMs:${retryAfterMs}}))`,
   )
   expect(await runScript(retry, send, signal)).toEqual({
     status: "retryable",
-    retryAfterMs: 1730,
+    retryAfterMs,
   })
   const stall = notifier("setInterval(()=>{},1000)")
   const cancelled = AbortSignal.abort()

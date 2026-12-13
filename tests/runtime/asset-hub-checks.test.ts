@@ -44,6 +44,7 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StorageChange } from "../../src/chain/source.ts"
+import { convictionVotingLockId } from "../fixtures/asset-hub.ts"
 import {
   fixture,
   ok,
@@ -513,7 +514,7 @@ test("conviction class lock maximum follows both storage maps", async () => {
       f.key("Balances", "Locks", account),
       query.Balances.Locks.value.enc([
         lock("0x76657374696e6720", 60n),
-        ...amounts.map((amount) => lock("0x7079636f6e766f74", amount)),
+        ...amounts.map((amount) => lock(convictionVotingLockId, amount)),
       ]),
     )
   const classes = (...amounts: bigint[]) =>
@@ -953,46 +954,31 @@ test("delegation holds follow each delegator and ignore unrelated hold reasons",
       ]),
     )
 
-  expect(f.run([f.ready, delegated(proxy, 30n), native(proxy, 30n)])).toEqual([
-    ok,
-  ])
+  const backed = (account: string, amount: bigint) => [
+    delegated(account, amount),
+    native(account, amount),
+  ]
+  expect(f.run([f.ready, ...backed(proxy, 30n)])).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
+  const proxyStake = 10n
+  const memberStake = 20n
+  expect(
+    f.run([...backed(proxy, proxyStake), ...backed(member, memberStake)]),
+  ).toEqual([ok])
+  const reducedStake = proxyStake - 1n
   expect(
     f.run([
-      delegated(proxy, 10n),
-      native(proxy, 10n),
-      delegated(member, 20n),
-      native(member, 20n),
+      native(proxy, reducedStake),
+      remove(delegated(member, memberStake)),
     ]),
-  ).toEqual([ok])
-  const [mismatched] = f.run([
-    native(proxy, 9n),
-    remove(delegated(member, 20n)),
-  ])
-  expect(mismatched).toMatchObject({
-    kind: "evaluated",
-    status: "error",
-    details: {
-      count: 2,
-      truncated: false,
-      accounts: [
-        { account: proxy, expected: "10", held: "9", holdCount: 1 },
-        { account: member, expected: "0", held: "20", holdCount: 1 },
-      ].toSorted((a, b) => (a.account < b.account ? -1 : 1)),
-    },
-  })
-  expect(f.run([delegated(proxy, 9n), native(member)])).toEqual([ok])
-  expect(f.run([native(proxy, 4n, 5n)])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        accounts: [{ account: proxy, expected: "9", held: "9", holdCount: 2 }],
-      },
-    },
-  ])
-  expect(f.run([remove(delegated(proxy, 9n)), remove(native(proxy))])).toEqual([
-    ok,
-  ])
+  ).toMatchSnapshot("insufficient backing and an orphaned hold")
+  const reduced = delegated(proxy, reducedStake)
+  expect(f.run([reduced, native(member)])).toEqual([ok])
+  const duplicate = native(proxy, 1n, reducedStake - 1n)
+  expect(f.run([duplicate])).toMatchSnapshot(
+    "duplicate holds with the correct total",
+  )
+  expect(f.run([remove(reduced), remove(duplicate)])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
@@ -1028,7 +1014,9 @@ test("delegation agents back active and unlocking stake after pending obligation
     f.key("Staking", "Validators", account),
     Staking.Validators.value.enc({ commission: 0, blocked: false }),
   )
-  const ledger = (stash: string, active: bigint, unlocking: bigint) =>
+  const active = 40n
+  const unlocked = 20n
+  const ledger = (stash: string, unlocking: bigint) =>
     f.row(
       f.key("Staking", "Ledger", controller),
       Staking.Ledger.value.enc({
@@ -1039,46 +1027,27 @@ test("delegation agents back active and unlocking stake after pending obligation
       }),
     )
   expect(f.run([f.ready, agent(0n, 0n, 0n)])).toEqual([ok])
-  expect(
-    f.run([agent(100n, 25n, 15n), bond, virtual, ledger(account, 40n, 20n)]),
-  ).toEqual([ok])
+  const backedLedger = ledger(account, unlocked)
+  expect(f.run([agent(100n, 25n, 15n), bond, virtual, backedLedger])).toEqual([
+    ok,
+  ])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([ledger(account, 40n, 21n)])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        agents: [
-          {
-            account,
-            controller,
-            ledgerTotal: "61",
-            stakeable: "60",
-            pendingSlash: "25",
-            unclaimedWithdrawals: "15",
-          },
-        ],
-      },
-    },
-  ])
-  expect(f.run([ledger(unrelated, 40n, 20n)])).toMatchObject([
-    { status: "error", details: { agents: [{ ledgerStash: unrelated }] } },
-  ])
-  expect(f.run([ledger(account, 40n, 20n), remove(virtual)])).toMatchObject([
-    { status: "error", details: { agents: [{ virtual: false }] } },
-  ])
-  expect(f.run([virtual, validator])).toMatchObject([
-    { status: "error", details: { agents: [{ validator: true }] } },
-  ])
-  expect(f.run([remove(validator), remove(bond)])).toMatchObject([
-    { status: "error", details: { agents: [{ controller: null }] } },
-  ])
+  expect(f.run([ledger(account, unlocked + 1n)])).toMatchSnapshot(
+    "overspent unlock",
+  )
+  expect(f.run([ledger(unrelated, unlocked)])).toMatchSnapshot(
+    "wrong ledger stash",
+  )
+  expect(f.run([backedLedger, remove(virtual)])).toMatchSnapshot(
+    "missing virtual staker",
+  )
+  expect(f.run([virtual, validator])).toMatchSnapshot("agent is a validator")
+  expect(f.run([remove(validator), remove(bond)])).toMatchSnapshot(
+    "unbonded agent",
+  )
+  const slash = 15n
   expect(
-    f.run([
-      agent(15n, 15n, 0n),
-      remove(virtual),
-      remove(ledger(account, 40n, 20n)),
-    ]),
+    f.run([agent(slash, slash, 0n), remove(virtual), remove(backedLedger)]),
   ).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

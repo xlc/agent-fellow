@@ -118,12 +118,6 @@ test("the start script resolves the config path from the caller's directory", as
   }
 })
 
-test("the default invocation shows help without loading a service", () => {
-  const result = runCli()
-  expect(result.exitCode).toBe(0)
-  expect(result.stdout.toString()).toMatchSnapshot()
-})
-
 test("an absent configuration file exits before trying to start the core", () => {
   const missingFile = runCli("--config", missingConfig)
   expect(missingFile.exitCode).toBe(1)

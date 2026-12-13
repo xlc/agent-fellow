@@ -10,6 +10,8 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
 
+const noIdentityData = { type: "None", value: undefined } as const
+
 test("People asset holds distinguish nested reason variants", async () => {
   const { assetHolderAmounts, assetHolderReasons } =
     assetHolderChecks(peopleGenesis)
@@ -66,7 +68,6 @@ test("People asset holds distinguish nested reason variants", async () => {
 
 test("identity checks reconcile sub-accounts and username owners through changes", async () => {
   using f = await fixture(peopleGenesis, {
-    identityJudgementOrder: identity.identityJudgementOrder,
     identitySubAccounts: identity.identitySubAccounts,
     identityUsernameReferences: identity.identityUsernameReferences,
   })
@@ -74,11 +75,10 @@ test("identity checks reconcile sub-accounts and username owners through changes
   const { Identity } = query
   const [parent, child, other] = [f.address(1), f.address(2), f.address(3)]
   const name = new Uint8Array([0x61])
-  const data = { type: "None", value: undefined } as const
   const provider = { type: "Allocation", value: undefined } as const
   const superOf = f.row(
     f.key("Identity", "SuperOf", child),
-    Identity.SuperOf.value.enc([parent, data]),
+    Identity.SuperOf.value.enc([parent, noIdentityData]),
   )
   const subsOf = (accounts: string[]) =>
     f.row(
@@ -102,7 +102,7 @@ test("identity checks reconcile sub-accounts and username owners through changes
       f.key("Identity", "UsernameOf", account),
       Identity.UsernameOf.value.enc(name),
     )
-  expect(f.run([f.ready, pending])).toEqual([ok, ok, ok])
+  expect(f.run([f.ready, pending])).toEqual([ok, ok])
   expect(f.run([superOf, unbinding, primary(other)])).toMatchSnapshot(
     "missing reverse sub-account and username assignments",
   )
@@ -116,8 +116,8 @@ test("identity checks reconcile sub-accounts and username owners through changes
       remove(primary(other)),
       primary(parent),
     ]),
-  ).toEqual([ok, ok, ok])
-  expect(f.run([remove(superOf)])[1]).toMatchSnapshot(
+  ).toEqual([ok, ok])
+  expect(f.run([remove(superOf)])[0]).toMatchSnapshot(
     "missing sub-account parent",
   )
   expect(
@@ -127,92 +127,77 @@ test("identity checks reconcile sub-accounts and username owners through changes
       remove(unbinding),
       remove(primary(parent)),
     ]),
-  ).toEqual([ok, ok, ok])
+  ).toEqual([ok, ok])
 })
 
-test("identity judgements require strictly increasing registrar indices", async () => {
-  using f = await fixture(peopleGenesis, {
-    identityJudgementOrder: identity.identityJudgementOrder,
-  })
-  const { query } = await getTypedCodecs(people)
-  const { IdentityOf } = query.Identity
-  const data = { type: "None", value: undefined } as const
-  const registration = (registrars: number[]) =>
-    f.row(
-      f.key("Identity", "IdentityOf", f.address(1)),
-      IdentityOf.value.enc({
-        judgements: registrars.map((index) => [
-          index,
-          { type: "KnownGood", value: undefined },
-        ]),
-        deposit: 0n,
-        info: {
-          display: data,
-          legal: data,
-          web: data,
-          matrix: data,
-          email: data,
-          pgp_fingerprint: undefined,
-          image: data,
-          twitter: data,
-          github: data,
-          discord: data,
-        },
-      }),
-    )
-  expect(f.run([f.ready, registration([2, 5])])).toEqual([ok])
-  expect(f.run([registration([5, 2])])).toMatchSnapshot("unsorted judgements")
-  expect(f.run([registration([5, 5])])).toMatchSnapshot("duplicate registrar")
-  expect(f.run([remove(registration([]))])).toEqual([ok])
-})
-
-test("identity reserves cover registrations, pending fees and sub-account deposits by owner", async () => {
+test("identity registrations keep judgements ordered and reserve their deposits and fees", async () => {
   using f = await fixture(peopleGenesis, {
     identityDepositsCovered: identity.identityDepositsCovered,
+    identityJudgementOrder: identity.identityJudgementOrder,
   })
   const { query } = await getTypedCodecs(people)
   const owner = f.address(1)
   const child = f.address(2)
-  const data = { type: "None", value: undefined } as const
-  const registration = (fee: bigint | null) =>
+  const registrationDeposit = 40n
+  const subDeposit = 15n
+  const fee = 5n
+  const registrars = [3, 4] as const
+  const knownGood = { type: "KnownGood", value: undefined } as const
+  const registration = (
+    pendingFee: bigint | null,
+    [first, second]: readonly [number, number] = registrars,
+  ) =>
     f.row(
       f.key("Identity", "IdentityOf", owner),
       query.Identity.IdentityOf.value.enc({
-        deposit: 40n,
+        deposit: registrationDeposit,
         judgements: [
           [
-            3,
-            fee === null
-              ? { type: "KnownGood", value: undefined }
-              : { type: "FeePaid", value: fee },
+            first,
+            pendingFee === null
+              ? knownGood
+              : { type: "FeePaid", value: pendingFee },
           ],
-          [4, { type: "KnownGood", value: undefined }],
+          [second, knownGood],
         ],
         info: {
-          display: data,
-          legal: data,
-          web: data,
-          matrix: data,
-          email: data,
+          display: noIdentityData,
+          legal: noIdentityData,
+          web: noIdentityData,
+          matrix: noIdentityData,
+          email: noIdentityData,
           pgp_fingerprint: undefined,
-          image: data,
-          twitter: data,
-          github: data,
-          discord: data,
+          image: noIdentityData,
+          twitter: noIdentityData,
+          github: noIdentityData,
+          discord: noIdentityData,
         },
       }),
     )
   const sub = f.row(
     f.key("Identity", "SubsOf", owner),
-    query.Identity.SubsOf.value.enc([15n, [child]]),
+    query.Identity.SubsOf.value.enc([subDeposit, [child]]),
   )
   const reserved = (id: number, amount: bigint) =>
     f.account(id, [1, 0, 0, { reserved: amount }])
-  expect(f.run([f.ready, registration(5n), sub, reserved(1, 60n)])).toEqual([
+  const total = registrationDeposit + subDeposit + fee
+  const withoutFee = total - fee
+  expect(f.run([f.ready, registration(fee), sub, reserved(1, total)])).toEqual([
+    ok,
     ok,
   ])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([reserved(1, 55n), reserved(2, 60n)])).toMatchObject([
+  const [first, second] = registrars
+  for (const order of [
+    [second, first],
+    [second, second],
+  ] as const)
+    expect(f.run([registration(fee, order)])).toMatchSnapshot(
+      `registrar order ${order.join(", ")}`,
+    )
+  expect(
+    f.run([registration(fee), reserved(1, withoutFee), reserved(2, total)]),
+  ).toMatchObject([
     {
       status: "error",
       details: {
@@ -220,23 +205,24 @@ test("identity reserves cover registrations, pending fees and sub-account deposi
         accounts: [
           {
             account: owner,
-            identity: "40",
-            fees: "5",
-            subs: "15",
-            required: "60",
-            reserved: "55",
+            identity: String(registrationDeposit),
+            fees: String(fee),
+            subs: String(subDeposit),
+            required: String(total),
+            reserved: String(withoutFee),
           },
         ],
       },
     },
+    ok,
   ])
-  expect(f.run([registration(null)])).toEqual([ok])
+  const confirmed = registration(null)
+  expect(f.run([confirmed])).toEqual([ok, ok])
   expect(f.run([reserved(1, 0n)])).toMatchObject([
     { status: "error", details: { count: 1 } },
+    ok,
   ])
-  expect(
-    f.run([remove(registration(null)), remove(reserved(1, 0n))]),
-  ).toMatchObject([
+  expect(f.run([remove(confirmed), remove(reserved(1, 0n))])).toMatchObject([
     {
       status: "error",
       details: {
@@ -246,15 +232,16 @@ test("identity reserves cover registrations, pending fees and sub-account deposi
             account: owner,
             identity: "0",
             fees: "0",
-            subs: "15",
-            required: "15",
+            subs: String(subDeposit),
+            required: String(subDeposit),
             reserved: "0",
           },
         ],
       },
     },
+    ok,
   ])
-  expect(f.run([remove(sub)])).toEqual([ok])
+  expect(f.run([remove(sub)])).toEqual([ok, ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

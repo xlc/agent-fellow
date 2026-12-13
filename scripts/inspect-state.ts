@@ -4,7 +4,7 @@ import { hideBin } from "yargs/helpers"
 import { bytes, toHex } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
 import { loadConfig } from "../src/config.ts"
-import type { DurableFrame } from "../src/core/protocol.ts"
+import type { ObservationPayload } from "../src/core/observations.ts"
 import { encodeAddress } from "../src/db/bytes.ts"
 import { hasTable, readDatabaseSnapshot } from "../src/db/connection.ts"
 import type { HeadContext } from "../src/db/state-types.ts"
@@ -28,7 +28,7 @@ export function inspectResult(path: string, genesis: Hex, id: string) {
       )
       .get(genesis, id)
     if (!row) throw new Error("Result not found for this chain")
-    const result: DurableFrame = JSON.parse(row.payload)
+    const result: ObservationPayload = JSON.parse(row.payload)
     if (result.kind !== "result")
       throw new Error("Observation is a fork correction")
     return { database: "core", result, orphaned: Boolean(row.orphaned) }

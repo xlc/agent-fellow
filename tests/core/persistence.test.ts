@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { monitorObservation } from "../../src/core/observations.ts"
 import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
 import {
   actions,
@@ -80,14 +81,19 @@ test("core receipt and action history survive reopen as one transaction", () => 
           request: { source: result.id },
         })
         .run()
+      // Exercise the upgrade with a payload written by the former wire-shaped contract.
+      core.native.run(
+        "DELETE FROM __drizzle_migrations WHERE created_at=(SELECT max(created_at) FROM __drizzle_migrations)",
+      )
     } finally {
       core.close()
     }
     const reopened = openCoreDatabase(path)
     try {
       expect(reopened.db.select().from(observations).get()?.payload).toEqual(
-        result,
+        monitorObservation(result).payload,
       )
+      expect(recordFrame(reopened, result)).toBe(false)
       expect(reopened.db.select().from(actions).get()?.evidence).toBe(result.id)
       expect(reopened.db.select().from(attempts).get()?.status).toBe("running")
     } finally {

@@ -5,13 +5,15 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, observations } from "../db/core-schema.ts"
 import type { Operation } from "../governance/reconcile.ts"
-import type { MonitorReadiness, ResultFrame } from "./protocol.ts"
+import type { ObservationResult } from "./observations.ts"
+import type { MonitorReadiness } from "./protocol.ts"
 
-function configuredPlans(config: Config, frame: ResultFrame) {
+function configuredPlans(config: Config, frame: ObservationResult) {
   const plans = []
   if (frame.outcome.kind !== "evaluated" || frame.outcome.status === "ok")
     return []
-  if (frame.branch === null || frame.runtime === null) return []
+  if (!("branch" in frame) || frame.branch === null || frame.runtime === null)
+    return []
   const chain = config.chains.find((c) => c.genesis === frame.genesis)
   if (!isAccountingInvariant(chain?.monitor, frame.checkId)) return []
   for (const rule of config.rules) {

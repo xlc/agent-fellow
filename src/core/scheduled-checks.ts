@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { openHeadSource } from "../chain/client.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import type { ResultFrame } from "./protocol.ts"
+import type { ObservationResult } from "./observations.ts"
 import {
   classifyScriptResults,
   invalidateScriptResults,
@@ -20,7 +20,7 @@ export async function runScheduledChecks(
   signal: AbortSignal,
   notify: () => void,
   ready: () => void,
-  report?: (frame: ResultFrame) => void,
+  report?: (frame: ObservationResult) => void,
 ) {
   const source = await openHeadSource(
     {

@@ -41,7 +41,12 @@ test("--dry-run overrides live configuration before requiring signing credential
         rpc: "ws://localhost:9944",
         governance: { track: 0, allowProposal: true, proxyFor: "member" },
         monitor: {
-          invariants: [{ module: "check.ts", checks: [{ id: "issuance" }] }],
+          invariants: [
+            {
+              module: "check.ts",
+              checks: [{ id: "issuance", category: "accounting" }],
+            },
+          ],
         },
       },
     ],

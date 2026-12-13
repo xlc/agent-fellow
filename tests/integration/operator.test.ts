@@ -5,7 +5,11 @@ import { join } from "node:path"
 import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
-import { openCoreDatabase, recordFrame } from "../../src/db/core-repository.ts"
+import {
+  openCoreDatabase,
+  recordFrame,
+  recordObservation,
+} from "../../src/db/core-repository.ts"
 import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import { checkOperatorStartup } from "../../src/operator/preflight.ts"
 import { assetHubStarter } from "../../src/operator/starter.ts"
@@ -122,9 +126,10 @@ test("operator status shows configured suppression for the latest surviving resu
       result: null,
       suppressedBy: null,
     })
+    const { version: _version, ...storedResult } = reviewed
     expect(inspectResult(database, reviewed.genesis, id)).toEqual({
       database: "core",
-      result: reviewed,
+      result: storedResult,
       orphaned: true,
     })
   } finally {
@@ -645,7 +650,17 @@ test("operator startup probes declared storage, reports first results, and reope
         observedAt: Date.now(),
         outcome: { kind: "execution-error", message: "Previous script source" },
       }
-      recordFrame(core, result, { scriptState: "settled" })
+      const {
+        version: _version,
+        runtime: _runtime,
+        branch: _branch,
+        ...payload
+      } = result
+      recordObservation(core, { source: "executable", payload })
+      core.native.run(
+        "UPDATE observations SET script_state='settled' WHERE id=?",
+        [result.id],
+      )
       expect((await operatorStatus(config)).chains[0]?.checks[0]).toMatchObject(
         {
           result: { status: "ok", sequence },

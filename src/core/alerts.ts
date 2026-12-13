@@ -13,9 +13,8 @@ import {
 } from "../notifications/protocol.ts"
 import { isAcknowledged } from "./chat-commands.ts"
 import { findKnownIssue } from "./known-issues.ts"
-import type { DurableFrame } from "./protocol.ts"
+import type { ObservationCorrection } from "./observations.ts"
 
-type Correction = Extract<DurableFrame, { kind: "correction" }>
 type Action = typeof actions.$inferSelect
 
 function nextAlert(
@@ -192,7 +191,7 @@ export function enqueueAlerts(
 export function orphanCorrection(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
-): Correction | null {
+): ObservationCorrection | null {
   if (delivery.notice.kind !== "alert") return null
   const original = core.db
     .select({
@@ -230,7 +229,7 @@ export function queueAcceptedCorrection(
   action: Action,
   request: NotificationRequest,
   result: NotificationResult,
-  frame: Correction,
+  frame: ObservationCorrection,
   now: number,
 ) {
   if (
@@ -266,7 +265,7 @@ export function queueAcceptedCorrection(
 
 export function correctDeliveredAlerts(
   core: DatabaseConnection,
-  frame: Correction,
+  frame: ObservationCorrection,
   now: number,
 ) {
   const delivered = core.db

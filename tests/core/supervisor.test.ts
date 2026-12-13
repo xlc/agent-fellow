@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { checkSignal } from "../../src/chain/rpc.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
+import { monitorObservation } from "../../src/core/observations.ts"
 import type { DurableFrame, MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { sessionFailureReason } from "../../src/core/session-failure.ts"
@@ -67,7 +68,7 @@ test("child receives init, committed receipts get ACKs, and shutdown revokes rea
         if (frame.kind !== "health") return
         ready = session
         expect(core.db.select().from(observations).all()[0]?.payload).toEqual(
-          result,
+          monitorObservation(result).payload,
         )
         expect(eligible()).toBe(true)
         controller.abort()

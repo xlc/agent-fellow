@@ -4,13 +4,12 @@ import { TargetAncestry } from "../chain/ancestry.ts"
 import type { BlockRef, HeadSource, Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
-import { latestCheckResult, recordFrame } from "../db/core-repository.ts"
+import { latestCheckResult, recordObservation } from "../db/core-repository.ts"
 import { observations } from "../db/core-schema.ts"
 import type { CheckOutcome } from "../types.ts"
-import { enqueueAlerts } from "./alerts.ts"
-import { applyIncident } from "./incidents.ts"
-import { PROTOCOL_VERSION, type ResultFrame } from "./protocol.ts"
-import { handleResult } from "./rules.ts"
+import { applyObservedIncident } from "./incidents.ts"
+import type { ObservationResult } from "./observations.ts"
+import { applyObservationRules } from "./rules.ts"
 
 function nextSequence(core: DatabaseConnection, genesis: Hex, checkId: string) {
   const last =
@@ -34,10 +33,9 @@ export function recordScriptResult(
   observedAt: number,
 ) {
   const id = crypto.randomUUID()
-  recordFrame(
-    core,
-    {
-      version: PROTOCOL_VERSION,
+  recordObservation(core, {
+    source: "executable",
+    payload: {
       kind: "result",
       id,
       genesis,
@@ -45,13 +43,10 @@ export function recordScriptResult(
       revision,
       sequence: nextSequence(core, genesis, checkId),
       block: { hash: block.hash, number: block.number },
-      runtime: null,
-      branch: null,
       outcome,
       observedAt,
     },
-    { scriptState: "pending" },
-  )
+  })
   return id
 }
 
@@ -81,7 +76,7 @@ function reportLatestScriptResults(
   core: DatabaseConnection,
   config: Config,
   genesis: Hex,
-  report: (frame: ResultFrame) => void,
+  report: (frame: ObservationResult) => void,
 ) {
   const chain = config.chains.find((chain) => chain.genesis === genesis)
   if (!chain?.checks.length) return
@@ -114,7 +109,7 @@ export async function classifyScriptResults(
     "genesisHash" | "getBestHead" | "getFinalizedHead" | "headerAt"
   >,
   signal: AbortSignal,
-  report?: (frame: ResultFrame) => void,
+  report?: (frame: ObservationResult) => void,
 ) {
   const genesis = source.genesisHash
   const best = source.getBestHead()
@@ -157,31 +152,38 @@ export async function classifyScriptResults(
             const observation = update.returning().get()
             if (observation?.payload.kind !== "result")
               throw new Error("Missing executable observation")
-            observation.incidentId = applyIncident(
+            applyObservedIncident(core, observation)
+            applyObservationRules(
               core,
-              observation.payload,
-              null,
+              config,
+              observation,
+              Date.now(),
+              canonical,
             )
-            enqueueAlerts(core, config, observation, Date.now(), canonical)
           } else {
             // A branch recheck needs only the new membership, not the stored script output.
             update.run()
           }
           if (canonical) return
-          handleResult(
+          const now = Date.now()
+          recordObservation(
             core,
-            config,
             {
-              version: PROTOCOL_VERSION,
-              kind: "correction",
-              id: crypto.randomUUID(),
-              genesis,
-              block: { hash: best.hash, number: best.number },
-              sequence: nextSequence(core, genesis, row.checkId),
-              orphanedResultId: row.id,
+              source: "executable",
+              payload: {
+                kind: "correction",
+                id: crypto.randomUUID(),
+                genesis,
+                block: { hash: best.hash, number: best.number },
+                sequence: nextSequence(core, genesis, row.checkId),
+                orphanedResultId: row.id,
+              },
             },
-            Date.now(),
-            "settled",
+            {
+              receivedAt: now,
+              apply: (observation) =>
+                applyObservationRules(core, config, observation, now),
+            },
           )
         })
         .immediate()

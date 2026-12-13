@@ -2,11 +2,14 @@ import { stderr } from "node:process"
 import type { Config, KnownIssue } from "../config.ts"
 import { createLogger } from "../logger.ts"
 import type { Hex } from "../types.ts"
-import type { ResultFrame } from "./protocol.ts"
+import type { ObservationResult } from "./observations.ts"
 
-type IssueResult = Pick<ResultFrame, "genesis" | "checkId" | "revision"> & {
+type IssueResult = Pick<
+  ObservationResult,
+  "genesis" | "checkId" | "revision"
+> & {
   outcome: {
-    kind: ResultFrame["outcome"]["kind"]
+    kind: ObservationResult["outcome"]["kind"]
     status?: KnownIssue["status"] | "ok" | null
     fingerprint?: Hex | null
   }
@@ -37,7 +40,7 @@ export function findKnownIssue(
 
 export function hasConfiguredSuppression(
   issues: readonly KnownIssue[],
-  frame: ResultFrame,
+  frame: ObservationResult,
 ) {
   return findKnownIssue(issues, frame)?.fingerprint !== undefined
 }
@@ -51,7 +54,7 @@ export class KnownIssueReporter {
     private readonly monotonicNow = () => performance.now(),
   ) {}
 
-  report(frame: ResultFrame, now = Date.now()) {
+  report(frame: ObservationResult, now = Date.now()) {
     const age = now - frame.observedAt
     if (age < 0 || age > this.config.freshnessMs) return
     const issue = findKnownIssue(this.config.knownIssues, frame)

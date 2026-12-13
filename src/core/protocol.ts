@@ -7,6 +7,7 @@ import {
   hashSchema,
   idSchema,
 } from "../types.ts"
+import type { ObservationResult } from "./observations.ts"
 
 export const PROTOCOL_VERSION = 1
 export const MAX_FRAME_BYTES = 1024 * 1024
@@ -283,7 +284,7 @@ export class MonitorReadiness {
   }
 
   allowsAccountingViolation(
-    result: ResultFrame,
+    result: ObservationResult,
     checkId: string,
     revision: string,
     freshnessMs: number,
@@ -304,7 +305,12 @@ export class MonitorReadiness {
       return false
     }
     if (result.checkId !== checkId || result.revision !== revision) return false
-    if (result.runtime === null || result.branch === null) return false
+    if (
+      !("runtime" in result) ||
+      result.runtime === null ||
+      result.branch === null
+    )
+      return false
     if (result.outcome.kind !== "evaluated" || result.outcome.status === "ok")
       return false
     const age = now - result.observedAt

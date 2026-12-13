@@ -9,7 +9,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core"
-import type { DurableFrame } from "../core/protocol.ts"
+import type { ObservationPayload } from "../core/observations.ts"
 import type { Hex, JsonValue } from "../types.ts"
 
 export const monitorFinality = sqliteTable("monitor_finality", {
@@ -33,7 +33,7 @@ export const observations = sqliteTable(
       enum: ["pending", "recheck", "provisional", "settled"],
     }),
     observedAt: integer("observed_at").notNull(),
-    payload: text({ mode: "json" }).$type<DurableFrame>().notNull(),
+    payload: text({ mode: "json" }).$type<ObservationPayload>().notNull(),
     orphaned: integer({ mode: "boolean" }).notNull().default(false),
     incidentId: text("incident_id").references(
       (): AnySQLiteColumn => incidents.id,

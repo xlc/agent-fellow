@@ -24,6 +24,10 @@ import {
 } from "../../src/core/pause-plans.ts"
 import { MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
+import {
+  classifyScriptResults,
+  recordScriptResult,
+} from "../../src/core/script-observations.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { actions } from "../../src/db/core-schema.ts"
 import {
@@ -204,7 +208,7 @@ test("only the current rule, session, revision and receipt can authorize a dry-r
     core.close()
   }
 })
-test("script, unsupported and migration-health observations cannot plan an accounting Pause", () => {
+test("script, unsupported and migration-health observations cannot plan an accounting Pause", async () => {
   const { result } = fixture
   for (const kind of ["script", "unsupported", "migration-health"]) {
     const config = settings()
@@ -213,18 +217,47 @@ test("script, unsupported and migration-health observations cannot plan an accou
     if (kind === "migration-health") item.category = "migration-health"
     const core = openCoreDatabase(":memory:")
     try {
-      handleResult(
-        core,
-        config,
-        kind === "unsupported"
-          ? {
-              ...result,
-              outcome: { kind: "unsupported", reason: "Diagnostic" },
-            }
-          : result,
-        result.observedAt,
-        kind === "script" ? "settled" : null,
-      )
+      if (kind === "script") {
+        const block = {
+          ...result.block,
+          parentHash: result.genesis,
+          stateRoot: result.genesis,
+        }
+        recordScriptResult(
+          core,
+          result.genesis,
+          result.checkId,
+          result.revision,
+          block,
+          result.outcome,
+          result.observedAt,
+        )
+        expect(
+          await classifyScriptResults(
+            core,
+            config,
+            {
+              genesisHash: result.genesis,
+              getBestHead: () => block,
+              getFinalizedHead: () => block,
+              headerAt: () => Promise.resolve(block),
+            },
+            AbortSignal.timeout(1000),
+          ),
+        ).toBe(true)
+      } else {
+        handleResult(
+          core,
+          config,
+          kind === "unsupported"
+            ? {
+                ...result,
+                outcome: { kind: "unsupported", reason: "Diagnostic" },
+              }
+            : result,
+          result.observedAt,
+        )
+      }
       expect(core.db.select().from(actions).all()).toEqual([])
     } finally {
       core.close()

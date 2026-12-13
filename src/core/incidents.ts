@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm"
 import type { DatabaseConnection } from "../db/connection.ts"
+import type { Observation } from "../db/core-repository.ts"
 import { incidents, observations } from "../db/core-schema.ts"
-import type { DurableFrame, ResultFrame } from "./protocol.ts"
+import type { ObservationPayload, ObservationResult } from "./observations.ts"
 
 function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
   core.db
@@ -13,7 +14,7 @@ function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
 
 /** Rebuild episodes after the last surviving pass preceding the corrected result.
  * Observation and action references retain their original incident IDs. */
-function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
+function correctIncidents(core: DatabaseConnection, source: ObservationResult) {
   const { native, db } = core
   const { genesis, checkId, sequence } = source
   const boundary =
@@ -66,10 +67,10 @@ function correctIncidents(core: DatabaseConnection, source: ResultFrame) {
       .run()
 }
 
-export function applyIncident(
+function applyIncident(
   core: DatabaseConnection,
-  frame: DurableFrame,
-  corrected: typeof observations.$inferSelect | null,
+  frame: ObservationPayload,
+  corrected: Observation | null,
 ): string | null {
   if (corrected?.payload.kind === "result") {
     if (corrected.payload.outcome.kind === "evaluated")
@@ -114,4 +115,12 @@ export function applyIncident(
     )
     .run()
   return incidentId
+}
+
+export function applyObservedIncident(
+  core: DatabaseConnection,
+  observation: Observation,
+  corrected: Observation | null = null,
+) {
+  observation.incidentId = applyIncident(core, observation.payload, corrected)
 }

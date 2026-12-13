@@ -153,7 +153,7 @@ This provides at-least-once delivery. A governance submission requires a support
 
 ### Core behavior
 
-Persist check outcomes, incidents, action attempts, referendum IDs, votes, and notification status in the core database.
+Persist check outcomes, incidents, action attempts, referendum IDs, votes, and notification status in the core database. The core translates monitor receipts into observations at ingestion. Executable checks write core observations directly and apply their effects after branch classification.
 
 Rules map an evaluated warning/error to configured actions. A Pause rule must name a configured accounting monitor invariant. Track alert delivery by incident, notification route, and severity. The core applies the configured repeat policy before queuing a delivery. Keep notification retries independent from governance retries.
 

@@ -4,26 +4,7 @@ Keep one monitor writer per chain and keep rule evaluation, signing, and deliver
 
 | Order | Work | Depends on |
 | --- | --- | --- |
-| 5 | [Separate core observations from monitor frames](#5-separate-core-observations-from-monitor-frames) | Use the existing receipt recovery contract |
 | 6 | [Measure core database growth](#6-measure-core-database-growth) | Independent. Any later compaction must preserve the receipt recovery and observation contracts. |
-
-## 5. Separate core observations from monitor frames
-
-Executable results currently have the monitor's `ResultFrame` type with null runtime and branch. The wire schema requires both fields for an evaluated monitor result. Core behavior then depends on nullable `script_state` checks spread across queries. [Monitor protocol](../../src/core/protocol.ts) · [Executable ingestion](../../src/core/script-observations.ts) · [Observation schema](../../src/db/core-schema.ts)
-
-| Input | Durable behavior to preserve |
-| --- | --- |
-| Monitor result or correction | Apply incident and action effects in the receipt transaction. ACK every accepted receipt, including an identical replay. |
-| Executable completion | Record the pending observation at its pinned hash. Apply incident and alert effects after branch classification. |
-| First classification on an orphaned branch | Preserve the original observation and any eligible initial alert as orphaned evidence. Record the correction in the same transaction. |
-| Executable result awaiting a branch recheck | Hold dispatch for its evidence as today. Apply a correction if the block was orphaned, with no second application of the original result. |
-
-1. **Type the existing storage boundary.** Introduce a core-owned result and correction type with explicit monitor and executable origins for policy. Derive origin from the existing `script_state` column when reading records. Keep the observation table, IDs, check ordering, and JSON paths used by queries. Retain runtime and branch identity for monitor results. Give executable results an outcome and branch classification state of their own.
-2. **Translate at ingress.** Convert a validated monitor frame into its core record before computing policy. Have executable scheduling construct a core record directly. Use the same stored form for replay comparison and keep a strict payload conflict check. If wire-only envelope fields are removed from stored JSON, normalize existing rows in one migration so a pending monitor frame compares equal after upgrade. Keep the wire schema and its version in the transport layer.
-3. **Consolidate transaction effects.** Give the core one synchronous path for applying incident and alert effects for an accepted result and one correction path. Use them for monitor receipts and executable classification inside the corresponding transaction. Apply Pause logic only to monitor evidence. Retain all existing incident, acknowledgment, freshness, retry, and uncertain-send behavior. Keep queries with different visibility semantics, such as operator status and delivery eligibility, independently readable.
-4. **Update readers and verify persisted behavior.** Trace action dispatch, incidents, chat, operator status, `inspect-state`, and recovery queries against the core shape. Check duplicate replay, conflicting payload, restart with a pending executable, restart during recheck, forked pass and violation, suppression and acknowledgment, and the governance exclusion. Verify database reopen preserves IDs and foreign keys. Compare operator and delivery output with the existing fixtures. [Incident tests](../../tests/core/incidents.test.ts) · [Executable observation tests](../../tests/core/script-observations.test.ts) · [Operator status tests](../../tests/integration/operator.test.ts)
-
-**Acceptance.** Evaluated executable observations enter through a valid core contract. Monitor transport validation stays strict. A receipt or reclassification applies incident and delivery effects once, with the same behavior after restart and a fork.
 
 ## 6. Measure core database growth
 

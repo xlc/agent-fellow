@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm"
 import { TargetAncestry } from "../chain/ancestry.ts"
 import { openStateSource } from "../chain/client.ts"
 import { type Config, monitorConfig } from "../config.ts"
+import { monitorObservation } from "../core/observations.ts"
 import { readMonitorFrames } from "../core/protocol.ts"
 import { handleResult } from "../core/rules.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
@@ -183,7 +184,13 @@ export async function repairMonitor(
               "SELECT payload FROM observations WHERE genesis=? AND id=? AND script_state IS NULL",
             )
             .get(genesis, frame.id)
-          if (!stored || !isDeepStrictEqual(JSON.parse(stored.payload), frame))
+          if (
+            !stored ||
+            !isDeepStrictEqual(
+              JSON.parse(stored.payload),
+              monitorObservation(frame).payload,
+            )
+          )
             throw new Error(
               "Older monitor has unmatched outbox receipts. Restore a paired backup.",
             )

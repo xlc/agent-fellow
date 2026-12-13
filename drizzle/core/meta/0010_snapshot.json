@@ -1,0 +1,583 @@
+{
+  "id": "b1e8fbf0-ca1f-4b47-b747-647a02bd3bb1",
+  "prevId": "a782fec8-c118-411c-9672-637deef89469",
+  "version": "6",
+  "dialect": "sqlite",
+  "tables": {
+    "actions": {
+      "name": "actions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "dedup_key": {
+          "name": "dedup_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "incident_id": {
+          "name": "incident_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rule_id": {
+          "name": "rule_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "genesis": {
+          "name": "genesis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "notification_provider_id": {
+          "name": "notification_provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "destination": {
+          "name": "destination",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "intent": {
+          "name": "intent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "referendum_index": {
+          "name": "referendum_index",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "governance_decision": {
+          "name": "governance_decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "actions_dedup": {
+          "name": "actions_dedup",
+          "columns": ["dedup_key"],
+          "isUnique": true
+        },
+        "actions_due": {
+          "name": "actions_due",
+          "columns": ["status", "next_attempt_at"],
+          "isUnique": false
+        },
+        "actions_evidence_kind": {
+          "name": "actions_evidence_kind",
+          "columns": ["genesis", "evidence", "kind"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "actions_incident_id_incidents_id_fk": {
+          "name": "actions_incident_id_incidents_id_fk",
+          "tableFrom": "actions",
+          "columnsFrom": ["incident_id"],
+          "tableTo": "incidents",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "actions_genesis_evidence_observations_genesis_id_fk": {
+          "name": "actions_genesis_evidence_observations_genesis_id_fk",
+          "tableFrom": "actions",
+          "columnsFrom": ["genesis", "evidence"],
+          "tableTo": "observations",
+          "columnsTo": ["genesis", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "attempts": {
+      "name": "attempts",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "signer_lane": {
+          "name": "signer_lane",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request": {
+          "name": "request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "receipt": {
+          "name": "receipt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "attempts_action_status": {
+          "name": "attempts_action_status",
+          "columns": ["action_id", "status"],
+          "isUnique": false
+        },
+        "attempts_delivered_message": {
+          "name": "attempts_delivered_message",
+          "columns": ["json_extract(\"receipt\",'$.receipt.messageId')"],
+          "where": "\"attempts\".\"status\"='delivered'",
+          "isUnique": false
+        },
+        "attempts_active_signer": {
+          "name": "attempts_active_signer",
+          "columns": ["signer_lane"],
+          "where": "\"attempts\".\"signer_lane\" IS NOT NULL AND \"attempts\".\"status\" IN ('preparing','running','unknown')",
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "attempts_action_id_actions_id_fk": {
+          "name": "attempts_action_id_actions_id_fk",
+          "tableFrom": "attempts",
+          "columnsFrom": ["action_id"],
+          "tableTo": "actions",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "chat_commands": {
+      "name": "chat_commands",
+      "columns": {
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "issue_scope": {
+          "name": "issue_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pass_sequence": {
+          "name": "pass_sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reply": {
+          "name": "reply",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "handled_at": {
+          "name": "handled_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "chat_commands_scope": {
+          "name": "chat_commands_scope",
+          "columns": ["issue_scope", "pass_sequence"],
+          "where": "issue_scope IS NOT NULL",
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "chat_commands_provider_id_event_id_pk": {
+          "columns": ["provider_id", "event_id"],
+          "name": "chat_commands_provider_id_event_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "incidents": {
+      "name": "incidents",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "genesis": {
+          "name": "genesis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "check_id": {
+          "name": "check_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "opening": {
+          "name": "opening",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resolution": {
+          "name": "resolution",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "incidents_open_check": {
+          "name": "incidents_open_check",
+          "columns": ["genesis", "check_id"],
+          "where": "\"incidents\".\"status\" = 'open'",
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "incidents_genesis_opening_observations_genesis_id_fk": {
+          "name": "incidents_genesis_opening_observations_genesis_id_fk",
+          "tableFrom": "incidents",
+          "columnsFrom": ["genesis", "opening"],
+          "tableTo": "observations",
+          "columnsTo": ["genesis", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "incidents_genesis_resolution_observations_genesis_id_fk": {
+          "name": "incidents_genesis_resolution_observations_genesis_id_fk",
+          "tableFrom": "incidents",
+          "columnsFrom": ["genesis", "resolution"],
+          "tableTo": "observations",
+          "columnsTo": ["genesis", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "monitor_finality": {
+      "name": "monitor_finality",
+      "columns": {
+        "genesis": {
+          "name": "genesis",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "observations": {
+      "name": "observations",
+      "columns": {
+        "genesis": {
+          "name": "genesis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "block_hash": {
+          "name": "block_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "block_number": {
+          "name": "block_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "check_id": {
+          "name": "check_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "script_state": {
+          "name": "script_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "orphaned": {
+          "name": "orphaned",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "incident_id": {
+          "name": "incident_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "observations_check_sequence": {
+          "name": "observations_check_sequence",
+          "columns": ["genesis", "check_id", "sequence"],
+          "isUnique": false
+        },
+        "observations_check_pass": {
+          "name": "observations_check_pass",
+          "columns": ["genesis", "check_id", "sequence"],
+          "where": "orphaned=0 AND script_state IS NOT 'pending'\n        AND json_extract(payload,'$.outcome.status')='ok'",
+          "isUnique": false
+        },
+        "observations_script_branch": {
+          "name": "observations_script_branch",
+          "columns": ["genesis", "script_state", "block_number"],
+          "where": "\"observations\".\"script_state\" IN ('pending','recheck','provisional')",
+          "isUnique": false
+        },
+        "observations_block": {
+          "name": "observations_block",
+          "columns": ["genesis", "block_hash"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "observations_incident_id_incidents_id_fk": {
+          "name": "observations_incident_id_incidents_id_fk",
+          "tableFrom": "observations",
+          "columnsFrom": ["incident_id"],
+          "tableTo": "incidents",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "observations_genesis_id_pk": {
+          "columns": ["genesis", "id"],
+          "name": "observations_genesis_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  },
+  "internal": {
+    "indexes": {
+      "attempts_delivered_message": {
+        "columns": {
+          "json_extract(\"receipt\",'$.receipt.messageId')": {
+            "isExpression": true
+          }
+        }
+      }
+    }
+  }
+}

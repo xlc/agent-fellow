@@ -1,12 +1,13 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, type SQL, sql } from "drizzle-orm"
-import { applyIncident } from "../core/incidents.ts"
-import type {
-  DurableFrame,
-  ReadyCheckpoint,
-  ResultFrame,
-} from "../core/protocol.ts"
+import { applyObservedIncident } from "../core/incidents.ts"
+import {
+  monitorObservation,
+  type ObservationInput,
+  type ObservationResult,
+} from "../core/observations.ts"
+import type { DurableFrame, ReadyCheckpoint } from "../core/protocol.ts"
 import type { Hex } from "../types.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
 import { monitorFinality, observations } from "./core-schema.ts"
@@ -66,7 +67,7 @@ export function recordMonitorFinality(
 
 export function latestCheckResult(
   core: DatabaseConnection,
-  { genesis, checkId }: Pick<ResultFrame, "genesis" | "checkId">,
+  { genesis, checkId }: Pick<ObservationResult, "genesis" | "checkId">,
   filter: SQL | undefined,
 ) {
   const frame = core.db
@@ -90,26 +91,45 @@ export function latestCheckResult(
 type ReceiptOptions = {
   apply?: (observation: Observation) => undefined
   receivedAt?: number
-  scriptState?: "pending" | "settled" | null
 }
 
 /** The caller's incident and rule effects share this synchronous receipt transaction. */
 export function recordFrame(
   core: DatabaseConnection,
   frame: DurableFrame,
-  { apply, receivedAt = Date.now(), scriptState = null }: ReceiptOptions = {},
+  options?: ReceiptOptions,
+) {
+  return recordObservation(core, monitorObservation(frame), options)
+}
+
+export function recordObservation(
+  core: DatabaseConnection,
+  { source, payload: frame }: ObservationInput,
+  { apply, receivedAt = Date.now() }: ReceiptOptions = {},
 ): boolean {
+  const scriptState =
+    source === "monitor"
+      ? null
+      : frame.kind === "result"
+        ? "pending"
+        : "settled"
   const identity = (id: string) =>
     and(eq(observations.genesis, frame.genesis), eq(observations.id, id))
   return core.native
     .transaction(() => {
       const known = core.db
-        .select({ payload: observations.payload })
+        .select({
+          payload: observations.payload,
+          scriptState: observations.scriptState,
+        })
         .from(observations)
         .where(identity(frame.id))
         .get()
       if (known) {
-        if (!isDeepStrictEqual(known.payload, frame))
+        if (
+          (known.scriptState === null) !== (scriptState === null) ||
+          !isDeepStrictEqual(known.payload, frame)
+        )
           throw new Error("Conflicting monitor receipt ID")
         return false
       }
@@ -123,6 +143,7 @@ export function recordFrame(
         if (
           source?.payload.kind !== "result" ||
           source.orphaned ||
+          (source.scriptState === null) !== (scriptState === null) ||
           source.sequence >= frame.sequence
         )
           throw new Error("Invalid correction source")
@@ -180,9 +201,10 @@ export function recordFrame(
         incidentId: corrected?.incidentId ?? null,
       }
       core.db.insert(observations).values(observation).run()
-      if (scriptState !== "pending")
-        observation.incidentId = applyIncident(core, frame, corrected)
-      apply?.(observation)
+      if (scriptState !== "pending") {
+        applyObservedIncident(core, observation, corrected)
+        apply?.(observation)
+      }
       return true
     })
     .immediate()

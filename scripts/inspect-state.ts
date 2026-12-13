@@ -29,6 +29,38 @@ export function inspectResult(path: string, genesis: Hex, id: string) {
       .get(genesis, id)
     if (!row) throw new Error("Result not found for this chain")
     const result: ObservationPayload = JSON.parse(row.payload)
+    if (result.kind === "event") {
+      const deliveries = db
+        .query<
+          {
+            id: string
+            destination: string
+            status: string
+            attemptId: string | null
+            attemptStatus: string | null
+            receipt: string | null
+          },
+          [Hex, Hex, number]
+        >(
+          `SELECT a.id,a.destination,a.status,t.id AS attemptId,t.status AS attemptStatus,t.receipt
+         FROM actions a JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
+         LEFT JOIN attempts t ON t.action_id=a.id
+         WHERE a.genesis=?1 AND a.incident_id IS NULL
+           AND json_extract(o.payload,'$.source.hash')=?2 AND json_extract(o.payload,'$.transfer.index')=?3
+         ORDER BY a.rowid DESC,t.rowid DESC LIMIT 50`,
+        )
+        .all(genesis, result.source.hash, result.transfer.index)
+        .map(({ receipt, ...delivery }) => ({
+          ...delivery,
+          receipt: receipt === null ? null : JSON.parse(receipt),
+        }))
+      return {
+        database: "core",
+        result,
+        orphaned: Boolean(row.orphaned),
+        deliveries,
+      }
+    }
     if (result.kind !== "result")
       throw new Error("Observation is a fork correction")
     return { database: "core", result, orphaned: Boolean(row.orphaned) }
@@ -172,7 +204,8 @@ if (import.meta.main) {
     })
     .option("result", {
       type: "string",
-      description: "Look up a result ID in the core database",
+      description:
+        "Look up an invariant result or event receipt in the core database",
     })
     .option("json", {
       type: "boolean",

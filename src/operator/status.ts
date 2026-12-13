@@ -46,6 +46,50 @@ function readSnapshot<T>(
   }
 }
 
+function readTransferCoverage(db: Database, best: BlockRef | null) {
+  const progress = db
+    .query<{ active: number; start: number; through: number }, []>(
+      "SELECT active,start,through FROM event_progress WHERE singleton=1",
+    )
+    .get()
+  if (!progress || !best) return
+  const oldest =
+    progress.active && progress.through < best.number
+      ? db
+          .query<{ height: number; reason: string }, [number, number]>(
+            `WITH candidates(height) AS (
+       SELECT ?1 UNION SELECT height+1 FROM event_scans
+         WHERE height>=?1 AND height<?2 AND branch IN ('selected','finalized') AND error IS NULL
+     ) SELECT c.height, coalesce((SELECT error FROM event_scans e WHERE e.height=c.height
+       AND branch IN ('selected','finalized')), 'pending') AS reason
+     FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM event_scans e WHERE e.height=c.height
+       AND branch IN ('selected','finalized') AND error IS NULL)
+     ORDER BY c.height LIMIT 1`,
+          )
+          .get(progress.through + 1, best.number)
+      : null
+  const through = progress.active
+    ? (oldest?.height ?? best.number + 1) - 1
+    : progress.through
+  const recentFrom = Math.max(0, best.number - 99)
+  const recent = db
+    .query<{ matches: number; recovered: number }, [number, number]>(
+      `SELECT coalesce(sum(json_array_length(matches)),0) AS matches,
+      coalesce(sum(CASE WHEN live=0 THEN json_array_length(matches) ELSE 0 END),0) AS recovered
+     FROM event_scans WHERE height BETWEEN ?1 AND ?2 AND branch IN ('selected','finalized')`,
+    )
+    .get(recentFrom, best.number)
+  return {
+    active: Boolean(progress.active),
+    start: progress.start,
+    through: through >= progress.start ? through : null,
+    oldestGap: oldest ?? null,
+    recentFrom,
+    matches: recent?.matches ?? 0,
+    recovered: recent?.recovered ?? 0,
+  }
+}
+
 function readMonitor(path: string, genesis: string) {
   return readSnapshot(path, "monitor_checkpoint", (db) => {
     const checkpoint = db
@@ -55,10 +99,11 @@ function readMonitor(path: string, genesis: string) {
           best: string | null
           finalized: string | null
           sequence: number
+          evaluationSequence: number
         },
         []
       >(
-        "SELECT genesis,json_extract(best, '$.block') AS best,finalized,sequence FROM monitor_checkpoint WHERE singleton=1",
+        "SELECT genesis,json_extract(best, '$.block') AS best,finalized,sequence,evaluation_sequence AS evaluationSequence FROM monitor_checkpoint WHERE singleton=1",
       )
       .get()
     if (!checkpoint) return null
@@ -81,10 +126,13 @@ function readMonitor(path: string, genesis: string) {
           to: JSON.parse(to),
         }),
       )
+    const transferCoverage = readTransferCoverage(db, best)
     return {
       best,
       finalized,
       sequence: checkpoint.sequence,
+      evaluationSequence: checkpoint.evaluationSequence,
+      ...(transferCoverage && { transferCoverage }),
       pendingFrames:
         db
           .query<{ count: number }, []>(
@@ -102,8 +150,9 @@ function compareCheckpoint(
   coreAvailable: boolean,
 ): keyof typeof checkpointLabels {
   if (!checkpoint?.best || !coreAvailable) return "unavailable"
-  if (!result || result.sequence < checkpoint.sequence) return "awaiting-core"
-  if (result.sequence > checkpoint.sequence) return "core-ahead"
+  if (!result || result.sequence < checkpoint.evaluationSequence)
+    return "awaiting-core"
+  if (result.sequence > checkpoint.evaluationSequence) return "core-ahead"
   return result.blockHash === checkpoint.best.hash
     ? "aligned"
     : "different-block"
@@ -130,6 +179,11 @@ export async function operatorStatus(
         genesis: chain.genesis,
         label: chain.label,
         monitorEnabled: !!monitor,
+        ...(chain.monitor?.largeTransfers && {
+          transferMode: chain.monitor.largeTransfers.notificationId
+            ? "routed"
+            : "shadow",
+        }),
         checkpoint: monitor
           ? readMonitor(monitor.statePath, chain.genesis)
           : null,
@@ -213,6 +267,20 @@ export async function operatorStatus(
           }
         }),
         deliveries: pending?.all(chain.genesis) ?? [],
+        ...(chain.checkpoint?.transferCoverage && {
+          transferDeliveries:
+            db
+              ?.query<{ status: string; count: number }, [string, number]>(
+                `SELECT actions.status,count(*) AS count FROM actions JOIN observations
+            ON observations.genesis=actions.genesis AND observations.id=actions.evidence
+           WHERE actions.genesis=?1 AND actions.incident_id IS NULL
+             AND json_extract(observations.payload,'$.source.number')>=?2 GROUP BY actions.status ORDER BY actions.status`,
+              )
+              .all(
+                chain.genesis,
+                chain.checkpoint.transferCoverage.recentFrom,
+              ) ?? [],
+        }),
       })),
       notifications: config.notifications.map(
         ({ id, providerId, destination }) => ({
@@ -265,6 +333,28 @@ export function formatOperatorStatus(
     } else if (chain.monitorEnabled) {
       lines.push("  Waiting for the first monitor checkpoint")
     }
+    const coverage = checkpoint?.transferCoverage
+    if (coverage) {
+      const mode = coverage.active
+        ? (chain.transferMode ?? "active")
+        : "disabled"
+      lines.push(
+        `  Large transfers (${mode}) — ${coverage.through == null ? "waiting for coverage" : `scanned through #${coverage.through}`}`,
+      )
+      if (coverage.oldestGap)
+        lines.push(
+          `  Transfer coverage gap #${coverage.oldestGap.height} (${coverage.oldestGap.reason})`,
+        )
+      const deliveries = chain.transferDeliveries
+        ?.map(({ status, count }) => `${count} ${status}`)
+        .join(", ")
+      lines.push(
+        `  Transfers since #${coverage.recentFrom}: ${coverage.matches} match(es), ${coverage.recovered} recovered${deliveries ? ` · deliveries ${deliveries}` : ""}`,
+      )
+    } else if (chain.transferMode)
+      lines.push(
+        `  Large transfers (${chain.transferMode}) — waiting for coverage`,
+      )
     for (const check of chain.checks) {
       const result = check.result
       const outcome = result?.status ?? result?.outcome ?? "No committed result"

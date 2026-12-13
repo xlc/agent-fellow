@@ -3,13 +3,19 @@ import { expect, test } from "bun:test"
 import { linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { inspectResult } from "../../scripts/inspect-state.ts"
+import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
   nextNotificationDue,
 } from "../../src/core/actions.ts"
-import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
+import {
+  decodeMonitorReceipt,
+  PROTOCOL_VERSION,
+  type ResultFrame,
+} from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import {
   latestMonitorReceipt,
@@ -21,8 +27,145 @@ import {
   readMonitorPosition,
 } from "../../src/db/state-repository.ts"
 import { repairMonitor } from "../../src/operator/repair-monitor.ts"
+import { operatorStatus } from "../../src/operator/status.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
 import { loopback, root, scriptRoute } from "../fixtures/service-rpc.ts"
+
+test("transfer coverage exposes a gap and requires paired restore even when disabled", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "fellow-transfer-status-"))
+  const config = (enable: boolean) =>
+    validateConfig(
+      {
+        dataDirectory: directory,
+        chains: [
+          {
+            genesis: assetHubGenesis,
+            label: "Asset Hub",
+            rpc: "ws://unused.invalid",
+            monitor: {
+              ...(enable && { largeTransfers: { minimumDot: "1" } }),
+              invariants: [
+                {
+                  module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                  checks: [{ id: "fixture-accounting" }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      directory,
+    )
+  const enabled = config(true)
+  const [chain] = enabled.chains
+  if (!chain) throw new Error("Missing Asset Hub fixture")
+  const { statePath } = monitorConfig(enabled, chain)
+  const node = new RpcFixture()
+  const first = node.block(2, node.base)
+  const tip = node.block(3, first)
+  const head = (block: typeof first) => ({
+    block,
+    watch: { keys: [], mainTriePrefixes: [] },
+    runtimes: [],
+  })
+  const path = join(directory, "agent.sqlite")
+  const signal = AbortSignal.timeout(5_000)
+  const core = openCoreDatabase(path)
+  const repo = openStateRepository(statePath, assetHubGenesis)
+  try {
+    const generation = repo.beginGeneration(first)
+    repo.completeGeneration(generation, first.hash)
+    const checkpoint = repo.activateGeneration({
+      expected: repo.readCheckpoint(),
+      generation,
+      best: head(first),
+      finalized: first,
+      changes: [],
+      path: [],
+      results: [],
+      observations: [],
+      scanEvents: true,
+    })
+    repo.recordEventScan(checkpoint, {
+      hash: first.hash,
+      height: first.number,
+      branch: "finalized",
+      minimum: "10000000000",
+      live: false,
+      matches: [],
+      error: "unavailable",
+      retryAt: 100,
+    })
+    const next = repo.commitTransition({
+      expected: checkpoint,
+      best: head(tip),
+      finalized: first,
+      anchor: first,
+      path: [
+        {
+          from: head(first),
+          to: tip,
+          kind: "direct",
+          undo: [],
+          observations: [],
+        },
+      ],
+      changes: [],
+      results: [],
+      scanEvents: true,
+    })
+    repo.recordEventScan(next, {
+      hash: tip.hash,
+      height: tip.number,
+      branch: "selected",
+      minimum: "10000000000",
+      live: true,
+      matches: [
+        {
+          index: 0,
+          phase: { type: "Initialization" },
+          amount: "10000000000",
+          from: "Alice",
+          to: "Bob",
+        },
+      ],
+      error: null,
+      retryAt: null,
+    })
+    const [row] = repo.outbox.pending(1)
+    if (!row) throw new Error("Missing transfer fixture receipt")
+    const frame = decodeMonitorReceipt(row.frame, assetHubGenesis)
+    handleResult(core, enabled, frame)
+    expect(inspectResult(path, assetHubGenesis, frame.id)).toMatchObject({
+      result: {
+        kind: "event",
+        source: { hash: tip.hash },
+        transfer: { index: 0, amount: "10000000000" },
+      },
+      deliveries: [],
+    })
+    const status = await operatorStatus(enabled)
+    expect(status.chains[0]?.checkpoint).toMatchObject({
+      sequence: next.sequence + 1,
+      evaluationSequence: next.sequence,
+      transferCoverage: {
+        active: true,
+        start: first.number,
+        through: null,
+        oldestGap: { height: first.number, reason: "unavailable" },
+        matches: 1,
+      },
+    })
+    for (const enabled of [true, false])
+      await expect(
+        repairMonitor(config(enabled), assetHubGenesis, signal),
+      ).rejects.toThrowErrorMatchingSnapshot()
+  } finally {
+    core.close()
+    repo.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 test("a stopped monitor repair preserves receipts and replays an orphan correction after an interrupted install", async () => {
   const node = new RpcFixture()

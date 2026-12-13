@@ -157,6 +157,10 @@ export async function repairMonitor(
   signal.throwIfAborted()
   const chain = config.chains.find((entry) => entry.genesis === genesis)
   if (!chain?.monitor) throw new Error("Select a configured monitor genesis")
+  if (chain.monitor.largeTransfers)
+    throw new Error(
+      "Transfer event monitoring requires a paired backup restore",
+    )
   const projected = monitorConfig(config, chain)
   const path = projected.statePath
   const staged = `${path}.repair`
@@ -166,6 +170,16 @@ export async function repairMonitor(
     throw new Error("Repair requires the surviving core database")
   const core = openCoreDatabase(corePath)
   try {
+    if (
+      core.native
+        .query(
+          "SELECT 1 FROM observations WHERE genesis=? AND json_extract(payload,'$.kind')='event' LIMIT 1",
+        )
+        .get(genesis)
+    )
+      throw new Error(
+        "Transfer event monitoring requires a paired backup restore",
+      )
     const latest = latestMonitorReceipt(core, genesis)
     if (!latest) throw new Error("No monitor receipts require repair")
     let replacedSequence = 0

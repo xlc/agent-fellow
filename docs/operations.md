@@ -165,6 +165,14 @@ Configure:
 
 Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
 
+### Monitor large DOT transfers
+
+Set `monitor.largeTransfers` on the Polkadot Asset Hub entry. `minimumDot` is a positive decimal string and the threshold applies to each individual native `Balances.Transfer` event. With only `minimumDot` set, matching events are recorded in shadow mode. Add `notificationId` for an existing review route after choosing a threshold. Remove `notificationId` to pause initial sends while scanning and any follow-ups for prior notices continue. Dry-run also permits notifications when a route is configured.
+
+Live notices are provisional until the source block finalizes. A delivered notice is corrected if its block leaves the selected branch, and reinstated if that block returns after a correction was delivered. Catch-up scans record historical matches without sending initial notices. A threshold edit applies when a block is first successfully scanned, including pending recovery work. A block already scanned keeps its recorded outcome.
+
+`bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A pruned interval can leave a gap even when the monitor keeps scanning new blocks. List recent observations with `bun scripts/inspect-state.ts --database <data>/agent.sqlite`. Pass `--genesis <chain-genesis> --result <receipt-id>` to see the source hash, event index, raw amount, threshold, and linked delivery attempts. For a missing or stale monitor database, [restore a paired backup](#back-up-and-restore-a-release). The core-only repair command stops when event monitoring is configured or event receipts survive. Reconcile deliveries since the backup before reopening the route.
+
 ### Export unsigned governance transactions
 
 Start the service with `bun run start --config ./config.ts --dry-run` and capture stdout. The flag enables dry-run even when the file sets `dryRun: false`. Without the flag, the service uses the configuration, which defaults to dry-run. Enable the proposal and vote permissions that the rule needs and set `governance.proxyFor` to the public Fellowship member account. The service can omit `governance.signer` entirely.

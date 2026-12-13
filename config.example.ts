@@ -30,6 +30,8 @@ export default defineConfig({
       label: "Asset Hub",
       rpc: "ws://asset-hub-polkadot:9944",
       monitor: {
+        // Enable shadow monitoring by setting a minimum in DOT.
+        // largeTransfers: { minimumDot: "100000" },
         invariants: [
           {
             module: "./checks/asset-hub/index.ts",

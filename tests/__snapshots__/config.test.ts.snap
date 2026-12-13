@@ -348,6 +348,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "balance-holds-covered",
       "balance-restrictions-covered",
       "broker-auto-renewals",
+      "broker-payouts-covered",
       "broker-regions",
       "broker-reservation-bound",
       "broker-sale-capacity",

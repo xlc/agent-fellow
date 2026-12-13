@@ -16,6 +16,8 @@ export const collectivesV271CodeHash: Hex =
   "0x677c37ba6c04a28e4385000e6e1c2e4aa31fd6e0a4c30c9c7c69fabb503ab981"
 export const peopleV271CodeHash: Hex =
   "0x6cdccc98a5b2d94a626dbd07b2279c42d859c7642fe2ee65dcdde3051e5c496d"
+export const coretimeV271CodeHash: Hex =
+  "0x46d7aac8153ce7e453c2ce65d150bb23c827af3e5707db23e2a3c09a6103ba79"
 
 const polkadotV270CodeHashes: ReadonlyMap<Hex, Hex> = new Map([
   [

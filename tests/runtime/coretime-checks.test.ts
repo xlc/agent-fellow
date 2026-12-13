@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test"
+import { AccountId } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { coretime } from "../../.papi/descriptors/dist/index.js"
 import * as broker from "../../checks/coretime/broker.ts"
+import { coretimeV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { coretimeGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
 
 test("Coretime Broker checks track bounds, ordering, and keyed region validity", async () => {
-  using f = await fixture(coretimeGenesis, broker)
+  using f = await fixture(coretimeGenesis, {
+    brokerAutoRenewals: broker.brokerAutoRenewals,
+    brokerRegions: broker.brokerRegions,
+    brokerReservationBound: broker.brokerReservationBound,
+    brokerSaleCapacity: broker.brokerSaleCapacity,
+  })
   const { query } = await getTypedCodecs(coretime)
   const reservation = (length: number) =>
     f.row(
@@ -76,5 +83,58 @@ test("Coretime Broker checks track bounds, ordering, and keyed region validity",
     ]),
   ).toMatchSnapshot("misordered renewals")
   expect(f.run([renewals(sorted)])).toEqual(Array(4).fill(ok))
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
+})
+
+test("broker pays recorded claims from the configured pot after revenue arrives", async () => {
+  using f = await fixture(coretimeGenesis, {
+    brokerPayoutsCovered: broker.brokerPayoutsCovered,
+  })
+  const runtime = f.withCodeHash(coretimeV271CodeHash)
+  const { query } = await getTypedCodecs(coretime)
+  const pot = AccountId(0).dec(
+    Uint8Array.fromHex(
+      "6d6f646c70792f62726f6b650000000000000000000000000000000000000000",
+    ),
+  )
+  const potBalance = (free: bigint) =>
+    f.row(
+      f.key("System", "Account", pot),
+      query.System.Account.value.enc({
+        nonce: 0,
+        consumers: 0,
+        providers: 1,
+        sufficients: 0,
+        data: { free, reserved: 80n, frozen: 0n, flags: 0n },
+      }),
+    )
+  const history = (timeslice: number, payout?: bigint) =>
+    f.row(
+      f.key("Broker", "InstaPoolHistory", timeslice),
+      query.Broker.InstaPoolHistory.value.enc({
+        private_contributions: 8,
+        system_contributions: 72,
+        maybe_payout: payout,
+      }),
+    )
+  expect(f.run([f.ready, history(1), history(2)], runtime)).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(
+    f.run([history(1, 7n), history(2, 6n), potBalance(11n)], runtime),
+  ).toMatchObject([
+    {
+      status: "error",
+      details: { account: pot, required: "13", free: "11" },
+    },
+  ])
+  expect(f.run([potBalance(13n)], runtime)).toEqual([ok])
+  expect(f.run([history(1, 4n), potBalance(10n)], runtime)).toEqual([ok])
+  expect(f.run([remove(potBalance(10n))], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: { account: pot, required: "10", free: "0" },
+    },
+  ])
+  expect(f.run([remove(history(1)), remove(history(2))], runtime)).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

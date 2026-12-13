@@ -180,7 +180,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 
 | Pallet | Existing data read | Next coverage to qualify |
 | --- | --- | --- |
-| `Broker` | Yes | Qualify local revenue and claim backing against the configured native or remote accounting path. Exercise revenue receipt, claim, expiry and an allowed empty inbox. Add workplan and workload checks using effective timeslices and cover renewal across a sale boundary. |
+| `Broker` | Yes | The native pot check covers recorded payouts. The finalized pin had an empty claim liability, and replay covers positive payouts. Audit workplan, workload and renewal across a sale boundary. [Broker checks](../checks/coretime/broker.ts) |
 
 ## Pallets without declared storage
 

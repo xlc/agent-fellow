@@ -13,6 +13,7 @@ import {
   convictionClassLocks,
   convictionVotingLockCoverage,
   convictionVotingRecords,
+  convictionVotingReferendumTracks,
 } from "../../checks/asset-hub/conviction-voting.ts"
 import {
   delegatedStakingAgentStakeCoverage,
@@ -578,6 +579,78 @@ test("conviction class lock maximum follows both storage maps", async () => {
   expect(f.run([], f.withCodeHash(`0x${"ff".repeat(32)}`))).toMatchSnapshot(
     "unreviewed lock semantics",
   )
+})
+
+test("conviction votes reference the track of retained ongoing referenda", async () => {
+  using f = await fixture(assetHubGenesis, { convictionVotingReferendumTracks })
+  const runtime = f.withCodeHash(assetHubV271CodeHash)
+  const { query } = await getTypedCodecs(assetHub)
+  const account = f.address(1)
+  const casting = (klass: number, ...indexes: number[]) =>
+    f.row(
+      f.key("ConvictionVoting", "VotingFor", account, klass),
+      query.ConvictionVoting.VotingFor.value.enc({
+        type: "Casting",
+        value: {
+          votes: indexes.map((index) => [
+            index,
+            { type: "Standard", value: { vote: 128, balance: 1n } },
+          ]),
+          delegations: { votes: 0n, capital: 0n },
+          prior: [0, 0n],
+        },
+      }),
+    )
+  const poll = (index: number, track: number) =>
+    f.row(
+      f.key("Referenda", "ReferendumInfoFor", index),
+      query.Referenda.ReferendumInfoFor.value.enc({
+        type: "Ongoing",
+        value: {
+          track,
+          origin: { type: "system", value: { type: "Root", value: undefined } },
+          proposal: { type: "Inline", value: new Uint8Array() },
+          enactment: { type: "After", value: 1 },
+          submitted: 1,
+          submission_deposit: { who: account, amount: 0n },
+          tally: { ayes: 0n, nays: 0n, support: 0n },
+          in_queue: false,
+        },
+      }),
+    )
+  const killed = (index: number) =>
+    f.row(
+      f.key("Referenda", "ReferendumInfoFor", index),
+      query.Referenda.ReferendumInfoFor.value.enc({ type: "Killed", value: 7 }),
+    )
+  expect(
+    f.run([f.ready, casting(5, 7, 8, 9), poll(7, 5), killed(8)], runtime),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([poll(7, 6)], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        accounts: [
+          { account, votingClass: 5, referenda: [{ index: 7, track: 6 }] },
+        ],
+      },
+    },
+  ])
+  expect(f.run([killed(7)], runtime)).toEqual([ok])
+  expect(f.run([poll(9, 1), casting(5, 7, 8, 9)], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: {
+        accounts: [
+          { account, votingClass: 5, referenda: [{ index: 9, track: 1 }] },
+        ],
+      },
+    },
+  ])
+  expect(f.run([casting(5, 7, 8)], runtime)).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
 test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocations", async () => {

@@ -156,3 +156,76 @@ export const convictionVotingLockCoverage = defineProfiledCheck(
     }
   },
 )
+export const convictionVotingReferendumTracks = defineProfiledCheck(
+  "error",
+  profile,
+  (runtime, codecs) => {
+    if (runtime.installed.codeHash !== assetHubV271CodeHash)
+      throw new ChainError(
+        "unsupported",
+        "Conviction voting track semantics are unreviewed for this runtime",
+      )
+    const votes = keyedStorage(
+      ConvictionVoting.VotingFor.resolve(runtime, codecs),
+    )
+    const referenda = keyedStorage(
+      assetHubStorage.entries.Referenda.ReferendumInfoFor.resolve(
+        runtime,
+        codecs,
+      ),
+    )
+    return {
+      data: { keys: [], mainTriePrefixes: [votes.prefix, referenda.prefix] },
+      build({ storage, computed }) {
+        const polls = storage.map(referenda)
+        const ongoingTrack = (index: number) => {
+          const poll = polls.get([index])
+          return poll?.type === "Ongoing" ? poll.value.track : undefined
+        }
+        const invalid = storage.map(votes).filter(
+          "votes in the wrong ongoing referendum track",
+          (record, [, klass]) =>
+            record.type === "Casting" &&
+            record.value.votes.some(([index]) => {
+              const track = ongoingTrack(index)
+              return track !== undefined && track !== klass
+            }),
+        )
+        const rows = invalid.count("voting rows with track mismatches")
+        return computed("conviction voting referendum tracks", () => {
+          const count = rows.get()
+          return expect(count).toEqual(0, () => ({
+            details: {
+              count,
+              truncated: count > sampleLimit,
+              accounts: [...invalid.entries()]
+                .sort(([[first, firstClass]], [[second, secondClass]]) =>
+                  first < second
+                    ? -1
+                    : first > second
+                      ? 1
+                      : firstClass - secondClass,
+                )
+                .slice(0, sampleLimit)
+                .map(([[account, votingClass], record]) => ({
+                  account,
+                  votingClass,
+                  referenda:
+                    record.type === "Casting"
+                      ? record.value.votes
+                          .flatMap(([index]) => {
+                            const track = ongoingTrack(index)
+                            return track !== undefined && track !== votingClass
+                              ? [{ index, track }]
+                              : []
+                          })
+                          .slice(0, sampleLimit)
+                      : [],
+                })),
+            },
+          }))
+        })
+      },
+    }
+  },
+)

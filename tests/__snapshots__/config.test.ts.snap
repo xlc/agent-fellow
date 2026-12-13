@@ -30,6 +30,7 @@ exports[`the dry-run example validates and keeps signer settings out of monitor 
       "conviction-class-locks",
       "conviction-voting-lock-coverage",
       "conviction-voting-records",
+      "conviction-voting-referendum-tracks",
       "dap-allocation-total",
       "dap-budget-recipients",
       "dap-issuance-clock",

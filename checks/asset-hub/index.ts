@@ -13,7 +13,10 @@ import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
 import * as bounties from "./bounties.ts"
 import * as convictionVoting from "./conviction-voting.ts"
-import { delegatedStakingIntegrity } from "./delegated-staking.ts"
+import {
+  delegatedStakingHoldCoverage,
+  delegatedStakingIntegrity,
+} from "./delegated-staking.ts"
 import * as electionChecks from "./election.ts"
 import * as nftChecks from "./nft-ownership.ts"
 import { nominationPoolsIntegrity } from "./nomination-pools.ts"
@@ -40,6 +43,11 @@ export default checksFor(
   reviveChecks,
   electionChecks,
   { voterListIntegrity },
-  { delegatedStakingIntegrity, nominationPoolsIntegrity, psmIntegrity },
+  {
+    delegatedStakingHoldCoverage,
+    delegatedStakingIntegrity,
+    nominationPoolsIntegrity,
+    psmIntegrity,
+  },
   { schedulerIntegrity, treasuryIntegrity, referendaIntegrity },
 )

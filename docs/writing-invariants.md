@@ -130,6 +130,8 @@ Asset Hub staking checks reconcile bonded stashes, their ledgers and payees, sta
 
 The Delegated Staking check compares each agent's recorded total with the sum of its delegations, requires nonzero delegations with an existing agent, and verifies that agent and delegator roles are disjoint. The check passed at finalized Asset Hub block 24,253,459. [Delegated Staking check](../checks/asset-hub/delegated-staking.ts)
 
+The opt-in `delegated-staking-hold-coverage` check compares each delegation with the native `StakingDelegation` hold on the same account. It also reports duplicate or orphaned holds for that reason. At finalized Asset Hub block 24,346,347, preflight and an independent scan of 32,730 delegations and 3,950,431 hold rows agreed on two delegations missing their hold. The isolated cold preflight took about 55 seconds and peaked at 5.6 GiB RSS. Continuous monitoring remains opt-in and requires a representative capacity measurement. [Delegation checks](../checks/asset-hub/delegated-staking.ts) · [Pinned runtime identity](invariant-coverage-inventory.md#finalized-inventory-on-13-december-2026)
+
 The nomination pool check derives bonded accounts from the installed pallet ID, verifies the reverse lookup and member counts, and sums the bonded accounts' staking ledger totals, including unlocking stake. It passed at finalized Asset Hub block 24,253,507. [Nomination pool check](../checks/asset-hub/nomination-pools.ts)
 
 Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)

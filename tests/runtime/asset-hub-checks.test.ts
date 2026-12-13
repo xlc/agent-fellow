@@ -14,7 +14,10 @@ import {
   convictionVotingLockCoverage,
   convictionVotingRecords,
 } from "../../checks/asset-hub/conviction-voting.ts"
-import { delegatedStakingIntegrity } from "../../checks/asset-hub/delegated-staking.ts"
+import {
+  delegatedStakingHoldCoverage,
+  delegatedStakingIntegrity,
+} from "../../checks/asset-hub/delegated-staking.ts"
 import * as electionChecks from "../../checks/asset-hub/election.ts"
 import {
   nftOwnership,
@@ -845,6 +848,73 @@ test("Delegated Staking reconciles each agent's assigned delegations", async () 
   expect(f.run([remove(delegated(3, 4, 3n)), remove(agent(4, 3n))])).toEqual([
     ok,
   ])
+})
+
+test("delegation holds follow each delegator and ignore unrelated hold reasons", async () => {
+  using f = await fixture(assetHubGenesis, { delegatedStakingHoldCoverage })
+  const { query } = await getTypedCodecs(assetHub)
+  const proxy = f.address(1)
+  const member = f.address(2)
+  const agent = f.address(3)
+  const delegationReason = {
+    type: "DelegatedStaking",
+    value: { type: "StakingDelegation", value: undefined },
+  } as const
+  const delegated = (account: string, amount: bigint) =>
+    f.row(
+      f.key("DelegatedStaking", "Delegators", account),
+      query.DelegatedStaking.Delegators.value.enc({ agent, amount }),
+    )
+  const native = (account: string, ...amounts: bigint[]) =>
+    f.row(
+      f.key("Balances", "Holds", account),
+      query.Balances.Holds.value.enc([
+        { id: sessionReason, amount: 999n },
+        ...amounts.map((amount) => ({ id: delegationReason, amount })),
+      ]),
+    )
+
+  expect(f.run([f.ready, delegated(proxy, 30n), native(proxy, 30n)])).toEqual([
+    ok,
+  ])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(
+    f.run([
+      delegated(proxy, 10n),
+      native(proxy, 10n),
+      delegated(member, 20n),
+      native(member, 20n),
+    ]),
+  ).toEqual([ok])
+  const [mismatched] = f.run([
+    native(proxy, 9n),
+    remove(delegated(member, 20n)),
+  ])
+  expect(mismatched).toMatchObject({
+    kind: "evaluated",
+    status: "error",
+    details: {
+      count: 2,
+      truncated: false,
+      accounts: [
+        { account: proxy, expected: "10", held: "9", holdCount: 1 },
+        { account: member, expected: "0", held: "20", holdCount: 1 },
+      ].toSorted((a, b) => (a.account < b.account ? -1 : 1)),
+    },
+  })
+  expect(f.run([delegated(proxy, 9n), native(member)])).toEqual([ok])
+  expect(f.run([native(proxy, 4n, 5n)])).toMatchObject([
+    {
+      status: "error",
+      details: {
+        accounts: [{ account: proxy, expected: "9", held: "9", holdCount: 2 }],
+      },
+    },
+  ])
+  expect(f.run([remove(delegated(proxy, 9n)), remove(native(proxy))])).toEqual([
+    ok,
+  ])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
 test("nomination pools reconcile derived accounts, membership and active plus unlocking stake", async () => {

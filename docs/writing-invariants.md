@@ -2,6 +2,8 @@
 
 The examples use the V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
+See the [cross-pallet invariant coverage plan](invariant-coverage-plan.md) for the next checks, their storage relationships, and the verification steps for enabling them.
+
 ## Define an invariant group
 
 Put network-specific checks in `checks/<network>/` and reusable checks and helpers in `checks/shared/`. Each network's `index.ts` default-exports the checks available for that network. The [root index](../checks/index.ts) lists those groups by genesis hash. Pass `"warning"` or `"error"` as the first argument when defining a check. The monitor converts each export name to a check ID, such as `accountConsumerReferences` to `account-consumer-references`.

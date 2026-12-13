@@ -178,19 +178,21 @@ export const convictionVotingReferendumTracks = defineProfiledCheck(
       data: { keys: [], mainTriePrefixes: [votes.prefix, referenda.prefix] },
       build({ storage, computed }) {
         const polls = storage.map(referenda)
-        const ongoingTrack = (index: number) => {
+        const mismatchedTrack = (index: number, votingClass: number) => {
           const poll = polls.get([index])
-          return poll?.type === "Ongoing" ? poll.value.track : undefined
+          if (poll?.type === "Ongoing" && poll.value.track !== votingClass)
+            return poll.value.track
         }
-        const invalid = storage.map(votes).filter(
-          "votes in the wrong ongoing referendum track",
-          (record, [, klass]) =>
-            record.type === "Casting" &&
-            record.value.votes.some(([index]) => {
-              const track = ongoingTrack(index)
-              return track !== undefined && track !== klass
-            }),
-        )
+        const invalid = storage
+          .map(votes)
+          .filter(
+            "votes in the wrong ongoing referendum track",
+            (record, [, klass]) =>
+              record.type === "Casting" &&
+              record.value.votes.some(
+                ([index]) => mismatchedTrack(index, klass) !== undefined,
+              ),
+          )
         const rows = invalid.count("voting rows with track mismatches")
         return computed("conviction voting referendum tracks", () => {
           const count = rows.get()
@@ -214,10 +216,8 @@ export const convictionVotingReferendumTracks = defineProfiledCheck(
                     record.type === "Casting"
                       ? record.value.votes
                           .flatMap(([index]) => {
-                            const track = ongoingTrack(index)
-                            return track !== undefined && track !== votingClass
-                              ? [{ index, track }]
-                              : []
+                            const track = mismatchedTrack(index, votingClass)
+                            return track === undefined ? [] : [{ index, track }]
                           })
                           .slice(0, sampleLimit)
                       : [],

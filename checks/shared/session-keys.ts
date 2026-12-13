@@ -61,14 +61,14 @@ function keyReference(type: string, key: string): KeyReference {
 
 function sessionKeys<T>(
   chains: readonly [Hex, ...Hex[]],
-  nextKeys: Pick<StorageEntry<[string], T>, "resolve">,
+  resolveNextKeys: StorageEntry<[string], T>["resolve"],
   references: (keys: T) => readonly KeyReference[],
 ) {
   return defineProfiledCheck(
     "error",
     { ...frameProfile, chains },
     (runtime, codecs) => {
-      const keys = keyedStorage(nextKeys.resolve(runtime, codecs))
+      const keys = keyedStorage(resolveNextKeys(runtime, codecs))
       const owners = keyedStorage(paraSession.KeyOwner.resolve(runtime, codecs))
       return {
         data: { keys: [], mainTriePrefixes: [keys.prefix, owners.prefix] },
@@ -113,20 +113,18 @@ export const parachainSessionKeys = sessionKeys<
   string | AuthorityDiscoveryKeys
 >(
   polkadotParachains,
-  {
-    resolve(runtime, codecs) {
-      const codec = resolveAuthorityDiscoverySessionEntry(
-        runtime,
-        codecs,
-        "NextKeys",
-      )
-      return codec
-        ? {
-            ...codec,
-            decode: (raw) => codec.decode(raw) as AuthorityDiscoveryKeys,
-          }
-        : paraSession.NextKeys.resolve(runtime, codecs)
-    },
+  (runtime, codecs) => {
+    const codec = resolveAuthorityDiscoverySessionEntry(
+      runtime,
+      codecs,
+      "NextKeys",
+    )
+    return codec
+      ? {
+          ...codec,
+          decode: (raw) => codec.decode(raw) as AuthorityDiscoveryKeys,
+        }
+      : paraSession.NextKeys.resolve(runtime, codecs)
   },
   (keys) =>
     typeof keys === "string"
@@ -139,7 +137,7 @@ export const parachainSessionKeys = sessionKeys<
 
 export const relaySessionKeys = sessionKeys(
   [relayGenesis],
-  relaySession.NextKeys,
+  relaySession.NextKeys.resolve,
   (keys) => [
     keyReference("gran", keys.grandpa),
     keyReference("babe", keys.babe),

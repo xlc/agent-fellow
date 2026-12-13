@@ -356,7 +356,7 @@ Stop the service and copy the data directory as in the backup procedure. Point a
 bun --no-env-file scripts/repair-monitor.ts --config ./repair-config.ts --genesis "$GENESIS"
 ```
 
-The command stages a monitor snapshot at a verified finalized block and commits corrections into the copied core database. It queues corrections for delivery by the service. If interrupted, rerun against the same copy and keep the staged `.repair` database until the command succeeds. A replaced monitor database is saved beside the installed one with a `.before-repair` suffix. After installation, start one service instance on the repaired copy and verify fresh readiness and correction delivery. [Repair fixture](../tests/integration/repair-monitor.test.ts)
+The command stages a monitor snapshot at a verified finalized block and commits corrections into the copied core database. It queues corrections for delivery by the service. If interrupted, rerun against the same copy and keep the staged `.repair` database until the command succeeds. A replaced monitor database is saved beside the installed one with a `.before-repair` suffix. Archive any backup from a previous completed repair before starting another repair. After installation, start one service instance on the repaired copy and verify fresh readiness and correction delivery. [Repair fixture](../tests/integration/repair-monitor.test.ts)
 
 ## Fellowship Pause support
 

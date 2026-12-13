@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
@@ -144,6 +144,15 @@ test("a stopped monitor repair preserves receipts and replays an orphan correcti
     }
     node.select(right)
     node.finalize(right)
+    const backup = `${statePath}.before-repair`
+    writeFileSync(backup, "previous repair backup")
+    await expect(repair()).rejects.toThrowErrorMatchingSnapshot()
+    expect(latestMonitorReceipt(core, genesis)).toEqual({
+      sequence: violation.sequence,
+      block: violation.block,
+    })
+    rmSync(backup)
+
     const stage = `${statePath}.repair`
     {
       using db = new Database(stage)
@@ -159,10 +168,15 @@ test("a stopped monitor repair preserves receipts and replays an orphan correcti
       using db = new Database(stage)
       db.run("DROP TRIGGER interrupt_repair")
     }
+    linkSync(statePath, backup)
     await repair()
     expect(readMonitorPosition(statePath, genesis)).toEqual({
       sequence: 3,
       block: { hash: right.hash, number: right.number },
+    })
+    expect(readMonitorPosition(backup, genesis)).toEqual({
+      sequence: first.sequence,
+      block: first.block,
     })
     expect(
       core.native

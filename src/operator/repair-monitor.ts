@@ -67,19 +67,22 @@ function detachWal(path: string) {
   rmSync(`${path}-shm`, { force: true })
 }
 
-function install(staged: string, path: string) {
+function hasMatchingBackup(path: string, backup: string) {
+  const saved = statSync(backup, { throwIfNoEntry: false })
+  if (!saved) return false
+  const old = statSync(path)
+  if (old.ino !== saved.ino || old.dev !== saved.dev)
+    throw new Error(
+      "Remove or archive the previous monitor repair backup before installing",
+    )
+  return true
+}
+
+function install(staged: string, path: string, backup: string) {
   verifyQuiescent(staged)
   verifyQuiescent(path)
-  const backup = `${path}.before-repair`
-  if (existsSync(path)) {
-    if (!existsSync(backup)) linkSync(path, backup)
-    const old = statSync(path)
-    const saved = statSync(backup)
-    if (old.ino !== saved.ino || old.dev !== saved.dev)
-      throw new Error(
-        "Remove or archive the previous monitor repair backup before installing",
-      )
-  }
+  if (existsSync(path) && !hasMatchingBackup(path, backup))
+    linkSync(path, backup)
   renameSync(staged, path)
 }
 
@@ -160,6 +163,7 @@ export async function repairMonitor(
   const projected = monitorConfig(config, chain)
   const path = projected.statePath
   const staged = `${path}.repair`
+  const backup = `${path}.before-repair`
   const corePath = join(config.dataDirectory, "agent.sqlite")
   if (!existsSync(corePath))
     throw new Error("Repair requires the surviving core database")
@@ -199,6 +203,8 @@ export async function repairMonitor(
       } finally {
         old.close()
       }
+      // A previous backup can block installation. Check before replaying receipts.
+      hasMatchingBackup(path, backup)
       detachWal(path)
     }
     const repo = openStateRepository(staged, genesis)
@@ -249,7 +255,7 @@ export async function repairMonitor(
     }
     detachWal(staged)
     signal.throwIfAborted()
-    install(staged, path)
+    install(staged, path, backup)
   } finally {
     core.close()
   }

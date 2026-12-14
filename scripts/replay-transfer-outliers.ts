@@ -7,6 +7,7 @@ import {
   type BlockFacts,
   completeRange,
   exceeds,
+  exceedsBurst,
   fitTransferModel,
   type ModelSnapshot,
   transferFacts,
@@ -112,8 +113,8 @@ for await (const line of input) {
       start,
       start - 1,
       availableFrom,
-      (from, end) =>
-        history.filter(({ number }) => number >= from && number <= end),
+      // History has been trimmed to the training range and contains only earlier blocks.
+      () => history,
     )
     madCutoff = undefined
     if (madMultiplier && completeRange(history, retainFrom, start - 1)) {
@@ -212,10 +213,7 @@ for await (const line of input) {
     }
     day.burstWindows++
     const totals = windowTotals(rows)
-    if (
-      exceeds(totals.count, burst.count) ||
-      exceeds(totals.volume, burst.volume)
-    ) {
+    if (exceedsBurst(totals, burst)) {
       day.burst++
       if (windowSizeAlerts > 0) day.both++
       console.log(

@@ -55,10 +55,11 @@ export type Baseline = z.output<typeof baselineSchema>
 export type Cutoff = z.output<typeof cutoffSchema>
 export type TransferFacts = { amounts: string[]; count: number; volume: string }
 export type BlockFacts = TransferFacts & z.output<typeof blockIdentitySchema>
+type BurstCutoffs = { count: Cutoff; volume: Cutoff }
 export type Limits = {
   baseline: Baseline
   size?: Cutoff
-  burst?: { count: Cutoff; volume: Cutoff }
+  burst?: BurstCutoffs
 }
 export type ModelSnapshot =
   | Limits
@@ -196,4 +197,14 @@ export function fitTransferModel(
 
 export function exceeds(value: string, cutoff: Cutoff) {
   return BigInt(value) > BigInt(cutoff.cutoff)
+}
+
+export function exceedsBurst(
+  totals: { count: string; volume: string },
+  cutoffs: BurstCutoffs,
+) {
+  return (
+    exceeds(totals.count, cutoffs.count) ||
+    exceeds(totals.volume, cutoffs.volume)
+  )
 }

@@ -3,6 +3,7 @@ import {
   baselineSchema,
   cutoffSchema,
   exceeds,
+  exceedsBurst,
   planckAmount,
 } from "../statistics/transfers.ts"
 import { blockIdentitySchema, type Hex } from "../types.ts"
@@ -83,9 +84,9 @@ export function matchedEvent(event: EventEvidence) {
     return false
   if (outlier.kind === "transfer-size")
     return exceeds(outlier.transfer.amount, outlier.size)
-  return (
-    exceeds(outlier.count.value, outlier.count) ||
-    exceeds(outlier.volume.value, outlier.volume)
+  return exceedsBurst(
+    { count: outlier.count.value, volume: outlier.volume.value },
+    outlier,
   )
 }
 

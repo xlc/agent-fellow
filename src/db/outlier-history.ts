@@ -9,6 +9,7 @@ import {
   type BlockFacts,
   completeRange,
   exceeds,
+  exceedsBurst,
   fitTransferModel,
   type TransferModelSettings,
   transferFacts,
@@ -26,20 +27,35 @@ import {
 import type { ActiveState } from "./state-types.ts"
 
 type OutlierBlock = typeof outlierBlocks.$inferSelect
+type EnabledPolicy = {
+  start: number
+  revision: string
+  settings: TransferModelSettings
+}
 type Window = typeof outlierWindows.$inferSelect
 export type EventReceipt = EventEvidence & { live: boolean }
+const findingColumns = {
+  hash: outlierBlocks.hash,
+  height: outlierBlocks.height,
+  branch: outlierBlocks.branch,
+  findings: outlierBlocks.findings,
+}
 const onSelectedBranch = inArray(outlierBlocks.branch, [
   "selected",
   "finalized",
 ])
 
-function receipts(block: OutlierBlock): EventReceipt[] {
-  const source = { hash: block.hash, number: block.height }
-  return block.findings.map((finding) => ({
-    source,
-    branch: block.branch,
-    ...finding,
-  }))
+function receipt(
+  { hash, height, branch }: Pick<OutlierBlock, "hash" | "height" | "branch">,
+  finding: OutlierBlock["findings"][number],
+): EventReceipt {
+  return { source: { hash, number: height }, branch, ...finding }
+}
+
+function receipts(
+  block: Pick<OutlierBlock, keyof typeof findingColumns>,
+): EventReceipt[] {
+  return block.findings.map((finding) => receipt(block, finding))
 }
 
 function windowEnd(height: number, width: number) {
@@ -60,6 +76,13 @@ export class OutlierHistory {
           .update(JSON.stringify(["native-dot-v1", settings]))
           .digest("hex")
       : "disabled"
+    let active = this.db
+      .select()
+      .from(outlierPolicies)
+      .orderBy(desc(outlierPolicies.start))
+      .limit(1)
+      .get()
+    if (active?.revision === revision || (!active && !settings)) return
     const lastWindow = this.db
       .select({ end: outlierWindows.end })
       .from(outlierWindows)
@@ -68,21 +91,15 @@ export class OutlierHistory {
       .get()
     // A restart on a shorter fork must never replace a policy already used for scoring.
     const effectiveBest = Math.max(best, lastWindow?.end ?? 0)
-    const latest = this.db
-      .select()
-      .from(outlierPolicies)
-      .orderBy(desc(outlierPolicies.start))
-      .limit(1)
-      .get()
-    if (latest?.revision === revision || (!latest && !settings)) return
     // A configuration superseded before its activation has never been used to score.
-    if (latest && latest.start > effectiveBest)
+    if (active && active.start > effectiveBest) {
       this.db
         .delete(outlierPolicies)
-        .where(eq(outlierPolicies.start, latest.start))
+        .where(eq(outlierPolicies.start, active.start))
         .run()
-    const active = this.policyAt(effectiveBest)
-    if (active?.revision === revision || (!active && !settings)) return
+      active = this.policyAt(effectiveBest)
+      if (active?.revision === revision || (!active && !settings)) return
+    }
     const after = active?.settings
       ? windowEnd(effectiveBest, active.settings.windowBlocks)
       : effectiveBest
@@ -107,80 +124,46 @@ export class OutlierHistory {
     if (!settings || scan.height < this.retainedFrom(active.best.block.number))
       return []
     const current = active.best.block
-    const start = windowStart(scan.height, settings.windowBlocks)
-    const end = windowEnd(scan.height, settings.windowBlocks)
-    let window = this.windowAt(scan.height)
-    if (!window && scan.hash === current.hash) {
-      const changesWithinWindow = this.db
-        .select({ start: outlierPolicies.start })
-        .from(outlierPolicies)
-        .where(
-          and(
-            gt(outlierPolicies.start, scan.height),
-            lte(outlierPolicies.start, end),
-          ),
-        )
-        .limit(1)
-        .get()
-      // A width change can leave a partial old window. Its facts still train later models.
-      if (!changesWithinWindow) {
-        const first = this.db
-          .select({ start: outlierPolicies.start })
-          .from(outlierPolicies)
-          .orderBy(asc(outlierPolicies.start))
-          .limit(1)
-          .get()
-        window = this.db
-          .insert(outlierWindows)
-          .values({
-            start,
-            end,
-            policy: policy.start,
-            model: fitTransferModel(
-              settings,
-              policy.revision,
-              start,
-              active.finalized.number,
-              first?.start ?? policy.start,
-              (from, through) => this.finalizedFacts(from, through),
-            ),
+    const window =
+      this.windowAt(scan.height) ??
+      (scan.hash === current.hash
+        ? this.freezeWindow(scan.height, active.finalized.number, {
+            ...policy,
+            settings,
           })
-          .returning()
-          .get()
-      }
-    }
-    const model = window?.model
-    const size = model && "baseline" in model ? model.size : undefined
+        : undefined)
     const findings: OutlierBlock["findings"] = []
-    if (model && "baseline" in model && size) {
+    if (window && "baseline" in window.model && window.model.size) {
+      const { baseline, size } = window.model
       for (const transfer of transfers) {
         if (exceeds(transfer.amount, size))
           findings.push({
             live: scan.live,
             outlier: {
               kind: "transfer-size",
-              scoringStart: start,
-              baseline: model.baseline,
+              scoringStart: window.start,
+              baseline,
               transfer,
               size,
             },
           })
       }
     }
-    const block = this.db
+    const block: OutlierBlock = {
+      hash: scan.hash,
+      height: scan.height,
+      branch: scan.branch,
+      facts: transferFacts(transfers),
+      findings,
+      burstEvaluated: false,
+    }
+    const inserted = this.db
       .insert(outlierBlocks)
-      .values({
-        hash: scan.hash,
-        height: scan.height,
-        branch: scan.branch,
-        facts: transferFacts(transfers),
-        findings,
-        burstEvaluated: false,
-      })
+      .values(block)
       .onConflictDoNothing()
-      .returning()
+      .returning({ hash: outlierBlocks.hash })
       .get()
-    if (!block) return []
+    if (!inserted) return []
     const burst = window && this.burst(window, current.hash)
     return [...receipts(block), ...(burst ? [burst] : [])]
   }
@@ -193,7 +176,7 @@ export class OutlierHistory {
         .update(outlierBlocks)
         .set({ branch })
         .where(eq(outlierBlocks.hash, hash))
-        .returning()
+        .returning(findingColumns)
         .get()
       if (!block) continue
       found.push(...receipts(block))
@@ -266,6 +249,47 @@ export class OutlierHistory {
     return window && window.end >= height ? window : undefined
   }
 
+  private freezeWindow(
+    height: number,
+    finalized: number,
+    policy: EnabledPolicy,
+  ): Window | undefined {
+    const { settings } = policy
+    const start = windowStart(height, settings.windowBlocks)
+    const end = windowEnd(height, settings.windowBlocks)
+    const changesWithinWindow = this.db
+      .select({ start: outlierPolicies.start })
+      .from(outlierPolicies)
+      .where(
+        and(gt(outlierPolicies.start, height), lte(outlierPolicies.start, end)),
+      )
+      .limit(1)
+      .get()
+    // Facts from a partial window at a width change can still train later models.
+    if (changesWithinWindow) return
+    const first = this.db
+      .select({ start: outlierPolicies.start })
+      .from(outlierPolicies)
+      .orderBy(asc(outlierPolicies.start))
+      .limit(1)
+      .get()
+    const window = {
+      start,
+      end,
+      policy: policy.start,
+      model: fitTransferModel(
+        settings,
+        policy.revision,
+        start,
+        finalized,
+        first?.start ?? policy.start,
+        (from, through) => this.finalizedFacts(from, through),
+      ),
+    }
+    this.db.insert(outlierWindows).values(window).run()
+    return window
+  }
+
   private finalizedFacts(start: number, end: number): BlockFacts[] {
     return this.db
       .select({
@@ -289,11 +313,17 @@ export class OutlierHistory {
     const model = window.model
     if (!("baseline" in model) || !model.burst) return
     const closing = this.db
-      .select()
+      .select(findingColumns)
       .from(outlierBlocks)
-      .where(and(eq(outlierBlocks.height, window.end), onSelectedBranch))
+      .where(
+        and(
+          eq(outlierBlocks.height, window.end),
+          eq(outlierBlocks.burstEvaluated, false),
+          onSelectedBranch,
+        ),
+      )
       .get()
-    if (!closing || closing.burstEvaluated) return
+    if (!closing) return
     const rows = this.db
       .select({
         number: outlierBlocks.height,
@@ -319,24 +349,16 @@ export class OutlierHistory {
       count: { ...count, value: totals.count },
       volume: { ...volume, value: totals.volume },
     }
-    const match = exceeds(totals.count, count) || exceeds(totals.volume, volume)
+    const match = exceedsBurst(totals, model.burst)
     const live = best === closing.hash
     this.db
       .update(outlierBlocks)
       .set({
         burstEvaluated: true,
-        findings: match
-          ? [...closing.findings, { outlier, live }]
-          : closing.findings,
+        ...(match && { findings: [...closing.findings, { outlier, live }] }),
       })
       .where(eq(outlierBlocks.hash, closing.hash))
       .run()
-    if (match)
-      return {
-        outlier,
-        live,
-        branch: closing.branch,
-        source: { hash: closing.hash, number: closing.height },
-      }
+    if (match) return receipt(closing, { outlier, live })
   }
 }

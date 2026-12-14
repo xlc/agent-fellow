@@ -1,27 +1,8 @@
 import { TargetAncestry } from "../chain/ancestry.ts"
-import type { NativeTransfer } from "../chain/event-evidence.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
-import type { EventBranch, EventScan } from "../db/event-history.ts"
+import type { EventScan } from "../db/event-history.ts"
 import type { StateRepository } from "../db/state-repository.ts"
 import { monitorLimits } from "./limits.ts"
-
-export async function classifyEventScans(
-  repo: StateRepository,
-  ancestry: TargetAncestry,
-  previousFinality: number,
-  finality: number,
-): Promise<EventBranch[]> {
-  const changes: EventBranch[] = []
-  for (const scan of repo.events.provisional(previousFinality)) {
-    const branch = !(await ancestry.contains(scan))
-      ? "orphaned"
-      : scan.number <= finality
-        ? "finalized"
-        : "selected"
-    if (branch !== scan.branch) changes.push({ hash: scan.hash, branch })
-  }
-  return changes
-}
 
 export class EventScanner {
   #nextHeight?: number
@@ -29,8 +10,7 @@ export class EventScanner {
   constructor(
     private readonly repo: StateRepository,
     private readonly source: StateSource,
-    private readonly minimum?: string,
-    private readonly statistics = false,
+    private readonly minimum: string,
   ) {}
 
   async scan(caller: AbortSignal) {
@@ -63,13 +43,12 @@ export class EventScanner {
       hash: target.hash,
       height: target.number,
       branch: target.number <= finalized.number ? "finalized" : "selected",
-      minimum: this.minimum ?? null,
+      minimum: this.minimum,
       live: target.hash === best.hash,
       matches: [],
       error: null,
       retryAt: null,
     }
-    let transfers: NativeTransfer[] | undefined
     try {
       const block =
         target.hash === best.hash
@@ -80,14 +59,10 @@ export class EventScanner {
           "incomplete",
           "Event scan header does not match its height",
         )
-      transfers = await this.source.nativeTransfers(block, signal)
+      const transfers = await this.source.nativeTransfers(block, signal)
       signal.throwIfAborted()
-      if (this.minimum !== undefined) {
-        const minimum = BigInt(this.minimum)
-        scan.matches = transfers.filter(
-          ({ amount }) => BigInt(amount) >= minimum,
-        )
-      }
+      const minimum = BigInt(this.minimum)
+      scan.matches = transfers.filter(({ amount }) => BigInt(amount) >= minimum)
     } catch (error) {
       if (caller.aborted) return
       scan.live = false
@@ -95,11 +70,7 @@ export class EventScanner {
       scan.retryAt = now + monitorLimits.eventRetryMs
     }
     if (caller.aborted || best.hash !== this.source.getBestHead().hash) return
-    return this.repo.recordEventScan(
-      expected,
-      scan,
-      this.statistics ? transfers : undefined,
-    )
+    return this.repo.recordEventScan(expected, scan)
   }
 
   private async target(

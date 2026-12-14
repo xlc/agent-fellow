@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm"
 import {
   detectorId,
   eventEvidence,
-  occurrenceIndex,
+  occurrenceKey,
 } from "../chain/event-evidence.ts"
 import type { Config, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
@@ -31,12 +31,12 @@ export function eventRoutes(
   return {
     genesis: chain.genesis,
     fixedTransferRoute: route(chain.monitor?.largeTransfers?.notificationId),
-    statisticalRoute: route(chain.monitor?.transferOutliers?.notificationId),
+    statisticalRoute: route(chain.monitor?.balanceOutliers?.notificationId),
   }
 }
 
 function scope(event: ObservationEvent) {
-  const occurrence = [event.genesis, event.source.hash, occurrenceIndex(event)]
+  const occurrence = [event.genesis, event.source.hash, occurrenceKey(event)]
   return "outlier" in event
     ? ["outlier", detectorId(event), ...occurrence]
     : ["event", ...occurrence]

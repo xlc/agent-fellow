@@ -36,6 +36,13 @@
       "when": 1797218432021,
       "tag": "0004_transfer_outliers",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797236578319,
+      "tag": "0005_balance_outlier_baseline",
+      "breakpoints": true
     }
   ]
 }

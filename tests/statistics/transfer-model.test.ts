@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
-import { distribution } from "../../src/statistics/percentiles.ts"
 import {
   type BlockFacts,
-  fitTransferModel,
-  transferFacts,
+  fitOutlierModel,
+  outlierFacts,
   windowTotals,
-} from "../../src/statistics/transfers.ts"
+} from "../../src/statistics/outliers.ts"
+import { distribution } from "../../src/statistics/percentiles.ts"
 import type { Hex } from "../../src/types.ts"
 
 const settings = {
@@ -20,7 +20,7 @@ const settings = {
 function fact(number: number, ...values: string[]): BlockFacts {
   const hash: Hex = `0x${number.toString(16).padStart(64, "0")}`
   return {
-    ...transferFacts(values.map((amount) => ({ amount }))),
+    ...outlierFacts(values.map((amount) => -BigInt(amount))),
     number,
     hash,
   }
@@ -38,7 +38,7 @@ test("fits exact size, count, and volume ranks from complete earlier windows", (
     fact(8),
   ]
   const fit = (start: number, finalized: number, skip?: number) =>
-    fitTransferModel(settings, "1", start, finalized, 1, (first, end) =>
+    fitOutlierModel(settings, "1", start, finalized, 1, (first, end) =>
       rows.filter(
         ({ number }) => number >= first && number <= end && number !== skip,
       ),

@@ -1,12 +1,13 @@
 import { z } from "zod"
-import { exceeds } from "../statistics/percentiles.ts"
 import {
   baselineSchema,
   baseUnitAmountSchema,
   cutoffSchema,
   exceedsBurst,
-} from "../statistics/transfers.ts"
+} from "../statistics/outliers.ts"
+import { exceeds } from "../statistics/percentiles.ts"
 import { blockIdentitySchema, type Hex } from "../types.ts"
+import { accountIdSchema } from "./account-balances.ts"
 
 export const eventPhaseSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ApplyExtrinsic"), value: z.int().nonnegative() }),
@@ -36,21 +37,23 @@ export const transferEvidenceSchema = eventSourceSchema.extend({
 const metricSchema = cutoffSchema.extend({ value: baseUnitAmountSchema })
 const outlierSchema = z.discriminatedUnion("kind", [
   z.strictObject({
-    kind: z.literal("transfer-size"),
+    kind: z.literal("balance-change"),
     baseline: baselineSchema,
     scoringStart: z.int().positive(),
-    transfer: nativeTransferSchema,
+    account: accountIdSchema,
+    before: baseUnitAmountSchema,
+    after: baseUnitAmountSchema,
     size: cutoffSchema,
   }),
   z.strictObject({
-    kind: z.literal("transfer-burst"),
+    kind: z.literal("balance-burst"),
     baseline: baselineSchema,
     scoringStart: z.int().positive(),
     count: metricSchema,
-    volume: metricSchema,
+    decreases: metricSchema,
   }),
 ])
-export type TransferOutlier = z.output<typeof outlierSchema>
+export type BalanceOutlier = z.output<typeof outlierSchema>
 
 export const outlierEvidenceSchema = eventSourceSchema.extend({
   outlier: outlierSchema,
@@ -65,11 +68,9 @@ export function detectorId(event: EventEvidence) {
   return "outlier" in event ? event.outlier.kind : "large-transfer"
 }
 
-export function occurrenceIndex(event: EventEvidence): number | null {
+export function occurrenceKey(event: EventEvidence) {
   if ("transfer" in event) return event.transfer.index
-  return event.outlier.kind === "transfer-size"
-    ? event.outlier.transfer.index
-    : null
+  return event.outlier.kind === "balance-change" ? event.outlier.account : null
 }
 
 export function matchedEvent(event: EventEvidence) {
@@ -82,11 +83,14 @@ export function matchedEvent(event: EventEvidence) {
     outlier.scoringStart > event.source.number
   )
     return false
-  if (outlier.kind === "transfer-size")
-    return exceeds(outlier.transfer.amount, outlier.size)
+  if (outlier.kind === "balance-change") {
+    const delta = BigInt(outlier.after) - BigInt(outlier.before)
+    return exceeds(delta < 0n ? -delta : delta, outlier.size)
+  }
+  const { count, decreases } = outlier
   return exceedsBurst(
-    { count: outlier.count.value, volume: outlier.volume.value },
-    outlier,
+    { count: count.value, volume: decreases.value },
+    { count, volume: decreases },
   )
 }
 

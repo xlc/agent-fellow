@@ -1,24 +1,32 @@
 import { createHash } from "node:crypto"
-import { and, asc, between, desc, eq, gt, inArray, lte, sql } from "drizzle-orm"
-import type {
-  EventEvidence,
-  NativeTransfer,
-  TransferOutlier,
-} from "../chain/event-evidence.ts"
-import { exceeds } from "../statistics/percentiles.ts"
+import {
+  and,
+  asc,
+  between,
+  desc,
+  eq,
+  gt,
+  inArray,
+  lte,
+  ne,
+  sql,
+} from "drizzle-orm"
+import type { AccountBalanceChanges } from "../chain/account-balances.ts"
+import type { BalanceOutlier, EventEvidence } from "../chain/event-evidence.ts"
 import {
   type BlockFacts,
   completeRange,
   exceedsBurst,
-  fitTransferModel,
-  type TransferModelSettings,
-  transferFacts,
+  fitOutlierModel,
+  type OutlierModelSettings,
+  outlierFacts,
   windowStart,
   windowTotals,
-} from "../statistics/transfers.ts"
+} from "../statistics/outliers.ts"
+import { exceeds } from "../statistics/percentiles.ts"
 import type { Hex } from "../types.ts"
 import type { DatabaseConnection } from "./connection.ts"
-import type { EventBranch, EventScan } from "./event-history.ts"
+import type { EventBranch } from "./event-history.ts"
 import {
   outlierBlocks,
   outlierPolicies,
@@ -30,7 +38,7 @@ type OutlierBlock = typeof outlierBlocks.$inferSelect
 type EnabledPolicy = {
   start: number
   revision: string
-  settings: TransferModelSettings
+  settings: OutlierModelSettings
 }
 type Window = typeof outlierWindows.$inferSelect
 export type EventReceipt = EventEvidence & { live: boolean }
@@ -70,12 +78,9 @@ export class OutlierHistory {
     return this.connection.db
   }
 
-  configure(settings: TransferModelSettings | undefined, best: number) {
+  configure(settings: OutlierModelSettings | undefined, best: number) {
     const revision = settings
-      ? createHash("sha256")
-          // The persisted seed identifies the transfer evidence format.
-          .update(JSON.stringify(["native-dot-v1", settings]))
-          .digest("hex")
+      ? createHash("sha256").update(JSON.stringify(settings)).digest("hex")
       : "disabled"
     let active = this.db
       .select()
@@ -108,53 +113,69 @@ export class OutlierHistory {
       ? windowEnd(after, settings.windowBlocks) + 1
       : after + 1
     if (!Number.isSafeInteger(start))
-      throw new Error("Transfer model activation height exhausted")
+      throw new Error("Outlier model activation height exhausted")
     this.db
       .insert(outlierPolicies)
       .values({ start, revision, settings: settings ?? null })
       .run()
   }
 
-  record(
-    scan: EventScan,
-    transfers: readonly NativeTransfer[],
-    active: ActiveState,
-  ): EventReceipt[] {
-    const policy = this.policyAt(scan.height)
+  provisional(after: number) {
+    return this.db
+      .select({
+        hash: outlierBlocks.hash,
+        number: outlierBlocks.height,
+        branch: outlierBlocks.branch,
+      })
+      .from(outlierBlocks)
+      .where(
+        and(
+          inArray(outlierBlocks.branch, ["selected", "orphaned"]),
+          gt(outlierBlocks.height, after),
+        ),
+      )
+      .all()
+  }
+
+  record(balances: AccountBalanceChanges, active: ActiveState): EventReceipt[] {
+    const { hash, number: height } = active.best.block
+    const finalized = active.finalized.number
+    const policy = this.policyAt(height)
     const settings = policy?.settings
-    if (!settings || scan.height < this.retainedFrom(active.best.block.number))
-      return []
-    const current = active.best.block
+    if (!settings) return []
     const window =
-      this.windowAt(scan.height) ??
-      (scan.hash === current.hash
-        ? this.freezeWindow(scan.height, active.finalized.number, {
-            ...policy,
-            settings,
-          })
-        : undefined)
+      this.windowAt(height) ??
+      this.freezeWindow(height, finalized, { ...policy, settings })
     const findings: OutlierBlock["findings"] = []
-    if (window && "baseline" in window.model && window.model.size) {
-      const { baseline, size } = window.model
-      for (const transfer of transfers) {
-        if (exceeds(transfer.amount, size))
-          findings.push({
-            live: scan.live,
-            outlier: {
-              kind: "transfer-size",
-              scoringStart: window.start,
-              baseline,
-              transfer,
-              size,
-            },
-          })
-      }
+    const deltas: bigint[] = []
+    const model =
+      window && "baseline" in window.model ? window.model : undefined
+    for (const [account, { before, after }] of balances) {
+      const delta = after - before
+      deltas.push(delta)
+      if (
+        window &&
+        model?.size &&
+        exceeds(delta < 0n ? -delta : delta, model.size)
+      )
+        findings.push({
+          live: true,
+          outlier: {
+            kind: "balance-change",
+            scoringStart: window.start,
+            baseline: model.baseline,
+            account,
+            before: before.toString(),
+            after: after.toString(),
+            size: model.size,
+          },
+        })
     }
     const block: OutlierBlock = {
-      hash: scan.hash,
-      height: scan.height,
-      branch: scan.branch,
-      facts: transferFacts(transfers),
+      hash,
+      height,
+      branch: height <= finalized ? "finalized" : "selected",
+      facts: outlierFacts(deltas),
       findings,
       burstEvaluated: false,
     }
@@ -165,7 +186,7 @@ export class OutlierHistory {
       .returning({ hash: outlierBlocks.hash })
       .get()
     if (!inserted) return []
-    const burst = window && this.burst(window, current.hash)
+    const burst = window && this.burst(window, hash)
     return [...receipts(block), ...(burst ? [burst] : [])]
   }
 
@@ -176,7 +197,9 @@ export class OutlierHistory {
       const block = this.db
         .update(outlierBlocks)
         .set({ branch })
-        .where(eq(outlierBlocks.hash, hash))
+        .where(
+          and(eq(outlierBlocks.hash, hash), ne(outlierBlocks.branch, branch)),
+        )
         .returning(findingColumns)
         .get()
       if (!block) continue
@@ -278,7 +301,7 @@ export class OutlierHistory {
       start,
       end,
       policy: policy.start,
-      model: fitTransferModel(
+      model: fitOutlierModel(
         settings,
         policy.revision,
         start,
@@ -343,12 +366,12 @@ export class OutlierHistory {
     if (!completeRange(rows, window.start, window.end)) return
     const totals = windowTotals(rows)
     const { count, volume } = model.burst
-    const outlier: TransferOutlier = {
-      kind: "transfer-burst",
+    const outlier: BalanceOutlier = {
+      kind: "balance-burst",
       scoringStart: window.start,
       baseline: model.baseline,
       count: { ...count, value: totals.count },
-      volume: { ...volume, value: totals.volume },
+      decreases: { ...volume, value: totals.volume },
     }
     const match = exceedsBurst(totals, model.burst)
     const live = best === closing.hash

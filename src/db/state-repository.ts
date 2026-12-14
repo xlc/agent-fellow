@@ -3,13 +3,11 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, gt, sql } from "drizzle-orm"
-import type { NativeTransfer } from "../chain/event-evidence.ts"
 import type {
   BlockRef,
   RuntimeDescriptor,
   StorageChange,
 } from "../chain/source.ts"
-import type { TransferModelSettings } from "../statistics/transfers.ts"
 import {
   blockIdentitySchema,
   type Hex,
@@ -550,15 +548,20 @@ export class StateRepository {
     )
     if (input.scanEvents !== undefined)
       this.events.configure(input.scanEvents, input.best.block.number)
-    if (input.eventBranches?.length)
-      this.writeEventReceipts(
-        position,
-        this.branchReceipts(input.eventBranches, input.best.block.hash),
-        ordinal,
+    const active = { generation, best: input.best, finalized: input.finalized }
+    if (input.outlierSettings !== undefined)
+      this.outliers.configure(
+        input.outlierSettings ?? undefined,
+        current.active?.best.block.number ?? input.best.block.number,
       )
+    const receipts = input.eventBranches?.length
+      ? this.branchReceipts(input.eventBranches, input.best.block.hash)
+      : []
+    if (input.balanceChanges)
+      receipts.push(...this.outliers.record(input.balanceChanges, active))
+    this.writeEventReceipts(position, receipts, ordinal)
     if (input.syncEvent)
       this.db.insert(syncEvents).values(input.syncEvent).run()
-    const active = { generation, best: input.best, finalized: input.finalized }
     this.db
       .update(checkpoint)
       .set({ ...active, sequence, evaluationSequence: sequence })
@@ -567,35 +570,24 @@ export class StateRepository {
     return { genesis: this.genesis, sequence, active }
   }
 
-  configureOutliers(settings?: TransferModelSettings) {
-    this.transaction(() => {
-      const active = this.readCheckpoint().active
-      if (active) this.outliers.configure(settings, active.best.block.number)
-    })
+  *provisionalFindings(after: number) {
+    yield* this.events.provisional(after)
+    yield* this.outliers.provisional(after)
   }
 
-  recordEventScan(
-    expected: MonitorCheckpoint,
-    scan: EventScan,
-    transfers?: readonly NativeTransfer[],
-  ) {
+  recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
     return this.transaction(() => {
       const current = this.expectCheckpoint(expected)
       const stored = this.events.record(scan)
       if (!stored) return current
-      const fixed = fixedReceipts(stored)
-      const statistical =
-        transfers && stored.error === null
-          ? this.outliers.record(stored, transfers, this.requireActive(current))
-          : []
       return {
         ...current,
-        sequence: this.commitEventReceipts(current, [...fixed, ...statistical]),
+        sequence: this.commitEventReceipts(current, fixedReceipts(stored)),
       }
     })
   }
 
-  compactEventScans() {
+  compactFindings() {
     return this.transaction(() => {
       const scanned = this.events.compact()
       const active = this.readCheckpoint().active

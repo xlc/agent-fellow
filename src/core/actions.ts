@@ -52,7 +52,7 @@ function dispatchableNotifications({
             ),
           statisticalRoute &&
             and(
-              inArray(actions.ruleId, ["transfer-size", "transfer-burst"]),
+              inArray(actions.ruleId, ["balance-change", "balance-burst"]),
               matchesRoute(statisticalRoute),
             ),
         ),

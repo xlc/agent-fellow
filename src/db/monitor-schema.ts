@@ -1,11 +1,11 @@
-import type { TransferOutlier } from "../chain/event-evidence.ts"
+import type { BalanceOutlier } from "../chain/event-evidence.ts"
 import type {
   ModelSnapshot,
-  TransferFacts,
-  TransferModelSettings,
-} from "../statistics/transfers.ts"
+  OutlierFacts,
+  OutlierModelSettings,
+} from "../statistics/outliers.ts"
 
-type StoredOutlier = { outlier: TransferOutlier; live: boolean }
+type StoredOutlier = { outlier: BalanceOutlier; live: boolean }
 
 import { sql } from "drizzle-orm"
 import {
@@ -183,7 +183,7 @@ export const eventScans = sqliteTable(
 export const outlierPolicies = sqliteTable("outlier_policies", {
   start: integer().primaryKey(),
   revision: text().notNull(),
-  settings: text({ mode: "json" }).$type<TransferModelSettings | null>(),
+  settings: text({ mode: "json" }).$type<OutlierModelSettings | null>(),
 })
 
 export const outlierWindows = sqliteTable("outlier_windows", {
@@ -199,7 +199,7 @@ export const outlierBlocks = sqliteTable(
     hash: text().$type<Hex>().primaryKey().notNull(),
     height: integer().notNull(),
     branch: text({ enum: ["selected", "orphaned", "finalized"] }).notNull(),
-    facts: text({ mode: "json" }).$type<TransferFacts>().notNull(),
+    facts: text({ mode: "json" }).$type<OutlierFacts>().notNull(),
     findings: text({ mode: "json" }).$type<StoredOutlier[]>().notNull(),
     burstEvaluated: integer("burst_evaluated", { mode: "boolean" }).notNull(),
   },

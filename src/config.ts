@@ -9,10 +9,10 @@ import {
   validateChatDestination,
 } from "./notifications/destinations.ts"
 import {
-  transferModelSettings,
-  transferModelShape,
-  validTransferModel,
-} from "./statistics/transfers.ts"
+  outlierModelSettings,
+  outlierModelShape,
+  validOutlierModel,
+} from "./statistics/outliers.ts"
 import {
   findingScope,
   type Hex,
@@ -148,12 +148,12 @@ const minimumDot = z
   .pipe(plancks)
 
 const monitorSchema = z.strictObject({
-  transferOutliers: z
+  balanceOutliers: z
     .strictObject({
-      ...transferModelShape,
+      ...outlierModelShape,
       notificationId: idSchema.optional(),
     })
-    .refine(validTransferModel)
+    .refine(validOutlierModel)
     .transform(({ notificationId, ...model }) => ({ model, notificationId }))
     .optional(),
   largeTransfers: z
@@ -471,7 +471,7 @@ export function validateConfig(
     }
   }
   for (const [index, { monitor }] of config.chains.entries()) {
-    if (monitor?.invariants.length === 0)
+    if (monitor?.invariants.length === 0 && !monitor.balanceOutliers)
       throw new ConfigurationError(
         `Missing invariants at chains.${index}.monitor`,
       )
@@ -499,7 +499,7 @@ export function validateConfig(
       )
   }
   for (const [index, chain] of config.chains.entries()) {
-    for (const name of ["largeTransfers", "transferOutliers"] as const) {
+    for (const name of ["largeTransfers", "balanceOutliers"] as const) {
       const detector = chain.monitor?.[name]
       if (!detector) continue
       const field = `chains.${index}.monitor.${name}`
@@ -658,15 +658,20 @@ export function notificationInvocation(
   )
 }
 
-export const monitorConfigSchema = z.strictObject({
-  rpc: rpcUrl,
-  statePath: absolutePath,
-  heartbeatTimeoutMs: milliseconds,
-  connectionTimeoutMs: milliseconds,
-  invariants: z.array(invariantSchema.extend({ module: absolutePath })).min(1),
-  largeTransferMinimum: plancks.optional(),
-  transferOutliers: transferModelSettings.optional(),
-})
+export const monitorConfigSchema = z
+  .strictObject({
+    rpc: rpcUrl,
+    statePath: absolutePath,
+    heartbeatTimeoutMs: milliseconds,
+    connectionTimeoutMs: milliseconds,
+    invariants: z.array(invariantSchema.extend({ module: absolutePath })),
+    largeTransferMinimum: plancks.optional(),
+    balanceOutliers: outlierModelSettings.optional(),
+  })
+  .refine(
+    ({ invariants, balanceOutliers }) =>
+      invariants.length > 0 || balanceOutliers !== undefined,
+  )
 
 export type MonitorConfig = z.output<typeof monitorConfigSchema>
 
@@ -687,8 +692,8 @@ export function monitorConfig(
     ),
     connectionTimeoutMs: chain.connectionTimeoutMs,
     invariants: chain.monitor.invariants,
-    ...(chain.monitor.transferOutliers && {
-      transferOutliers: chain.monitor.transferOutliers.model,
+    ...(chain.monitor.balanceOutliers && {
+      balanceOutliers: chain.monitor.balanceOutliers.model,
     }),
     ...(chain.monitor.largeTransfers && {
       largeTransferMinimum: chain.monitor.largeTransfers.minimumPlancks,

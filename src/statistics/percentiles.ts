@@ -27,6 +27,9 @@ export function distribution(
     return { percentile, samples: values.length, cutoff: cutoff.toString() }
 }
 
-export function exceeds(value: string, cutoff: Pick<Cutoff, "cutoff">) {
+export function exceeds(
+  value: bigint | string,
+  cutoff: Pick<Cutoff, "cutoff">,
+) {
   return BigInt(value) > BigInt(cutoff.cutoff)
 }

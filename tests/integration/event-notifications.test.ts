@@ -3,9 +3,10 @@ import { expect, test } from "bun:test"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { AccountId, Storage } from "@polkadot-api/substrate-bindings"
+import { AccountId, Blake2256, Storage } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
+import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { eventDecoder } from "../../src/chain/events.ts"
 import {
   assetHubGenesis,
@@ -266,7 +267,7 @@ async function relayTransferEncoder() {
     )
 }
 
-test("relay statistical bursts send once after a skipped scan and follow closing-block forks", async () => {
+test("all changed relay accounts feed balance outliers and fork corrections without event reads", async () => {
   const storage = chopsticksStorage()
   const layers = new Map<Hex, string>()
   const layer = (block: Hex) => {
@@ -285,29 +286,65 @@ test("relay statistical bursts send once after a skipped scan and follow closing
     join(root, ".papi/metadata/relay.scale"),
   ).bytes()
   node.base.metadata = toHex(metadata)
-  const { key } = eventDecoder(metadata)
-  const encodeTransfer = await relayTransferEncoder()
-  async function block(tag: number, parent: FixtureBlock, amount: bigint) {
+  const eventsKey = eventDecoder(metadata).key
+  const accountCodec = new StorageCodecs().get(
+    { metadata, metadataHash: toHex(Blake2256(metadata)) },
+    "System",
+    "Account",
+  )
+  const address = (id: number) => AccountId(0).dec(new Uint8Array(32).fill(id))
+  const key = (id: number) => accountCodec.key(address(id))
+  const { query } = await getTypedCodecs(relay)
+  const encode = (free: bigint, reserved = 0n) =>
+    toHex(
+      query.System.Account.value.enc({
+        nonce: 0,
+        providers: 1,
+        consumers: 0,
+        sufficients: 0,
+        data: { free, reserved, frozen: 0n, flags: 0n },
+      }),
+    )
+  await storage.overlay(
+    "balances-base",
+    [
+      [key(1), encode(1000n)],
+      [key(2), encode(20n)],
+      [key(4), encode(50n)],
+    ],
+    "common",
+  )
+  layers.set(node.base.hash, "balances-base")
+  async function block(
+    tag: number,
+    parent: FixtureBlock,
+    rows: [Hex, Hex | null][],
+  ) {
     const next = node.block(tag, parent)
     next.metadata = node.base.metadata
-    await storage.overlay(
-      next.hash,
-      [[key, encodeTransfer(amount)]],
-      layer(parent.hash),
-    )
+    await storage.overlay(next.hash, rows, layer(parent.hash))
     layers.set(next.hash, next.hash)
     return next
   }
   const training: FixtureBlock[] = []
   let next = node.base
   for (let tag = 2; tag <= 7; tag++) {
-    next = await block(tag, next, 10n)
+    next = await block(tag, next, [
+      [key(1), encode(1000n - 10n * BigInt(tag - 1))],
+    ])
     training.push(next)
   }
-  const spike = await block(8, next, 99n)
-  const end = await block(9, spike, 10n)
-  const alternative = await block(10, next, 10n)
-  const replacement = await block(11, alternative, 10n)
+  const spike = await block(8, next, [
+    [key(1), encode(841n)],
+    [key(2), null],
+    [key(3), encode(30n)],
+    [key(4), encode(30n, 20n)],
+  ])
+  const end = await block(9, spike, [[key(1), encode(831n)]])
+  const alternate = await block(10, next, [[key(1), encode(930n)]])
+  const skipped = await block(11, end, [[key(1), encode(731n)]])
+  const jump = await block(12, skipped, [[key(1), encode(631n)]])
+  const unchanged = await block(13, jump, [])
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "fellow-outlier-service-"))
   const config = join(directory, "config.ts")
@@ -328,7 +365,7 @@ test("relay statistical bursts send once after a skipped scan and follow closing
           label: "Relay",
           rpc: `ws://127.0.0.1:${server.port}`,
           monitor: {
-            transferOutliers: {
+            balanceOutliers: {
               windowBlocks: 2,
               trainingWindows: 3,
               sizePercentile: "50",
@@ -337,12 +374,6 @@ test("relay statistical bursts send once after a skipped scan and follow closing
               maxTrainingLagBlocks: 2,
               notificationId: "ops",
             },
-            invariants: [
-              {
-                module: join(root, "tests/fixtures/accounting-invariant.ts"),
-                checks: [{ id: "fixture-accounting" }],
-              },
-            ],
           },
         },
       ],
@@ -365,41 +396,67 @@ test("relay statistical bursts send once after a skipped scan and follow closing
       }
     })
     core = new Database(join(directory, "agent.sqlite"), { readonly: true })
+    const hasFacts = (block: FixtureBlock, branch: string) =>
+      Boolean(
+        monitor
+          ?.query("SELECT 1 FROM outlier_blocks WHERE hash=? AND branch=?")
+          .get(block.hash, branch),
+      )
     for (const selected of training) {
       node.announce(selected)
       node.select(selected)
+      await until(`selected training block #${selected.number}`, () =>
+        hasFacts(selected, "selected"),
+      )
       node.finalize(selected)
-      await until(`training block #${selected.number}`, () =>
-        Boolean(
-          monitor
-            ?.query(
-              "SELECT 1 FROM outlier_blocks WHERE hash=? AND branch='finalized'",
-            )
-            .get(selected.hash),
-        ),
+      await until(`finalized training block #${selected.number}`, () =>
+        hasFacts(selected, "finalized"),
       )
     }
     node.announce(spike)
+    node.select(spike)
+    await until(
+      "three account changes",
+      () => deliveredNotifications(core).length === 3,
+    )
+    const balances = deliveredNotifications(core).map(({ notice }) =>
+      "outlier" in notice ? notice.outlier : undefined,
+    )
+    expect(balances).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "balance-change",
+          account: address(1),
+          before: "940",
+          after: "841",
+        }),
+        expect.objectContaining({
+          kind: "balance-change",
+          account: address(2),
+          before: "20",
+          after: "0",
+        }),
+        expect.objectContaining({
+          kind: "balance-change",
+          account: address(3),
+          before: "0",
+          after: "30",
+        }),
+      ]),
+    )
     node.announce(end)
     node.select(end)
-    await until("live burst", () => deliveredNotifications(core).length === 1)
-    const [initial] = deliveredNotifications(core)
-    expect(initial?.notice).toMatchObject({
+    await until("live burst", () => deliveredNotifications(core).length === 4)
+    expect(deliveredNotifications(core).at(-1)?.notice).toMatchObject({
       change: "initial",
       source: { hash: end.hash },
       outlier: {
-        kind: "transfer-burst",
-        count: { cutoff: "2", value: "2" },
-        volume: { cutoff: "20", value: "109" },
+        kind: "balance-burst",
+        count: { cutoff: "2", value: "4" },
+        decreases: { cutoff: "20", value: "129" },
         baseline: { start: 1, end: { number: 6, hash: next.hash } },
       },
     })
-    const recovered = core
-      .query<{ live: number }, [Hex]>(
-        "SELECT json_extract(payload,'$.live') AS live FROM observations WHERE json_extract(payload,'$.source.hash')=? AND json_extract(payload,'$.outlier.kind')='transfer-size'",
-      )
-      .get(spike.hash)
-    expect(recovered).toEqual({ live: 0 })
     const status = await operatorStatus(await loadConfig(config), relayGenesis)
     expect(status.chains[0]?.checkpoint?.outliers).toMatchObject({
       window: {
@@ -408,30 +465,85 @@ test("relay statistical bursts send once after a skipped scan and follow closing
         model: { size: { cutoff: "10" }, burst: { volume: { cutoff: "20" } } },
       },
       counts: [
-        { detector: "transfer-burst", branch: "selected", count: 1 },
-        { detector: "transfer-size", branch: "selected", count: 1 },
+        { detector: "balance-burst", branch: "selected", count: 1 },
+        { detector: "balance-change", branch: "selected", count: 3 },
       ],
     })
     child.kill("SIGTERM")
     await child.exited
-    node.select(replacement)
+    node.select(alternate)
     child = launchCli(config, log)
     await until(
-      "orphan correction",
-      () => deliveredNotifications(core).length === 2,
+      "orphan corrections",
+      () => deliveredNotifications(core).length === 8,
     )
     node.announce(spike)
     node.announce(end)
     node.select(end)
     await until(
-      "reinstatement",
-      () => deliveredNotifications(core).length === 3,
+      "reinstatements",
+      () => deliveredNotifications(core).length === 12,
     )
     expect(
       deliveredNotifications(core).map(
         ({ notice }) => "change" in notice && notice.change,
       ),
-    ).toEqual(["initial", "orphaned", "reinstated"])
+    ).toEqual([
+      ...Array(4).fill("initial"),
+      ...Array(4).fill("orphaned"),
+      ...Array(4).fill("reinstated"),
+    ])
+    node.announce(skipped)
+    node.announce(jump)
+    node.select(jump)
+    await until(
+      "jump committed",
+      () =>
+        monitor
+          ?.query<{ hash: Hex }, []>(
+            "SELECT json_extract(best,'$.block.hash') AS hash FROM monitor_checkpoint",
+          )
+          .get()?.hash === jump.hash,
+    )
+    expect(
+      monitor
+        ?.query("SELECT COUNT(*) AS count FROM outlier_blocks WHERE height > ?")
+        .get(end.number),
+    ).toEqual({ count: 0 })
+    node.finalize(jump)
+    await until(
+      "jump finalized",
+      () =>
+        monitor
+          ?.query<{ hash: Hex }, []>(
+            "SELECT json_extract(finalized,'$.hash') AS hash FROM monitor_checkpoint",
+          )
+          .get()?.hash === jump.hash,
+    )
+    node.announce(unchanged)
+    node.select(unchanged)
+    await until("zero-change block", () => hasFacts(unchanged, "selected"))
+    expect(
+      monitor
+        ?.query<{ facts: string }, [Hex]>(
+          "SELECT facts FROM outlier_blocks WHERE hash=?",
+        )
+        .get(unchanged.hash)?.facts,
+    ).toBe(JSON.stringify({ amounts: [], count: 0, volume: "0" }))
+    const afterGap = await operatorStatus(
+      await loadConfig(config),
+      relayGenesis,
+    )
+    expect(afterGap.chains[0]?.checkpoint?.outliers?.window?.model).toEqual({
+      reason: "coverage-gap",
+    })
+    expect(
+      node.requests.some(({ params }) =>
+        JSON.stringify(params).includes(eventsKey),
+      ),
+    ).toBe(false)
+  } catch (cause) {
+    throw new Error(await log.text(), { cause })
   } finally {
     child.kill("SIGTERM")
     await child.exited

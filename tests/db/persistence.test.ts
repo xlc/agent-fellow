@@ -127,7 +127,11 @@ function load(repo: StateRepository, at: BlockRef, rows: StorageChange[]) {
   return generation
 }
 
-function coldStart(repo: StateRepository, rows: StorageChange[] = []) {
+function coldStart(
+  repo: StateRepository,
+  rows: StorageChange[] = [],
+  outlierSettings?: typeof sizeModel,
+) {
   const generation = load(repo, base, rows)
   return repo.activateGeneration({
     expected: repo.readCheckpoint(),
@@ -138,6 +142,7 @@ function coldStart(repo: StateRepository, rows: StorageChange[] = []) {
     path: [],
     observations: [],
     results: [],
+    outlierSettings,
   })
 }
 
@@ -216,30 +221,9 @@ const sizeModel = {
   maxTrainingLagBlocks: 0,
 }
 
-function scanStatistics(
-  repo: StateRepository,
-  block: BlockRef,
-  amounts: string[],
-) {
-  return repo.recordEventScan(
-    repo.readCheckpoint(),
-    {
-      hash: block.hash,
-      height: block.number,
-      branch: "selected",
-      minimum: null,
-      live: true,
-      matches: [],
-      error: null,
-      retryAt: null,
-    },
-    amounts.map((amount, index) => ({
-      amount,
-      index,
-      from: "Alice",
-      to: "Bob",
-      phase: { type: "Initialization" },
-    })),
+function balanceChanges(...amounts: bigint[]) {
+  return new Map(
+    amounts.map((after, i) => [`account-${i}`, { before: 0n, after }]),
   )
 }
 
@@ -247,6 +231,8 @@ function extendMonitor(
   repo: StateRepository,
   parent: BlockRef,
   block: BlockRef,
+  balances?: ReturnType<typeof balanceChanges>,
+  outlierSettings?: typeof sizeModel,
 ) {
   const expected = repo.readCheckpoint()
   const finalized = expected.active?.finalized
@@ -256,30 +242,29 @@ function extendMonitor(
     anchor: parent,
     best: head(block),
     finalized,
-    path: [edge(head(parent), block, [])],
+    path: parent.hash === block.hash ? [] : [edge(head(parent), block, [])],
     changes: [],
     results: [],
+    balanceChanges: balances,
+    outlierSettings,
   })
 }
 
 test("a window-width change leaves the alignment gap unscored and trains from its facts", () => {
   const fixture = openFixture()
   let { repo } = fixture
-  coldStart(repo)
-  repo.configureOutliers({ ...sizeModel, windowBlocks: 2 })
+  coldStart(repo, [], { ...sizeModel, windowBlocks: 2 })
   const one = next(base, 2)
-  extendMonitor(repo, base, one)
-  scanStatistics(repo, one, ["1", "3"])
-  repo.configureOutliers({ ...sizeModel, windowBlocks: 3 })
+  extendMonitor(repo, base, one, balanceChanges(1n, 3n))
+  extendMonitor(repo, one, one, undefined, { ...sizeModel, windowBlocks: 3 })
   repo = fixture.reopen()
   let parent = one
   for (const id of [3, 4, 5]) {
     const block = next(parent, id)
-    extendMonitor(repo, parent, block)
-    const scanned = scanStatistics(repo, block, ["1", "3"])
+    const committed = extendMonitor(repo, parent, block, balanceChanges(1n, 3n))
     if (block.number === 3)
       repo.advanceFinality(
-        scanned,
+        committed,
         block,
         undefined,
         undefined,
@@ -306,21 +291,18 @@ test("a window-width change leaves the alignment gap unscored and trains from it
 test("compaction preserves a frozen model until finality rules out replacing its window", () => {
   const fixture = openFixture()
   let { repo } = fixture
-  coldStart(repo)
-  repo.configureOutliers(sizeModel)
+  coldStart(repo, [], sizeModel)
   const one = next(base, 2)
-  extendMonitor(repo, base, one)
-  const scanned = scanStatistics(repo, one, ["1", "3"])
-  repo.advanceFinality(scanned, one, undefined, undefined, [
+  const committed = extendMonitor(repo, base, one, balanceChanges(1n, 3n))
+  repo.advanceFinality(committed, one, undefined, undefined, [
     { hash: one.hash, branch: "finalized" },
   ])
   const two = next(one, 3)
-  extendMonitor(repo, one, two)
-  scanStatistics(repo, two, ["4"])
+  extendMonitor(repo, one, two, balanceChanges(4n))
   const three = next(two, 4)
   extendMonitor(repo, two, three)
   extendMonitor(repo, three, next(three, 5))
-  repo.compactEventScans()
+  repo.compactFindings()
   repo = fixture.reopen()
   const other = next(one, 6)
   repo.commitTransition({
@@ -332,8 +314,8 @@ test("compaction preserves a frozen model until finality rules out replacing its
     changes: [],
     results: [],
     eventBranches: [{ hash: two.hash, branch: "orphaned" }],
+    balanceChanges: balanceChanges(5n),
   })
-  scanStatistics(repo, other, ["5"])
   expect(pending(repo).at(-1)).toMatchObject({
     source: { hash: other.hash },
     outlier: { scoringStart: 2, size: { cutoff: "1" } },

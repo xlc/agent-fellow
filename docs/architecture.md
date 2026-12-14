@@ -66,6 +66,12 @@ Use `bestBlockChanged` from `chainHead_v1_follow` to select the target and retai
 
 Declare child-trie dependencies with their child identifiers. The monitor allows child-trie watches only on Polkadot Asset Hub, identified by its genesis hash. On other chains, checks with child-trie dependencies report `unsupported`. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
 
+### Native balance outliers
+
+An opted-in balance model adds the complete `System.Account` prefix to the chain's storage watch. It compares touched accounts with the verified parent state under the same storage layout. Missing rows at either endpoint contribute zero. An observed block with no balance changes contributes zero activity. Skipped blocks and incompatible layouts leave holes in training coverage. Changes to `free + reserved` are net state movements and can include fees, rewards, issuance and other balance mutations.
+
+Commit samples, findings, corrected branch states and their outbox receipts with the state checkpoint. Fit each scoring window from complete finalized samples and keep its cutoff fixed across forks. Balance receipts use the notification-only occurrence lifecycle, with genesis, detector, source block and account identifying an individual change. The independent fixed DOT transfer policy uses event reads.
+
 ### Forks and rollback
 
 1. Find the common ancestor of the applied best head and the replacement best head, including switches at the same height or to a shorter branch.

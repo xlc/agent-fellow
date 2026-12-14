@@ -157,9 +157,9 @@ export async function repairMonitor(
   signal.throwIfAborted()
   const chain = config.chains.find((entry) => entry.genesis === genesis)
   if (!chain?.monitor) throw new Error("Select a configured monitor genesis")
-  if (chain.monitor.largeTransfers || chain.monitor.transferOutliers)
+  if (chain.monitor.largeTransfers || chain.monitor.balanceOutliers)
     throw new Error(
-      "Transfer event monitoring requires a paired backup restore",
+      "Transfer or balance outlier monitoring requires a paired backup restore",
     )
   const projected = monitorConfig(config, chain)
   const path = projected.statePath
@@ -178,7 +178,7 @@ export async function repairMonitor(
         .get(genesis)
     )
       throw new Error(
-        "Transfer event monitoring requires a paired backup restore",
+        "Transfer or balance outlier monitoring requires a paired backup restore",
       )
     const latest = latestMonitorReceipt(core, genesis)
     if (!latest) throw new Error("No monitor receipts require repair")

@@ -9,7 +9,7 @@ import {
   percentileSchema,
 } from "./percentiles.ts"
 
-export const transferModelShape = {
+export const outlierModelShape = {
   windowBlocks: z.int().positive(),
   trainingWindows: z.int().positive(),
   sizePercentile: percentileSchema.optional(),
@@ -18,8 +18,8 @@ export const transferModelShape = {
   maxTrainingLagBlocks: z.int().nonnegative(),
 }
 
-export function validTransferModel(
-  settings: z.output<z.ZodObject<typeof transferModelShape>>,
+export function validOutlierModel(
+  settings: z.output<z.ZodObject<typeof outlierModelShape>>,
 ) {
   return (
     (settings.sizePercentile !== undefined ||
@@ -37,13 +37,13 @@ export function validTransferModel(
   )
 }
 
-export const transferModelSettings = z
-  .strictObject(transferModelShape)
-  .refine(validTransferModel)
+export const outlierModelSettings = z
+  .strictObject(outlierModelShape)
+  .refine(validOutlierModel)
 
-export type TransferModelSettings = z.output<typeof transferModelSettings>
+export type OutlierModelSettings = z.output<typeof outlierModelSettings>
 
-export const baseUnitAmountSchema = z.string().regex(/^(?:0|[1-9][0-9]{0,63})$/)
+export const baseUnitAmountSchema = z.string().regex(/^(?:0|[1-9][0-9]*)$/)
 export const cutoffSchema = z.strictObject({
   percentile: percentileSchema,
   samples: z.int().positive(),
@@ -55,8 +55,8 @@ export const baselineSchema = z.strictObject({
   end: blockIdentitySchema,
 })
 export type Baseline = z.output<typeof baselineSchema>
-export type TransferFacts = { amounts: string[]; count: number; volume: string }
-export type BlockFacts = TransferFacts & z.output<typeof blockIdentitySchema>
+export type OutlierFacts = { amounts: string[]; count: number; volume: string }
+export type BlockFacts = OutlierFacts & z.output<typeof blockIdentitySchema>
 type BurstCutoffs = { count: Cutoff; volume: Cutoff }
 export type Limits = {
   baseline: Baseline
@@ -67,18 +67,17 @@ export type ModelSnapshot =
   | Limits
   | { reason: "warming-up" | "coverage-gap" | "stale" | "insufficient-tail" }
 
-export function transferFacts(
-  transfers: readonly { amount: string }[],
-): TransferFacts {
+/** Fit sizes from absolute changes and bursts from count and total decreases. */
+export function outlierFacts(deltas: Iterable<bigint>): OutlierFacts {
   const amounts: string[] = []
-  let volume = 0n
-  for (const { amount } of transfers) {
-    const value = BigInt(amount)
-    if (value === 0n) continue
-    amounts.push(amount)
-    volume += value
+  let decreases = 0n
+  for (const delta of deltas) {
+    if (delta === 0n) continue
+    const magnitude = delta < 0n ? -delta : delta
+    amounts.push(magnitude.toString())
+    if (delta < 0n) decreases += magnitude
   }
-  return { amounts, count: amounts.length, volume: volume.toString() }
+  return { amounts, count: amounts.length, volume: decreases.toString() }
 }
 
 export function windowStart(height: number, width: number) {
@@ -97,7 +96,7 @@ export function completeRange(
 }
 
 export function windowTotals(
-  rows: readonly Pick<TransferFacts, "count" | "volume">[],
+  rows: readonly Pick<OutlierFacts, "count" | "volume">[],
 ) {
   let count = 0n
   let volume = 0n
@@ -111,7 +110,7 @@ export function windowTotals(
 function trainingRange(
   scoringStart: number,
   finalized: number,
-  settings: TransferModelSettings,
+  settings: OutlierModelSettings,
 ) {
   const end =
     Math.floor(Math.min(scoringStart - 1, finalized) / settings.windowBlocks) *
@@ -122,8 +121,8 @@ function trainingRange(
   }
 }
 
-export function fitTransferModel(
-  settings: TransferModelSettings,
+export function fitOutlierModel(
+  settings: OutlierModelSettings,
   revision: string,
   scoringStart: number,
   finalized: number,

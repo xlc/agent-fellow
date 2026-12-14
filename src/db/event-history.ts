@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm"
 import type { Hex } from "../types.ts"
 import type { DatabaseConnection } from "./connection.ts"
 import { eventProgress, eventScans } from "./monitor-schema.ts"
@@ -69,7 +69,7 @@ export class EventHistory {
       this.db
         .update(eventScans)
         .set({ branch })
-        .where(eq(eventScans.hash, hash))
+        .where(and(eq(eventScans.hash, hash), ne(eventScans.branch, branch)))
         .returning()
         .all(),
     )

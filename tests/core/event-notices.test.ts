@@ -54,7 +54,7 @@ function settings(
   withStatistics = false,
   withRelay = false,
 ) {
-  const transferOutliers = {
+  const balanceOutliers = {
     sizePercentile: "99.5",
     windowBlocks: 10,
     trainingWindows: 10,
@@ -77,7 +77,7 @@ function settings(
           rpc: "ws://localhost:9944",
           monitor: {
             largeTransfers: { minimumDot: "1", notificationId },
-            ...(withStatistics && { transferOutliers }),
+            ...(withStatistics && { balanceOutliers }),
             invariants,
           },
         },
@@ -87,7 +87,7 @@ function settings(
                 genesis: relayGenesis,
                 label: "Relay",
                 rpc: "ws://localhost:9945",
-                monitor: { transferOutliers, invariants },
+                monitor: { balanceOutliers, invariants },
               },
             ]
           : []),
@@ -273,9 +273,11 @@ function statisticalFrame(
     ...envelope,
     id: `statistical-${sequence}`,
     outlier: {
-      kind: "transfer-size",
+      kind: "balance-change",
       scoringStart: 40,
-      transfer,
+      account: transfer.from,
+      before: transfer.amount,
+      after: "0",
       baseline: {
         revision: "test",
         start: 1,
@@ -324,10 +326,12 @@ test("statistical notices and corrections require readiness from their own chain
     genesis: relayGenesis,
     notice: { change: "initial" },
   })
-  expect(renderNotification(relayNotice).split("\n").slice(0, 3)).toEqual([
-    "Native transfer outlier",
+  expect(renderNotification(relayNotice).split("\n").slice(0, 5)).toEqual([
+    "Native balance change outlier",
     `Relay ${relayGenesis}`,
-    "12500000000 base units (cutoff 10000000000 base units)",
+    "Account Alice",
+    "Balance changed from 12500000000 to 0 base units",
+    "Magnitude cutoff 10000000000 base units",
   ])
   expect(claimNotification(core, 7, readyRelay)).toBeNull()
   expect(

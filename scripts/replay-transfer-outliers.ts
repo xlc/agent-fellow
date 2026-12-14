@@ -2,18 +2,18 @@ import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { nativeTransferSchema } from "../src/chain/event-evidence.ts"
-import { exceeds } from "../src/statistics/percentiles.ts"
 import {
   type BlockFacts,
   completeRange,
   exceedsBurst,
-  fitTransferModel,
+  fitOutlierModel,
   type ModelSnapshot,
-  transferFacts,
-  transferModelSettings,
+  outlierFacts,
+  outlierModelSettings,
   windowStart,
   windowTotals,
-} from "../src/statistics/transfers.ts"
+} from "../src/statistics/outliers.ts"
+import { exceeds } from "../src/statistics/percentiles.ts"
 import { hashSchema } from "../src/types.ts"
 
 const [historyPath, settingsPath, holdout, fixed, madMultiplier] =
@@ -33,9 +33,7 @@ if (
   throw new Error(
     "Usage: bun scripts/replay-transfer-outliers.ts <history.ndjson> <settings.json> [holdout-height] [fixed-base-units] [log-mad-multiplier]",
   )
-const settings = transferModelSettings.parse(
-  await Bun.file(settingsPath).json(),
-)
+const settings = outlierModelSettings.parse(await Bun.file(settingsPath).json())
 if (
   holdoutHeight !== undefined &&
   settings.burstPercentile &&
@@ -108,7 +106,7 @@ for await (const line of input) {
     const expired = history.findIndex((block) => block.number >= retainFrom)
     if (expired < 0) history.length = 0
     else if (expired > 0) history.splice(0, expired)
-    model = fitTransferModel(
+    model = fitOutlierModel(
       settings,
       "replay",
       start,
@@ -166,7 +164,7 @@ for await (const line of input) {
     continue
   }
   day.blocks++
-  const facts = transferFacts(row.transfers)
+  const facts = outlierFacts(row.transfers.map(({ amount }) => -BigInt(amount)))
   history.push({ ...facts, hash: row.hash, number: row.number })
   if (fixedCutoff !== undefined)
     day.fixed += row.transfers.filter(

@@ -52,21 +52,23 @@ function eventDetails(notice: EventNotice) {
     }
   }
   const { outlier } = notice
-  const burst = outlier.kind === "transfer-burst"
-  const name = burst ? "Native transfer burst" : "Native transfer outlier"
+  const burst = outlier.kind === "balance-burst"
+  const name = burst
+    ? "Native balance activity burst"
+    : "Native balance change outlier"
   const lines = burst
     ? [
         `Blocks #${outlier.scoringStart}–#${source.number}`,
-        `Transfers ${outlier.count.value} (cutoff ${outlier.count.cutoff})`,
-        `Volume ${baseUnits(outlier.volume.value)} (cutoff ${baseUnits(outlier.volume.cutoff)})`,
+        `Account balance changes ${outlier.count.value} (cutoff ${outlier.count.cutoff})`,
+        `Total decreases ${baseUnits(outlier.decreases.value)} (cutoff ${baseUnits(outlier.decreases.cutoff)})`,
         `Observed block ${blockLabel(source)}`,
       ]
-    : transferDetails(
-        outlier.transfer,
-        source,
-        `cutoff ${baseUnits(outlier.size.cutoff)}`,
-        baseUnits,
-      )
+    : [
+        `Account ${singleLine(outlier.account, 256)}`,
+        `Balance changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
+        `Magnitude cutoff ${baseUnits(outlier.size.cutoff)}`,
+        `Observed block ${blockLabel(source)}`,
+      ]
   lines.push(
     `Baseline #${outlier.baseline.start}–#${outlier.baseline.end.number}`,
   )

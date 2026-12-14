@@ -6,7 +6,7 @@ import {
   type EventOccurrence,
   eventEvidence,
   matchedEvent,
-  occurrenceIndex,
+  occurrenceKey,
 } from "../chain/event-evidence.ts"
 import { applyIncident } from "../core/incidents.ts"
 import {
@@ -112,7 +112,7 @@ export function latestEvent(core: DatabaseConnection, event: EventOccurrence) {
         sql`json_extract(${observations.payload},'$.kind')='event'`,
         sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
         sql`coalesce(json_extract(${observations.payload},'$.outlier.kind'),'large-transfer')=${detectorId(event)}`,
-        sql`coalesce(json_extract(${observations.payload},'$.transfer.index'),json_extract(${observations.payload},'$.outlier.transfer.index'),-1)=${occurrenceIndex(event) ?? -1}`,
+        sql`coalesce(json_extract(${observations.payload},'$.transfer.index'),json_extract(${observations.payload},'$.outlier.account'),-1)=${occurrenceKey(event) ?? -1}`,
       ),
     )
     .orderBy(desc(observations.sequence))

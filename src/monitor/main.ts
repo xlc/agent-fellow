@@ -22,16 +22,10 @@ export async function followSelectedHeads(
   const signal = AbortSignal.any([session.signal, stop.signal])
   const writer = new MonitorTransitions(repo, source, registry, config)
   const events =
-    config.largeTransferMinimum === undefined && !config.transferOutliers
+    config.largeTransferMinimum === undefined
       ? undefined
-      : new EventScanner(
-          repo,
-          source,
-          config.largeTransferMinimum,
-          Boolean(config.transferOutliers),
-        )
+      : new EventScanner(repo, source, config.largeTransferMinimum)
   let scan: AbortController | undefined
-  let outliersConfigured = false
   const buffer = new BestHeadBuffer(source)
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
@@ -76,27 +70,21 @@ export async function followSelectedHeads(
     for (;;) {
       signal.throwIfAborted()
       if (!buffer.pending && !finalityDirty) {
-        if (!outliersConfigured) {
-          repo.configureOutliers(config.transferOutliers)
-          outliersConfigured = true
-        }
+        let scanned = false
         if (events) {
           scan = new AbortController()
-          const scanned = await events.scan(
+          const checkpoint = await events.scan(
             AbortSignal.any([signal, scan.signal]),
           )
           scan = undefined
-          if (scanned && scanned.sequence > published) publishReady(scanned)
-          // Make room for statistics during catch-up, even when every scan finds work.
-          if (
-            buffer.pending ||
-            finalityDirty ||
-            repo.compactEventScans() ||
-            scanned
-          ) {
-            await Bun.sleep(0)
-            continue
-          }
+          if (checkpoint && checkpoint.sequence > published)
+            publishReady(checkpoint)
+          scanned = checkpoint !== undefined
+        }
+        if (buffer.pending || finalityDirty) continue
+        if (repo.compactFindings() || scanned) {
+          await Bun.sleep(0)
+          continue
         }
         // Reclaim one batch at a time until caught up, yielding to incoming heads between batches.
         if (
@@ -157,7 +145,10 @@ export async function followSelectedHeads(
 
 const startMonitor: MonitorWork = async (session) => {
   const { config, repo, signal } = session
-  const registry = new InvariantRegistry(await loadInvariants(config))
+  const registry = new InvariantRegistry(
+    await loadInvariants(config),
+    Boolean(config.balanceOutliers),
+  )
   const { active } = repo.readCheckpoint()
   // Drain previous cold imports before pinning a head and starting its evaluation deadline.
   if (!active)

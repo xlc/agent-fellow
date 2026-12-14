@@ -1,3 +1,4 @@
+import { accountBalances } from "../chain/account-balances.ts"
 import { StorageCodecs } from "../chain/codecs.ts"
 import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import { checkSignal } from "../chain/rpc.ts"
@@ -71,7 +72,10 @@ function declare(
 /** Declarations and codecs survive reconstruction of the reactive cache. */
 export class InvariantRegistry {
   readonly #codecs = new StorageCodecs()
-  constructor(readonly checks: readonly LoadedInvariant[]) {}
+  constructor(
+    readonly checks: readonly LoadedInvariant[],
+    private readonly watchBalances = false,
+  ) {}
   async prepareAt(
     genesis: Hex,
     pin: PinnedBlock,
@@ -125,8 +129,12 @@ export class InvariantRegistry {
         watches.add(plan.data)
       } else watches.add(retained)
     }
+    const accounts = this.watchBalances
+      ? accountBalances(runtime.installed, this.#codecs)
+      : undefined
+    if (accounts) watches.add({ keys: [], mainTriePrefixes: [accounts.prefix] })
     const watch = mergeWatches(watches)
-    return { runtime, checks, watch, registry: this }
+    return { runtime, checks, watch, accounts, registry: this }
   }
 }
 export type PreparedInvariants = ReturnType<InvariantRegistry["prepare"]>

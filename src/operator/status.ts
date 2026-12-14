@@ -6,7 +6,7 @@ import { findKnownIssue } from "../core/known-issues.ts"
 import { hasTable, readDatabaseSnapshot } from "../db/connection.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
-import type { ModelSnapshot } from "../statistics/transfers.ts"
+import type { ModelSnapshot } from "../statistics/outliers.ts"
 import { type CheckOutcome, type Hex, hashSchema } from "../types.ts"
 
 type CheckResult = {
@@ -97,7 +97,11 @@ function readTransferCoverage(db: Database, best: BlockRef | null) {
   }
 }
 
-function readOutlierStatus(db: Database, best: BlockRef | null) {
+function readOutlierStatus(
+  db: Database,
+  best: BlockRef | null,
+  balanceLayout: string | null,
+) {
   if (!best || !hasTable(db, "outlier_windows")) return
   const row = db
     .query<
@@ -124,7 +128,22 @@ function readOutlierStatus(db: Database, best: BlockRef | null) {
      WHERE b.height BETWEEN ?1 AND ?2 GROUP BY detector,b.branch ORDER BY detector,b.branch`,
     )
     .all(Math.max(1, best.number - 99), best.number)
+  const head = db
+    .query<{ enabled: number; sampled: number }, [number, string]>(
+      `SELECT coalesce((SELECT settings IS NOT NULL FROM outlier_policies
+         WHERE start<=?1 ORDER BY start DESC LIMIT 1),0) AS enabled,
+         EXISTS(SELECT 1 FROM outlier_blocks WHERE hash=?2) AS sampled`,
+    )
+    .get(best.number, best.hash)
+  const coverage = !balanceLayout
+    ? "unsupported"
+    : head?.sampled
+      ? "sampled"
+      : head?.enabled
+        ? "gap"
+        : "waiting for policy activation"
   return {
+    coverage,
     window: row && { ...row, model: JSON.parse(row.model) as ModelSnapshot },
     counts,
   }
@@ -138,12 +157,13 @@ function readMonitor(path: string, genesis: string) {
           genesis: string
           best: string | null
           finalized: string | null
+          balanceLayout: string | null
           sequence: number
           evaluationSequence: number
         },
         []
       >(
-        "SELECT genesis,json_extract(best, '$.block') AS best,finalized,sequence,evaluation_sequence AS evaluationSequence FROM monitor_checkpoint WHERE singleton=1",
+        "SELECT genesis,json_extract(best, '$.block') AS best,finalized,json_extract(best, '$.balanceLayout') AS balanceLayout,sequence,evaluation_sequence AS evaluationSequence FROM monitor_checkpoint WHERE singleton=1",
       )
       .get()
     if (!checkpoint) return null
@@ -175,7 +195,7 @@ function readMonitor(path: string, genesis: string) {
       ...(transferCoverage && { transferCoverage }),
       ...(hasTable(db, "outlier_policies") &&
         Boolean(db.query("SELECT 1 FROM outlier_policies LIMIT 1").get()) && {
-          outliers: readOutlierStatus(db, best),
+          outliers: readOutlierStatus(db, best, checkpoint.balanceLayout),
         }),
       pendingFrames:
         db
@@ -228,8 +248,8 @@ export async function operatorStatus(
             ? "routed"
             : "shadow",
         }),
-        ...(chain.monitor?.transferOutliers && {
-          outlierMode: chain.monitor.transferOutliers.notificationId
+        ...(chain.monitor?.balanceOutliers && {
+          outlierMode: chain.monitor.balanceOutliers.notificationId
             ? "routed"
             : "shadow",
         }),
@@ -409,7 +429,7 @@ export function formatOperatorStatus(
       const stats = checkpoint?.outliers
       const window = stats?.window
       lines.push(
-        `  Transfer outliers (${chain.outlierMode}) — ${window ? `blocks #${window.start}–#${window.end}` : "waiting for a scoring window"}`,
+        `  Balance outliers (${chain.outlierMode}) — ${window ? `blocks #${window.start}–#${window.end}` : "waiting for a scoring window"}`,
       )
       if (window) {
         const model = window.model
@@ -421,21 +441,20 @@ export function formatOperatorStatus(
           )
           if (model.size)
             lines.push(
-              `  Size cutoff ${model.size.cutoff} base units (${model.size.samples} transfers)`,
+              `  Size cutoff ${model.size.cutoff} base units (${model.size.samples} account changes)`,
             )
           else if (window.sizePercentile)
-            lines.push("  Transfer size unavailable (insufficient-tail)")
+            lines.push(
+              "  Balance change magnitude unavailable (insufficient-tail)",
+            )
           if (model.burst)
             lines.push(
-              `  Burst cutoffs ${model.burst.count.cutoff} transfers and ${model.burst.volume.cutoff} base units (${model.burst.count.samples} windows)`,
+              `  Burst cutoffs ${model.burst.count.cutoff} account changes and ${model.burst.volume.cutoff} base units in decreases (${model.burst.count.samples} windows)`,
             )
         }
       }
-      if (coverage?.oldestGap && !chain.transferMode) {
-        lines.push(
-          `  Oldest scan gap #${coverage.oldestGap.height} (${coverage.oldestGap.reason})`,
-        )
-      }
+      if (stats && stats.coverage !== "sampled")
+        lines.push(`  Best head balance coverage ${stats.coverage}`)
       for (const { detector, branch, count } of stats?.counts ?? [])
         lines.push(
           `  Retained recent ${detector} findings ${count} (${branch})`,

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { balanceChanges } from "../chain/account-balances.ts"
 import { TargetAncestry } from "../chain/ancestry.ts"
 import {
   type BlockRef,
@@ -8,6 +9,7 @@ import {
   type StorageChange,
 } from "../chain/source.ts"
 import type { MonitorConfig } from "../config.ts"
+import type { EventBranch } from "../db/event-history.ts"
 import type {
   FinalizedRepair,
   StateRepository,
@@ -27,8 +29,8 @@ import type {
   InvariantRegistry,
   PreparedInvariants,
 } from "../runtime/registry.ts"
+import type { OutlierModelSettings } from "../statistics/outliers.ts"
 import type { JsonValue } from "../types.ts"
-import { classifyEventScans } from "./event-scanner.ts"
 import type { HeadRun } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
 import { addressId } from "./prefix-index.ts"
@@ -41,6 +43,25 @@ import {
   UnusableRollback,
 } from "./synchronizer.ts"
 import { prepareStorage, type StorageUpdates } from "./transition.ts"
+
+async function classifyFindings(
+  repo: StateRepository,
+  ancestry: TargetAncestry,
+  previousFinality: number,
+  finality: number,
+): Promise<EventBranch[]> {
+  const changes = new Map<BlockRef["hash"], EventBranch>()
+  for (const finding of repo.provisionalFindings(previousFinality)) {
+    const branch = !(await ancestry.contains(finding))
+      ? "orphaned"
+      : finding.number <= finality
+        ? "finalized"
+        : "selected"
+    if (branch !== finding.branch)
+      changes.set(finding.hash, { hash: finding.hash, branch })
+  }
+  return [...changes.values()]
+}
 
 const emptyWatch = { keys: [], mainTriePrefixes: [] }
 
@@ -56,6 +77,7 @@ function context(block: BlockRef, prepared: PreparedInvariants): HeadContext {
     block,
     watch: prepared.watch,
     runtimes: descriptors(prepared).map(runtimeIdentity),
+    ...(prepared.accounts && { balanceLayout: prepared.accounts.layout }),
   }
 }
 
@@ -122,6 +144,7 @@ export async function prepareGeneration(
   registry: InvariantRegistry,
   batchSize: number,
   scanEvents = false,
+  outlierSettings?: OutlierModelSettings | null,
 ) {
   const finalized = source.getFinalizedHead()
   const prepare = (base: PinnedBlock) =>
@@ -134,6 +157,7 @@ export async function prepareGeneration(
       base,
       finalized,
       scanEvents,
+      outlierSettings,
     )
   // Pin the earlier block as the rollback baseline before the snapshot starts.
   return finalized.number >= run.pin.block.number
@@ -150,6 +174,7 @@ async function preparePinnedGeneration(
   base: PinnedBlock,
   initialFinality: BlockRef,
   scanEvents: boolean,
+  outlierSettings?: OutlierModelSettings | null,
 ) {
   const expected = repo.readCheckpoint()
   const { pin } = run
@@ -215,7 +240,7 @@ async function preparePinnedGeneration(
       }
     }
     const check = await confirmFinality(source, run, ancestry, initialFinality)
-    const eventBranches = await classifyEventScans(
+    const eventBranches = await classifyFindings(
       repo,
       ancestry,
       prior?.finalized.number ?? -1,
@@ -255,6 +280,7 @@ async function preparePinnedGeneration(
           orphans,
           eventBranches,
           scanEvents,
+          outlierSettings,
           syncEvent: prior
             ? { reason: "rebuild", from: prior.best.block, to: best }
             : undefined,
@@ -380,7 +406,7 @@ export class MonitorTransitions {
           return
         throw new ChainError("incomplete", "Conflicting finalized ancestry")
       }
-      const eventBranches = await classifyEventScans(
+      const eventBranches = await classifyFindings(
         repo,
         applied,
         old.number,
@@ -466,8 +492,8 @@ export class MonitorTransitions {
       run,
       registry,
       monitorLimits.snapshotBatchSize,
-      this.config.largeTransferMinimum !== undefined ||
-        Boolean(this.config.transferOutliers),
+      this.config.largeTransferMinimum !== undefined,
+      this.config.balanceOutliers ?? null,
     )
     return () => {
       const { runner, checkpoint } = activate()
@@ -545,7 +571,7 @@ export class MonitorTransitions {
         ancestry,
         active.finalized,
       )
-      const eventBranches = await classifyEventScans(
+      const eventBranches = await classifyFindings(
         repo,
         ancestry,
         active.finalized.number,
@@ -554,6 +580,10 @@ export class MonitorTransitions {
       return () => {
         try {
           check()
+          const { accounts } = prepared
+          const direct =
+            best.parentHash === anchor.block.hash &&
+            best.number === anchor.block.number + 1
           const { delta, results, observations } = current.settle(
             prepared,
             { blockHash: best.hash, covered: head.watch },
@@ -565,10 +595,13 @@ export class MonitorTransitions {
               previous,
             },
           )
+          const balances =
+            accounts && direct && accounts.layout === anchor.balanceLayout
+              ? balanceChanges(accounts, delta)
+              : undefined
           const next = settledObservations(registry, previous, observations)
           const observationUndo = observationDiff(next, previous)
           const path: StagedRollback[] = []
-          const direct = best.parentHash === anchor.block.hash
           if (anchor.block.hash !== best.hash) {
             path.push({
               kind: direct ? "direct" : "net",
@@ -615,9 +648,9 @@ export class MonitorTransitions {
             results,
             orphans,
             eventBranches,
-            scanEvents:
-              this.config.largeTransferMinimum !== undefined ||
-              Boolean(this.config.transferOutliers),
+            scanEvents: this.config.largeTransferMinimum !== undefined,
+            outlierSettings: this.config.balanceOutliers ?? null,
+            balanceChanges: balances,
             syncEvent: skipped
               ? {
                   reason: run.recovery ?? "reconcile",

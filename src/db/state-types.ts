@@ -1,3 +1,4 @@
+import type { AccountBalanceChanges } from "../chain/account-balances.ts"
 import type {
   BlockRef,
   RuntimeDescriptor,
@@ -5,6 +6,7 @@ import type {
   WatchPlan,
 } from "../chain/source.ts"
 import type { ResultFrame } from "../core/protocol.ts"
+import type { OutlierModelSettings } from "../statistics/outliers.ts"
 import type { Hex, JsonValue } from "../types.ts"
 import type { EventBranch } from "./event-history.ts"
 
@@ -20,6 +22,7 @@ export type HeadContext = {
   readonly block: BlockRef
   readonly watch: WatchPlan
   readonly runtimes: readonly RuntimeIdentity[]
+  readonly balanceLayout?: Hex
 }
 
 export type ActiveState = {
@@ -96,6 +99,8 @@ export type Evaluation = {
   readonly syncEvent?: SyncEvent
   readonly eventBranches?: readonly EventBranch[]
   readonly scanEvents?: boolean
+  readonly outlierSettings?: OutlierModelSettings | null
+  readonly balanceChanges?: AccountBalanceChanges
 }
 
 export type TransitionCommit = Evaluation & {

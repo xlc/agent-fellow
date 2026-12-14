@@ -6,6 +6,6 @@ exports[`a stopped monitor repair preserves receipts and replays an orphan corre
 
 exports[`a stopped monitor repair preserves receipts and replays an orphan correction after an interrupted install 3`] = `"Fixture interrupted after core commit"`;
 
-exports[`transfer coverage exposes a gap and requires paired restore even when disabled 1`] = `"Transfer event monitoring requires a paired backup restore"`;
+exports[`transfer coverage exposes a gap and requires paired restore even when disabled 1`] = `"Transfer or balance outlier monitoring requires a paired backup restore"`;
 
-exports[`transfer coverage exposes a gap and requires paired restore even when disabled 2`] = `"Transfer event monitoring requires a paired backup restore"`;
+exports[`transfer coverage exposes a gap and requires paired restore even when disabled 2`] = `"Transfer or balance outlier monitoring requires a paired backup restore"`;

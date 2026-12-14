@@ -2,25 +2,26 @@ import { Storage } from "@polkadot-api/substrate-bindings"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
 import { eventDecoder } from "../src/chain/events.ts"
-import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
 import { RuntimeReader, readRpcHeader } from "../src/chain/read-runtime.ts"
 import { bytes, fromHex } from "../src/chain/rpc.ts"
 import { ChainError } from "../src/chain/source.ts"
 import { finalizedBlocks } from "../src/governance/history.ts"
-import type { Hex } from "../src/types.ts"
+import { type Hex, hashSchema } from "../src/types.ts"
 
-const [endpoint, from, through] = process.argv.slice(2)
+const [endpoint, genesis, from, through] = process.argv.slice(2)
 const start = Number(from)
 const end = Number(through)
+const expectedGenesis = hashSchema.safeParse(genesis)
 if (
   !endpoint ||
+  !expectedGenesis.success ||
   !Number.isSafeInteger(start) ||
   !Number.isSafeInteger(end) ||
   start < 1 ||
   end < start
 )
   throw new Error(
-    "Usage: bun scripts/collect-transfer-history.ts <ws-rpc> <first-height> <last-height>",
+    "Usage: bun scripts/collect-transfer-history.ts <ws-rpc> <genesis-hash> <first-height> <last-height>",
   )
 
 const client = createClient(getWsProvider(endpoint))
@@ -49,8 +50,10 @@ let cached:
   | undefined
 try {
   const history = await finalizedBlocks(client, AbortSignal.timeout(15_000))
-  if (history.genesis !== assetHubGenesis || end > history.tip.number)
-    throw new Error("Expected a finalized Polkadot Asset Hub height range")
+  if (history.genesis !== expectedGenesis.data)
+    throw new Error("RPC genesis does not match the requested chain")
+  if (end > history.tip.number)
+    throw new Error("Expected a finalized height range")
   for (let number = start; number <= end; number++) {
     const signal = AbortSignal.timeout(15_000)
     let hash: Awaited<ReturnType<typeof history.hashAt>> = null

@@ -3,11 +3,14 @@ import { expect, test } from "bun:test"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Storage } from "@polkadot-api/substrate-bindings"
+import { AccountId, Storage } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
-import { assetHub } from "../../.papi/descriptors/dist/index.js"
+import { assetHub, relay } from "../../.papi/descriptors/dist/index.js"
 import { eventDecoder } from "../../src/chain/events.ts"
-import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import {
+  assetHubGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { loadConfig } from "../../src/config.ts"
@@ -244,7 +247,26 @@ test("the service delivers transfer notices and recovers skipped events after a 
   }
 }, 18_000)
 
-test("statistical bursts send once after a skipped scan and follow closing-block forks", async () => {
+async function relayTransferEncoder() {
+  const codecs = await getTypedCodecs(relay)
+  const from = AccountId(0).dec(new Uint8Array(32).fill(1))
+  const to = AccountId(0).dec(new Uint8Array(32).fill(2))
+  return (amount: bigint) =>
+    toHex(
+      codecs.query.System.Events.value.enc([
+        {
+          phase: { type: "ApplyExtrinsic", value: 2 },
+          event: {
+            type: "Balances",
+            value: { type: "Transfer", value: { from, to, amount } },
+          },
+          topics: [],
+        },
+      ]),
+    )
+}
+
+test("relay statistical bursts send once after a skipped scan and follow closing-block forks", async () => {
   const storage = chopsticksStorage()
   const layers = new Map<Hex, string>()
   const layer = (block: Hex) => {
@@ -257,19 +279,20 @@ test("statistical bursts send once after a skipped scan and follow closing-block
     page: (block, _trie, prefix, cursor, size) =>
       storage.page(layer(block), prefix, cursor, size),
   })
-  node.genesisHash = assetHubGenesis
+  node.genesisHash = relayGenesis
   layers.set(node.base.hash, "common")
   const metadata = await Bun.file(
-    join(root, ".papi/metadata/asset-hub.scale"),
+    join(root, ".papi/metadata/relay.scale"),
   ).bytes()
   node.base.metadata = toHex(metadata)
   const { key } = eventDecoder(metadata)
+  const encodeTransfer = await relayTransferEncoder()
   async function block(tag: number, parent: FixtureBlock, amount: bigint) {
     const next = node.block(tag, parent)
     next.metadata = node.base.metadata
     await storage.overlay(
       next.hash,
-      [[key, transferVector([amount])]],
+      [[key, encodeTransfer(amount)]],
       layer(parent.hash),
     )
     layers.set(next.hash, next.hash)
@@ -301,8 +324,8 @@ test("statistical bursts send once after a skipped scan and follow closing-block
       ...scriptRoute(notifier, "fixture-room"),
       chains: [
         {
-          genesis: assetHubGenesis,
-          label: "Asset Hub",
+          genesis: relayGenesis,
+          label: "Relay",
           rpc: `ws://127.0.0.1:${server.port}`,
           monitor: {
             transferOutliers: {
@@ -333,7 +356,7 @@ test("statistical bursts send once after a skipped scan and follow closing-block
     await until("statistical policy activated", () => {
       try {
         monitor ??= new Database(
-          join(directory, "chains", assetHubGenesis, "state.sqlite"),
+          join(directory, "chains", relayGenesis, "state.sqlite"),
           { readonly: true },
         )
         return Boolean(monitor.query("SELECT 1 FROM outlier_policies").get())
@@ -377,10 +400,7 @@ test("statistical bursts send once after a skipped scan and follow closing-block
       )
       .get(spike.hash)
     expect(recovered).toEqual({ live: 0 })
-    const status = await operatorStatus(
-      await loadConfig(config),
-      assetHubGenesis,
-    )
+    const status = await operatorStatus(await loadConfig(config), relayGenesis)
     expect(status.chains[0]?.checkpoint?.outliers).toMatchObject({
       window: {
         start: 7,
@@ -425,15 +445,16 @@ test("statistical bursts send once after a skipped scan and follow closing-block
 
 test("collects finalized transfers even when timestamp storage cannot be reported", async () => {
   const node = new RpcFixture()
-  node.genesisHash = assetHubGenesis
+  node.genesisHash = relayGenesis
   const metadata = await Bun.file(
-    join(root, ".papi/metadata/asset-hub.scale"),
+    join(root, ".papi/metadata/relay.scale"),
   ).bytes()
   const { key } = eventDecoder(metadata)
   node.base.metadata = toHex(metadata)
   const timestamp = bytes(Storage("Timestamp")("Now").enc())
+  const encodeTransfer = await relayTransferEncoder()
   const block = node.block(2, node.base, {
-    [key]: transferVector([42n]),
+    [key]: encodeTransfer(42n),
     [timestamp]: "0xffffffffffffffff",
   })
   block.metadata = node.base.metadata
@@ -446,6 +467,7 @@ test("collects finalized transfers even when timestamp storage cannot be reporte
         process.execPath,
         join(root, "scripts/collect-transfer-history.ts"),
         `ws://127.0.0.1:${server.port}`,
+        relayGenesis,
         "1",
         "1",
       ],
@@ -458,6 +480,7 @@ test("collects finalized transfers even when timestamp storage cannot be reporte
     ])
     if (status !== 0) throw new Error(`Collector exited ${status}: ${error}`)
     expect(JSON.parse(output)).toMatchObject({
+      genesis: relayGenesis,
       number: 1,
       hash: block.hash,
       timestamp: null,

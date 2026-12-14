@@ -503,7 +503,7 @@ export function validateConfig(
       const detector = chain.monitor?.[name]
       if (!detector) continue
       const field = `chains.${index}.monitor.${name}`
-      if (chain.genesis !== assetHubGenesis)
+      if (name === "largeTransfers" && chain.genesis !== assetHubGenesis)
         throw new ConfigurationError(`Asset Hub is required at ${field}`)
       if (
         detector.notificationId &&

@@ -18,16 +18,19 @@ function dot(plancks: string) {
   const padded = plancks.padStart(11, "0")
   const fraction = padded.slice(-10).replace(/0+$/, "")
   const whole = padded.slice(0, -10)
-  return fraction ? `${whole}.${fraction}` : whole
+  return `${fraction ? `${whole}.${fraction}` : whole} DOT`
 }
+
+const baseUnits = (amount: string) => `${amount} base units`
 
 function transferDetails(
   transfer: NativeTransfer,
   source: EventNotice["source"],
   threshold: string,
+  formatAmount: (amount: string) => string,
 ) {
   return [
-    `${dot(transfer.amount)} DOT (${threshold} DOT)`,
+    `${formatAmount(transfer.amount)} (${threshold})`,
     `From ${singleLine(transfer.from, 64)} to ${singleLine(transfer.to, 64)}`,
     `Observed block ${blockLabel(source)}`,
     `Event ${transfer.index}${transfer.phase.type === "ApplyExtrinsic" ? `, extrinsic ${transfer.phase.value}` : ""}`,
@@ -44,23 +47,25 @@ function eventDetails(notice: EventNotice) {
         notice.transfer,
         source,
         `minimum ${dot(notice.minimum)}`,
+        dot,
       ),
     }
   }
   const { outlier } = notice
   const burst = outlier.kind === "transfer-burst"
-  const name = burst ? "DOT transfer burst" : "DOT transfer outlier"
+  const name = burst ? "Native transfer burst" : "Native transfer outlier"
   const lines = burst
     ? [
         `Blocks #${outlier.scoringStart}–#${source.number}`,
         `Transfers ${outlier.count.value} (cutoff ${outlier.count.cutoff})`,
-        `Volume ${dot(outlier.volume.value)} DOT (cutoff ${dot(outlier.volume.cutoff)} DOT)`,
+        `Volume ${baseUnits(outlier.volume.value)} (cutoff ${baseUnits(outlier.volume.cutoff)})`,
         `Observed block ${blockLabel(source)}`,
       ]
     : transferDetails(
         outlier.transfer,
         source,
-        `cutoff ${dot(outlier.size.cutoff)}`,
+        `cutoff ${baseUnits(outlier.size.cutoff)}`,
+        baseUnits,
       )
   lines.push(
     `Baseline #${outlier.baseline.start}–#${outlier.baseline.end.number}`,

@@ -1,10 +1,10 @@
 import { z } from "zod"
+import { exceeds } from "../statistics/percentiles.ts"
 import {
   baselineSchema,
+  baseUnitAmountSchema,
   cutoffSchema,
-  exceeds,
   exceedsBurst,
-  planckAmount,
 } from "../statistics/transfers.ts"
 import { blockIdentitySchema, type Hex } from "../types.ts"
 
@@ -33,7 +33,7 @@ export const transferEvidenceSchema = eventSourceSchema.extend({
   minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
 })
 
-const metricSchema = cutoffSchema.extend({ value: planckAmount })
+const metricSchema = cutoffSchema.extend({ value: baseUnitAmountSchema })
 const outlierSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("transfer-size"),

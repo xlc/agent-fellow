@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
+import {
+  assetHubGenesis,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
@@ -14,6 +17,7 @@ import {
   openCoreDatabase,
 } from "../../src/db/core-repository.ts"
 import { actions, incidents } from "../../src/db/core-schema.ts"
+import { renderNotification } from "../../src/notifications/message.ts"
 
 const source = { hash: `0x${"ab".repeat(32)}`, number: 42 } as const
 const replacement = { hash: `0x${"cd".repeat(32)}`, number: 42 } as const
@@ -22,7 +26,7 @@ function frame(
   sequence: number,
   branch: EventFrame["branch"],
   live = true,
-): EventFrame {
+): Extract<EventFrame, { transfer: unknown }> {
   return {
     version: PROTOCOL_VERSION,
     genesis: assetHubGenesis,
@@ -48,7 +52,22 @@ function settings(
   notificationId?: string,
   destination = "ops",
   withStatistics = false,
+  withRelay = false,
 ) {
+  const transferOutliers = {
+    sizePercentile: "99.5",
+    windowBlocks: 10,
+    trainingWindows: 10,
+    minimumTail: 1,
+    maxTrainingLagBlocks: 10,
+    notificationId: "statistics",
+  }
+  const invariants = [
+    {
+      module: "checks/demo.ts",
+      checks: [{ id: "accounting", category: "accounting" as const }],
+    },
+  ]
   return validateConfig(
     {
       chains: [
@@ -58,24 +77,20 @@ function settings(
           rpc: "ws://localhost:9944",
           monitor: {
             largeTransfers: { minimumDot: "1", notificationId },
-            ...(withStatistics && {
-              transferOutliers: {
-                sizePercentile: "99.5",
-                windowBlocks: 10,
-                trainingWindows: 10,
-                minimumTail: 1,
-                maxTrainingLagBlocks: 10,
-                notificationId: "statistics",
-              },
-            }),
-            invariants: [
-              {
-                module: "checks/demo.ts",
-                checks: [{ id: "accounting", category: "accounting" }],
-              },
-            ],
+            ...(withStatistics && { transferOutliers }),
+            invariants,
           },
         },
+        ...(withRelay
+          ? [
+              {
+                genesis: relayGenesis,
+                label: "Relay",
+                rpc: "ws://localhost:9945",
+                monitor: { transferOutliers, invariants },
+              },
+            ]
+          : []),
       ],
       chatProviders: [
         {
@@ -110,8 +125,10 @@ test("transfer notices follow confirmed provider state through replay, uncertain
   }
   const config = settings("review")
   const [route] = config.notifications
-  const routed = { eventDelivery: { initialRoute: route } }
-  const shadow = { eventDelivery: {} }
+  const routed = {
+    eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute: route }],
+  } as const
+  const shadow = { eventDelivery: [{ genesis: assetHubGenesis }] } as const
   const claim = (now: number) => claimNotification(core, now, routed)?.request
   function accept(request: NonNullable<ReturnType<typeof claim>>, now: number) {
     finishNotification(
@@ -217,14 +234,44 @@ test("fixed and statistical findings on the same event retain independent routes
     },
   }
   const config = settings("review", "ops", true)
-  const [initialRoute, statisticalRoute] = config.notifications
+  const [fixedTransferRoute, statisticalRoute] = config.notifications
   const original = frame(1, "selected")
-  if (!("transfer" in original)) throw new Error("Expected fixed event fixture")
+  const statistical = statisticalFrame(2)
+
+  expect(handleResult(core, config, original, 1)).toBe(true)
+  expect(handleResult(core, config, statistical, 2)).toBe(true)
+  expect(handleResult(core, config, statistical, 3)).toBe(false)
+  const claimFixed = claimNotification(core, 4, {
+    eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute }],
+  })
+  expect(claimFixed?.request).toMatchObject({
+    destination: "ops",
+    notice: { transfer: original.transfer },
+  })
+  expect(
+    claimNotification(core, 5, {
+      eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute }],
+    }),
+  ).toBeNull()
+  const claimOutlier = claimNotification(core, 6, {
+    eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute }],
+  } as const)
+  expect(claimOutlier?.request).toMatchObject({
+    destination: "statistics-room",
+    notice: { outlier: statistical.outlier },
+  })
+  expect(core.db.select().from(incidents).all()).toEqual([])
+})
+
+function statisticalFrame(
+  sequence: number,
+  branch: EventFrame["branch"] = "selected",
+): Extract<EventFrame, { outlier: unknown }> {
+  const original = frame(sequence, branch)
   const { transfer, minimum: _minimum, ...envelope } = original
-  const statistical: EventFrame = {
+  return {
     ...envelope,
-    id: "statistical",
-    sequence: 2,
+    id: `statistical-${sequence}`,
     outlier: {
       kind: "transfer-size",
       scoringStart: 40,
@@ -237,26 +284,61 @@ test("fixed and statistical findings on the same event retain independent routes
       size: { samples: 1000, percentile: "99.5", cutoff: "10000000000" },
     },
   }
+}
 
-  expect(handleResult(core, config, original, 1)).toBe(true)
-  expect(handleResult(core, config, statistical, 2)).toBe(true)
-  expect(handleResult(core, config, statistical, 3)).toBe(false)
-  const claimFixed = claimNotification(core, 4, {
-    eventDelivery: { initialRoute },
+test("statistical notices and corrections require readiness from their own chain", () => {
+  using core = {
+    ...openCoreDatabase(":memory:"),
+    [Symbol.dispose]() {
+      this.close()
+    },
+  }
+  const config = settings("review", "ops", true, true)
+  const statisticalRoute = config.notifications.find(
+    ({ id }) => id === "statistics",
+  )
+  const initial = statisticalFrame(1)
+  const relay = { ...initial, genesis: relayGenesis } as const
+  handleResult(core, config, relay, 1)
+  handleResult(core, config, initial, 2)
+  const readyAssetHub = {
+    eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute }],
+  } as const
+  const readyRelay = {
+    eventDelivery: [{ genesis: relayGenesis, statisticalRoute }],
+  } as const
+  const assetHubNotice = claimNotification(core, 3, readyAssetHub)?.request
+  if (!assetHubNotice) throw new Error("Missing Asset Hub notice")
+  expect(assetHubNotice.genesis).toBe(assetHubGenesis)
+  finishNotification(
+    core,
+    assetHubNotice.attemptId,
+    { status: "delivered" },
+    undefined,
+    4,
+  )
+  handleResult(core, config, statisticalFrame(2, "orphaned"), 5)
+  const relayNotice = claimNotification(core, 6, readyRelay)?.request
+  if (!relayNotice) throw new Error("Missing relay notice")
+  expect(relayNotice).toMatchObject({
+    genesis: relayGenesis,
+    notice: { change: "initial" },
   })
-  expect(claimFixed?.request).toMatchObject({
-    destination: "ops",
-    notice: { transfer },
-  })
+  expect(renderNotification(relayNotice).split("\n").slice(0, 3)).toEqual([
+    "Native transfer outlier",
+    `Relay ${relayGenesis}`,
+    "12500000000 base units (cutoff 10000000000 base units)",
+  ])
+  expect(claimNotification(core, 7, readyRelay)).toBeNull()
   expect(
-    claimNotification(core, 5, { eventDelivery: { initialRoute } }),
-  ).toBeNull()
-  const claimOutlier = claimNotification(core, 6, {
-    eventDelivery: { statisticalRoute },
+    claimNotification(core, 8, {
+      eventDelivery: [{ genesis: assetHubGenesis }],
+    })?.request,
+  ).toMatchObject({
+    genesis: assetHubGenesis,
+    notice: {
+      change: "orphaned",
+      originalDeliveryId: assetHubNotice.deliveryId,
+    },
   })
-  expect(claimOutlier?.request).toMatchObject({
-    destination: "statistics-room",
-    notice: { outlier: statistical.outlier },
-  })
-  expect(core.db.select().from(incidents).all()).toEqual([])
 })

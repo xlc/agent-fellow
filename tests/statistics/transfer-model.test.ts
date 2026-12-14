@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
+import { distribution } from "../../src/statistics/percentiles.ts"
 import {
   type BlockFacts,
-  distribution,
   fitTransferModel,
   transferFacts,
   windowTotals,

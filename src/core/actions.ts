@@ -12,7 +12,7 @@ import {
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
 import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
-import { syncEventDelivery } from "./event-notices.ts"
+import { type EventRoutes, syncEventDelivery } from "./event-notices.ts"
 import { hasConfiguredSuppression } from "./known-issues.ts"
 
 const notificationEvidence = and(
@@ -20,44 +20,45 @@ const notificationEvidence = and(
   eq(observations.id, actions.evidence),
 )
 
-type Route = Pick<Notification, "id" | "providerId" | "destination">
-
 type NotificationScope = {
   blockedMonitors?: readonly Hex[]
-  eventDelivery?: {
-    initialRoute?: Route
-    statisticalRoute?: Route
-  }
+  eventDelivery?: readonly EventRoutes[]
 }
 
 function dispatchableNotifications({
   blockedMonitors = [],
-  eventDelivery,
+  eventDelivery = [],
 }: NotificationScope) {
   const belongsToIncident = isNotNull(actions.incidentId)
   const correction = eq(actions.kind, "correction")
-  const matchesRoute = (route?: Route) =>
-    route &&
+  const matchesRoute = (
+    route: NonNullable<EventRoutes["fixedTransferRoute"]>,
+  ) =>
     and(
       eq(actions.notificationProviderId, route.providerId),
       eq(actions.destination, route.destination),
       sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
     )
-  const eventSendAllowed =
-    eventDelivery &&
-    or(
-      correction,
-      eventDelivery.initialRoute &&
-        and(
-          eq(actions.ruleId, "large-transfer"),
-          matchesRoute(eventDelivery.initialRoute),
+  const eventSendAllowed = or(
+    ...eventDelivery.map(({ genesis, fixedTransferRoute, statisticalRoute }) =>
+      and(
+        eq(actions.genesis, genesis),
+        or(
+          correction,
+          fixedTransferRoute &&
+            and(
+              eq(actions.ruleId, "large-transfer"),
+              matchesRoute(fixedTransferRoute),
+            ),
+          statisticalRoute &&
+            and(
+              inArray(actions.ruleId, ["transfer-size", "transfer-burst"]),
+              matchesRoute(statisticalRoute),
+            ),
         ),
-      eventDelivery.statisticalRoute &&
-        and(
-          inArray(actions.ruleId, ["transfer-size", "transfer-burst"]),
-          matchesRoute(eventDelivery.statisticalRoute),
-        ),
-    )
+      ),
+    ),
+  )
   const monitorSendAllowed = blockedMonitors.length
     ? or(
         and(belongsToIncident, correction),

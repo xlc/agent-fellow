@@ -1,16 +1,19 @@
 import { z } from "zod"
 import { blockIdentitySchema } from "../types.ts"
 
-const percentile = z
-  .string()
-  .regex(/^(?:[1-9][0-9]?|0)(?:\.[0-9]{1,6})?$/)
-  .refine((value) => Number(value) > 0)
+import {
+  type Cutoff,
+  distribution,
+  exceeds,
+  percentileRank,
+  percentileSchema,
+} from "./percentiles.ts"
 
 export const transferModelShape = {
   windowBlocks: z.int().positive(),
   trainingWindows: z.int().positive(),
-  sizePercentile: percentile.optional(),
-  burstPercentile: percentile.optional(),
+  sizePercentile: percentileSchema.optional(),
+  burstPercentile: percentileSchema.optional(),
   minimumTail: z.int().positive(),
   maxTrainingLagBlocks: z.int().nonnegative(),
 }
@@ -23,7 +26,7 @@ export function validTransferModel(
       settings.burstPercentile !== undefined) &&
     (settings.burstPercentile === undefined ||
       (Number.isSafeInteger(settings.trainingWindows) &&
-        percentile.safeParse(settings.burstPercentile).success &&
+        percentileSchema.safeParse(settings.burstPercentile).success &&
         settings.trainingWindows -
           percentileRank(settings.trainingWindows, settings.burstPercentile) >=
           settings.minimumTail)) &&
@@ -40,11 +43,11 @@ export const transferModelSettings = z
 
 export type TransferModelSettings = z.output<typeof transferModelSettings>
 
-export const planckAmount = z.string().regex(/^(?:0|[1-9][0-9]{0,63})$/)
+export const baseUnitAmountSchema = z.string().regex(/^(?:0|[1-9][0-9]{0,63})$/)
 export const cutoffSchema = z.strictObject({
-  percentile,
+  percentile: percentileSchema,
   samples: z.int().positive(),
-  cutoff: planckAmount,
+  cutoff: baseUnitAmountSchema,
 })
 export const baselineSchema = z.strictObject({
   revision: z.string().min(1),
@@ -52,7 +55,6 @@ export const baselineSchema = z.strictObject({
   end: blockIdentitySchema,
 })
 export type Baseline = z.output<typeof baselineSchema>
-export type Cutoff = z.output<typeof cutoffSchema>
 export type TransferFacts = { amounts: string[]; count: number; volume: string }
 export type BlockFacts = TransferFacts & z.output<typeof blockIdentitySchema>
 type BurstCutoffs = { count: Cutoff; volume: Cutoff }
@@ -81,26 +83,6 @@ export function transferFacts(
 
 export function windowStart(height: number, width: number) {
   return height - ((height - 1) % width)
-}
-
-function percentileRank(samples: number, percentile: string) {
-  const [whole, fraction = ""] = percentile.split(".")
-  const numerator = BigInt(whole + fraction)
-  const denominator = 100n * 10n ** BigInt(fraction.length)
-  return Number((numerator * BigInt(samples) + denominator - 1n) / denominator)
-}
-
-export function distribution(
-  values: bigint[],
-  percentile: string,
-  minimumTail: number,
-): Cutoff | undefined {
-  const rank = percentileRank(values.length, percentile)
-  if (rank < 1 || values.length - rank < minimumTail) return
-  values.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  const cutoff = values[rank - 1]
-  if (cutoff !== undefined)
-    return { percentile, samples: values.length, cutoff: cutoff.toString() }
 }
 
 export function completeRange(
@@ -193,10 +175,6 @@ export function fitTransferModel(
     end: { hash: last.hash, number: last.number },
   }
   return { baseline, size, burst }
-}
-
-export function exceeds(value: string, cutoff: Cutoff) {
-  return BigInt(value) > BigInt(cutoff.cutoff)
 }
 
 export function exceedsBurst(

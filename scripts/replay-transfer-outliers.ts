@@ -2,11 +2,10 @@ import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { nativeTransferSchema } from "../src/chain/event-evidence.ts"
-import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
+import { exceeds } from "../src/statistics/percentiles.ts"
 import {
   type BlockFacts,
   completeRange,
-  exceeds,
   exceedsBurst,
   fitTransferModel,
   type ModelSnapshot,
@@ -32,7 +31,7 @@ if (
     (!Number.isFinite(Number(madMultiplier)) || Number(madMultiplier) <= 0))
 )
   throw new Error(
-    "Usage: bun scripts/replay-transfer-outliers.ts <history.ndjson> <settings.json> [holdout-height] [fixed-plancks] [log-mad-multiplier]",
+    "Usage: bun scripts/replay-transfer-outliers.ts <history.ndjson> <settings.json> [holdout-height] [fixed-base-units] [log-mad-multiplier]",
   )
 const settings = transferModelSettings.parse(
   await Bun.file(settingsPath).json(),
@@ -45,7 +44,7 @@ if (
   throw new Error("The holdout must start on a burst window boundary")
 const fixedCutoff = fixed === undefined ? undefined : BigInt(fixed)
 const record = z.object({
-  genesis: z.literal(assetHubGenesis),
+  genesis: hashSchema,
   number: z.int().positive(),
   hash: hashSchema.nullable(),
   parent: hashSchema.nullable(),
@@ -89,6 +88,8 @@ function median(values: number[]) {
 for await (const line of input) {
   if (!line.trim()) continue
   const row = record.parse(JSON.parse(line))
+  if (previous && row.genesis !== previous.genesis)
+    throw new Error("Replay input must contain exactly one chain")
   if (
     previous &&
     (row.number !== previous.number + 1 ||
@@ -230,15 +231,16 @@ for await (const line of input) {
     }
   }
 }
-if (!seen) throw new Error("History is empty")
+if (!previous) throw new Error("History is empty")
 if (
   holdoutHeight !== undefined &&
-  (holdoutHeight < availableFrom || holdoutHeight > (previous?.number ?? 0))
+  (holdoutHeight < availableFrom || holdoutHeight > previous.number)
 )
   throw new Error("The holdout must start within the recorded history")
 console.log(
   JSON.stringify({
     kind: "summary",
+    genesis: previous.genesis,
     blocks: seen,
     days: Object.fromEntries(days),
   }),

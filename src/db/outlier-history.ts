@@ -5,10 +5,10 @@ import type {
   NativeTransfer,
   TransferOutlier,
 } from "../chain/event-evidence.ts"
+import { exceeds } from "../statistics/percentiles.ts"
 import {
   type BlockFacts,
   completeRange,
-  exceeds,
   exceedsBurst,
   fitTransferModel,
   type TransferModelSettings,
@@ -73,6 +73,7 @@ export class OutlierHistory {
   configure(settings: TransferModelSettings | undefined, best: number) {
     const revision = settings
       ? createHash("sha256")
+          // The persisted seed identifies the transfer evidence format.
           .update(JSON.stringify(["native-dot-v1", settings]))
           .digest("hex")
       : "disabled"

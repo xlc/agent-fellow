@@ -1,7 +1,6 @@
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import { type Config, monitorConfig } from "../config.ts"
 import {
   latestMonitorReceipt,
@@ -14,6 +13,7 @@ import { createLogger, observeCoreLogs } from "../logger.ts"
 import type { StartService } from "../main.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
+import type { Hex } from "../types.ts"
 import {
   GovernanceDispatcher,
   type GovernanceTarget,
@@ -114,13 +114,13 @@ export async function startService(
     }
     blockedMonitors.add(chain.genesis)
   }
-  let transferMonitor: MonitorReadiness | undefined
+  const liveMonitors = new Map<Hex, MonitorReadiness>()
   const notifications = new NotificationDispatcher(
     core,
     config,
     matrix,
     [...blockedMonitors],
-    () => transferMonitor?.canSendEventNotices() ?? false,
+    (genesis) => liveMonitors.get(genesis)?.canSendEventNotices() ?? false,
   )
   const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
@@ -168,10 +168,8 @@ export async function startService(
               recordMonitorFinality(core, chain.genesis, frame.state)
               ready({ block, sequence })
               governance.ready(session, sequence)
-              if (chain.genesis === assetHubGenesis) {
-                transferMonitor = session
-                notifications.notify()
-              }
+              liveMonitors.set(chain.genesis, session)
+              notifications.notify()
               for (const result of suppressed.values()) {
                 if (
                   result.sequence === sequence &&

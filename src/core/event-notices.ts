@@ -4,25 +4,34 @@ import {
   eventEvidence,
   occurrenceIndex,
 } from "../chain/event-evidence.ts"
-import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
-import type { Config } from "../config.ts"
+import type { Config, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { actions } from "../db/core-schema.ts"
 import {
   type EventNotice,
   notificationDeliverySchema,
 } from "../notifications/protocol.ts"
+import type { Hex } from "../types.ts"
 import { queueDelivery } from "./alerts.ts"
 import type { ObservationEvent } from "./observations.ts"
 
-export function eventRoutes(config: Config) {
-  const chain = config.chains.find(({ genesis }) => genesis === assetHubGenesis)
+type Route = Pick<Notification, "id" | "providerId" | "destination">
+export type EventRoutes = {
+  genesis: Hex
+  fixedTransferRoute?: Route
+  statisticalRoute?: Route
+}
+
+export function eventRoutes(
+  config: Config,
+  chain: Config["chains"][number],
+): EventRoutes {
   const route = (id?: string) =>
     config.notifications.find((entry) => entry.id === id)
   return {
-    chain,
-    initialRoute: route(chain?.monitor?.largeTransfers?.notificationId),
-    statisticalRoute: route(chain?.monitor?.transferOutliers?.notificationId),
+    genesis: chain.genesis,
+    fixedTransferRoute: route(chain.monitor?.largeTransfers?.notificationId),
+    statisticalRoute: route(chain.monitor?.transferOutliers?.notificationId),
   }
 }
 
@@ -52,9 +61,12 @@ export function queueInitialEvent(
   event: ObservationEvent,
   now: number,
 ) {
-  const { chain, initialRoute, statisticalRoute } = eventRoutes(config)
-  const route = "outlier" in event ? statisticalRoute : initialRoute
-  if (!chain || !route || !event.live || chain.genesis !== event.genesis) return
+  if (!event.live) return
+  const chain = config.chains.find(({ genesis }) => genesis === event.genesis)
+  if (!chain) return
+  const { fixedTransferRoute, statisticalRoute } = eventRoutes(config, chain)
+  const route = "outlier" in event ? statisticalRoute : fixedTransferRoute
+  if (!route) return
   queueDelivery(
     core,
     {

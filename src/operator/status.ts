@@ -421,13 +421,13 @@ export function formatOperatorStatus(
           )
           if (model.size)
             lines.push(
-              `  Size cutoff ${model.size.cutoff} plancks (${model.size.samples} transfers)`,
+              `  Size cutoff ${model.size.cutoff} base units (${model.size.samples} transfers)`,
             )
           else if (window.sizePercentile)
             lines.push("  Transfer size unavailable (insufficient-tail)")
           if (model.burst)
             lines.push(
-              `  Burst cutoffs ${model.burst.count.cutoff} transfers and ${model.burst.volume.cutoff} plancks (${model.burst.count.samples} windows)`,
+              `  Burst cutoffs ${model.burst.count.cutoff} transfers and ${model.burst.volume.cutoff} base units (${model.burst.count.samples} windows)`,
             )
         }
       }

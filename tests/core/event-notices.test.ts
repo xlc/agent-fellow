@@ -44,7 +44,11 @@ function frame(
   }
 }
 
-function settings(notificationId?: string, destination = "ops") {
+function settings(
+  notificationId?: string,
+  destination = "ops",
+  withStatistics = false,
+) {
   return validateConfig(
     {
       chains: [
@@ -54,6 +58,16 @@ function settings(notificationId?: string, destination = "ops") {
           rpc: "ws://localhost:9944",
           monitor: {
             largeTransfers: { minimumDot: "1", notificationId },
+            ...(withStatistics && {
+              transferOutliers: {
+                sizePercentile: "99.5",
+                windowBlocks: 10,
+                trainingWindows: 10,
+                minimumTail: 1,
+                maxTrainingLagBlocks: 10,
+                notificationId: "statistics",
+              },
+            }),
             invariants: [
               {
                 module: "checks/demo.ts",
@@ -70,7 +84,18 @@ function settings(notificationId?: string, destination = "ops") {
           command: { runtime: "bun", entry: "ops.ts" },
         },
       ],
-      notifications: [{ id: "review", providerId: "ops", destination }],
+      notifications: [
+        { id: "review", providerId: "ops", destination },
+        ...(withStatistics
+          ? [
+              {
+                id: "statistics",
+                providerId: "ops",
+                destination: "statistics-room",
+              },
+            ]
+          : []),
+      ],
     },
     ".",
   )
@@ -182,4 +207,56 @@ test("recovered and shadow matches are recorded without an action or source-bloc
   handleResult(core, settings("review"), frame(3, "orphaned"))
   handleResult(core, settings("review"), frame(4, "selected"))
   expect(core.db.select().from(actions).all()).toEqual([])
+})
+
+test("fixed and statistical findings on the same event retain independent routes and receipt identities", () => {
+  using core = {
+    ...openCoreDatabase(":memory:"),
+    [Symbol.dispose]() {
+      this.close()
+    },
+  }
+  const config = settings("review", "ops", true)
+  const [initialRoute, statisticalRoute] = config.notifications
+  const original = frame(1, "selected")
+  if (!("transfer" in original)) throw new Error("Expected fixed event fixture")
+  const { transfer, minimum: _minimum, ...envelope } = original
+  const statistical: EventFrame = {
+    ...envelope,
+    id: "statistical",
+    sequence: 2,
+    outlier: {
+      kind: "transfer-size",
+      scoringStart: 40,
+      transfer,
+      baseline: {
+        revision: "test",
+        start: 1,
+        end: { ...replacement, number: 39 },
+      },
+      size: { samples: 1000, percentile: "99.5", cutoff: "10000000000" },
+    },
+  }
+
+  expect(handleResult(core, config, original, 1)).toBe(true)
+  expect(handleResult(core, config, statistical, 2)).toBe(true)
+  expect(handleResult(core, config, statistical, 3)).toBe(false)
+  const claimFixed = claimNotification(core, 4, {
+    eventDelivery: { initialRoute },
+  })
+  expect(claimFixed?.request).toMatchObject({
+    destination: "ops",
+    notice: { transfer },
+  })
+  expect(
+    claimNotification(core, 5, { eventDelivery: { initialRoute } }),
+  ).toBeNull()
+  const claimOutlier = claimNotification(core, 6, {
+    eventDelivery: { statisticalRoute },
+  })
+  expect(claimOutlier?.request).toMatchObject({
+    destination: "statistics-room",
+    notice: { outlier: statistical.outlier },
+  })
+  expect(core.db.select().from(incidents).all()).toEqual([])
 })

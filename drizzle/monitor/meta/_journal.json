@@ -29,6 +29,13 @@
       "when": 1797164425943,
       "tag": "0003_event_scan_compaction",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797218432021,
+      "tag": "0004_transfer_outliers",
+      "breakpoints": true
     }
   ]
 }

@@ -18,7 +18,7 @@ import {
   recoverNotifications,
 } from "./actions.ts"
 import { issueForResult } from "./chat-commands.ts"
-import { eventRoute } from "./event-notices.ts"
+import { eventRoutes } from "./event-notices.ts"
 import {
   runBundledNotification,
   runPlainNotification,
@@ -63,7 +63,7 @@ function bundledInvocation(
 export class NotificationDispatcher {
   #wake: (() => void) | undefined
   #delivering = false
-  readonly #eventRoute
+  readonly #eventRoutes
 
   constructor(
     private readonly core: DatabaseConnection,
@@ -72,7 +72,7 @@ export class NotificationDispatcher {
     private readonly blockedMonitors: readonly Hex[] = [],
     private readonly eventsReady = () => false,
   ) {
-    this.#eventRoute = eventRoute(config)?.route
+    this.#eventRoutes = eventRoutes(config)
   }
 
   notify() {
@@ -219,9 +219,7 @@ export class NotificationDispatcher {
   #deliveryScope() {
     return {
       blockedMonitors: this.blockedMonitors,
-      eventDelivery: this.eventsReady()
-        ? { initialRoute: this.#eventRoute }
-        : undefined,
+      eventDelivery: this.eventsReady() ? this.#eventRoutes : undefined,
     }
   }
 }

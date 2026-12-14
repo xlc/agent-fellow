@@ -1,5 +1,8 @@
 import { z } from "zod"
-import { transferEvidenceSchema } from "../chain/event-evidence.ts"
+import {
+  outlierEvidenceSchema,
+  transferEvidenceSchema,
+} from "../chain/event-evidence.ts"
 import { blockIdentitySchema, hashSchema, idSchema } from "../types.ts"
 
 const receipt = z.strictObject({ messageId: z.string().min(1) })
@@ -10,7 +13,7 @@ const branch = z.discriminatedUnion("kind", [
     replacement: blockIdentitySchema,
   }),
 ])
-const notice = z.discriminatedUnion("kind", [
+const incidentNotice = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("alert"),
     resultId: idSchema,
@@ -28,11 +31,16 @@ const notice = z.discriminatedUnion("kind", [
     originalReceipt: receipt.optional(),
     replacement: blockIdentitySchema,
   }),
-  transferEvidenceSchema.extend({
-    kind: z.literal("event"),
-    change: z.enum(["initial", "orphaned", "reinstated"]),
-    originalDeliveryId: idSchema.optional(),
-  }),
+])
+const eventNotice = {
+  kind: z.literal("event"),
+  change: z.enum(["initial", "orphaned", "reinstated"]),
+  originalDeliveryId: idSchema.optional(),
+}
+const notice = z.union([
+  incidentNotice,
+  transferEvidenceSchema.extend(eventNotice),
+  outlierEvidenceSchema.extend(eventNotice),
 ])
 
 const delivery = z.strictObject({

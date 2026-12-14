@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, notInArray, or, sql } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm"
 import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { latestEvent } from "../db/core-repository.ts"
@@ -20,10 +20,13 @@ const notificationEvidence = and(
   eq(observations.id, actions.evidence),
 )
 
+type Route = Pick<Notification, "id" | "providerId" | "destination">
+
 type NotificationScope = {
   blockedMonitors?: readonly Hex[]
   eventDelivery?: {
-    initialRoute?: Pick<Notification, "id" | "providerId" | "destination">
+    initialRoute?: Route
+    statisticalRoute?: Route
   }
 }
 
@@ -33,15 +36,28 @@ function dispatchableNotifications({
 }: NotificationScope) {
   const belongsToIncident = isNotNull(actions.incidentId)
   const correction = eq(actions.kind, "correction")
-  const route = eventDelivery?.initialRoute
-  const matchesRoute =
+  const matchesRoute = (route?: Route) =>
     route &&
     and(
       eq(actions.notificationProviderId, route.providerId),
       eq(actions.destination, route.destination),
       sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
     )
-  const eventSendAllowed = eventDelivery && or(correction, matchesRoute)
+  const eventSendAllowed =
+    eventDelivery &&
+    or(
+      correction,
+      eventDelivery.initialRoute &&
+        and(
+          eq(actions.ruleId, "large-transfer"),
+          matchesRoute(eventDelivery.initialRoute),
+        ),
+      eventDelivery.statisticalRoute &&
+        and(
+          inArray(actions.ruleId, ["transfer-size", "transfer-burst"]),
+          matchesRoute(eventDelivery.statisticalRoute),
+        ),
+    )
   const monitorSendAllowed = blockedMonitors.length
     ? or(
         and(belongsToIncident, correction),

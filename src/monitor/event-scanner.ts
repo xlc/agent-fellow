@@ -1,4 +1,5 @@
 import { TargetAncestry } from "../chain/ancestry.ts"
+import type { NativeTransfer } from "../chain/event-evidence.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
 import type { EventBranch, EventScan } from "../db/event-history.ts"
 import type { StateRepository } from "../db/state-repository.ts"
@@ -28,7 +29,8 @@ export class EventScanner {
   constructor(
     private readonly repo: StateRepository,
     private readonly source: StateSource,
-    private readonly minimum: string,
+    private readonly minimum?: string,
+    private readonly statistics = false,
   ) {}
 
   async scan(caller: AbortSignal) {
@@ -61,12 +63,13 @@ export class EventScanner {
       hash: target.hash,
       height: target.number,
       branch: target.number <= finalized.number ? "finalized" : "selected",
-      minimum: this.minimum,
+      minimum: this.minimum ?? null,
       live: target.hash === best.hash,
       matches: [],
       error: null,
       retryAt: null,
     }
+    let transfers: NativeTransfer[] | undefined
     try {
       const block =
         target.hash === best.hash
@@ -77,10 +80,14 @@ export class EventScanner {
           "incomplete",
           "Event scan header does not match its height",
         )
-      const transfers = await this.source.nativeTransfers(block, signal)
+      transfers = await this.source.nativeTransfers(block, signal)
       signal.throwIfAborted()
-      const minimum = BigInt(this.minimum)
-      scan.matches = transfers.filter(({ amount }) => BigInt(amount) >= minimum)
+      if (this.minimum !== undefined) {
+        const minimum = BigInt(this.minimum)
+        scan.matches = transfers.filter(
+          ({ amount }) => BigInt(amount) >= minimum,
+        )
+      }
     } catch (error) {
       if (caller.aborted) return
       scan.live = false
@@ -88,7 +95,11 @@ export class EventScanner {
       scan.retryAt = now + monitorLimits.eventRetryMs
     }
     if (caller.aborted || best.hash !== this.source.getBestHead().hash) return
-    return this.repo.recordEventScan(expected, scan)
+    return this.repo.recordEventScan(
+      expected,
+      scan,
+      this.statistics ? transfers : undefined,
+    )
   }
 
   private async target(

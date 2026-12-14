@@ -1,5 +1,11 @@
 import { z } from "zod"
-import { blockIdentitySchema } from "../types.ts"
+import {
+  baselineSchema,
+  cutoffSchema,
+  exceeds,
+  planckAmount,
+} from "../statistics/transfers.ts"
+import { blockIdentitySchema, type Hex } from "../types.ts"
 
 export const eventPhaseSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ApplyExtrinsic"), value: z.int().nonnegative() }),
@@ -7,7 +13,7 @@ export const eventPhaseSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("Finalization") }),
 ])
 
-const nativeTransferSchema = z.strictObject({
+export const nativeTransferSchema = z.strictObject({
   index: z.int().nonnegative(),
   phase: eventPhaseSchema,
   from: z.string().min(1).max(64),
@@ -16,9 +22,76 @@ const nativeTransferSchema = z.strictObject({
 })
 export type NativeTransfer = z.output<typeof nativeTransferSchema>
 
-export const transferEvidenceSchema = z.strictObject({
+const eventSourceSchema = z.strictObject({
   source: blockIdentitySchema,
-  transfer: nativeTransferSchema,
-  minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
   branch: z.enum(["selected", "orphaned", "finalized"]),
 })
+
+export const transferEvidenceSchema = eventSourceSchema.extend({
+  transfer: nativeTransferSchema,
+  minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
+})
+
+const metricSchema = cutoffSchema.extend({ value: planckAmount })
+const outlierSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("transfer-size"),
+    baseline: baselineSchema,
+    scoringStart: z.int().positive(),
+    transfer: nativeTransferSchema,
+    size: cutoffSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("transfer-burst"),
+    baseline: baselineSchema,
+    scoringStart: z.int().positive(),
+    count: metricSchema,
+    volume: metricSchema,
+  }),
+])
+export type TransferOutlier = z.output<typeof outlierSchema>
+
+export const outlierEvidenceSchema = eventSourceSchema.extend({
+  outlier: outlierSchema,
+})
+
+export type EventEvidence =
+  | z.output<typeof transferEvidenceSchema>
+  | z.output<typeof outlierEvidenceSchema>
+export type EventOccurrence = EventEvidence & { genesis: Hex }
+
+export function detectorId(event: EventEvidence) {
+  return "outlier" in event ? event.outlier.kind : "large-transfer"
+}
+
+export function occurrenceIndex(event: EventEvidence): number | null {
+  if ("transfer" in event) return event.transfer.index
+  return event.outlier.kind === "transfer-size"
+    ? event.outlier.transfer.index
+    : null
+}
+
+export function matchedEvent(event: EventEvidence) {
+  if ("transfer" in event)
+    return BigInt(event.transfer.amount) >= BigInt(event.minimum)
+  const outlier = event.outlier
+  if (
+    outlier.baseline.start > outlier.baseline.end.number ||
+    outlier.baseline.end.number >= outlier.scoringStart ||
+    outlier.scoringStart > event.source.number
+  )
+    return false
+  if (outlier.kind === "transfer-size")
+    return exceeds(outlier.transfer.amount, outlier.size)
+  return (
+    exceeds(outlier.count.value, outlier.count) ||
+    exceeds(outlier.volume.value, outlier.volume)
+  )
+}
+
+export function eventEvidence(event: EventEvidence): EventEvidence {
+  const { source, branch } = event
+  return "outlier" in event
+    ? { source, branch, outlier: event.outlier }
+    : { source, branch, transfer: event.transfer, minimum: event.minimum }
+}

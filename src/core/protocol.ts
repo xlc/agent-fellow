@@ -1,5 +1,8 @@
 import { z } from "zod"
-import { transferEvidenceSchema } from "../chain/event-evidence.ts"
+import {
+  outlierEvidenceSchema,
+  transferEvidenceSchema,
+} from "../chain/event-evidence.ts"
 import { monitorConfigSchema } from "../config.ts"
 import {
   blockIdentitySchema,
@@ -33,7 +36,26 @@ const resultSchema = z
     return frame.runtime !== null && frame.branch !== null
   })
 
-const monitorFrameSchema = z.discriminatedUnion("kind", [
+const eventEnvelope = {
+  ...envelope,
+  ...checkpoint,
+  kind: z.literal("event"),
+  id: idSchema,
+  live: z.boolean(),
+}
+const eventFrameSchema = z
+  .union([
+    transferEvidenceSchema.extend(eventEnvelope),
+    outlierEvidenceSchema.extend(eventEnvelope),
+  ])
+  .refine(
+    ({ source, block, branch }) =>
+      branch === "orphaned" ||
+      source.number < block.number ||
+      sameBlock(source, block),
+  )
+
+const otherMonitorFrameSchema = z.discriminatedUnion("kind", [
   resultSchema,
   z.strictObject({
     ...envelope,
@@ -42,20 +64,6 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     orphanedResultId: idSchema,
   }),
-  transferEvidenceSchema
-    .extend({
-      ...envelope,
-      ...checkpoint,
-      kind: z.literal("event"),
-      id: idSchema,
-      live: z.boolean(),
-    })
-    .refine(
-      ({ source, block, branch }) =>
-        branch === "orphaned" ||
-        source.number < block.number ||
-        sameBlock(source, block),
-    ),
   z.strictObject({
     ...envelope,
     kind: z.literal("health"),
@@ -80,6 +88,8 @@ const monitorFrameSchema = z.discriminatedUnion("kind", [
     phase: z.enum(["started", "finished"]),
   }),
 ])
+
+const monitorFrameSchema = z.union([otherMonitorFrameSchema, eventFrameSchema])
 
 const coreFrameSchema = z.discriminatedUnion("kind", [
   z.strictObject({

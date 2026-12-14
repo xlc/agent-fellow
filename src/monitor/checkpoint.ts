@@ -466,7 +466,8 @@ export class MonitorTransitions {
       run,
       registry,
       monitorLimits.snapshotBatchSize,
-      this.config.largeTransferMinimum !== undefined,
+      this.config.largeTransferMinimum !== undefined ||
+        Boolean(this.config.transferOutliers),
     )
     return () => {
       const { runner, checkpoint } = activate()
@@ -614,7 +615,9 @@ export class MonitorTransitions {
             results,
             orphans,
             eventBranches,
-            scanEvents: this.config.largeTransferMinimum !== undefined,
+            scanEvents:
+              this.config.largeTransferMinimum !== undefined ||
+              Boolean(this.config.transferOutliers),
             syncEvent: skipped
               ? {
                   reason: run.recovery ?? "reconcile",

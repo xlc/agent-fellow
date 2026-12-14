@@ -22,10 +22,16 @@ export async function followSelectedHeads(
   const signal = AbortSignal.any([session.signal, stop.signal])
   const writer = new MonitorTransitions(repo, source, registry, config)
   const events =
-    config.largeTransferMinimum === undefined
+    config.largeTransferMinimum === undefined && !config.transferOutliers
       ? undefined
-      : new EventScanner(repo, source, config.largeTransferMinimum)
+      : new EventScanner(
+          repo,
+          source,
+          config.largeTransferMinimum,
+          Boolean(config.transferOutliers),
+        )
   let scan: AbortController | undefined
+  let outliersConfigured = false
   const buffer = new BestHeadBuffer(source)
   buffer.observe(source.getBestObservation())
   let wake = Promise.withResolvers<void>()
@@ -70,6 +76,10 @@ export async function followSelectedHeads(
     for (;;) {
       signal.throwIfAborted()
       if (!buffer.pending && !finalityDirty) {
+        if (!outliersConfigured) {
+          repo.configureOutliers(config.transferOutliers)
+          outliersConfigured = true
+        }
         if (events) {
           scan = new AbortController()
           const scanned = await events.scan(
@@ -77,11 +87,12 @@ export async function followSelectedHeads(
           )
           scan = undefined
           if (scanned && scanned.sequence > published) publishReady(scanned)
+          // Make room for statistics during catch-up, even when every scan finds work.
           if (
-            scanned ||
             buffer.pending ||
             finalityDirty ||
-            repo.compactEventScans()
+            repo.compactEventScans() ||
+            scanned
           ) {
             await Bun.sleep(0)
             continue

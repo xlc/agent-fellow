@@ -9,6 +9,11 @@ import {
   validateChatDestination,
 } from "./notifications/destinations.ts"
 import {
+  transferModelSettings,
+  transferModelShape,
+  validTransferModel,
+} from "./statistics/transfers.ts"
+import {
   findingScope,
   type Hex,
   hashSchema,
@@ -143,6 +148,14 @@ const minimumDot = z
   .pipe(plancks)
 
 const monitorSchema = z.strictObject({
+  transferOutliers: z
+    .strictObject({
+      ...transferModelShape,
+      notificationId: idSchema.optional(),
+    })
+    .refine(validTransferModel)
+    .transform(({ notificationId, ...model }) => ({ model, notificationId }))
+    .optional(),
   largeTransfers: z
     .strictObject({ minimumDot, notificationId: idSchema.optional() })
     .transform(({ minimumDot, notificationId }) => ({
@@ -486,15 +499,20 @@ export function validateConfig(
       )
   }
   for (const [index, chain] of config.chains.entries()) {
-    const detector = chain.monitor?.largeTransfers
-    if (!detector) continue
-    const field = `chains.${index}.monitor.largeTransfers`
-    if (chain.genesis !== assetHubGenesis)
-      throw new ConfigurationError(`Asset Hub is required at ${field}`)
-    if (detector.notificationId && !notifications.has(detector.notificationId))
-      throw new ConfigurationError(
-        `Unknown notification at ${field}.notificationId`,
+    for (const name of ["largeTransfers", "transferOutliers"] as const) {
+      const detector = chain.monitor?.[name]
+      if (!detector) continue
+      const field = `chains.${index}.monitor.${name}`
+      if (chain.genesis !== assetHubGenesis)
+        throw new ConfigurationError(`Asset Hub is required at ${field}`)
+      if (
+        detector.notificationId &&
+        !notifications.has(detector.notificationId)
       )
+        throw new ConfigurationError(
+          `Unknown notification at ${field}.notificationId`,
+        )
+    }
   }
   for (const [index, forwarding] of config.logForwarding.entries()) {
     const field = `logForwarding.${index}`
@@ -647,6 +665,7 @@ export const monitorConfigSchema = z.strictObject({
   connectionTimeoutMs: milliseconds,
   invariants: z.array(invariantSchema.extend({ module: absolutePath })).min(1),
   largeTransferMinimum: plancks.optional(),
+  transferOutliers: transferModelSettings.optional(),
 })
 
 export type MonitorConfig = z.output<typeof monitorConfigSchema>
@@ -668,6 +687,9 @@ export function monitorConfig(
     ),
     connectionTimeoutMs: chain.connectionTimeoutMs,
     invariants: chain.monitor.invariants,
+    ...(chain.monitor.transferOutliers && {
+      transferOutliers: chain.monitor.transferOutliers.model,
+    }),
     ...(chain.monitor.largeTransfers && {
       largeTransferMinimum: chain.monitor.largeTransfers.minimumPlancks,
     }),

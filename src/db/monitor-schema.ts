@@ -1,3 +1,12 @@
+import type { TransferOutlier } from "../chain/event-evidence.ts"
+import type {
+  ModelSnapshot,
+  TransferFacts,
+  TransferModelSettings,
+} from "../statistics/transfers.ts"
+
+type StoredOutlier = { outlier: TransferOutlier; live: boolean }
+
 import { sql } from "drizzle-orm"
 import {
   blob,
@@ -157,7 +166,7 @@ export const eventScans = sqliteTable(
     hash: text().$type<Hex>().primaryKey().notNull(),
     height: integer().notNull(),
     branch: text({ enum: ["selected", "orphaned", "finalized"] }).notNull(),
-    minimum: text().notNull(),
+    minimum: text(),
     live: integer({ mode: "boolean" }).notNull(),
     matches: text({ mode: "json" }).$type<NativeTransfer[]>().notNull(),
     error: text(),
@@ -168,5 +177,34 @@ export const eventScans = sqliteTable(
     index("event_scans_empty_height")
       .on(t.height)
       .where(sql`${t.matches} = '[]'`),
+  ],
+)
+
+export const outlierPolicies = sqliteTable("outlier_policies", {
+  start: integer().primaryKey(),
+  revision: text().notNull(),
+  settings: text({ mode: "json" }).$type<TransferModelSettings | null>(),
+})
+
+export const outlierWindows = sqliteTable("outlier_windows", {
+  start: integer().primaryKey(),
+  end: integer().notNull(),
+  policy: integer().notNull(),
+  model: text({ mode: "json" }).$type<ModelSnapshot>().notNull(),
+})
+
+export const outlierBlocks = sqliteTable(
+  "outlier_blocks",
+  {
+    hash: text().$type<Hex>().primaryKey().notNull(),
+    height: integer().notNull(),
+    branch: text({ enum: ["selected", "orphaned", "finalized"] }).notNull(),
+    facts: text({ mode: "json" }).$type<TransferFacts>().notNull(),
+    findings: text({ mode: "json" }).$type<StoredOutlier[]>().notNull(),
+    burstEvaluated: integer("burst_evaluated", { mode: "boolean" }).notNull(),
+  },
+  (t) => [
+    index("outlier_blocks_height").on(t.height),
+    index("outlier_blocks_branch_height").on(t.branch, t.height),
   ],
 )

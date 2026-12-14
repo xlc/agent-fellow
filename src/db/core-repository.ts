@@ -1,10 +1,16 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, type SQL, sql } from "drizzle-orm"
+import {
+  detectorId,
+  type EventOccurrence,
+  eventEvidence,
+  matchedEvent,
+  occurrenceIndex,
+} from "../chain/event-evidence.ts"
 import { applyIncident } from "../core/incidents.ts"
 import {
   monitorPayload,
-  type ObservationEvent,
   type ObservationInput,
   type ObservationResult,
 } from "../core/observations.ts"
@@ -96,23 +102,17 @@ export function latestCheckResult(
   return frame?.kind === "result" ? frame : undefined
 }
 
-export function latestEvent(
-  core: DatabaseConnection,
-  {
-    genesis,
-    source,
-    transfer,
-  }: Pick<ObservationEvent, "genesis" | "source" | "transfer">,
-) {
+export function latestEvent(core: DatabaseConnection, event: EventOccurrence) {
   const payload = core.db
     .select({ payload: observations.payload })
     .from(observations)
     .where(
       and(
-        eq(observations.genesis, genesis),
+        eq(observations.genesis, event.genesis),
         sql`json_extract(${observations.payload},'$.kind')='event'`,
-        sql`json_extract(${observations.payload},'$.source.hash')=${source.hash}`,
-        sql`json_extract(${observations.payload},'$.transfer.index')=${transfer.index}`,
+        sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
+        sql`coalesce(json_extract(${observations.payload},'$.outlier.kind'),'large-transfer')=${detectorId(event)}`,
+        sql`coalesce(json_extract(${observations.payload},'$.transfer.index'),json_extract(${observations.payload},'$.outlier.transfer.index'),-1)=${occurrenceIndex(event) ?? -1}`,
       ),
     )
     .orderBy(desc(observations.sequence))
@@ -184,15 +184,16 @@ export function recordObservation(
           (!previous &&
             (frame.branch === "orphaned" ||
               (frame.live && !isDeepStrictEqual(frame.block, frame.source)) ||
-              BigInt(frame.transfer.amount) < BigInt(frame.minimum))) ||
+              !matchedEvent(frame))) ||
           (previous &&
             (previous.sequence >= frame.sequence ||
               previous.branch === "finalized" ||
               previous.branch === frame.branch ||
-              previous.minimum !== frame.minimum ||
               previous.live !== frame.live ||
-              !isDeepStrictEqual(previous.source, frame.source) ||
-              !isDeepStrictEqual(previous.transfer, frame.transfer)))
+              !isDeepStrictEqual(eventEvidence(previous), {
+                ...eventEvidence(frame),
+                branch: previous.branch,
+              })))
         )
           throw new Error("Invalid event branch update")
         const observation: Observation = {

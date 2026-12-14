@@ -19,12 +19,10 @@ type PendingFrame = OutboxCursor & {
   readonly id: string
   readonly frame: Uint8Array
 }
-type Receipt = {
-  [Kind in DurableFrame["kind"]]: Omit<
-    Extract<DurableFrame, { kind: Kind }>,
-    keyof MonitorPosition | "version" | "genesis" | "id"
-  >
-}[DurableFrame["kind"]]
+type Receipt<Frame extends DurableFrame = DurableFrame> =
+  Frame extends DurableFrame
+    ? Omit<Frame, keyof MonitorPosition | "version" | "genesis" | "id">
+    : never
 
 function encodeOutboxFrame(frame: DurableFrame) {
   try {

@@ -157,7 +157,7 @@ export async function repairMonitor(
   signal.throwIfAborted()
   const chain = config.chains.find((entry) => entry.genesis === genesis)
   if (!chain?.monitor) throw new Error("Select a configured monitor genesis")
-  if (chain.monitor.largeTransfers)
+  if (chain.monitor.largeTransfers || chain.monitor.transferOutliers)
     throw new Error(
       "Transfer event monitoring requires a paired backup restore",
     )

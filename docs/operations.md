@@ -173,6 +173,21 @@ Live notices are provisional until the source block finalizes. A delivered notic
 
 `bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A pruned interval can leave a gap even when the monitor keeps scanning new blocks. List recent observations with `bun scripts/inspect-state.ts --database <data>/agent.sqlite`. Pass `--genesis <chain-genesis> --result <receipt-id>` to see the source hash, event index, raw amount, threshold, and linked delivery attempts. For a missing or stale monitor database, [restore a paired backup](#back-up-and-restore-a-release). The core-only repair command stops when event monitoring is configured or event receipts survive. Reconcile deliveries since the backup before reopening the route.
 
+### Monitor statistical transfer outliers
+
+Set `monitor.transferOutliers` on the Polkadot Asset Hub monitor. Enable transfer size with `sizePercentile` and bursts with `burstPercentile`. Percentiles are decimal strings. `windowBlocks` sets the burst window width, `trainingWindows` sets the history span, `minimumTail` sets the required number of sample ranks above the cutoff, and `maxTrainingLagBlocks` bounds the age of the fitted history in blocks. These values describe the model. Exact DOT cutoffs are learned from finalized scans. The fixed `largeTransfers` policy can run alongside it using the same event reads.
+
+Omit `notificationId` to run in shadow mode. See the training range, thresholds, and unavailable reasons with `bun run operator status`. The model begins with new scans and warms up through a complete training span. Inspect a finding and its delivery history by receipt ID with `scripts/inspect-state.ts`. Removing a statistical route pauses initial sends and retains follow-ups for prior deliveries. Use paired backups for statistical monitor state and the core database.
+
+Collect from an existing trusted Asset Hub RPC endpoint and replay chronologically before selecting any production settings. The collector writes a row for every requested finalized height, including unavailable scans. A missing or unreportable timestamp groups the row under `unknown-date`. The replay accepts an optional holdout height, fixed comparison amount in plancks, and log-MAD comparison multiplier. With burst detection enabled, begin the holdout on a window boundary. The summary reports size-model availability per successfully scanned block and burst availability per window that closes in the replay range.
+
+```sh
+bun scripts/collect-transfer-history.ts <ws-rpc> <first-height> <last-height> > history.ndjson
+bun scripts/replay-transfer-outliers.ts history.ndjson settings.json <holdout-height> <fixed-plancks> <log-mad-multiplier>
+```
+
+The replay settings file uses the same model fields as the monitor configuration. See the sample coverage and candidate results before using a route. [Statistical monitor design and calibration](statistical-outlier-monitor-plan.md)
+
 ### Export unsigned governance transactions
 
 Start the service with `bun run start --config ./config.ts --dry-run` and capture stdout. The flag enables dry-run even when the file sets `dryRun: false`. Without the flag, the service uses the configuration, which defaults to dry-run. Enable the proposal and vote permissions that the rule needs and set `governance.proxyFor` to the public Fellowship member account. The service can omit `governance.signer` entirely.

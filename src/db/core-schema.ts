@@ -50,7 +50,8 @@ export const observations = sqliteTable(
       .on(
         t.genesis,
         sql`json_extract(${t.payload},'$.source.hash')`,
-        sql`json_extract(${t.payload},'$.transfer.index')`,
+        sql`coalesce(json_extract(${t.payload},'$.outlier.kind'),'large-transfer')`,
+        sql`coalesce(json_extract(${t.payload},'$.transfer.index'),json_extract(${t.payload},'$.outlier.transfer.index'),-1)`,
         t.sequence,
       )
       .where(sql`json_extract(${t.payload},'$.kind')='event'`),

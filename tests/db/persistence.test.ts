@@ -208,6 +208,138 @@ test("reenabling transfer scans at a covered finalized head preserves scan cover
   expect(repo.events.progress()).toMatchObject({ active: true, through })
 })
 
+const sizeModel = {
+  windowBlocks: 1,
+  trainingWindows: 1,
+  sizePercentile: "50",
+  minimumTail: 1,
+  maxTrainingLagBlocks: 0,
+}
+
+function scanStatistics(
+  repo: StateRepository,
+  block: BlockRef,
+  amounts: string[],
+) {
+  return repo.recordEventScan(
+    repo.readCheckpoint(),
+    {
+      hash: block.hash,
+      height: block.number,
+      branch: "selected",
+      minimum: null,
+      live: true,
+      matches: [],
+      error: null,
+      retryAt: null,
+    },
+    amounts.map((amount, index) => ({
+      amount,
+      index,
+      from: "Alice",
+      to: "Bob",
+      phase: { type: "Initialization" },
+    })),
+  )
+}
+
+function extendMonitor(
+  repo: StateRepository,
+  parent: BlockRef,
+  block: BlockRef,
+) {
+  const expected = repo.readCheckpoint()
+  const finalized = expected.active?.finalized
+  if (!finalized) throw new Error("Fixture has no finality")
+  return repo.commitTransition({
+    expected,
+    anchor: parent,
+    best: head(block),
+    finalized,
+    path: [edge(head(parent), block, [])],
+    changes: [],
+    results: [],
+  })
+}
+
+test("a window-width change leaves the alignment gap unscored and trains from its facts", () => {
+  const fixture = openFixture()
+  let { repo } = fixture
+  coldStart(repo)
+  repo.configureOutliers({ ...sizeModel, windowBlocks: 2 })
+  const one = next(base, 2)
+  extendMonitor(repo, base, one)
+  scanStatistics(repo, one, ["1", "3"])
+  repo.configureOutliers({ ...sizeModel, windowBlocks: 3 })
+  repo = fixture.reopen()
+  let parent = one
+  for (const id of [3, 4, 5]) {
+    const block = next(parent, id)
+    extendMonitor(repo, parent, block)
+    const scanned = scanStatistics(repo, block, ["1", "3"])
+    if (block.number === 3)
+      repo.advanceFinality(
+        scanned,
+        block,
+        undefined,
+        undefined,
+        [one, parent, block].map(({ hash }) => ({ hash, branch: "finalized" })),
+      )
+    parent = block
+  }
+  expect(
+    readDatabaseSnapshot(fixture.path, (db) =>
+      db
+        .query("SELECT start,end,policy FROM outlier_windows ORDER BY start")
+        .all(),
+    ),
+  ).toEqual([
+    { start: 1, end: 2, policy: 1 },
+    { start: 4, end: 6, policy: 4 },
+  ])
+  expect(pending(repo).at(-1)).toMatchObject({
+    source: { number: 4 },
+    outlier: { scoringStart: 4, baseline: { start: 1, end: { number: 3 } } },
+  })
+})
+
+test("compaction preserves a frozen model until finality rules out replacing its window", () => {
+  const fixture = openFixture()
+  let { repo } = fixture
+  coldStart(repo)
+  repo.configureOutliers(sizeModel)
+  const one = next(base, 2)
+  extendMonitor(repo, base, one)
+  const scanned = scanStatistics(repo, one, ["1", "3"])
+  repo.advanceFinality(scanned, one, undefined, undefined, [
+    { hash: one.hash, branch: "finalized" },
+  ])
+  const two = next(one, 3)
+  extendMonitor(repo, one, two)
+  scanStatistics(repo, two, ["4"])
+  const three = next(two, 4)
+  extendMonitor(repo, two, three)
+  extendMonitor(repo, three, next(three, 5))
+  repo.compactEventScans()
+  repo = fixture.reopen()
+  const other = next(one, 6)
+  repo.commitTransition({
+    expected: repo.readCheckpoint(),
+    best: head(other),
+    finalized: one,
+    anchor: one,
+    path: [edge(head(one), other, [])],
+    changes: [],
+    results: [],
+    eventBranches: [{ hash: two.hash, branch: "orphaned" }],
+  })
+  scanStatistics(repo, other, ["5"])
+  expect(pending(repo).at(-1)).toMatchObject({
+    source: { hash: other.hash },
+    outlier: { scoringStart: 2, size: { cutoff: "1" } },
+  })
+})
+
 test("read-only inspection bounds raw reads to the active generation, prefix and trie", () => {
   const { repo, path } = openFixture()
   coldStart(repo, [

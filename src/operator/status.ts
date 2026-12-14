@@ -6,6 +6,7 @@ import { findKnownIssue } from "../core/known-issues.ts"
 import { hasTable, readDatabaseSnapshot } from "../db/connection.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
+import type { ModelSnapshot } from "../statistics/transfers.ts"
 import { type CheckOutcome, type Hex, hashSchema } from "../types.ts"
 
 type CheckResult = {
@@ -96,6 +97,39 @@ function readTransferCoverage(db: Database, best: BlockRef | null) {
   }
 }
 
+function readOutlierStatus(db: Database, best: BlockRef | null) {
+  if (!best || !hasTable(db, "outlier_windows")) return
+  const row = db
+    .query<
+      {
+        start: number
+        end: number
+        model: string
+        sizePercentile: string | null
+      },
+      [number]
+    >(
+      `SELECT w.start,w.end,w.model,json_extract(p.settings,'$.sizePercentile') AS sizePercentile
+       FROM outlier_windows w JOIN outlier_policies p ON p.start=w.policy
+       WHERE w.start<=?1 AND w.end>=?1 ORDER BY w.start DESC LIMIT 1`,
+    )
+    .get(best.number)
+  const counts = db
+    .query<
+      { detector: string; branch: string; count: number },
+      [number, number]
+    >(
+      `SELECT json_extract(f.value,'$.outlier.kind') AS detector,b.branch,count(*) AS count
+     FROM outlier_blocks b JOIN json_each(b.findings) f
+     WHERE b.height BETWEEN ?1 AND ?2 GROUP BY detector,b.branch ORDER BY detector,b.branch`,
+    )
+    .all(Math.max(1, best.number - 99), best.number)
+  return {
+    window: row && { ...row, model: JSON.parse(row.model) as ModelSnapshot },
+    counts,
+  }
+}
+
 function readMonitor(path: string, genesis: string) {
   return readSnapshot(path, "monitor_checkpoint", (db) => {
     const checkpoint = db
@@ -139,6 +173,10 @@ function readMonitor(path: string, genesis: string) {
       sequence: checkpoint.sequence,
       evaluationSequence: checkpoint.evaluationSequence,
       ...(transferCoverage && { transferCoverage }),
+      ...(hasTable(db, "outlier_policies") &&
+        Boolean(db.query("SELECT 1 FROM outlier_policies LIMIT 1").get()) && {
+          outliers: readOutlierStatus(db, best),
+        }),
       pendingFrames:
         db
           .query<{ count: number }, []>(
@@ -187,6 +225,11 @@ export async function operatorStatus(
         monitorEnabled: !!monitor,
         ...(chain.monitor?.largeTransfers && {
           transferMode: chain.monitor.largeTransfers.notificationId
+            ? "routed"
+            : "shadow",
+        }),
+        ...(chain.monitor?.transferOutliers && {
+          outlierMode: chain.monitor.transferOutliers.notificationId
             ? "routed"
             : "shadow",
         }),
@@ -280,6 +323,7 @@ export async function operatorStatus(
                 `SELECT actions.status,count(*) AS count FROM actions JOIN observations
             ON observations.genesis=actions.genesis AND observations.id=actions.evidence
            WHERE actions.genesis=?1 AND actions.incident_id IS NULL
+             AND json_extract(observations.payload,'$.outlier.kind') IS NULL
              AND json_extract(observations.payload,'$.source.number')>=?2 GROUP BY actions.status ORDER BY actions.status`,
               )
               .all(
@@ -340,7 +384,7 @@ export function formatOperatorStatus(
       lines.push("  Waiting for the first monitor checkpoint")
     }
     const coverage = checkpoint?.transferCoverage
-    if (coverage) {
+    if (coverage && (chain.transferMode || !chain.outlierMode)) {
       const mode = coverage.active
         ? (chain.transferMode ?? "active")
         : "disabled"
@@ -361,6 +405,42 @@ export function formatOperatorStatus(
       lines.push(
         `  Large transfers (${chain.transferMode}) — waiting for coverage`,
       )
+    if (chain.outlierMode) {
+      const stats = checkpoint?.outliers
+      const window = stats?.window
+      lines.push(
+        `  Transfer outliers (${chain.outlierMode}) — ${window ? `blocks #${window.start}–#${window.end}` : "waiting for a scoring window"}`,
+      )
+      if (window) {
+        const model = window.model
+        if ("reason" in model)
+          lines.push(`  Baseline unavailable (${model.reason})`)
+        else {
+          lines.push(
+            `  Baseline #${model.baseline.start}–#${model.baseline.end.number}`,
+          )
+          if (model.size)
+            lines.push(
+              `  Size cutoff ${model.size.cutoff} plancks (${model.size.samples} transfers)`,
+            )
+          else if (window.sizePercentile)
+            lines.push("  Transfer size unavailable (insufficient-tail)")
+          if (model.burst)
+            lines.push(
+              `  Burst cutoffs ${model.burst.count.cutoff} transfers and ${model.burst.volume.cutoff} plancks (${model.burst.count.samples} windows)`,
+            )
+        }
+      }
+      if (coverage?.oldestGap && !chain.transferMode) {
+        lines.push(
+          `  Oldest scan gap #${coverage.oldestGap.height} (${coverage.oldestGap.reason})`,
+        )
+      }
+      for (const { detector, branch, count } of stats?.counts ?? [])
+        lines.push(
+          `  Retained recent ${detector} findings ${count} (${branch})`,
+        )
+    }
     for (const check of chain.checks) {
       const result = check.result
       const outcome = result?.status ?? result?.outcome ?? "No committed result"

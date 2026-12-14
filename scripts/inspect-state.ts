@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite"
 import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
+import { detectorId, occurrenceIndex } from "../src/chain/event-evidence.ts"
 import { bytes, toHex } from "../src/chain/rpc.ts"
 import type { Hex } from "../src/chain/source.ts"
 import { loadConfig } from "../src/config.ts"
@@ -40,16 +41,23 @@ export function inspectResult(path: string, genesis: Hex, id: string) {
             attemptStatus: string | null
             receipt: string | null
           },
-          [Hex, Hex, number]
+          [Hex, Hex, string, number]
         >(
           `SELECT a.id,a.destination,a.status,t.id AS attemptId,t.status AS attemptStatus,t.receipt
          FROM actions a JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
          LEFT JOIN attempts t ON t.action_id=a.id
          WHERE a.genesis=?1 AND a.incident_id IS NULL
-           AND json_extract(o.payload,'$.source.hash')=?2 AND json_extract(o.payload,'$.transfer.index')=?3
+           AND json_extract(o.payload,'$.source.hash')=?2
+           AND coalesce(json_extract(o.payload,'$.outlier.kind'),'large-transfer')=?3
+           AND coalesce(json_extract(o.payload,'$.transfer.index'),json_extract(o.payload,'$.outlier.transfer.index'),-1)=?4
          ORDER BY a.rowid DESC,t.rowid DESC LIMIT 50`,
         )
-        .all(genesis, result.source.hash, result.transfer.index)
+        .all(
+          genesis,
+          result.source.hash,
+          detectorId(result),
+          occurrenceIndex(result) ?? -1,
+        )
         .map(({ receipt, ...delivery }) => ({
           ...delivery,
           receipt: receipt === null ? null : JSON.parse(receipt),

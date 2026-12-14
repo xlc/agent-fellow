@@ -1,4 +1,10 @@
 import { and, eq, sql } from "drizzle-orm"
+import {
+  detectorId,
+  eventEvidence,
+  occurrenceIndex,
+} from "../chain/event-evidence.ts"
+import { assetHubGenesis } from "../chain/polkadot-genesis.ts"
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { actions } from "../db/core-schema.ts"
@@ -9,15 +15,22 @@ import {
 import { queueDelivery } from "./alerts.ts"
 import type { ObservationEvent } from "./observations.ts"
 
-export function eventRoute(config: Config) {
-  const chain = config.chains.find(({ monitor }) => monitor?.largeTransfers)
-  const id = chain?.monitor?.largeTransfers?.notificationId
-  const route = config.notifications.find((entry) => entry.id === id)
-  return chain && route ? { chain, route } : undefined
+export function eventRoutes(config: Config) {
+  const chain = config.chains.find(({ genesis }) => genesis === assetHubGenesis)
+  const route = (id?: string) =>
+    config.notifications.find((entry) => entry.id === id)
+  return {
+    chain,
+    initialRoute: route(chain?.monitor?.largeTransfers?.notificationId),
+    statisticalRoute: route(chain?.monitor?.transferOutliers?.notificationId),
+  }
 }
 
 function scope(event: ObservationEvent) {
-  return ["event", event.genesis, event.source.hash, event.transfer.index]
+  const occurrence = [event.genesis, event.source.hash, occurrenceIndex(event)]
+  return "outlier" in event
+    ? ["outlier", detectorId(event), ...occurrence]
+    : ["event", ...occurrence]
 }
 
 function eventNotice(
@@ -25,14 +38,10 @@ function eventNotice(
   change: EventNotice["change"],
   originalDeliveryId?: string,
 ): EventNotice {
-  const { source, transfer, minimum, branch } = event
   return {
     kind: "event",
     change,
-    source,
-    transfer,
-    minimum,
-    branch,
+    ...eventEvidence(event),
     originalDeliveryId,
   }
 }
@@ -43,9 +52,9 @@ export function queueInitialEvent(
   event: ObservationEvent,
   now: number,
 ) {
-  const target = eventRoute(config)
-  if (!target || !event.live || target.chain.genesis !== event.genesis) return
-  const { chain, route } = target
+  const { chain, initialRoute, statisticalRoute } = eventRoutes(config)
+  const route = "outlier" in event ? statisticalRoute : initialRoute
+  if (!chain || !route || !event.live || chain.genesis !== event.genesis) return
   queueDelivery(
     core,
     {
@@ -63,7 +72,7 @@ export function queueInitialEvent(
         route.destination,
         "initial",
       ]),
-      ruleId: "large-transfer",
+      ruleId: detectorId(event),
       evidence: event.id,
       nextAttemptAt: now,
       notificationProviderId: route.providerId,

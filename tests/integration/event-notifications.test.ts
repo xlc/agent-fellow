@@ -3,14 +3,17 @@ import { expect, test } from "bun:test"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Storage } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub } from "../../.papi/descriptors/dist/index.js"
 import { eventDecoder } from "../../src/chain/events.ts"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { fromHex, toHex } from "../../src/chain/rpc.ts"
+import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
+import { loadConfig } from "../../src/config.ts"
 import type { ObservationEvent } from "../../src/core/observations.ts"
 import { encodeFrame, PROTOCOL_VERSION } from "../../src/core/protocol.ts"
+import { operatorStatus } from "../../src/operator/status.ts"
 import { chopsticksStorage } from "../chain/chopsticks-fork.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 import {
@@ -240,3 +243,227 @@ test("the service delivers transfer notices and recovers skipped events after a 
     await rm(directory, { recursive: true, force: true })
   }
 }, 18_000)
+
+test("statistical bursts send once after a skipped scan and follow closing-block forks", async () => {
+  const storage = chopsticksStorage()
+  const layers = new Map<Hex, string>()
+  const layer = (block: Hex) => {
+    const name = layers.get(block)
+    if (!name) throw new Error("Missing statistical fixture layer")
+    return name
+  }
+  const node = new RpcFixture({
+    values: (block, _trie, keys) => storage.values(layer(block), keys),
+    page: (block, _trie, prefix, cursor, size) =>
+      storage.page(layer(block), prefix, cursor, size),
+  })
+  node.genesisHash = assetHubGenesis
+  layers.set(node.base.hash, "common")
+  const metadata = await Bun.file(
+    join(root, ".papi/metadata/asset-hub.scale"),
+  ).bytes()
+  node.base.metadata = toHex(metadata)
+  const { key } = eventDecoder(metadata)
+  async function block(tag: number, parent: FixtureBlock, amount: bigint) {
+    const next = node.block(tag, parent)
+    next.metadata = node.base.metadata
+    await storage.overlay(
+      next.hash,
+      [[key, transferVector([amount])]],
+      layer(parent.hash),
+    )
+    layers.set(next.hash, next.hash)
+    return next
+  }
+  const training: FixtureBlock[] = []
+  let next = node.base
+  for (let tag = 2; tag <= 7; tag++) {
+    next = await block(tag, next, 10n)
+    training.push(next)
+  }
+  const spike = await block(8, next, 99n)
+  const end = await block(9, spike, 10n)
+  const alternative = await block(10, next, 10n)
+  const replacement = await block(11, alternative, 10n)
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-outlier-service-"))
+  const config = join(directory, "config.ts")
+  const notifier = join(directory, "notify.ts")
+  const log = Bun.file(join(directory, "service.log"))
+  await writeFile(
+    notifier,
+    'console.log(JSON.stringify({status:"delivered",receipt:{messageId:Bun.argv[4]}}))',
+  )
+  await writeFile(
+    config,
+    `export default ${JSON.stringify({
+      dataDirectory: directory,
+      ...scriptRoute(notifier, "fixture-room"),
+      chains: [
+        {
+          genesis: assetHubGenesis,
+          label: "Asset Hub",
+          rpc: `ws://127.0.0.1:${server.port}`,
+          monitor: {
+            transferOutliers: {
+              windowBlocks: 2,
+              trainingWindows: 3,
+              sizePercentile: "50",
+              burstPercentile: "50",
+              minimumTail: 1,
+              maxTrainingLagBlocks: 2,
+              notificationId: "ops",
+            },
+            invariants: [
+              {
+                module: join(root, "tests/fixtures/accounting-invariant.ts"),
+                checks: [{ id: "fixture-accounting" }],
+              },
+            ],
+          },
+        },
+      ],
+    })}`,
+  )
+  let child = launchCli(config, log)
+  const until = waitForCli(() => child, log)
+  let monitor: Database | undefined
+  let core: Database | undefined
+  try {
+    await until("statistical policy activated", () => {
+      try {
+        monitor ??= new Database(
+          join(directory, "chains", assetHubGenesis, "state.sqlite"),
+          { readonly: true },
+        )
+        return Boolean(monitor.query("SELECT 1 FROM outlier_policies").get())
+      } catch {
+        return false
+      }
+    })
+    core = new Database(join(directory, "agent.sqlite"), { readonly: true })
+    for (const selected of training) {
+      node.announce(selected)
+      node.select(selected)
+      node.finalize(selected)
+      await until(`training block #${selected.number}`, () =>
+        Boolean(
+          monitor
+            ?.query(
+              "SELECT 1 FROM outlier_blocks WHERE hash=? AND branch='finalized'",
+            )
+            .get(selected.hash),
+        ),
+      )
+    }
+    node.announce(spike)
+    node.announce(end)
+    node.select(end)
+    await until("live burst", () => deliveredNotifications(core).length === 1)
+    const [initial] = deliveredNotifications(core)
+    expect(initial?.notice).toMatchObject({
+      change: "initial",
+      source: { hash: end.hash },
+      outlier: {
+        kind: "transfer-burst",
+        count: { cutoff: "2", value: "2" },
+        volume: { cutoff: "20", value: "109" },
+        baseline: { start: 1, end: { number: 6, hash: next.hash } },
+      },
+    })
+    const recovered = core
+      .query<{ live: number }, [Hex]>(
+        "SELECT json_extract(payload,'$.live') AS live FROM observations WHERE json_extract(payload,'$.source.hash')=? AND json_extract(payload,'$.outlier.kind')='transfer-size'",
+      )
+      .get(spike.hash)
+    expect(recovered).toEqual({ live: 0 })
+    const status = await operatorStatus(
+      await loadConfig(config),
+      assetHubGenesis,
+    )
+    expect(status.chains[0]?.checkpoint?.outliers).toMatchObject({
+      window: {
+        start: 7,
+        end: 8,
+        model: { size: { cutoff: "10" }, burst: { volume: { cutoff: "20" } } },
+      },
+      counts: [
+        { detector: "transfer-burst", branch: "selected", count: 1 },
+        { detector: "transfer-size", branch: "selected", count: 1 },
+      ],
+    })
+    child.kill("SIGTERM")
+    await child.exited
+    node.select(replacement)
+    child = launchCli(config, log)
+    await until(
+      "orphan correction",
+      () => deliveredNotifications(core).length === 2,
+    )
+    node.announce(spike)
+    node.announce(end)
+    node.select(end)
+    await until(
+      "reinstatement",
+      () => deliveredNotifications(core).length === 3,
+    )
+    expect(
+      deliveredNotifications(core).map(
+        ({ notice }) => "change" in notice && notice.change,
+      ),
+    ).toEqual(["initial", "orphaned", "reinstated"])
+  } finally {
+    child.kill("SIGTERM")
+    await child.exited
+    core?.close()
+    monitor?.close()
+    server.stop(true)
+    await storage.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 20_000)
+
+test("collects finalized transfers even when timestamp storage cannot be reported", async () => {
+  const node = new RpcFixture()
+  node.genesisHash = assetHubGenesis
+  const metadata = await Bun.file(
+    join(root, ".papi/metadata/asset-hub.scale"),
+  ).bytes()
+  const { key } = eventDecoder(metadata)
+  node.base.metadata = toHex(metadata)
+  const timestamp = bytes(Storage("Timestamp")("Now").enc())
+  const block = node.block(2, node.base, {
+    [key]: transferVector([42n]),
+    [timestamp]: "0xffffffffffffffff",
+  })
+  block.metadata = node.base.metadata
+  node.select(block)
+  node.finalize(block)
+  const server = loopback(node)
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(root, "scripts/collect-transfer-history.ts"),
+        `ws://127.0.0.1:${server.port}`,
+        "1",
+        "1",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    )
+    const [output, error, status] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    if (status !== 0) throw new Error(`Collector exited ${status}: ${error}`)
+    expect(JSON.parse(output)).toMatchObject({
+      number: 1,
+      hash: block.hash,
+      timestamp: null,
+      transfers: [{ amount: "42" }],
+    })
+  } finally {
+    server.stop(true)
+  }
+})

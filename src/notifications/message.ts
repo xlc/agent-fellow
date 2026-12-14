@@ -1,4 +1,5 @@
-import type { NotificationDelivery } from "./protocol.ts"
+import type { NativeTransfer } from "../chain/event-evidence.ts"
+import type { EventNotice, NotificationDelivery } from "./protocol.ts"
 
 export const ackActionId = "a"
 export const ackLabel = "Acknowledge known issue"
@@ -13,29 +14,68 @@ const singleLine = (s: string, limit: number) =>
 const blockLabel = (block: { number: number; hash: string }) =>
   `#${block.number} ${block.hash}`
 
+function dot(plancks: string) {
+  const padded = plancks.padStart(11, "0")
+  const fraction = padded.slice(-10).replace(/0+$/, "")
+  const whole = padded.slice(0, -10)
+  return fraction ? `${whole}.${fraction}` : whole
+}
+
+function transferDetails(
+  transfer: NativeTransfer,
+  source: EventNotice["source"],
+  threshold: string,
+) {
+  return [
+    `${dot(transfer.amount)} DOT (${threshold} DOT)`,
+    `From ${singleLine(transfer.from, 64)} to ${singleLine(transfer.to, 64)}`,
+    `Observed block ${blockLabel(source)}`,
+    `Event ${transfer.index}${transfer.phase.type === "ApplyExtrinsic" ? `, extrinsic ${transfer.phase.value}` : ""}`,
+  ]
+}
+
+function eventDetails(notice: EventNotice) {
+  const { source, change } = notice
+  if ("transfer" in notice) {
+    return {
+      title:
+        change === "initial" ? "Large DOT transfer" : `DOT transfer ${change}`,
+      lines: transferDetails(
+        notice.transfer,
+        source,
+        `minimum ${dot(notice.minimum)}`,
+      ),
+    }
+  }
+  const { outlier } = notice
+  const burst = outlier.kind === "transfer-burst"
+  const name = burst ? "DOT transfer burst" : "DOT transfer outlier"
+  const lines = burst
+    ? [
+        `Blocks #${outlier.scoringStart}–#${source.number}`,
+        `Transfers ${outlier.count.value} (cutoff ${outlier.count.cutoff})`,
+        `Volume ${dot(outlier.volume.value)} DOT (cutoff ${dot(outlier.volume.cutoff)} DOT)`,
+        `Observed block ${blockLabel(source)}`,
+      ]
+    : transferDetails(
+        outlier.transfer,
+        source,
+        `cutoff ${dot(outlier.size.cutoff)}`,
+      )
+  lines.push(
+    `Baseline #${outlier.baseline.start}–#${outlier.baseline.end.number}`,
+  )
+  return { title: change === "initial" ? name : `${name} ${change}`, lines }
+}
+
 export function renderNotification(delivery: NotificationDelivery) {
   const { notice } = delivery
   if (notice.kind === "event") {
-    function dot(plancks: string) {
-      const padded = plancks.padStart(11, "0")
-      const fraction = padded.slice(-10).replace(/0+$/, "")
-      return fraction
-        ? `${padded.slice(0, -10)}.${fraction}`
-        : padded.slice(0, -10)
-    }
-    const title =
-      notice.change === "orphaned"
-        ? "DOT transfer orphaned"
-        : notice.change === "reinstated"
-          ? "DOT transfer reinstated"
-          : "Large DOT transfer"
+    const details = eventDetails(notice)
     const lines = [
-      title,
+      details.title,
       `${singleLine(delivery.label, 96)} ${delivery.genesis}`,
-      `${dot(notice.transfer.amount)} DOT (minimum ${dot(notice.minimum)} DOT)`,
-      `From ${singleLine(notice.transfer.from, 64)} to ${singleLine(notice.transfer.to, 64)}`,
-      `Observed block ${blockLabel(notice.source)}`,
-      `Event ${notice.transfer.index}${notice.transfer.phase.type === "ApplyExtrinsic" ? `, extrinsic ${notice.transfer.phase.value}` : ""}`,
+      ...details.lines,
       `Branch ${notice.branch === "selected" ? "provisional" : notice.branch}`,
       `Delivery ${delivery.deliveryId}`,
     ]

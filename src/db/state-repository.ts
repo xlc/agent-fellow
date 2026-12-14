@@ -3,11 +3,13 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, gt, sql } from "drizzle-orm"
+import type { NativeTransfer } from "../chain/event-evidence.ts"
 import type {
   BlockRef,
   RuntimeDescriptor,
   StorageChange,
 } from "../chain/source.ts"
+import type { TransferModelSettings } from "../statistics/transfers.ts"
 import {
   blockIdentitySchema,
   type Hex,
@@ -37,6 +39,7 @@ import {
   syncEvents,
 } from "./monitor-schema.ts"
 import { Outbox } from "./outbox.ts"
+import { type EventReceipt, OutlierHistory } from "./outlier-history.ts"
 import {
   type ActiveState,
   type Evaluation,
@@ -179,9 +182,23 @@ function checkIdentity(native: Database, tables: Set<string>, genesis: Hex) {
     throw new Error("Monitor database genesis mismatch")
 }
 
+function fixedReceipts(scan: EventScan): EventReceipt[] {
+  const { minimum, live, branch } = scan
+  if (minimum === null) return []
+  const source = { hash: scan.hash, number: scan.height }
+  return scan.matches.map((transfer) => ({
+    source,
+    live,
+    branch,
+    transfer,
+    minimum,
+  }))
+}
+
 export class StateRepository {
   readonly outbox: Outbox
   readonly events: EventHistory
+  private readonly outliers: OutlierHistory
   private readonly imports = new Set<string>()
   private readonly upsertRaw
   private readonly deleteRaw
@@ -193,6 +210,7 @@ export class StateRepository {
   ) {
     this.outbox = new Outbox(connection, genesis)
     this.events = new EventHistory(connection)
+    this.outliers = new OutlierHistory(connection)
     const native = connection.native
     this.upsertRaw = native.query(
       "INSERT INTO raw_storage (generation, trie, key, value) VALUES (?1, ?2, ?3, ?4) " +
@@ -468,10 +486,10 @@ export class StateRepository {
         .set({ finalized })
         .where(eq(checkpoint.singleton, 1))
         .run()
-      const scans = eventBranches?.length
-        ? this.events.branches(eventBranches)
+      const receipts = eventBranches?.length
+        ? this.branchReceipts(eventBranches, active.best.block.hash)
         : []
-      const sequence = this.commitEventReceipts(current, scans)
+      const sequence = this.commitEventReceipts(current, receipts)
       return { ...current, sequence, active: { ...active, finalized } }
     })
   }
@@ -535,7 +553,7 @@ export class StateRepository {
     if (input.eventBranches?.length)
       this.writeEventReceipts(
         position,
-        this.events.branches(input.eventBranches),
+        this.branchReceipts(input.eventBranches, input.best.block.hash),
         ordinal,
       )
     if (input.syncEvent)
@@ -549,30 +567,69 @@ export class StateRepository {
     return { genesis: this.genesis, sequence, active }
   }
 
-  recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
+  configureOutliers(settings?: TransferModelSettings) {
+    this.transaction(() => {
+      const active = this.readCheckpoint().active
+      if (active) this.outliers.configure(settings, active.best.block.number)
+    })
+  }
+
+  recordEventScan(
+    expected: MonitorCheckpoint,
+    scan: EventScan,
+    transfers?: readonly NativeTransfer[],
+  ) {
     return this.transaction(() => {
       const current = this.expectCheckpoint(expected)
       const stored = this.events.record(scan)
-      return stored
-        ? { ...current, sequence: this.commitEventReceipts(current, [stored]) }
-        : current
+      if (!stored) return current
+      const fixed = fixedReceipts(stored)
+      const statistical =
+        transfers && stored.error === null
+          ? this.outliers.record(stored, transfers, this.requireActive(current))
+          : []
+      return {
+        ...current,
+        sequence: this.commitEventReceipts(current, [...fixed, ...statistical]),
+      }
     })
   }
 
   compactEventScans() {
-    return this.transaction(() => this.events.compact())
+    return this.transaction(() => {
+      const scanned = this.events.compact()
+      const active = this.readCheckpoint().active
+      const pruned =
+        active &&
+        this.outliers.prune(
+          active.best.block.number,
+          active.finalized.number,
+          256,
+        )
+      return scanned || Boolean(pruned)
+    })
+  }
+
+  private branchReceipts(
+    changes: readonly EventBranch[],
+    best: Hex,
+  ): EventReceipt[] {
+    return [
+      ...this.events.branches(changes).flatMap(fixedReceipts),
+      ...this.outliers.branches(changes, best),
+    ]
   }
 
   private commitEventReceipts(
     current: MonitorCheckpoint,
-    scans: readonly EventScan[],
+    receipts: readonly EventReceipt[],
   ) {
-    if (!scans.some(({ matches }) => matches.length)) return current.sequence
+    if (!receipts.length) return current.sequence
     const active = this.requireActive(current)
     const sequence = current.sequence + 1
     if (!Number.isSafeInteger(sequence))
       throw new Error("Monitor result sequence exhausted")
-    this.writeEventReceipts({ sequence, block: active.best.block }, scans, 0)
+    this.writeEventReceipts({ sequence, block: active.best.block }, receipts, 0)
     this.db
       .update(checkpoint)
       .set({ sequence })
@@ -583,22 +640,12 @@ export class StateRepository {
 
   private writeEventReceipts(
     position: MonitorPosition,
-    scans: readonly EventScan[],
+    receipts: readonly EventReceipt[],
     start: number,
   ) {
     let ordinal = start
-    for (const scan of scans) {
-      for (const transfer of scan.matches) {
-        this.outbox.enqueue(position, ordinal++, {
-          kind: "event",
-          source: { hash: scan.hash, number: scan.height },
-          transfer,
-          minimum: scan.minimum,
-          branch: scan.branch,
-          live: scan.live,
-        })
-      }
-    }
+    for (const receipt of receipts)
+      this.outbox.enqueue(position, ordinal++, { ...receipt, kind: "event" })
   }
 
   private writeResults(

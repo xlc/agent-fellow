@@ -30,7 +30,8 @@ export type ObservationCorrection = ObservationIdentity & {
   orphanedResultId: string
 }
 
-export type ObservationEvent = Omit<EventFrame, "version">
+type WithoutVersion<T> = T extends EventFrame ? Omit<T, "version"> : never
+export type ObservationEvent = WithoutVersion<EventFrame>
 export type ObservationPayload =
   | ObservationResult
   | ObservationCorrection

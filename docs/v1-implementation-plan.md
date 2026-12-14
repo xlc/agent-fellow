@@ -10,6 +10,8 @@ Provisioning chat accounts, administering live deployments, and setting host-spe
 
 Measure representative shadow traffic and obtain the owner's threshold and review destination before enabling live transfer notices. [Pilot findings and remaining work](implementation/outstanding-event-notifications.md)
 
+Extend the initial statistical replay with a representative holdout, then measure transfer-size and burst detection in shadow mode before enabling a route. [Statistical outlier monitoring plan](statistical-outlier-monitor-plan.md)
+
 ## Blocked
 
 ### Live Fellowship Pause adapter

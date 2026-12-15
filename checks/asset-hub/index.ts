@@ -10,6 +10,7 @@ import { referendaIntegrity } from "../shared/referenda.ts"
 import { assetHubScheduler as schedulerIntegrity } from "../shared/scheduler.ts"
 import { assetHubTreasury as treasuryIntegrity } from "../shared/treasury.ts"
 import * as accounting from "./accounting.ts"
+import { aliasAccountMappings } from "./alias-accounts.ts"
 import { assetPrecompileIndexes } from "./asset-precompiles.ts"
 import * as assets from "./asset-sufficient-accounts.ts"
 import * as bounties from "./bounties.ts"
@@ -32,7 +33,7 @@ export default checksFor(
   assetHubGenesis,
   await balanceReasonChecks(assetHub, assetHubGenesis),
   assetHolderChecks(assetHubGenesis),
-  { assetConversionPools },
+  { aliasAccountMappings, assetConversionPools },
   { assetPrecompileIndexes },
   assetHubLedgers,
   assets,

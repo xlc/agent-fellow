@@ -2,6 +2,7 @@ import { collectives } from "../../.papi/descriptors/dist/index.js"
 import { collectivesGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { balanceReasonChecks } from "../shared/balance-reasons.ts"
 import { checksFor } from "../shared/checks-for.ts"
+import { nativeReserveObligationsCovered } from "../shared/native-reserves.ts"
 import {
   ambassadorReferendaIntegrity,
   fellowshipReferendaIntegrity,
@@ -20,6 +21,7 @@ export default checksFor(
   membersAndSalary,
   ranks,
   {
+    nativeReserveObligationsCovered,
     schedulerIntegrity,
     ambassadorTreasury,
     fellowshipTreasury,

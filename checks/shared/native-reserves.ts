@@ -1,43 +1,74 @@
-import { relay } from "../../.papi/descriptors/dist/index.js"
+import { collectives, relay } from "../../.papi/descriptors/dist/index.js"
 import {
   assetHubGenesis,
+  collectivesGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
-import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
+import {
+  keyedStorage,
+  storageFor,
+  storageValue,
+} from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
-import type { JsonValue } from "../../src/types.ts"
+import type { Hex, JsonValue } from "../../src/types.ts"
 import { frameProfile } from "./frame-check.ts"
 import {
   assetHubV271CodeHash,
+  collectivesV271CodeHash,
   polkadotV270CodeHash,
   relayV271CodeHash,
 } from "./reference-runtimes.ts"
 
 const sampleLimit = 5
 const relayStorage = await storageFor(relay)
+const collectivesStorage = await storageFor(collectives)
+
+function reserveEntries(genesis: Hex, codeHash: Hex) {
+  switch (genesis) {
+    case assetHubGenesis:
+      if (
+        codeHash === assetHubV271CodeHash ||
+        codeHash === polkadotV270CodeHash(assetHubGenesis)
+      )
+        return assetHubStorage.entries
+      break
+    case relayGenesis:
+      if (codeHash === relayV271CodeHash) return relayStorage.entries
+      break
+    case collectivesGenesis:
+      if (codeHash === collectivesV271CodeHash)
+        return collectivesStorage.entries
+  }
+  throw new ChainError(
+    "unsupported",
+    "Native reserve obligations are unreviewed for this runtime",
+  )
+}
+
 const pendingRefundsLayout =
   "0x24e2888e25413685b6367ac2f87490da82066d47e7e5a61668d4ae327fed905f"
 
 export const nativeReserveObligationsCovered = defineProfiledCheck(
   "error",
-  { ...frameProfile, chains: [assetHubGenesis, relayGenesis] },
+  {
+    ...frameProfile,
+    chains: [assetHubGenesis, relayGenesis, collectivesGenesis],
+  },
   (runtime, codecs) => {
     const onRelay = runtime.genesis === relayGenesis
-    const { codeHash } = runtime.installed
-    const supported = onRelay
-      ? codeHash === relayV271CodeHash
-      : codeHash === assetHubV271CodeHash ||
-        codeHash === polkadotV270CodeHash(assetHubGenesis)
-    if (!supported)
-      throw new ChainError(
-        "unsupported",
-        "Native reserve obligations are unreviewed for this runtime",
-      )
-
-    const entries = onRelay ? relayStorage.entries : assetHubStorage.entries
+    const entries = reserveEntries(runtime.genesis, runtime.installed.codeHash)
+    const candidates =
+      runtime.genesis === collectivesGenesis
+        ? storageValue(
+            collectivesStorage.entries.CollatorSelection.CandidateList.resolve(
+              runtime,
+              codecs,
+            ),
+          )
+        : undefined
     const accountRows = keyedStorage(
       entries.System.Account.resolve(runtime, codecs),
     )
@@ -76,7 +107,7 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
       })
     return {
       data: {
-        keys: [],
+        keys: candidates ? [candidates.address] : [],
         mainTriePrefixes: [
           accountRows.prefix,
           holds.prefix,
@@ -120,9 +151,21 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
             pendingRefunds,
             ({ manager, deposit }) => [manager, [deposit]],
           )
+        const list = candidates && storage.value(candidates)
+        const deposits =
+          list &&
+          computed("collator deposits by candidate", () => {
+            const grouped = new Map<string, bigint>()
+            for (const { who, deposit } of list.get() ?? []) {
+              if (deposit > 0n)
+                grouped.set(who, (grouped.get(who) ?? 0n) + deposit)
+            }
+            return grouped
+          })
         const payers = computed("native deposit payers", () =>
           [
             ...new Set([
+              ...(deposits?.get().keys() ?? []),
               ...proxiesByAccount.keys(),
               ...announcementsByAccount.keys(),
               ...multisigsByAccount.keys(),
@@ -148,14 +191,15 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
             const [registration = 0n] = registeredByAccount?.get(account) ?? []
             const [refund = 0n] = refundsByAccount?.get(account) ?? []
             const registrarTotal = registration + refund
-            const required = proxyTotal + multisig + held + registrarTotal
+            const collator = deposits?.get().get(account) ?? 0n
+            const required =
+              proxyTotal + multisig + held + registrarTotal + collator
             if (required <= reserved) continue
             count++
             if (
-              proxyTotal <= reserved &&
-              multisig <= reserved &&
-              held <= reserved &&
-              registrarTotal <= reserved
+              [proxyTotal, multisig, held, registrarTotal, collator].every(
+                (value) => value <= reserved,
+              )
             )
               jointOnly++
             if (samples.length < sampleLimit) {
@@ -167,6 +211,7 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
                 proxy: proxy.toString(),
                 announcement: announcement.toString(),
                 multisig: multisig.toString(),
+                ...(candidates ? { collator: collator.toString() } : {}),
                 ...(onRelay
                   ? {
                       registration: registration.toString(),

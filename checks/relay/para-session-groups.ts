@@ -61,3 +61,57 @@ export const paraSessionValidatorGroups = defineProfiledCheck(
     }
   },
 )
+
+// Inclusion drains pending candidates on session change. The scheduling session
+// bounds the core and backing group even for a receipt with an older relay parent.
+export const paraPendingAvailability = defineProfiledCheck(
+  "error",
+  { ...frameProfile, chains: [relayGenesis] },
+  (runtime, codecs) => {
+    if (runtime.installed.codeHash !== relayV271CodeHash)
+      throw new ChainError(
+        "unsupported",
+        "Pending candidate semantics are unreviewed for this runtime",
+      )
+    const session = storageValue(
+      entries.ParasShared.CurrentSessionIndex.resolve(runtime, codecs),
+    )
+    const sessions = keyedStorage(
+      entries.ParaSessionInfo.Sessions.resolve(runtime, codecs),
+    )
+    const pending = keyedStorage(
+      entries.ParaInclusion.V1.resolve(runtime, codecs),
+    )
+    return {
+      data: {
+        keys: [session.address],
+        mainTriePrefixes: [sessions.prefix, pending.prefix],
+      },
+      build({ storage, computed }) {
+        const current = storage.value(session)
+        const retained = storage.map(sessions)
+        const invalid = storage
+          .map(pending)
+          .count(
+            "pending candidates outside the scheduling session",
+            (candidates, [para]) => {
+              if (!candidates.length) return false
+              const info = retained.get([current.get() ?? 0])
+              if (!info) return true
+              return candidates.some(
+                ({ descriptor, core, backing_group }) =>
+                  descriptor.para_id !== para ||
+                  core >= info.n_cores ||
+                  backing_group >= info.validator_groups.length,
+              )
+            },
+          )
+        return computed("pending availability by para", () =>
+          expect(invalid.get()).toEqual(0, () => ({
+            details: { session: current.get() ?? 0 },
+          })),
+        )
+      },
+    }
+  },
+)

@@ -13,6 +13,8 @@ import {
   secretaryRanks,
 } from "../../checks/collectives/ranks.ts"
 import { referendaSchedulerAlarms } from "../../checks/collectives/referenda-alarms.ts"
+import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
+import { collectivesV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { totalIssuance } from "../../checks/shared/total-issuance.ts"
 import exampleConfig from "../../config.example.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
@@ -633,4 +635,55 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
   } finally {
     runner.dispose()
   }
+})
+
+test("Collectives candidate and proxy deposits share the payer's native reserves until release", async () => {
+  using f = await fixture(collectivesGenesis, {
+    nativeReserveObligationsCovered,
+  })
+  const runtime = f.withCodeHash(collectivesV271CodeHash)
+  const { query } = await getTypedCodecs(collectives)
+  const who = f.address(1)
+  const reserved = (amount: bigint) =>
+    f.account(1, [1, 0, 0, { reserved: amount }])
+  const candidates = (deposit: bigint) =>
+    f.row(
+      f.key("CollatorSelection", "CandidateList"),
+      query.CollatorSelection.CandidateList.value.enc([{ who, deposit }]),
+    )
+  const proxy = f.row(
+    f.key("Proxy", "Proxies", who),
+    query.Proxy.Proxies.value.enc([
+      [
+        {
+          delegate: f.address(2),
+          proxy_type: { type: "Any", value: undefined },
+          delay: 0,
+        },
+      ],
+      25n,
+    ]),
+  )
+  expect(
+    f.run([f.ready, reserved(100n), proxy, candidates(75n)], runtime),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([candidates(76n)], runtime)).toMatchObject([
+    {
+      status: "error",
+      details: {
+        count: 1,
+        jointOnly: 1,
+        accounts: [
+          { account: who, required: "101", collator: "76", proxy: "25" },
+        ],
+      },
+    },
+  ])
+  expect(f.run([reserved(25n), remove(candidates(76n))], runtime)).toEqual([ok])
+  expect(f.run([remove(proxy), candidates(26n)], runtime)).toMatchObject([
+    { status: "error", details: { jointOnly: 0 } },
+  ])
+  expect(f.run([reserved(26n)], runtime)).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

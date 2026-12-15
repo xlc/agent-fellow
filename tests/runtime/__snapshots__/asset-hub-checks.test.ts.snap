@@ -461,3 +461,43 @@ exports[`election hashes and signed scores follow phase changes and the current 
   "status": "error",
 }
 `;
+
+exports[`a contextual alias has exactly one reciprocal owner within its collection: missing alias owner 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { accounts: 0, aliases: 0, stamps: 0 }, received { accounts: 1, aliases: 0, stamps: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`a contextual alias has exactly one reciprocal owner within its collection: mismatched owner 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { accounts: 0, aliases: 0, stamps: 0 }, received { accounts: 1, aliases: 1, stamps: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`a contextual alias has exactly one reciprocal owner within its collection: missing account alias 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { accounts: 0, aliases: 0, stamps: 0 }, received { accounts: 0, aliases: 1, stamps: 0 }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`a contextual alias has exactly one reciprocal owner within its collection: orphaned retention stamp 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { accounts: 0, aliases: 0, stamps: 0 }, received { accounts: 0, aliases: 0, stamps: 1 }",
+    "status": "error",
+  },
+]
+`;

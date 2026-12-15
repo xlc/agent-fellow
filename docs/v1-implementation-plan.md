@@ -15,15 +15,14 @@ All governance work is deferred until the upstream changes are released. This in
 
 ## 2. Expand invariant coverage
 
-Pair checks that still need live evidence with the first new candidates on each chain. Use the [pallet inventory](invariant-coverage-inventory.md) to select subsequent candidates and the [qualification procedure](writing-invariants.md) for each relation.
+The [check catalog](writing-invariants.md) records pinned results and fixture limits. Keep these live evidence gaps open.
 
-| Runtime | First work | Evidence needed |
-| --- | --- | --- |
-| Asset Hub | Trace alias reservation, removal and reuse in `AliasAccounts`. Identify when both account-to-alias and alias-to-account entries must exist. | A missing or wrong counterpart is detected in both directions. Legitimate reservation and reuse pass. |
-| Collectives | Trace collator candidate deposit payment and release. Determine whether the deposits share native reserves with Proxy and Multisig. | Where the obligations are disjoint, a shared payer with insufficient joint backing fails even when each individual amount fits. A valid refund clears the obligation. |
-| Relay | Verify the transition from active registration to pending refund and then payment with a nonempty finalized sample. Next trace parachain scheduling and inclusion across session changes. | Each deposit counts once until release. Fixtures distinguish valid timeout and reassignment from missing session data. |
-| People | Repeat the full Identity deposit preflight on a node that can serve the account scan. Trace username funding through grant, expiry and refund. | The full scan agrees with independent payer totals. Include username obligations only where the payer and amount are established. |
-| Coretime | Find a finalized block with positive unpaid Broker claims. Compare the pot and claim totals before and after payment, then exercise sale and renewal boundaries. | The check agrees with the independent calculation through partial payment and excludes history still awaiting revenue. |
+| Runtime | Remaining qualification |
+| --- | --- |
+| Asset Hub | Verify both alias directions and any stale markers against nonempty finalized state. |
+| Collectives | Measure the joint reserve watch through candidate turnover before continuous use. |
+| Relay | Capture a finalized registration moving through a nonempty pending refund to payment. Reconcile payer totals at all three points. Exercise the scheduling checks across a live session change. |
+| Coretime | Find positive unpaid Broker claims. Compare the native pot and independent totals before and after a partial payment. |
 
 Continue in batches across the five runtimes. Prioritize uncovered state with an exact accounting or lifecycle relation. Recheck the intended runtime before selecting an uncovered pallet from the inventory. For existing reads, verify the predicate covers the relevant lifecycle. Use replay or configuration assertions for behavior without durable state.
 

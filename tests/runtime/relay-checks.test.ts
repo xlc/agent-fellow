@@ -10,7 +10,10 @@ import * as relayConsensus from "../../checks/relay/consensus.ts"
 import * as relayHistory from "../../checks/relay/history.ts"
 import * as relayMessaging from "../../checks/relay/messaging.ts"
 import * as relayMmr from "../../checks/relay/mmr.ts"
-import { paraSessionValidatorGroups } from "../../checks/relay/para-session-groups.ts"
+import {
+  paraPendingAvailability,
+  paraSessionValidatorGroups,
+} from "../../checks/relay/para-session-groups.ts"
 import * as relayParas from "../../checks/relay/paras.ts"
 import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
@@ -25,9 +28,7 @@ import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
 
-test("Relay Scheduler groups match the current parachain session through rotation", async () => {
-  using f = await fixture(relayGenesis, { paraSessionValidatorGroups })
-  const runtime = f.withCodeHash(relayV271CodeHash)
+async function sessionRows(f: Awaited<ReturnType<typeof fixture>>) {
   const { query } = await getTypedCodecs(relay)
   const current = (index: number) =>
     f.row(
@@ -58,6 +59,13 @@ test("Relay Scheduler groups match the current parachain session through rotatio
         needed_approvals: 0,
       }),
     )
+  return { current, live, stored }
+}
+
+test("Relay Scheduler groups match the current parachain session through rotation", async () => {
+  using f = await fixture(relayGenesis, { paraSessionValidatorGroups })
+  const runtime = f.withCodeHash(relayV271CodeHash)
+  const { current, live, stored } = await sessionRows(f)
   const first = [
     [0, 1],
     [2, 3],
@@ -843,4 +851,72 @@ test("BEEFY authority roots follow activation and ordered current and queued set
     ]),
   ).toEqual([ok])
   expect(f.run([height(12)])).toEqual([ok])
+})
+
+test("pending candidates use the current scheduling session through timeout and rotation", async () => {
+  using f = await fixture(relayGenesis, { paraPendingAvailability })
+  const runtime = f.withCodeHash(relayV271CodeHash)
+  const { current, stored } = await sessionRows(f)
+  const { query } = await getTypedCodecs(relay)
+  const pending = (core: number, backing_group: number, para_id = 1000) =>
+    f.row(
+      f.key("ParaInclusion", "V1", 1000),
+      query.ParaInclusion.V1.value.enc([
+        {
+          core,
+          backing_group,
+          hash: relayGenesis,
+          descriptor: {
+            para_id,
+            relay_parent: relayGenesis,
+            version: 2,
+            core_index: core,
+            session_index: 7,
+            scheduling_session_offset: 1,
+            reserved1: "0x000000000000000000000000000000000000000000000000",
+            persisted_validation_data_hash: relayGenesis,
+            pov_hash: relayGenesis,
+            erasure_root: relayGenesis,
+            scheduling_parent: relayGenesis,
+            reserved2: relayGenesis,
+            para_head: relayGenesis,
+            validation_code_hash: relayGenesis,
+          },
+          commitments: {
+            new_validation_code: undefined,
+            upward_messages: [],
+            horizontal_messages: [],
+            head_data: new Uint8Array(),
+            processed_downward_messages: 0,
+            hrmp_watermark: 0,
+          },
+          availability_votes: [],
+          backers: [],
+          relay_parent_number: 10,
+          backed_in_number: 12,
+        },
+      ]),
+    )
+  const groups = [
+    [0, 1],
+    [2, 3],
+  ]
+  const error = [{ status: "error", details: { session: 8 } }]
+  expect(
+    f.run([f.ready, current(8), stored(7, groups), pending(1, 0)], runtime),
+  ).toMatchObject(error)
+  const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([stored(8, groups)], runtime)).toEqual([ok])
+  for (const invalid of [pending(2, 0), pending(0, 2), pending(0, 1, 2000)])
+    expect(f.run([invalid], runtime)).toMatchObject(error)
+  expect(f.run([remove(pending(1, 0))], runtime)).toEqual([ok])
+  expect(f.run([pending(0, 1)], runtime)).toEqual([ok])
+  expect(
+    f.run([current(9), stored(9, [[0, 1]]), remove(pending(0, 1))], runtime),
+  ).toEqual([ok])
+  expect(f.run([pending(0, 0)], runtime)).toEqual([ok])
+  expect(f.run([current(10)], runtime)).toMatchObject([
+    { status: "error", details: { session: 10 } },
+  ])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

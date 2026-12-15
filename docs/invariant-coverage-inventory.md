@@ -4,12 +4,12 @@ This inventory is the checklist for the [invariant coverage plan](invariant-cove
 
 | Runtime | Metadata fixture | Pallet instances | With storage | With a registered check's declared data read |
 | --- | --- | ---: | ---: | ---: |
-| Asset Hub | [asset-hub.scale](../.papi/metadata/asset-hub.scale) | 70 | 61 | 43 |
+| Asset Hub | [asset-hub.scale](../.papi/metadata/asset-hub.scale) | 70 | 61 | 44 |
 | Relay | [relay.scale](../.papi/metadata/relay.scale) | 61 | 57 | 24 |
 | Collectives | [collectives.scale](../.papi/metadata/collectives.scale) | 40 | 35 | 29 |
 | People | [people.scale](../.papi/metadata/people.scale) | 41 | 36 | 21 |
 | Coretime | [coretime.scale](../.papi/metadata/coretime.scale) | 21 | 18 | 14 |
-| **Total** | | **233** | **207** | **131** |
+| **Total** | | **233** | **207** | **132** |
 
 **Existing data read** means that at least one registered check declares a data key or prefix matching a storage entry in that pallet on the checked-in reference metadata. The audit instantiated the registry against the recorded v2.7.0 runtime identities. A dash means no matching data read. Control-only watches, runtime API calls and constants are outside this column. A declared read provides a starting point for reviewing predicates. Check availability, evaluation, and live deployment must be established separately. All parachains means Asset Hub, Collectives, People and Coretime. [Reference runtime identities](../checks/shared/reference-runtimes.ts) · [Registered predicates](writing-invariants.md#polkadot-checks)
 
@@ -52,7 +52,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Bounties` | Asset Hub, Relay | Asset Hub | Resolve approvals and child obligations to the originating bounty and verify deposit or pot backing by lifecycle. Confirm which Relay paths are active. |
 | `ChildBounties` | Asset Hub, Relay | Asset Hub | Reconcile parent IDs, live child counts and curator fees by payout state. Exercise mixed storage versions and parent close. |
 | `Claims` | Asset Hub, Relay | — | Reconcile `Total` with the live `Claims` map and verify vesting, signing and preclaim references by lifecycle. Trace minting or migration wiring before joining claim balances to native issuance. |
-| `CollatorSelection` | All parachains | All parachains | Add candidate deposit obligations to shared reserve coverage after checking the currency path. Replay author credit, removal and Session rotation. |
+| `CollatorSelection` | All parachains | All parachains | Qualify candidate deposits outside Collectives. Replay author credit, removal and Session rotation. |
 | `ConvictionVoting` | Asset Hub, Relay | Asset Hub | Asset Hub class locks and ongoing vote tracks matched independent reads. Qualify the Relay configuration, terminal-state lifecycle, and tally inputs separately. [Asset Hub checks](../checks/asset-hub/conviction-voting.ts) |
 | `DelegatedStaking` | Asset Hub, Relay | Asset Hub | Asset Hub's reason-specific hold check and virtual-agent ledger bound agreed with independent scans at the finalized pin. Review retained Relay rows and enabled paths before porting. [Asset Hub checks](../checks/asset-hub/delegated-staking.ts) |
 | `Indices` | Asset Hub, Relay | Asset Hub | Trace stored deposit payers and permanent indices. Compare qualifying amounts against native reserves and cover transfer, free, and permanent conversion. |
@@ -87,7 +87,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | Pallet | Existing data read | Next coverage to qualify |
 | --- | --- | --- |
 | `AhOps` | — | Trace `RcLeaseReserve`, `RcCrowdloanContribution`, and `RcCrowdloanReserve` to the recorded local payer or beneficiary. Check each refund and migration phase before claiming native reserve backing. |
-| `AliasAccounts` | — | Reconcile `AliasToAccount` and `AccountToAlias` in both directions. Test stale alias reservation, removal and reuse, then check consumers such as Pgas where the runtime binds them. |
+| `AliasAccounts` | Yes | Verify a nonempty retained mapping at a finalized block and check consumers such as Pgas where the runtime binds them. |
 | `AssetsFreezer` | Yes | Check the asset account and reason-specific freeze writers in addition to the stored maximum. Exercise removal of the largest freeze and asset destruction. |
 | `AssetsPrecompiles` | Yes | Resolve each live foreign-asset precompile mapping to `ForeignAssets.Asset`; qualify mapping retention across destruction and address reuse. |
 | `AssetsPrecompilesPermit` | — | Replay permit nonce progression in its configured asset and owner namespace. Verify approvals and nonce changes together for success and rollback. |
@@ -128,7 +128,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Mmr` | Yes | Validate a representative root update and leaf provenance with runtime replay, bounded by retained nodes and off-chain storage availability. |
 | `Offences` | Yes | Prove linkage from active reports to retained Session data or forwarding pages. Replay a duplicate report and a report whose session has been pruned. |
 | `OnDemand` | — | Trace orders and credits to eligible paras and assigned supply; reconcile revenue or credit backing only where ownership and settlement are represented locally. |
-| `ParaInclusion` | — | Resolve live pending availability candidates to the configured scheduling core and retained para/session data. Replay inclusion, timeout and reassignment. |
+| `ParaInclusion` | — | Verify the claim queue assignment and timing of backing separately from the v2.7.1 session bounds. |
 | `ParaInherent` | — | Check transition-scoped included candidates and votes in a replay with `ParaInclusion` and `ParasDisputes`. Identify marker lifetime before attempting a durable join. |
 | `ParaScheduler` | — | Relay v2.7.1 reconciles all validator groups with the current retained parachain session. Audit core descriptors, schedules, and inclusion across reuse. [Session groups check](../checks/relay/para-session-groups.ts) |
 | `ParaSessionInfo` | — | Current validator group linkage is covered. Derive dimensions and index bounds for retained candidate sessions and audit session-specific key mappings. [Session groups check](../checks/relay/para-session-groups.ts) |
@@ -168,7 +168,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `ChunksManager` | Yes | Confirm page number and hash ownership through upload, replacement and removal. Join a commitment to its caller's storage registration only if its source namespace is provable. |
 | `Coinage` | Yes | Resolve each qualifying asset instance and pot contribution to the configured asset or member collection. Exercise creation, unload and destruction before proving supply or balance bounds. |
 | `DummyDim` | — | Trace the runtime's configured use of reserved identifiers and its `People` map. Qualify disjointness and ownership at the exact allocation boundary. |
-| `Identity` | Yes | Identity, pending judgement fees, and sub-account deposits matched the independent pinned reserve calculation. Prove username liability ownership through grant, expiry and refund before adding it. [Identity checks](../checks/people/identity.ts) |
+| `Identity` | Yes | Attribute deposit-backed usernames only with evidence of the original payer through authority replacement. [Identity checks](../checks/people/identity.ts) |
 | `Members` | — | Reconcile identifier and ring membership with collections, generation and pending suspension or deletion. Resolve notifier inputs once stable members and queued changes can be distinguished. |
 | `MembersNotifier` | — | Join subscriptions and pending or sealed pages with the matching local `Members` collection and batch sequence. Replay batching, reinitialization and retention without requiring simultaneous delivery to a remote chain. |
 | `People` | Yes | Check reciprocal account, alias and personal ID relations by lifecycle. Resolve `Members` collection and identifier ownership with exact type conversions. |

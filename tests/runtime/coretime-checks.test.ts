@@ -20,28 +20,28 @@ test("Coretime Broker checks track bounds, ordering, and keyed region validity",
       f.key("Broker", "Reservations"),
       query.Broker.Reservations.value.enc(Array.from({ length }, () => [])),
     )
-  const renewals = (cores: number[]) =>
+  const renewals = (cores: number[], next_renewal = 80) =>
     f.row(
       f.key("Broker", "AutoRenewals"),
       query.Broker.AutoRenewals.value.enc(
-        cores.map((core) => ({ core, task: core + 5, next_renewal: 80 })),
+        cores.map((core) => ({ core, task: core + 5, next_renewal })),
       ),
     )
-  const sale = (sold: number) =>
+  const sale = (sold: number, sale_index = 1) =>
     f.row(
       f.key("Broker", "SaleInfo"),
       query.Broker.SaleInfo.value.enc({
         sale_start: 1,
         leadin_length: 4,
         end_price: 1n,
-        region_begin: 30,
-        region_end: 40,
+        region_begin: 20 + 10 * sale_index,
+        region_end: 30 + 10 * sale_index,
         ideal_cores_sold: 10,
         cores_offered: 10,
         first_core: 0,
         sellout_price: undefined,
         cores_sold: sold,
-        sale_index: 1,
+        sale_index,
       }),
     )
   const region = (
@@ -83,6 +83,10 @@ test("Coretime Broker checks track bounds, ordering, and keyed region validity",
     ]),
   ).toMatchSnapshot("misordered renewals")
   expect(f.run([renewals(sorted)])).toEqual(Array(4).fill(ok))
+  // A sellout can rotate to an empty sale. Renewal entries advance or expire.
+  expect(f.run([sale(0, 2), renewals([0, 1], 40)])).toEqual(Array(4).fill(ok))
+  expect(f.run([sale(1, 2), renewals([0], 50)])).toEqual(Array(4).fill(ok))
+  expect(f.run([sale(10, 2), remove(renewals([0]))])).toEqual(Array(4).fill(ok))
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

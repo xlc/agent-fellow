@@ -312,3 +312,43 @@ test("People checks reconcile Coinage assets, counted keys and uploaded chunk pa
   )
   expect(f.run([remove(link(2, 0)), count(0), remove(page)])).toEqual(okResults)
 })
+
+test("a username deposit does not identify the payer after a suffix changes hands", async () => {
+  using f = await fixture(peopleGenesis, {
+    identityUsernameReferences: identity.identityUsernameReferences,
+    identityDepositsCovered: identity.identityDepositsCovered,
+  })
+  const {
+    query: { Identity },
+  } = await getTypedCodecs(people)
+  const name = new TextEncoder().encode("user.dot")
+  const suffix = new TextEncoder().encode("dot")
+  const owner = f.address(1)
+  const provider = { type: "AuthorityDeposit", value: 15n } as const
+  const authority = (account_id: string) =>
+    f.row(
+      f.key("Identity", "AuthorityOf", suffix),
+      Identity.AuthorityOf.value.enc({ account_id, allocation: 0 }),
+    )
+  const pending = f.row(
+    f.key("Identity", "PendingUsernames", name),
+    Identity.PendingUsernames.value.enc([owner, 20, provider]),
+  )
+  const assigned = f.row(
+    f.key("Identity", "UsernameInfoOf", name),
+    Identity.UsernameInfoOf.value.enc({ owner, provider }),
+  )
+  const original = authority(f.address(2))
+  expect(
+    f.run([
+      f.ready,
+      original,
+      f.account(2, [1, 0, 0, { reserved: 15n }]),
+      pending,
+    ]),
+  ).toEqual([ok, ok])
+  expect(f.run([remove(pending), assigned])).toEqual([ok, ok])
+  expect(f.run([remove(original)])).toEqual([ok, ok])
+  expect(f.run([authority(f.address(3))])).toEqual([ok, ok])
+  expect(f.run([remove(assigned)])).toEqual([ok, ok])
+})

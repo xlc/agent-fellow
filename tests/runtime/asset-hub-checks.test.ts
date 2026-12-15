@@ -6,6 +6,7 @@ import {
   type XcmV5Junctions,
 } from "../../.papi/descriptors/dist/index.js"
 import * as assetAccounting from "../../checks/asset-hub/accounting.ts"
+import { aliasAccountMappings } from "../../checks/asset-hub/alias-accounts.ts"
 import { assetPrecompileIndexes } from "../../checks/asset-hub/asset-precompiles.ts"
 import { assetSufficientAccounts } from "../../checks/asset-hub/asset-sufficient-accounts.ts"
 import * as bounties from "../../checks/asset-hub/bounties.ts"
@@ -1799,4 +1800,58 @@ test("election hashes and signed scores follow phase changes and the current rou
       .map(({ kind }) => kind),
   ).toEqual(["evaluated", "execution-error"])
   expect(f.run([voterDigest(8, 1, voterHash)])).toEqual(okResults)
+})
+
+test("a contextual alias has exactly one reciprocal owner within its collection", async () => {
+  using f = await fixture(assetHubGenesis, { aliasAccountMappings })
+  const {
+    query: { AliasAccounts: aliases },
+  } = await getTypedCodecs(assetHub)
+  const ca = { context: relayGenesis, alias: assetHubGenesis }
+  const account = (
+    id: number,
+    collection: Hex = assetHubGenesis,
+    revision = 1,
+  ) =>
+    f.row(
+      f.key("AliasAccounts", "AccountToAlias", f.address(id)),
+      aliases.AccountToAlias.value.enc({
+        collection,
+        ca,
+        ring: revision,
+        revision,
+      }),
+    )
+  const owner = (id: number, collection: Hex = assetHubGenesis) =>
+    f.row(
+      f.key("AliasAccounts", "AliasToAccount", collection, ca),
+      aliases.AliasToAccount.value.enc(f.address(id)),
+    )
+  expect(f.run([f.ready])).toEqual([ok])
+  expect(
+    f.run([
+      account(1),
+      owner(1),
+      account(2, relayGenesis),
+      owner(2, relayGenesis),
+    ]),
+  ).toEqual([ok])
+  const scans = f.runner.sdk.counters.prefixScans
+  const stamp = f.row(
+    f.key("AliasAccounts", "StaleSince", f.address(1)),
+    aliases.StaleSince.value.enc(9n),
+  )
+  expect(f.run([stamp])).toEqual([ok])
+  expect(f.run([account(1, assetHubGenesis, 2), remove(stamp)])).toEqual([ok])
+  expect(f.run([remove(owner(1))])).toMatchSnapshot("missing alias owner")
+  expect(f.run([owner(3)])).toMatchSnapshot("mismatched owner")
+  expect(f.run([remove(account(1))])).toMatchSnapshot("missing account alias")
+  expect(f.run([account(3)])).toEqual([ok])
+  expect(f.run([remove(account(3)), remove(owner(3))])).toEqual([ok])
+  expect(f.run([account(1), owner(1), stamp])).toEqual([ok])
+  expect(f.run([remove(account(1)), remove(owner(1))])).toMatchSnapshot(
+    "orphaned retention stamp",
+  )
+  expect(f.run([remove(stamp)])).toEqual([ok])
+  expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

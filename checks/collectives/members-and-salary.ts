@@ -86,14 +86,19 @@ function salary(
           const { maximum } = latest.get()
           const cycle = currentStatus.get()
           const height = currentHeight.get() ?? 0
-          const withinPayout =
-            cycle !== undefined && height >= cycle.cycle_start + registration
+          let payoutsWithinBudget = true
+          if (cycle && height >= cycle.cycle_start + registration) {
+            const { budget, total_registrations, total_unregistered_paid } =
+              cycle
+            payoutsWithinBudget =
+              total_unregistered_paid === 0n ||
+              total_registrations + total_unregistered_paid <= budget
+          }
           return expect({
             claimantsWithinCycle:
               maximum === undefined ||
               (cycle !== undefined && maximum <= cycle.cycle_index),
-            payoutsWithinBudget:
-              !withinPayout || cycle.total_unregistered_paid <= cycle.budget,
+            payoutsWithinBudget,
           }).toEqual({ claimantsWithinCycle: true, payoutsWithinBudget: true })
         })
       },

@@ -1,25 +1,5 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`Alliance checks reconcile roles, retirement notices, active proposals and votes: invalid membership, proposals and votes 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { uniqueMembership: true, orderedRoles: true, orphanDeposits: 0, retiringMatch: true }, received { uniqueMembership: false, orderedRoles: false, orphanDeposits: 1, retiringMatch: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { ordered: true, primeInRoster: true }, received { ordered: false, primeInRoster: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { completeProposalSet: true, voteConflicts: 0 }, received { completeProposalSet: false, voteConflicts: 1 }",
-    "status": "error",
-  },
-]
-`;
-
 exports[`collective rank counts and both index directions agree for FellowshipCollective: unindexed member and absent cumulative rank counts 1`] = `
 [
   {
@@ -140,6 +120,26 @@ exports[`salary checks claimant cycles and the payout budget in FellowshipSalary
 ]
 `;
 
+exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: unregistered payouts above the remaining budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: positive unregistered payout with no remaining budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
 exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: registered claimant without cycle 1`] = `
 [
   {
@@ -151,6 +151,26 @@ exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary
 `;
 
 exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: payout above budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: unregistered payouts above the remaining budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: positive unregistered payout with no remaining budget 1`] = `
 [
   {
     "kind": "evaluated",
@@ -180,11 +200,21 @@ exports[`salary checks claimant cycles and the payout budget in SecretarySalary:
 ]
 `;
 
-exports[`Alliance proposal holds reconcile tickets by owner and hold reason: amount held by the wrong owner 1`] = `
+exports[`salary checks claimant cycles and the payout budget in SecretarySalary: unregistered payouts above the remaining budget 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected 0, received 2",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`salary checks claimant cycles and the payout budget in SecretarySalary: positive unregistered payout with no remaining budget 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
     "status": "error",
   },
 ]

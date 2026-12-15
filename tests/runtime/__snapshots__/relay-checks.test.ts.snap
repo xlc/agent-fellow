@@ -132,11 +132,11 @@ exports[`relay parachain registration reconciles live rows, code references and 
 }
 `;
 
-exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: missing active page, invalid channel references and mismatched open requests 1`] = `
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: missing active page, orphan page, invalid channel references and mismatched open requests 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { reversedRanges: 0, activePages: 2n }, received { reversedRanges: 0, activePages: 1n }",
+    "message": "Expected { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 2n, orphanedPages: 0 }, received { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 1n, orphanedPages: 1 }",
     "status": "error",
   },
   {
@@ -150,6 +150,22 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
     "status": "error",
   },
 ]
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: page orphaned by removing its lazy-delete range 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 2n, orphanedPages: 0 }, received { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 2n, orphanedPages: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed lazy-delete range 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 2n, orphanedPages: 0 }, received { reversedRanges: 0, reversedLazyDeleteRanges: 1, activePages: 2n, orphanedPages: 0 }",
+  "status": "error",
+}
 `;
 
 exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: contents without an open channel, a stored empty queue and duplicate requests 1`] = `
@@ -201,7 +217,7 @@ exports[`relay messaging checks active DMP pages and HRMP indexes and queue tota
 exports[`relay messaging checks active DMP pages and HRMP indexes and queue totals: reversed downward message range 1`] = `
 {
   "kind": "evaluated",
-  "message": "Expected { reversedRanges: 0, activePages: 0n }, received { reversedRanges: 1, activePages: 0n }",
+  "message": "Expected { reversedRanges: 0, reversedLazyDeleteRanges: 0, activePages: 0n, orphanedPages: 0 }, received { reversedRanges: 1, reversedLazyDeleteRanges: 0, activePages: 0n, orphanedPages: 2 }",
   "status": "error",
 }
 `;

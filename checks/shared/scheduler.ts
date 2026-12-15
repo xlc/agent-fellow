@@ -47,19 +47,10 @@ function schedulerCheck(genesis: Hex, entries: SchedulerEntries) {
             block === undefined || slot === undefined
               ? undefined
               : agendas.get([block])?.[slot]
+          // Task servicing can retain an agenda slot after removing its lookup.
           const staleNames = names.filter(
             "scheduler names without their agenda task",
             (address, [name]) => taskAt(address)?.maybe_id !== name,
-          )
-          const unindexedAgendas = agendas.count(
-            "agendas with unindexed named tasks",
-            (tasks, [block]) =>
-              tasks.some((task, slot) => {
-                const name = task?.maybe_id
-                if (name === undefined) return false
-                const address = names.get([name])
-                return address?.[0] !== block || address[1] !== slot
-              }),
           )
           const invalidRetries = retryRows.count(
             "scheduler retries outside their bound or missing task",
@@ -70,14 +61,12 @@ function schedulerCheck(genesis: Hex, entries: SchedulerEntries) {
             const stale = [...staleNames.entries()]
             const findings = {
               staleNames: stale.length,
-              unindexedAgendas: unindexedAgendas.get(),
               invalidRetries: invalidRetries.get(),
             }
             return expect(findings).toEqual(
-              { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 },
+              { staleNames: 0, invalidRetries: 0 },
               () => {
                 if (
-                  findings.unindexedAgendas ||
                   findings.invalidRetries ||
                   stale.some(([, address]) => taskAt(address) !== undefined)
                 )

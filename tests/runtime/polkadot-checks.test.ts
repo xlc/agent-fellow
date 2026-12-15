@@ -761,7 +761,8 @@ test.each([
       f.run([agenda(name), lookup(0), retry(1, 3), retry(0, 1)]),
     ).toMatchSnapshot("stale name and invalid retry rows")
     expect(f.run([lookup(1), retry(1, 2), remove(retry(0, 1))])).toEqual([ok])
-    expect(f.run([agenda(undefined), remove(lookup(1))])).toEqual([ok])
+    expect(f.run([remove(lookup(1))])).toEqual([ok])
+    expect(f.run([agenda(undefined)])).toEqual([ok])
     expect(f.run([remove(agenda(undefined))])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",

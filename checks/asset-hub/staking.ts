@@ -7,6 +7,7 @@ import { frameCheck, frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const { entries } = assetHubStorage
+const stakingLockId = "0x7374616b696e6720"
 
 export const stakingBonds = defineProfiledCheck(
   "error",
@@ -18,6 +19,7 @@ export const stakingBonds = defineProfiledCheck(
     const payees = keyedStorage(Payee.resolve(runtime, codecs))
     const virtual = keyedStorage(VirtualStakers.resolve(runtime, codecs))
     const holds = keyedStorage(entries.Balances.Holds.resolve(runtime, codecs))
+    const locks = keyedStorage(entries.Balances.Locks.resolve(runtime, codecs))
     return {
       data: {
         keys: [],
@@ -27,6 +29,7 @@ export const stakingBonds = defineProfiledCheck(
           payees.prefix,
           virtual.prefix,
           holds.prefix,
+          locks.prefix,
         ],
       },
       build({ storage, computed }) {
@@ -34,7 +37,21 @@ export const stakingBonds = defineProfiledCheck(
         const ledgerRows = storage.map(ledgers)
         const rewardAccounts = storage.map(payees)
         const virtualStakers = storage.map(virtual)
-        const holdRows = storage.map(holds)
+        const lockRows = storage.map(locks)
+        const stakingHolds = storage.groupSums(
+          "native staking holds by account",
+          { ...holds, decodeKey: (key) => key },
+          (records, key) => {
+            const amount =
+              records.find(
+                ({ id }) =>
+                  id.type === "Staking" && id.value.type === "Staking",
+              )?.amount ?? 0n
+            if (amount === 0n) return null
+            const [account] = holds.decodeKey(key)
+            return [account, [amount]]
+          },
+        )
         const missingReferences = controllers.count(
           "bonded stashes without matching ledgers and payees",
           (controller, [stash]) =>
@@ -49,20 +66,34 @@ export const stakingBonds = defineProfiledCheck(
           "payees without a bonded stash",
           (_, key) => !controllers.has(key),
         )
-        const mismatchedHolds = controllers.count(
-          "native staking holds that differ from ledger totals",
+        const mismatchedBacking = controllers.count(
+          "direct staking balances that differ from ledger totals",
           (controller, key) => {
             if (virtualStakers.has(key)) return false
+            const [stash] = key
             const ledger = ledgerRows.get([controller])
-            if (!ledger) return false
-            const held = (holdRows.get(key) ?? []).reduce(
+            if (ledger?.stash !== stash) return false
+            const [held = 0n] = stakingHolds.get(stash)
+            const locked = (lockRows.get(key) ?? []).reduce(
               (total, { id, amount }) =>
-                id.type === "Staking" && id.value.type === "Staking"
-                  ? total + amount
-                  : total,
+                id === stakingLockId ? total + amount : total,
               0n,
             )
+            if (locked > held) return ledger.total !== locked
             return ledger.total !== held
+          },
+        )
+        const virtualHolds = virtualStakers.count(
+          "virtual stakers with a native staking hold",
+          (_, [account]) => (stakingHolds.get(account)[0] ?? 0n) > 0n,
+        )
+        const orphanedHolds = computed(
+          "native staking holds without a bond",
+          () => {
+            let count = 0
+            for (const account of stakingHolds.keys())
+              if (!controllers.has([account])) count++
+            return count
           },
         )
         return computed("staking bond integrity", () =>
@@ -70,12 +101,16 @@ export const stakingBonds = defineProfiledCheck(
             missingReferences: missingReferences.get(),
             orphanedLedgers: orphanLedgers.get(),
             orphanedPayees: orphanPayees.get(),
-            mismatchedHolds: mismatchedHolds.get(),
+            mismatchedBacking: mismatchedBacking.get(),
+            virtualHolds: virtualHolds.get(),
+            orphanedHolds: orphanedHolds.get(),
           }).toEqual({
             missingReferences: 0,
             orphanedLedgers: 0,
             orphanedPayees: 0,
-            mismatchedHolds: 0,
+            mismatchedBacking: 0,
+            virtualHolds: 0,
+            orphanedHolds: 0,
           }),
         )
       },

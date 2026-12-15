@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub, collectives } from "../../.papi/descriptors/dist/index.js"
-import * as alliance from "../../checks/collectives/alliance.ts"
 import collectivesChecks from "../../checks/collectives/index.ts"
 import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
 import {
@@ -189,113 +188,6 @@ test("Collectives Scheduler fingerprints the reviewed stale lookups and notices 
   expect(f.run([remove(first), remove(second)])).toEqual([ok])
 })
 
-test("Alliance checks reconcile roles, retirement notices, active proposals and votes", async () => {
-  using f = await fixture(collectivesGenesis, {
-    allianceMembership: alliance.allianceMembership,
-    allianceMotionMembership: alliance.allianceMotionMembership,
-    allianceMotionProposals: alliance.allianceMotionProposals,
-  })
-  const { query } = await getTypedCodecs(collectives)
-  const first = f.address(1)
-  const second = f.address(2)
-  const third = f.address(3)
-  const hash = `0x${"ab".repeat(32)}` as const
-  const row = (
-    pallet: string,
-    entry: string,
-    value: Uint8Array | null,
-    ...args: unknown[]
-  ) => f.row(f.key(pallet, entry, ...args), value)
-  const role = (type: "Fellow" | "Ally" | "Retiring", members: string[]) =>
-    row("Alliance", "Members", query.Alliance.Members.value.enc(members), {
-      type,
-      value: undefined,
-    })
-  const deposit = row(
-    "Alliance",
-    "DepositOf",
-    query.Alliance.DepositOf.value.enc(12n),
-    third,
-  )
-  const retiring = row(
-    "Alliance",
-    "RetiringMembers",
-    query.Alliance.RetiringMembers.value.enc(10),
-    third,
-  )
-  const motionMembers = (members: string[]) =>
-    row(
-      "AllianceMotion",
-      "Members",
-      query.AllianceMotion.Members.value.enc(members),
-    )
-  const prime = (account: string) =>
-    row(
-      "AllianceMotion",
-      "Prime",
-      query.AllianceMotion.Prime.value.enc(account),
-    )
-  const proposals = (hashes: (typeof hash)[]) =>
-    row(
-      "AllianceMotion",
-      "Proposals",
-      query.AllianceMotion.Proposals.value.enc(hashes),
-    )
-  const proposal = row(
-    "AllianceMotion",
-    "ProposalOf",
-    query.AllianceMotion.ProposalOf.value.enc({
-      type: "System",
-      value: { type: "remark", value: { remark: new Uint8Array() } },
-    }),
-    hash,
-  )
-  const votes = (ayes: string[], nays: string[]) =>
-    row(
-      "AllianceMotion",
-      "Voting",
-      query.AllianceMotion.Voting.value.enc({
-        ayes,
-        nays,
-        index: 0,
-        threshold: 1,
-        end: 10,
-      }),
-      hash,
-    )
-  const okResults = Array(3).fill(ok)
-  expect(f.run([f.ready])).toEqual(okResults)
-  expect(
-    f.run([
-      role("Fellow", [second, first]),
-      role("Ally", [first]),
-      deposit,
-      retiring,
-      motionMembers([second, first]),
-      prime(third),
-      proposals([hash, hash]),
-      proposal,
-      votes([first, first], [first]),
-    ]),
-  ).toMatchSnapshot("invalid membership, proposals and votes")
-  expect(
-    f.run([
-      role("Fellow", [second]),
-      role("Ally", [first]),
-      role("Retiring", [third]),
-      motionMembers([first, first, second]),
-      prime(first),
-      proposals([hash]),
-      votes([first], [second]),
-    ]),
-  ).toEqual(okResults)
-  expect(f.run([remove(proposal)])[2]).toMatchObject({
-    kind: "evaluated",
-    status: "error",
-  })
-  expect(f.run([proposals([]), remove(votes([], []))])).toEqual(okResults)
-})
-
 test.each([
   ["FellowshipCollective", fellowshipRanks],
   ["AmbassadorCollective", ambassadorRanks],
@@ -437,14 +329,18 @@ test.each([
           status: { type: "Nothing", value: undefined },
         }),
       )
-    const cycle = (cycle_index: number, total_unregistered_paid: bigint) =>
+    const cycle = (
+      cycle_index: number,
+      total_unregistered_paid: bigint,
+      total_registrations = 0n,
+    ) =>
       f.row(
         f.key(pallet, "Status"),
         query[pallet].Status.value.enc({
           cycle_index,
           cycle_start: 100,
           budget: 9n,
-          total_registrations: 0n,
+          total_registrations,
           total_unregistered_paid,
         }),
       )
@@ -458,6 +354,15 @@ test.each([
     expect(f.run([height(payout)])).toMatchSnapshot("payout above budget")
     expect(f.runner.sdk.counters.projections).toBe(projections)
     expect(f.run([cycle(1, 9n)])).toEqual([ok])
+    expect(f.run([cycle(1, 5n, 5n)])).toMatchSnapshot(
+      "unregistered payouts above the remaining budget",
+    )
+    expect(f.run([cycle(1, 4n, 5n)])).toEqual([ok])
+    expect(f.run([cycle(1, 0n, 10n)])).toEqual([ok])
+    expect(f.run([cycle(1, 1n, 10n)])).toMatchSnapshot(
+      "positive unregistered payout with no remaining budget",
+    )
+    expect(f.run([cycle(1, 0n, 10n)])).toEqual([ok])
     expect(f.run([claimant(2)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
@@ -465,49 +370,6 @@ test.each([
     expect(f.run([remove(claimant(2))])).toEqual([ok])
   },
 )
-
-test("Alliance proposal holds reconcile tickets by owner and hold reason", async () => {
-  using f = await fixture(collectivesGenesis, {
-    allianceProposalHolds: alliance.allianceProposalHolds,
-  })
-  const { query } = await getTypedCodecs(collectives)
-  const ticket = (hash: Hex, amount: bigint) =>
-    f.row(
-      f.key("AllianceMotion", "CostOf", hash),
-      query.AllianceMotion.CostOf.value.enc([f.address(1), amount]),
-    )
-  const hold = (who: number, amount: bigint) =>
-    f.row(
-      f.key("Balances", "Holds", f.address(who)),
-      query.Balances.Holds.value.enc([
-        {
-          id: {
-            type: "AllianceMotion",
-            value: { type: "ProposalSubmission", value: undefined },
-          },
-          amount,
-        },
-        {
-          id: { type: "Session", value: { type: "Keys", value: undefined } },
-          amount: 9n,
-        },
-      ]),
-    )
-  expect(
-    f.run([
-      f.ready,
-      ticket(relayGenesis, 5n),
-      ticket(assetHubGenesis, 6n),
-      hold(1, 11n),
-    ]),
-  ).toEqual([ok])
-  expect(f.run([hold(1, 5n), hold(2, 6n)])).toMatchSnapshot(
-    "amount held by the wrong owner",
-  )
-  expect(
-    f.run([remove(hold(2, 6n)), remove(ticket(assetHubGenesis, 6n))]),
-  ).toEqual([ok])
-})
 
 test.each([
   [

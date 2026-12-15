@@ -199,7 +199,7 @@ exports[`scheduler tracks named tasks and live retry slots on 0x68d56f15f85d3136
 [
   {
     "kind": "evaluated",
-    "message": "Expected { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 }, received { staleNames: 1, unindexedAgendas: 1, invalidRetries: 2 }",
+    "message": "Expected { staleNames: 0, invalidRetries: 0 }, received { staleNames: 1, invalidRetries: 2 }",
     "status": "error",
   },
 ]
@@ -209,7 +209,7 @@ exports[`scheduler tracks named tasks and live retry slots on 0x46ee89aa2eedd13e
 [
   {
     "kind": "evaluated",
-    "message": "Expected { staleNames: 0, unindexedAgendas: 0, invalidRetries: 0 }, received { staleNames: 1, unindexedAgendas: 1, invalidRetries: 2 }",
+    "message": "Expected { staleNames: 0, invalidRetries: 0 }, received { staleNames: 1, invalidRetries: 2 }",
     "status": "error",
   },
 ]

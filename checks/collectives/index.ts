@@ -9,7 +9,6 @@ import {
 } from "../shared/referenda.ts"
 import { collectivesScheduler as schedulerIntegrity } from "../shared/scheduler.ts"
 import { ambassadorTreasury, fellowshipTreasury } from "../shared/treasury.ts"
-import * as alliance from "./alliance.ts"
 import * as membersAndSalary from "./members-and-salary.ts"
 import * as ranks from "./ranks.ts"
 import { referendaSchedulerAlarms } from "./referenda-alarms.ts"
@@ -17,7 +16,6 @@ import { referendaSchedulerAlarms } from "./referenda-alarms.ts"
 export default checksFor(
   collectivesGenesis,
   await balanceReasonChecks(collectives, collectivesGenesis),
-  alliance,
   membersAndSalary,
   ranks,
   {

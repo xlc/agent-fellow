@@ -6,14 +6,14 @@ Track remaining coverage here, one row per pallet name. The five Polkadot runtim
 | --- | --- | ---: | ---: | ---: |
 | Asset Hub | [asset-hub.scale](../.papi/metadata/asset-hub.scale) | 70 | 61 | 44 |
 | Relay | [relay.scale](../.papi/metadata/relay.scale) | 61 | 57 | 24 |
-| Collectives | [collectives.scale](../.papi/metadata/collectives.scale) | 40 | 35 | 29 |
+| Collectives | [collectives.scale](../.papi/metadata/collectives.scale) | 40 | 35 | 27 |
 | People | [people.scale](../.papi/metadata/people.scale) | 41 | 36 | 21 |
 | Coretime | [coretime.scale](../.papi/metadata/coretime.scale) | 21 | 18 | 14 |
-| **Total** | | **233** | **207** | **132** |
+| **Total** | | **233** | **207** | **130** |
 
 **Existing data read** means that at least one registered check declares a data key or prefix matching a storage entry in that pallet on the checked-in reference metadata. The audit instantiated the registry against the recorded v2.7.0 runtime identities. A dash means no matching data read. Control-only watches, runtime API calls and constants are outside this column. A declared read provides a starting point for reviewing predicates. Check availability, evaluation, and live deployment must be established separately. All parachains means Asset Hub, Collectives, People and Coretime. [Reference runtime identities](../checks/shared/reference-runtimes.ts) · [Registered predicates](writing-invariants.md#polkadot-checks)
 
-Of the 207 storage-bearing instances in the fixtures, 75 have no declared check data read. A further 26 instances [declare no storage](#pallets-without-declared-storage).
+Of the 207 storage-bearing instances in the fixtures, 77 have no declared check data read. A further 26 instances [declare no storage](#pallets-without-declared-storage).
 
 The last column in the pallet tables tracks outstanding work. A check can read a pallet on a later runtime even if this reference audit shows a dash. For example, the Relay validator group check targets v2.7.1. See [how to qualify a relation](writing-invariants.md#qualify-a-cross-pallet-check) and [how to refresh this inventory](#refresh-the-inventory).
 
@@ -152,8 +152,8 @@ Relay added `Registrar.PendingRefunds`. The comparison also found changed layout
 
 | Pallet | Existing data read | Next coverage to qualify |
 | --- | --- | --- |
-| `Alliance` | Yes | Reconcile motion roster authority with the roles that the hook exports and recorded membership deposits with their backing. Replay retirement notice and removal. |
-| `AllianceMotion` | Yes | Extend the Alliance roster and proposal ticket checks through the configured membership and hold hooks. Exercise a membership change during an active proposal. |
+| `Alliance` | — | Legacy pallet outside the monitoring scope. |
+| `AllianceMotion` | — | Legacy pallet outside the monitoring scope. |
 | `AmbassadorCollective` | Yes | Join the rank expected by `AmbassadorCore` and retained vote references by phase. Exercise promotion and disqualification. |
 | `AmbassadorCore` | Yes | Verify membership and rank synchronization with `AmbassadorCollective`, using the verified relay clock for evidence timing. |
 | `AmbassadorReferenda` | Yes | Scheduler alarm ownership is covered by replay. Match live decision and submission deposits to the payer where supported. [Alarm check](../checks/collectives/referenda-alarms.ts) |

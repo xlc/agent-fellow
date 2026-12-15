@@ -131,7 +131,7 @@ exports[`Asset Hub staking checks resolve bonds, native holds, registry counters
   },
   {
     "kind": "evaluated",
-    "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 1, orphanedLedgers: 1, orphanedPayees: 1, mismatchedHolds: 1 }",
+    "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 1, orphanedLedgers: 1, orphanedPayees: 1, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }",
     "status": "error",
   },
   {
@@ -142,10 +142,42 @@ exports[`Asset Hub staking checks resolve bonds, native holds, registry counters
 ]
 `;
 
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: duplicate hold rows cannot make up a shortfall 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 1, virtualHolds: 0, orphanedHolds: 0 }",
+  "status": "error",
+}
+`;
+
 exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: hold above the ledger total 1`] = `
 {
   "kind": "evaluated",
-  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedHolds: 1 }",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 1, virtualHolds: 0, orphanedHolds: 0 }",
+  "status": "error",
+}
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: hold and legacy lock each fall short of the ledger total 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 1, virtualHolds: 0, orphanedHolds: 0 }",
+  "status": "error",
+}
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: positive holds on a virtual stash and an unbonded account 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 1, orphanedHolds: 1 }",
+  "status": "error",
+}
+`;
+
+exports[`Asset Hub staking checks resolve bonds, native holds, registry counters and DAP keys: removing a bond orphans its unchanged hold 1`] = `
+{
+  "kind": "evaluated",
+  "message": "Expected { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 0 }, received { missingReferences: 0, orphanedLedgers: 0, orphanedPayees: 0, mismatchedBacking: 0, virtualHolds: 0, orphanedHolds: 1 }",
   "status": "error",
 }
 `;
@@ -402,21 +434,31 @@ exports[`Revive checks bytecode, both reference types and both account mappings:
 ]
 `;
 
-exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong score, nonreciprocal cycle, shared head and three unreachable nodes 1`] = `
+exports[`voter bags allow pending rebags and check links and unique reachability: a consistent bag with an inactive bound is unreachable 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 1, brokenBags: 2, unreachableNodes: 3n, counterMatches: false }",
+    "message": "Expected { brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { brokenBags: 1, unreachableNodes: 1n, counterMatches: true }",
     "status": "error",
   },
 ]
 `;
 
-exports[`voter bags check threshold boundaries, reciprocal links and unique reachability: wrong tail and stored empty bag 1`] = `
+exports[`voter bags allow pending rebags and check links and unique reachability: nonreciprocal cycle, shared head and three unreachable nodes 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { wrongScoreBags: 0, brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { wrongScoreBags: 0, brokenBags: 2, unreachableNodes: 1n, counterMatches: true }",
+    "message": "Expected { brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { brokenBags: 2, unreachableNodes: 3n, counterMatches: false }",
+    "status": "error",
+  },
+]
+`;
+
+exports[`voter bags allow pending rebags and check links and unique reachability: wrong tail and stored empty bag 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { brokenBags: 0, unreachableNodes: 0n, counterMatches: true }, received { brokenBags: 2, unreachableNodes: 1n, counterMatches: true }",
     "status": "error",
   },
 ]

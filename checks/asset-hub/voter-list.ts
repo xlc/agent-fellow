@@ -16,17 +16,6 @@ const thresholdsSchema = z
     values.every((value, index) => value > (values[index - 1] ?? -1n)),
   )
 
-function bagUpper(thresholds: readonly bigint[], score: bigint) {
-  let left = 0
-  let right = thresholds.length
-  while (left < right) {
-    const midpoint = Math.floor((left + right) / 2)
-    if ((thresholds[midpoint] ?? maximumScore) < score) left = midpoint + 1
-    else right = midpoint
-  }
-  return thresholds[left] ?? maximumScore
-}
-
 export const voterListIntegrity = defineProfiledCheck(
   "error",
   { ...frameProfile, chains: [assetHubGenesis] },
@@ -37,12 +26,15 @@ export const voterListIntegrity = defineProfiledCheck(
     const nodeCounter = storageValue(
       VoterList.CounterForListNodes.resolve(runtime, codecs),
     )
-    const thresholds = codecs.constant(
-      runtime.installed,
-      "VoterList",
-      "BagThresholds",
-      (value) => thresholdsSchema.parse(value),
+    const activeBounds = new Set(
+      codecs.constant(
+        runtime.installed,
+        "VoterList",
+        "BagThresholds",
+        (value) => thresholdsSchema.parse(value),
+      ),
     )
+    activeBounds.add(maximumScore)
     return {
       data: {
         keys: [nodeCounter.address],
@@ -57,14 +49,15 @@ export const voterListIntegrity = defineProfiledCheck(
           nodeRows,
           () => 1n,
         )
-        const misplaced = nodes.count(
-          "voters in the wrong score bags",
-          ({ score, bag_upper }) => bag_upper !== bagUpper(thresholds, score),
-        )
         const topology = computed("voter bag topology", () => {
           const seen = new Set<string>()
           let brokenBags = 0
           for (const [[upper], { head, tail }] of bags.entries()) {
+            // The runtime only visits bags whose bounds occur in its thresholds.
+            if (!activeBounds.has(upper)) {
+              brokenBags++
+              continue
+            }
             let previous: string | undefined
             let next = head
             let broken = false
@@ -91,12 +84,10 @@ export const voterListIntegrity = defineProfiledCheck(
           const stored = count.get()
           const { brokenBags, reached } = topology.get()
           return expect({
-            wrongScoreBags: misplaced.get(),
             brokenBags,
             unreachableNodes: stored - reached,
             counterMatches: BigInt(counter.get() ?? 0) === stored,
           }).toEqual({
-            wrongScoreBags: 0,
             brokenBags: 0,
             unreachableNodes: 0n,
             counterMatches: true,

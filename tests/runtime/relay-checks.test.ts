@@ -553,6 +553,11 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       f.key("Dmp", "DownwardMessageQueueMeta", 1),
       Dmp.DownwardMessageQueueMeta.value.enc({ first_full, first_free }),
     )
+  const lazyDelete = (first: bigint, last: bigint, id = 1) =>
+    f.row(
+      f.key("Dmp", "DownwardMessageQueueLazyDelete", id),
+      Dmp.DownwardMessageQueueLazyDelete.value.enc([first, last]),
+    )
   const page = (index: bigint, id = 1) =>
     f.row(
       f.key("Dmp", "DownwardMessageQueuePages", id, index),
@@ -615,10 +620,13 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       Hrmp.HrmpOpenChannelRequestCount.value.enc(value),
     )
   const okResults = Array(3).fill(ok)
-  expect(f.run([f.ready, page(1n, 2)])).toEqual(okResults)
+  expect(f.run([f.ready, lazyDelete(1n, 2n, 2), page(1n, 2)])).toEqual(
+    okResults,
+  )
   expect(
     f.run([
       meta(5n, 7n),
+      lazyDelete(4n, 5n),
       page(4n),
       page(5n),
       page(7n),
@@ -630,7 +638,7 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       count(2, 1),
     ]),
   ).toMatchSnapshot(
-    "missing active page, invalid channel references and mismatched open requests",
+    "missing active page, orphan page, invalid channel references and mismatched open requests",
   )
   expect(
     f.run([
@@ -645,6 +653,14 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
       remove(count(2, 1)),
     ]),
   ).toEqual(okResults)
+  expect(f.run([remove(lazyDelete(1n, 2n, 2))])[0]).toMatchSnapshot(
+    "page orphaned by removing its lazy-delete range",
+  )
+  expect(f.run([lazyDelete(1n, 2n, 2)])).toEqual(okResults)
+  expect(f.run([lazyDelete(4n, 3n, 3)])[0]).toMatchSnapshot(
+    "reversed lazy-delete range",
+  )
+  expect(f.run([remove(lazyDelete(4n, 3n, 3))])).toEqual(okResults)
   const orphanedContents = f.row(
     f.key("Hrmp", "HrmpChannelContents", second),
     messages.value,
@@ -685,6 +701,7 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
   expect(
     f.run([
       meta(6n, 7n),
+      lazyDelete(4n, 6n),
       open(0, 0),
       remove(messages),
       requests(second),

@@ -839,13 +839,29 @@ test("Asset Hub staking checks resolve bonds, native holds, registry counters an
       f.key("Staking", "Payee", account),
       Staking.Payee.value.enc({ type: "Staked", value: undefined }),
     )
-  const hold = (amount: bigint) =>
+  const hold = (account: string, ...amounts: bigint[]) =>
     f.row(
-      f.key("Balances", "Holds", stash),
-      Balances.Holds.value.enc([
-        {
+      f.key("Balances", "Holds", account),
+      Balances.Holds.value.enc(
+        amounts.map((amount) => ({
           id: { type: "Staking", value: { type: "Staking", value: undefined } },
           amount,
+        })),
+      ),
+    )
+  const legacyLock = (amount: bigint) =>
+    f.row(
+      f.key("Balances", "Locks", stash),
+      Balances.Locks.value.enc([
+        {
+          id: "0x7374616b696e6720",
+          amount,
+          reasons: { type: "All", value: undefined },
+        },
+        {
+          id: "0x76657374696e6720",
+          amount: 50n,
+          reasons: { type: "All", value: undefined },
         },
       ]),
     )
@@ -894,19 +910,49 @@ test("Asset Hub staking checks resolve bonds, native holds, registry counters an
       ledger(stash, 12n),
       payee(stash),
       remove(payee(controller)),
-      hold(12n),
+      hold(stash, 12n),
       counter("CounterForValidators", 1),
       counter("CounterForNominators", 1),
       allocation("validator_incentive"),
     ]),
   ).toEqual(okResults)
-  expect(f.run([hold(13n)])[1]).toMatchSnapshot("hold above the ledger total")
+  expect(f.run([hold(stash, 5n, 7n)])[1]).toMatchSnapshot(
+    "duplicate hold rows cannot make up a shortfall",
+  )
+  expect(f.run([hold(stash, 13n)])[1]).toMatchSnapshot(
+    "hold above the ledger total",
+  )
+  expect(f.run([legacyLock(12n), remove(hold(stash, 13n))])).toEqual(okResults)
+  expect(f.run([hold(stash, 5n)])).toEqual(okResults)
+  expect(f.run([legacyLock(5n)])[1]).toMatchSnapshot(
+    "hold and legacy lock each fall short of the ledger total",
+  )
+  expect(f.run([hold(stash, 12n)])).toEqual(okResults)
   expect(
-    f.run([virtual, counter("CounterForVirtualStakers", 1), remove(hold(13n))]),
+    f.run([
+      virtual,
+      counter("CounterForVirtualStakers", 1),
+      hold(controller, 1n),
+    ])[1],
+  ).toMatchSnapshot("positive holds on a virtual stash and an unbonded account")
+  expect(
+    f.run([
+      remove(hold(stash, 12n)),
+      remove(hold(controller, 1n)),
+      remove(legacyLock(5n)),
+    ]),
   ).toEqual(okResults)
   expect(
-    f.run([remove(virtual), counter("CounterForVirtualStakers", 0), hold(12n)]),
+    f.run([
+      remove(virtual),
+      counter("CounterForVirtualStakers", 0),
+      hold(stash, 12n),
+    ]),
   ).toEqual(okResults)
+  expect(
+    f.run([remove(bond), remove(ledger(stash, 12n)), remove(payee(stash))])[1],
+  ).toMatchSnapshot("removing a bond orphans its unchanged hold")
+  expect(f.run([bond, ledger(stash, 12n), payee(stash)])).toEqual(okResults)
 })
 
 test("Delegated Staking reconciles each agent's assigned delegations", async () => {
@@ -1617,7 +1663,7 @@ test("staking voters can stay in the rebag queue until their list entries are in
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
-test("voter bags check threshold boundaries, reciprocal links and unique reachability", async () => {
+test("voter bags allow pending rebags and check links and unique reachability", async () => {
   using f = await fixture(assetHubGenesis, { voterListIntegrity })
   const {
     query: { VoterList },
@@ -1674,6 +1720,15 @@ test("voter bags check threshold boundaries, reciprocal links and unique reachab
     ]),
   ).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
+  expect(f.run([node(2, first, first + 1n, 1)])).toEqual([ok])
+  const inactiveBag = bag(first - 1n, 5, 5)
+  const inactiveVoter = node(5, first - 1n, 0n)
+  expect(f.run([inactiveBag, inactiveVoter, count(5)])).toMatchSnapshot(
+    "a consistent bag with an inactive bound is unreachable",
+  )
+  expect(f.run([remove(inactiveBag), remove(inactiveVoter), count(4)])).toEqual(
+    [ok],
+  )
   expect(
     f.run([
       node(2, first, first + 1n, undefined, 1),
@@ -1683,7 +1738,7 @@ test("voter bags check threshold boundaries, reciprocal links and unique reachab
       count(5),
     ]),
   ).toMatchSnapshot(
-    "wrong score, nonreciprocal cycle, shared head and three unreachable nodes",
+    "nonreciprocal cycle, shared head and three unreachable nodes",
   )
   expect(
     f.run([

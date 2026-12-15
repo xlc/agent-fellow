@@ -22,20 +22,43 @@ export class EventScanner {
       finalized,
     } = expected.active
     const first = progress.through + 1
-    if (first > best.number || best.hash !== this.source.getBestHead().hash)
-      return
+    if (best.hash !== this.source.getBestHead().hash) return
 
     const signal = AbortSignal.any([
       caller,
       AbortSignal.timeout(monitorLimits.eventReadMs),
     ])
     const now = Date.now()
+    const due = (hash: BlockRef["hash"]) => {
+      const row = this.repo.events.read(hash)
+      return !row || (row.retryAt !== null && row.retryAt <= now)
+    }
+    const recordGap = (height: number, error: unknown) =>
+      this.repo.recordEventGap(
+        expected,
+        height,
+        error instanceof ChainError ? error.kind : "incomplete",
+        now + monitorLimits.eventRetryMs,
+      )
     let target: Pick<BlockRef, "hash" | "number"> | undefined
-    try {
-      target = await this.target(best, finalized, first, now, signal)
-    } catch (error) {
-      if (caller.aborted || error instanceof ChainError) return
-      throw error
+    if (first <= best.number && due(best.hash)) target = best
+    else {
+      const height = this.repo.events.dueGap(now)?.height ?? first
+      try {
+        if (height <= finalized.number) {
+          const hash = await this.source.finalizedHashAt(
+            height,
+            finalized,
+            signal,
+          )
+          if (due(hash)) target = { hash, number: height }
+        } else target = await this.provisional(best, first, due, signal)
+      } catch (error) {
+        if (caller.aborted) return
+        if (!(error instanceof ChainError)) throw error
+        if (height <= finalized.number) return recordGap(height, error)
+        return
+      }
     }
     if (!target || caller.aborted) return
 
@@ -44,7 +67,7 @@ export class EventScanner {
       height: target.number,
       branch: target.number <= finalized.number ? "finalized" : "selected",
       minimum: this.minimum,
-      live: target.hash === best.hash,
+      live: target.number >= first && target.hash === best.hash,
       matches: [],
       error: null,
       retryAt: null,
@@ -65,6 +88,8 @@ export class EventScanner {
       scan.matches = transfers.filter(({ amount }) => BigInt(amount) >= minimum)
     } catch (error) {
       if (caller.aborted) return
+      if (scan.branch === "finalized" && target.number <= first)
+        return recordGap(target.number, error)
       scan.live = false
       scan.error = error instanceof ChainError ? error.kind : "incomplete"
       scan.retryAt = now + monitorLimits.eventRetryMs
@@ -73,18 +98,12 @@ export class EventScanner {
     return this.repo.recordEventScan(expected, scan)
   }
 
-  private async target(
+  private async provisional(
     best: BlockRef,
-    finalized: BlockRef,
     first: number,
-    now: number,
+    due: (hash: BlockRef["hash"]) => boolean,
     signal: AbortSignal,
   ) {
-    const due = (hash: BlockRef["hash"]) => {
-      const row = this.repo.events.read(hash)
-      return !row || (row.retryAt !== null && row.retryAt <= now)
-    }
-    if (due(best.hash)) return best
     const ancestry = new TargetAncestry(best, this.source, signal)
     for (let i = 0; i < monitorLimits.eventSearchBatch; i++) {
       const height = Math.max(first, this.#nextHeight ?? first)
@@ -93,10 +112,7 @@ export class EventScanner {
         break
       }
       this.#nextHeight = height + 1
-      const hash =
-        height <= finalized.number
-          ? await this.source.finalizedHashAt(height, finalized, signal)
-          : await ancestry.hashAt(height)
+      const hash = await ancestry.hashAt(height)
       if (hash && due(hash)) return { hash, number: height }
     }
   }

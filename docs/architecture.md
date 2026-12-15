@@ -82,7 +82,7 @@ The [monitor schema](../src/db/monitor-schema.ts) separates the following record
 | `state_generations`, `raw_storage`, `monitor_checkpoint` | Active snapshot, best and finalized blocks, receipt sequence and evaluation sequence. The main trie uses an empty BLOB identifier. |
 | `applied_transitions`, `storage_undo`, `runtime_metadata`, `migration_observations` | Direct and net transitions, previous values, decoding context and restart-safe migration state. |
 | `retractable_results`, `result_outbox`, `sync_events` | Correction targets, ordered unacknowledged frames and skipped intervals. |
-| `event_progress`, `event_scans` | Transfer coverage and matches across snapshot generations. |
+| `event_progress`, `event_scans`, `event_gaps` | Transfer coverage and matches across snapshot generations. |
 | `outlier_policies`, `outlier_windows`, `outlier_blocks` | Policy activation, frozen models, per-block samples and findings. |
 
 ### Atomic persistence

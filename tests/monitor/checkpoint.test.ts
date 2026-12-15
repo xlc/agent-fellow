@@ -185,8 +185,23 @@ test("scans a skipped transfer, preserves a finalized gap and reuses a returning
     node.finalize(left, [right])
     await waitForHead(source, "finalized", left.hash, signal)
     await writer.advanceFinality(source.getFinalizedHead(), signal)
-    expect(repo.events.progress()?.through).toBe(first.number)
-    expect(repo.events.read(gap.hash)?.error).toBe("unavailable")
+    expect(repo.events.progress()?.through).toBe(left.number)
+    expect(repo.events.read(left.hash)).toBeUndefined()
+    expect(repo.events.dueGap(Number.MAX_SAFE_INTEGER)).toMatchObject({
+      height: gap.number,
+      error: "unavailable",
+    })
+    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 31_000)
+    try {
+      await scanner.scan(signal)
+      await scanner.scan(signal)
+      expect(repo.events.dueGap(Number.MAX_SAFE_INTEGER)).toBeUndefined()
+      expect(
+        read.mock.calls.filter(([block]) => block.hash === gap.hash),
+      ).toHaveLength(2)
+    } finally {
+      clock.mockRestore()
+    }
     expect(repo.events.read(transfer.hash)?.branch).toBe("finalized")
   } finally {
     writer.dispose()

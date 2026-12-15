@@ -58,8 +58,13 @@ function readTransferCoverage(db: Database, best: BlockRef | null) {
     .get()
   if (!progress || !best) return
   let through = progress.through
-  let oldestGap: { height: number; reason: string } | null = null
-  if (progress.active && through < best.number) {
+  let oldestGap = db
+    .query<{ height: number; reason: string }, []>(
+      "SELECT height, error AS reason FROM event_gaps ORDER BY height LIMIT 1",
+    )
+    .get()
+  if (oldestGap) through = oldestGap.height - 1
+  else if (progress.active && through < best.number) {
     // Merge the two indexed ranges so iteration can stop at the first gap.
     const scans = db.query<
       { height: number; error: string | null },

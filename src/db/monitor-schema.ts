@@ -160,6 +160,16 @@ export const eventProgress = sqliteTable("event_progress", {
   active: integer({ mode: "boolean" }).notNull(),
 })
 
+export const eventGaps = sqliteTable(
+  "event_gaps",
+  {
+    height: integer().primaryKey(),
+    error: text().notNull(),
+    retryAt: integer("retry_at"),
+  },
+  (t) => [index("event_gaps_due").on(t.retryAt)],
+)
+
 export const eventScans = sqliteTable(
   "event_scans",
   {

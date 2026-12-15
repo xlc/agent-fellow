@@ -575,6 +575,21 @@ export class StateRepository {
     yield* this.outliers.provisional(after)
   }
 
+  recordEventGap(
+    expected: MonitorCheckpoint,
+    height: number,
+    error: string,
+    retryAt: number,
+  ) {
+    return this.transaction(() => {
+      const current = this.expectCheckpoint(expected)
+      if (height > this.requireActive(current).finalized.number)
+        throw new Error("Expected a finalized transfer scan")
+      this.events.recordGap(height, error, retryAt)
+      return current
+    })
+  }
+
   recordEventScan(expected: MonitorCheckpoint, scan: EventScan) {
     return this.transaction(() => {
       const current = this.expectCheckpoint(expected)

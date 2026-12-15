@@ -181,7 +181,7 @@ Add `monitor.largeTransfers` to a Polkadot Asset Hub monitor that already runs i
 
 Live notices are provisional until the source block finalizes. A delivered notice is corrected if its block leaves the selected branch, and reinstated if that block returns after a correction was delivered. Catch-up scans record historical matches without sending initial notices. A threshold edit applies when a block is first successfully scanned, including pending recovery work. A block already scanned keeps its recorded outcome.
 
-`bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A pruned interval can leave a gap even when the monitor keeps scanning new blocks. [Inspect the receipt](#inspect-persisted-state) for the source hash, event index, raw amount, threshold and linked delivery attempts.
+`bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A failed finalized scan gets one recovery attempt after 30 seconds. The monitor records unresolved heights separately, so later empty scans can be compacted while reported contiguous coverage stops at the oldest gap. [Inspect the receipt](#inspect-persisted-state) for the source hash, event index, raw amount, threshold and linked delivery attempts.
 
 ### Monitor native balance outliers
 

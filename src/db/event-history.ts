@@ -1,7 +1,7 @@
-import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, lte, ne, sql } from "drizzle-orm"
 import type { Hex } from "../types.ts"
 import type { DatabaseConnection } from "./connection.ts"
-import { eventProgress, eventScans } from "./monitor-schema.ts"
+import { eventGaps, eventProgress, eventScans } from "./monitor-schema.ts"
 
 export type EventScan = typeof eventScans.$inferSelect
 export type EventBranch = Pick<EventScan, "hash" | "branch">
@@ -77,7 +77,47 @@ export class EventHistory {
     return updated
   }
 
+  dueGap(now: number) {
+    return this.db
+      .select()
+      .from(eventGaps)
+      .where(lte(eventGaps.retryAt, now))
+      .orderBy(eventGaps.retryAt)
+      .limit(1)
+      .get()
+  }
+
+  recordGap(height: number, error: string, retryAt: number) {
+    const progress = this.progress()
+    if (!progress?.active || height > progress.through + 1)
+      throw new Error("Unexpected transfer gap")
+    this.gap(height, error, retryAt)
+    if (height === progress.through + 1)
+      this.db.update(eventProgress).set({ through: height }).run()
+    this.compact()
+  }
+
+  // One delayed recovery read per finalized gap. Keep exhausted gaps for status.
+  private gap(height: number, error: string, retryAt: number | null) {
+    this.db
+      .insert(eventGaps)
+      .values({ height, error, retryAt })
+      .onConflictDoUpdate({
+        target: eventGaps.height,
+        set: { error, retryAt: null },
+      })
+      .run()
+  }
+
   record(scan: EventScan) {
+    if (scan.branch === "finalized" && scan.error === null) {
+      const recovered = this.db
+        .delete(eventGaps)
+        .where(eq(eventGaps.height, scan.height))
+        .returning()
+        .get()
+      if (recovered && !scan.matches.length) return
+    }
     const stored = this.db
       .insert(eventScans)
       .values(scan)
@@ -97,20 +137,21 @@ export class EventHistory {
     if (!progress?.active) return false
     let through = progress.through
     const next = this.db
-      .select({ height: eventScans.height })
+      .select({
+        height: eventScans.height,
+        error: eventScans.error,
+        retryAt: eventScans.retryAt,
+      })
       .from(eventScans)
       .where(
-        and(
-          eq(eventScans.branch, "finalized"),
-          isNull(eventScans.error),
-          gt(eventScans.height, through),
-        ),
+        and(eq(eventScans.branch, "finalized"), gt(eventScans.height, through)),
       )
       .orderBy(eventScans.height)
       .limit(256)
       .all()
-    for (const { height } of next) {
+    for (const { height, error, retryAt } of next) {
       if (height !== through + 1) break
+      if (error !== null) this.gap(height, error, retryAt)
       through = height
     }
     if (through === progress.through) return false

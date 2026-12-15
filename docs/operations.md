@@ -153,7 +153,7 @@ The [example configuration](../config.example.ts) uses the five bundled genesis 
 
 The [configuration schema](../src/config.ts) defines these settings.
 
-- Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. Each monitored chain restarts its child after a failed session using exponential backoff up to `retry.maxDelayMs`. A ready checkpoint resets the failure count. Exhausting the retry count stops that monitor until the service restarts. The Compose parachain nodes share one Polkadot relay RPC.
+- Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. Each monitored chain restarts its child after a failed session using exponential backoff up to `retry.maxDelayMs`. A ready checkpoint resets the failure count. The core retries each chain role until shutdown. The Compose parachain nodes share one Polkadot relay RPC.
 - Invariant modules, supported runtime profiles, and semantic settings.
 - Database directory.
 - Freshness requirements for automated actions.
@@ -337,7 +337,7 @@ Durations are integer milliseconds from 1 to 2,147,483,647. Counts are safe inte
 | Setting | Default | Meaning |
 | --- | ---: | --- |
 | `chain.connectionTimeoutMs` | 10,000 | Deadline for connection setup and individual RPC reads. |
-| `chain.retry` and `notification.retry` | 5 retries, 500 ms initial, 30,000 ms maximum | Delay doubles after each retry. The maximum must be at least the initial delay. A definitive retryable notification rejection can supply a longer minimum wait. |
+| `chain.retry` and `notification.retry` | Unlimited chain retries, 5 notification retries, 500 ms initial, 30,000 ms maximum | Delay doubles after each retry. The maximum must be at least the initial delay. A definitive retryable notification rejection can supply a longer minimum wait. |
 | `freshnessMs` and `heartbeatTimeoutMs` | 30,000 and 15,000 | Maximum age of action evidence and maximum time between monitor heartbeats. |
 | `migrationProgressMs` on the `migration-progress` check entry | Unset | Optional deadline for lack of observed migration progress. |
 | `command.timeoutMs` and `maxOutputBytes` | 30,000 ms and 65,536 bytes | Wall-clock and output limits for each executable invocation. |
@@ -378,7 +378,7 @@ Validate the installed unit with `systemd-analyze verify /etc/systemd/system/age
 
 ### Check service and monitor health
 
-A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the failure reason, retry count and backoff. `Session restart limit reached` reports the last reason when a chain role stops.
+A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the failure reason, retry count and backoff. Retries at the maximum delay log at error level so log forwarding can report an ongoing outage.
 
 Common reasons include `deadline` for a timeout, `session-lost` for an interrupted RPC session, and `session-closed` when the monitor pipe closes. When the worker reports its own failure, the preceding `Monitor session failed` entry with the same genesis gives the worker's reason.
 

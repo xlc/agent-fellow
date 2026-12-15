@@ -56,19 +56,15 @@ async function supervise(
     } catch (error) {
       if (signal.aborted) return
       const reason = sessionFailureReason(error)
-      if (failures >= chain.retry.attempts) {
-        log.error(
-          { failures: failures + 1, reason },
-          "Session restart limit reached",
-        )
-        return
-      }
       const delay = Math.min(
         chain.retry.initialDelayMs * 2 ** failures,
         chain.retry.maxDelayMs,
       )
       failures++
-      log.warn({ retry: failures, delay, reason }, "Restarting session")
+      const context = { retry: failures, delay, reason }
+      if (delay === chain.retry.maxDelayMs)
+        log.error(context, "Restarting session")
+      else log.warn(context, "Restarting session")
       await sleep(delay, undefined, { signal })
     }
   }

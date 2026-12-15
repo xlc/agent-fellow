@@ -117,7 +117,7 @@ test("the service CLI records a provisional violation, corrects the orphan and r
           chains: [
             {
               ...pause.chain,
-              retry: { attempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
+              retry: { initialDelayMs: 10, maxDelayMs: 40 },
             },
           ],
         }),
@@ -556,13 +556,20 @@ test("account and voting lock findings retain their evidence across a fork and r
   }
 }, 20000)
 
-test("a chain that never verifies its identity exhausts its restart budget without stopping another monitor", async () => {
+test("a chain recovers after repeated RPC outages while another monitor stays ready", async () => {
   const node = new RpcFixture()
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "fellow-retries-"))
   const configPath = join(directory, "config.ts")
   const log = Bun.file(join(directory, "service.log"))
-  const other = node.block(9, node.base).hash
+  const peer = new RpcFixture(undefined, 9)
+  const other = peer.base.hash
+  let requests = 0
+  const flaky = loopback(
+    peer,
+    (request) =>
+      request.method === "chainSpec_v1_genesisHash" && ++requests <= 6,
+  )
   const monitor = {
     invariants: [
       {
@@ -575,74 +582,39 @@ test("a chain that never verifies its identity exhausts its restart budget witho
     rpc: `ws://127.0.0.1:${server.port}`,
     label: "local",
     monitor,
-    retry: { attempts: 1, initialDelayMs: 5, maxDelayMs: 5 },
+    retry: { initialDelayMs: 5, maxDelayMs: 10 },
   }
   await Bun.write(
     configPath,
     `export default ${JSON.stringify({
       dataDirectory: directory,
       chains: [
-        { ...chain, genesis: other },
+        { ...chain, genesis: other, rpc: `ws://127.0.0.1:${flaky.port}` },
         { ...chain, genesis: node.base.hash },
       ],
     })}`,
   )
   const child = launchCli(configPath, log)
   try {
-    const deadline = performance.now() + 5000
-    for (;;) {
+    await waitForCli(() => child, log)("both chains ready", async () => {
       const entries = await readLog(log)
-      const failed = entries.filter((row) => row.genesis === other)
-      const exhausted = failed.find(
-        (row) => row.msg === "Session restart limit reached",
+      return [other, node.base.hash].every((genesis) =>
+        entries.some(
+          (row) => row.genesis === genesis && row.msg === "Chain session ready",
+        ),
       )
-      const ready = entries.find(
-        (row) =>
-          row.genesis === node.base.hash && row.msg === "Chain session ready",
-      )
-      if (exhausted && ready) {
-        expect(exhausted).toMatchObject({
-          failures: 2,
-          reason: "session-closed",
-        })
-        expect(
-          failed.find((row) => row.msg === "Restarting session"),
-        ).toMatchObject({
-          retry: 1,
-          delay: 5,
-          reason: "session-closed",
-        })
-        expect(
-          failed
-            .filter((row) => row.msg === "Monitor session failed")
-            .map((row) => row.reason),
-        ).toEqual(["genesis-mismatch", "genesis-mismatch"])
-        expect(
-          failed.filter((row) => row.msg === "Starting chain session"),
-        ).toHaveLength(2)
-        expect(failed.some((row) => row.msg === "Chain session ready")).toBe(
-          false,
-        )
-        expect(ready.block.hash).toBe(node.base.hash)
-        break
-      }
-      if (performance.now() >= deadline || child.exitCode !== null)
-        throw new Error("Missing independent session outcomes")
-      await Bun.sleep(10)
-    }
+    })
+    const restarts = (await readLog(log)).filter(
+      (row) => row.msg === "Restarting session",
+    )
+    expect(restarts.map((row) => row.delay)).toEqual([5, 10, 10, 10, 10, 10])
+    expect(restarts.every((row) => row.genesis === other)).toBe(true)
     child.kill("SIGTERM")
     expect(await child.exited).toBe(0)
-    expect(
-      (await readLog(log)).filter(
-        (row) =>
-          row.genesis === node.base.hash &&
-          (row.msg === "Restarting session" ||
-            row.msg === "Session restart limit reached"),
-      ),
-    ).toEqual([])
   } finally {
     child.kill("SIGTERM")
     await child.exited
+    await flaky.stop(true)
     await server.stop(true)
     await rm(directory, { recursive: true, force: true })
   }
@@ -704,7 +676,7 @@ test("repeated RPC loss reclaims each partial snapshot before the next import", 
           genesis: node.base.hash,
           label: "Fixture",
           rpc: `ws://127.0.0.1:${server.port}`,
-          retry: { attempts: 3, initialDelayMs: 5, maxDelayMs: 20 },
+          retry: { initialDelayMs: 5, maxDelayMs: 20 },
           connectionTimeoutMs: 1000,
           monitor: {
             invariants: [

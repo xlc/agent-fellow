@@ -34,15 +34,18 @@ const rpcUrl = z.url({ protocol: /^wss?$/ }).refine((url) => {
   return /^wss?:\/\//i.test(url) && !url.includes("#")
 })
 
-const retrySchema = z
+const backoffSchema = z
   .strictObject({
-    attempts: z.int().nonnegative().default(5),
     initialDelayMs: milliseconds.default(500),
     maxDelayMs: milliseconds.default(30_000),
   })
   .refine(({ initialDelayMs, maxDelayMs }) => initialDelayMs <= maxDelayMs, {
     path: ["maxDelayMs"],
   })
+
+const retrySchema = backoffSchema.safeExtend({
+  attempts: z.int().nonnegative().default(5),
+})
 
 const commandSchema = z.strictObject({
   runtime: z.enum(["bun", "exec"]),
@@ -184,7 +187,7 @@ const chainSchema = z.strictObject({
   label: z.string().trim().min(1),
   rpc: rpcUrl,
   connectionTimeoutMs: milliseconds.default(10_000),
-  retry: retrySchema.prefault({}),
+  retry: backoffSchema.prefault({}),
   monitor: monitorSchema.optional(),
   governance: governanceSchema.optional(),
   checks: z

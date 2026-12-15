@@ -66,7 +66,7 @@ test("a runtime fork replaces the layout, migration observation and raw coverage
             genesis: node.base.hash,
             label: "Layout",
             rpc: `ws://127.0.0.1:${server.port}`,
-            retry: { attempts: 10, initialDelayMs: 100, maxDelayMs: 200 },
+            retry: { initialDelayMs: 100, maxDelayMs: 200 },
             monitor: {
               invariants: [
                 {

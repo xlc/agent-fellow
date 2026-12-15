@@ -198,7 +198,7 @@ test("a second chain delivers through an outage while the CLI recovers an offlin
           genesis: source.genesis,
           label: "Fixture",
           rpc: `ws://127.0.0.1:${source.port}`,
-          retry: { attempts: 8, initialDelayMs: 100, maxDelayMs: 400 },
+          retry: { initialDelayMs: 100, maxDelayMs: 400 },
           checks: [
             {
               id: "external",

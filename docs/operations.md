@@ -27,6 +27,27 @@ A second isolated Compose project used a fresh monitor volume and the existing h
 
 The monitor stopped at sequence 34, block 24,251,464. After restart with the same volume, it retained its state generation, reported readiness at sequence 74, block 24,251,508, and advanced to sequence 99, block 24,251,533. The test projects were stopped with their volumes retained.
 
+#### Asset Hub capacity trial on 15 December 2026
+
+Run `bun --no-env-file scripts/measure-monitor.ts <ws-url> <starter|reserve|delegation|both> [blocks]` against a synchronized Asset Hub node. Use a private endpoint without credentials in the command line. Each run uses disposable monitor and core databases, no delivery routes and a stopped copy for the restart. The script compares the copied checkpoint, finality, outbox count and core receipt before resuming. It also verifies the selected hash and pinned total issuance after stopping each session. To exercise recovery, disconnect only a test RPC proxy once after readiness.
+
+The Bun monitor ran on a 128 GiB Apple Silicon host against private Docker nodes. Each extended workload adds the indicated checks to the starter. Peak RSS comes from macOS `/usr/bin/time -l`. Database size covers the stopped monitor file. Readiness excludes node sync. Evaluation timings cover post-ready evaluation frames including finality work. Receipt age runs from observing the head to recording its first result in the core.
+
+| Workload | Ready / restored (s) | Rows | DB (MiB) | Peak RSS (GiB) | Evaluation p50 / p95 (ms) | Receipt age p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Starter | 50 / 49 | 1,962,701 | 680 | 5.1 | 4 / 18 | 6 / 20 |
+| Joint reserves | 121 / 128 | 5,916,512 | 1,732 | 12.6 | 9 / 24 | 65,341 / 125,002 |
+| Delegation holds | 163 / 174 | 5,946,117 | 1,741 | 12.8 | 4 / 11 | 6 / 12 |
+| Both | 161 / 159 | 5,949,237 | 1,742 | 12.9 | 6 / 17 | 7 / 18 |
+
+The 150 starter blocks ending at 24,421,921 included 127 with two extrinsics and 23 with three to six. Both groups had 20 ms p95 receipt age. A separate starter run restarted in 11.7 s and restored in 12.9 s. With concurrent load, a forced disconnect recovered from 24,421,576 to 24,421,619 in 84.8 s. Each stopped checkpoint matched the node's canonical hash at inspection.
+
+A 131 s reserve evaluation delayed a batch of 66 results. The other extended runs sampled only 24 blocks each. All four restored pairs advanced with matching receipts and empty outboxes. Keep the starter as the continuous workload. Run the extra checks in preflight pending sustained busy-block and recovery measurements.
+
+**Cold nodes.** A separate empty-volume trial ran one Relay and one Asset Hub node alongside an existing pair and monitor. The 16-CPU guest had 15.7 GiB RAM and 16.7 GiB swap, initially about 8.6 and 12.2 GiB available. Relay failed at a 1.5 GiB memory cap, then reached readiness in about 12 minutes at a 4 GiB cap. Its peak was 2.69 GiB RAM and 0.65 GiB swap. Its data directory grew to 831 MiB.
+
+Asset Hub used the synchronized local peer for warp sync and reached import after downloading 1,613.87 MiB. An 8 GiB combined limit failed. The retry reached limits of 8 GiB RAM and 16 GiB combined as guest capacity changed. Sampled peaks reached 7.05 GiB RAM and 6.17 GiB swap. Guest free swap fell to 62 MiB and Docker recorded an OOM event during import. There was no first monitor result for this deployment. Use a synchronized node or an isolated guest with more headroom. The trial does not establish a minimum memory budget.
+
 ### Guided setup and day-to-day commands
 
 From the checkout, run `bun run operator setup`. For a standalone host helper, `bun run build:operator` builds `dist/agent-fellow`. Run `./dist/agent-fellow setup` from the checkout or use `agent-fellow setup` when the executable is installed on your path. Setup asks about the node and optional chat routes, writes the starter configuration, and checks the config and credentials in a one-off Compose container before starting the stack. Enter a credential variable name for an authenticated RPC endpoint and set it in the same environment file used for chat credentials. Rerun setup to reuse the existing configuration and volumes. Pass `--external` when using a hand-written config for an existing node. The helper remembers the mode for configurations it generates.

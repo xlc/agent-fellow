@@ -1,7 +1,6 @@
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { z } from "zod"
-import { nativeTransferSchema } from "../src/chain/event-evidence.ts"
 import {
   type BlockFacts,
   completeRange,
@@ -10,29 +9,32 @@ import {
   type ModelSnapshot,
   outlierFacts,
   outlierModelSettings,
+  positiveBalance,
   windowStart,
   windowTotals,
 } from "../src/statistics/outliers.ts"
 import { exceeds } from "../src/statistics/percentiles.ts"
-import { hashSchema } from "../src/types.ts"
+import {
+  historyHeight,
+  historyRow,
+  type TransferHistoryRow,
+} from "./transfer-history.ts"
 
-const [historyPath, settingsPath, holdout, fixed, madMultiplier] =
-  process.argv.slice(2)
-const holdoutHeight = holdout === undefined ? undefined : Number(holdout)
-if (
-  !historyPath ||
-  !settingsPath ||
-  (holdoutHeight !== undefined &&
-    (!Number.isSafeInteger(holdoutHeight) ||
-      holdoutHeight < 1 ||
-      !/^\d+$/.test(holdout ?? ""))) ||
-  (fixed !== undefined && !/^[1-9]\d*$/.test(fixed)) ||
-  (madMultiplier !== undefined &&
-    (!Number.isFinite(Number(madMultiplier)) || Number(madMultiplier) <= 0))
-)
+const args = z
+  .tuple([
+    z.string().min(1),
+    z.string().min(1),
+    historyHeight.optional(),
+    positiveBalance.transform(BigInt).optional(),
+    z.coerce.number().positive().optional(),
+  ])
+  .safeParse(process.argv.slice(2))
+if (!args.success)
   throw new Error(
     "Usage: bun scripts/replay-transfer-outliers.ts <history.ndjson> <settings.json> [holdout-height] [fixed-base-units] [log-mad-multiplier]",
   )
+const [historyPath, settingsPath, holdoutHeight, fixedCutoff, madMultiplier] =
+  args.data
 const settings = outlierModelSettings.parse(await Bun.file(settingsPath).json())
 if (
   holdoutHeight !== undefined &&
@@ -40,16 +42,6 @@ if (
   windowStart(holdoutHeight, settings.windowBlocks) !== holdoutHeight
 )
   throw new Error("The holdout must start on a burst window boundary")
-const fixedCutoff = fixed === undefined ? undefined : BigInt(fixed)
-const record = z.object({
-  genesis: hashSchema,
-  number: z.int().positive(),
-  hash: hashSchema.nullable(),
-  parent: hashSchema.nullable(),
-  timestamp: z.int().nonnegative().max(8.64e15).nullable(),
-  transfers: z.array(nativeTransferSchema).optional(),
-  error: z.string().optional(),
-})
 const days = new Map<
   string,
   {
@@ -72,7 +64,7 @@ const input = createInterface({
 const history: BlockFacts[] = []
 let seen = 0
 let availableFrom = 0
-let previous: z.output<typeof record> | undefined
+let previous: TransferHistoryRow | undefined
 let scoringStart = 0
 let model: ModelSnapshot | undefined
 let windowSizeAlerts = 0
@@ -85,7 +77,7 @@ function median(values: number[]) {
 }
 for await (const line of input) {
   if (!line.trim()) continue
-  const row = record.parse(JSON.parse(line))
+  const row = historyRow.parse(JSON.parse(line))
   if (previous && row.genesis !== previous.genesis)
     throw new Error("Replay input must contain exactly one chain")
   if (
@@ -125,7 +117,7 @@ for await (const line of input) {
         const spread = median(
           amounts.map((amount) => Math.abs(amount - center)),
         )
-        if (spread) madCutoff = center + Number(madMultiplier) * spread
+        if (spread) madCutoff = center + madMultiplier * spread
       }
     }
     console.log(
@@ -158,7 +150,7 @@ for await (const line of input) {
   const closesBurstWindow =
     settings.burstPercentile !== undefined &&
     row.number === start + settings.windowBlocks - 1
-  if (!row.hash || !row.transfers || row.error) {
+  if ("error" in row) {
     day.missing++
     if (closesBurstWindow) day.burstUnavailable++
     continue

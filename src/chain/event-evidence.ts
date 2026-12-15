@@ -21,7 +21,7 @@ export const nativeTransferSchema = z.strictObject({
   phase: eventPhaseSchema,
   from: z.string().min(1).max(64),
   to: z.string().min(1).max(64),
-  amount: z.string().regex(/^(?:0|[1-9][0-9]{0,38})$/),
+  amount: z.union([z.literal("0"), positiveBalance]),
 })
 export type NativeTransfer = z.output<typeof nativeTransferSchema>
 
@@ -32,7 +32,7 @@ const eventSourceSchema = z.strictObject({
 
 export const transferEvidenceSchema = eventSourceSchema.extend({
   transfer: nativeTransferSchema,
-  minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
+  minimum: positiveBalance,
 })
 
 const accountChange = z.strictObject({

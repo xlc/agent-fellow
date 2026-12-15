@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { historyRow } from "../../scripts/transfer-history.ts"
 import {
   type BlockFacts,
   fitOutlierModel,
@@ -66,4 +67,41 @@ test("fits exact size, count, and volume ranks from complete earlier windows", (
     count: "2",
     volume: String(maximum * 2n),
   })
+})
+
+test("history replay distinguishes explicit gaps from malformed or duplicated samples", () => {
+  const transfer = {
+    index: 1,
+    phase: { type: "Initialization" },
+    from: "Alice",
+    to: "Bob",
+    amount: "7",
+  } as const
+  const first = {
+    genesis: fact(0).hash,
+    number: 1,
+    parent: fact(0).hash,
+    hash: fact(1).hash,
+    timestamp: null,
+  }
+  const gap = {
+    ...first,
+    number: 2,
+    parent: null,
+    hash: null,
+    error: "unavailable",
+  }
+  const covered = {
+    ...first,
+    transfers: [transfer, { ...transfer, index: 10 }],
+  }
+  expect(historyRow.parse(covered)).toEqual(covered)
+  expect(historyRow.parse(gap)).toEqual(gap)
+  for (const invalid of [
+    { ...covered, transfers: [transfer, transfer] },
+    { ...covered, transfers: [{ ...transfer, amount: String(2n ** 128n) }] },
+    { ...covered, error: "unavailable" },
+    { ...covered, parent: null },
+  ])
+    expect(historyRow.safeParse(invalid).success).toBe(false)
 })

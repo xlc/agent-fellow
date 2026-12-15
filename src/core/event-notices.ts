@@ -34,11 +34,11 @@ export function eventRoutes(
   const balance = chain.monitor?.balanceOutliers
   const destination = route(balance?.notificationId)
   if (balance && destination) {
-    if ("minimumDecrease" in balance.model)
-      routes["balance-decrease"] = destination
+    const { model } = balance
+    if ("minimumDecrease" in model) routes["balance-decrease"] = destination
     else {
-      routes["balance-change"] = destination
-      routes["balance-burst"] = destination
+      if (model.sizePercentile) routes["balance-change"] = destination
+      if (model.burstPercentile) routes["balance-burst"] = destination
     }
   }
   return { genesis: chain.genesis, routes }

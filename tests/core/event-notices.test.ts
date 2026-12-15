@@ -19,6 +19,7 @@ import {
 } from "../../src/db/core-repository.ts"
 import { actions, incidents } from "../../src/db/core-schema.ts"
 import { renderNotification } from "../../src/notifications/message.ts"
+import type { BalancePolicy } from "../../src/statistics/outliers.ts"
 
 const source = { hash: `0x${"ab".repeat(32)}`, number: 42 } as const
 const replacement = { hash: `0x${"cd".repeat(32)}`, number: 42 } as const
@@ -55,18 +56,18 @@ function ready(config: Config, genesis = assetHubGenesis) {
   return { eventDelivery: [eventRoutes(config, chain)] }
 }
 
-const percentile = {
-  sizePercentile: "99.5",
+const training = {
   windowBlocks: 10,
   trainingWindows: 10,
   minimumTail: 1,
   maxTrainingLagBlocks: 10,
 }
+const percentile = { ...training, sizePercentile: "99.5" }
 const decrease = { minimumDecrease: "20" }
 
 function settings(
   notificationId?: string,
-  policy?: typeof percentile | typeof decrease,
+  policy?: BalancePolicy,
   destination = "ops",
 ) {
   const balanceOutliers = policy && { ...policy, notificationId: "statistics" }
@@ -231,6 +232,11 @@ test("fixed and statistical findings on the same event retain independent routes
     notice: { transfer: original.transfer },
   })
   expect(claimNotification(core, 5, transfers)).toBeNull()
+  const bursts = ready(
+    settings(undefined, { ...training, burstPercentile: "80" }),
+  )
+  expect(nextNotificationDue(core, bursts)).toBeNull()
+  expect(claimNotification(core, 6, bursts)).toBeNull()
   const claimOutlier = claimNotification(core, 6, statistics)
   expect(claimOutlier?.request).toMatchObject({
     destination: "statistics-room",

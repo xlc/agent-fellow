@@ -3,13 +3,14 @@ import {
   assetHubGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
-import { validateConfig } from "../../src/config.ts"
+import { type Config, validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
   nextNotificationDue,
   recoverNotifications,
 } from "../../src/core/actions.ts"
+import { eventRoutes } from "../../src/core/event-notices.ts"
 import { type EventFrame, PROTOCOL_VERSION } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import {
@@ -48,23 +49,27 @@ function frame(
   }
 }
 
+function ready(config: Config, genesis = assetHubGenesis) {
+  const chain = config.chains.find((c) => c.genesis === genesis)
+  if (!chain) throw new Error("Missing fixture chain")
+  return { eventDelivery: [eventRoutes(config, chain)] }
+}
+
+const percentile = {
+  sizePercentile: "99.5",
+  windowBlocks: 10,
+  trainingWindows: 10,
+  minimumTail: 1,
+  maxTrainingLagBlocks: 10,
+}
+const decrease = { minimumDecrease: "20" }
+
 function settings(
   notificationId?: string,
+  policy?: typeof percentile | typeof decrease,
   destination = "ops",
-  withStatistics: boolean | "decrease" = false,
-  withRelay = false,
 ) {
-  const balanceOutliers =
-    withStatistics === "decrease"
-      ? { minimumDecrease: "20", notificationId: "statistics" }
-      : {
-          sizePercentile: "99.5",
-          windowBlocks: 10,
-          trainingWindows: 10,
-          minimumTail: 1,
-          maxTrainingLagBlocks: 10,
-          notificationId: "statistics",
-        }
+  const balanceOutliers = policy && { ...policy, notificationId: "statistics" }
   const invariants = [
     {
       module: "checks/demo.ts",
@@ -80,20 +85,16 @@ function settings(
           rpc: "ws://localhost:9944",
           monitor: {
             largeTransfers: { minimumDot: "1", notificationId },
-            ...(withStatistics && { balanceOutliers }),
+            balanceOutliers,
             invariants,
           },
         },
-        ...(withRelay
-          ? [
-              {
-                genesis: relayGenesis,
-                label: "Relay",
-                rpc: "ws://localhost:9945",
-                monitor: { balanceOutliers, invariants },
-              },
-            ]
-          : []),
+        {
+          genesis: relayGenesis,
+          label: "Relay",
+          rpc: "ws://localhost:9945",
+          monitor: { balanceOutliers, invariants },
+        },
       ],
       chatProviders: [
         {
@@ -104,15 +105,7 @@ function settings(
       ],
       notifications: [
         { id: "review", providerId: "ops", destination },
-        ...(withStatistics
-          ? [
-              {
-                id: "statistics",
-                providerId: "ops",
-                destination: "statistics-room",
-              },
-            ]
-          : []),
+        { id: "statistics", providerId: "ops", destination: "statistics-room" },
       ],
     },
     ".",
@@ -120,18 +113,10 @@ function settings(
 }
 
 test("transfer notices follow confirmed provider state through replay, uncertain sends and reinstatement", () => {
-  using core = {
-    ...openCoreDatabase(":memory:"),
-    [Symbol.dispose]() {
-      this.close()
-    },
-  }
+  using core = openCoreDatabase(":memory:")
   const config = settings("review")
-  const [route] = config.notifications
-  const routed = {
-    eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute: route }],
-  } as const
-  const shadow = { eventDelivery: [{ genesis: assetHubGenesis }] } as const
+  const routed = ready(config)
+  const shadow = ready(settings())
   const claim = (now: number) => claimNotification(core, now, routed)?.request
   function accept(request: NonNullable<ReturnType<typeof claim>>, now: number) {
     finishNotification(
@@ -157,7 +142,12 @@ test("transfer notices follow confirmed provider state through replay, uncertain
     change: "initial",
     branch: "selected",
   })
-  handleResult(core, settings("review", "moved"), frame(4, "orphaned"), 8)
+  handleResult(
+    core,
+    settings("review", undefined, "moved"),
+    frame(4, "orphaned"),
+    8,
+  )
   recoverNotifications(core, 9)
   const blockedMonitors = [assetHubGenesis] as const
   const uncertain = claimNotification(core, 10, {
@@ -211,12 +201,7 @@ test("transfer notices follow confirmed provider state through replay, uncertain
 })
 
 test("recovered and shadow matches are recorded without an action or source-block checkpoint confusion", () => {
-  using core = {
-    ...openCoreDatabase(":memory:"),
-    [Symbol.dispose]() {
-      this.close()
-    },
-  }
+  using core = openCoreDatabase(":memory:")
   const recovered = frame(1, "finalized", false)
   handleResult(core, settings("review"), recovered)
   expect(latestMonitorReceipt(core, assetHubGenesis)).toEqual({
@@ -230,35 +215,23 @@ test("recovered and shadow matches are recorded without an action or source-bloc
 })
 
 test("fixed and statistical findings on the same event retain independent routes and receipt identities", () => {
-  using core = {
-    ...openCoreDatabase(":memory:"),
-    [Symbol.dispose]() {
-      this.close()
-    },
-  }
-  const config = settings("review", "ops", true)
-  const [fixedTransferRoute, statisticalRoute] = config.notifications
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review", percentile)
+  const transfers = ready(settings("review"))
+  const statistics = ready(settings(undefined, percentile))
   const original = frame(1, "selected")
   const statistical = statisticalFrame(2)
 
   expect(handleResult(core, config, original, 1)).toBe(true)
   expect(handleResult(core, config, statistical, 2)).toBe(true)
   expect(handleResult(core, config, statistical, 3)).toBe(false)
-  const claimFixed = claimNotification(core, 4, {
-    eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute }],
-  })
+  const claimFixed = claimNotification(core, 4, transfers)
   expect(claimFixed?.request).toMatchObject({
     destination: "ops",
     notice: { transfer: original.transfer },
   })
-  expect(
-    claimNotification(core, 5, {
-      eventDelivery: [{ genesis: assetHubGenesis, fixedTransferRoute }],
-    }),
-  ).toBeNull()
-  const claimOutlier = claimNotification(core, 6, {
-    eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute }],
-  } as const)
+  expect(claimNotification(core, 5, transfers)).toBeNull()
+  const claimOutlier = claimNotification(core, 6, statistics)
   expect(claimOutlier?.request).toMatchObject({
     destination: "statistics-room",
     notice: { outlier: statistical.outlier },
@@ -292,64 +265,43 @@ function statisticalFrame(
 }
 
 test("decrease notices require the matching policy route and show the observed net loss", () => {
-  const core = openCoreDatabase(":memory:")
-  try {
-    const config = settings(undefined, "ops", "decrease")
-    const route = config.notifications.find((n) => n.id === "statistics")
-    const event = {
-      ...statisticalFrame(1),
-      outlier: {
-        kind: "balance-decrease",
-        account: "Alice",
-        before: "100",
-        after: "80",
-        minimum: "20",
-      },
-    } as const
-    handleResult(core, config, event, 1)
-    expect(
-      claimNotification(core, 2, {
-        eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute: route }],
-      }),
-    ).toBeNull()
-    const delivery = claimNotification(core, 3, {
-      eventDelivery: [{ genesis: assetHubGenesis, decreaseRoute: route }],
-    })?.request
-    if (!delivery) throw new Error("Missing balance decrease notice")
-    expect(renderNotification(delivery).split("\n").slice(0, 6)).toEqual([
-      "Native balance decrease",
-      `Asset Hub ${assetHubGenesis}`,
-      "Account Alice",
-      "Free plus reserved changed from 100 to 80 base units",
-      "Decrease 20 base units (minimum 20 base units)",
-      `Observed block #42 ${source.hash}`,
-    ])
-  } finally {
-    core.close()
-  }
+  using core = openCoreDatabase(":memory:")
+  const config = settings(undefined, decrease)
+  const event = {
+    ...statisticalFrame(1),
+    outlier: {
+      kind: "balance-decrease",
+      account: "Alice",
+      before: "100",
+      after: "80",
+      minimum: "20",
+    },
+  } as const
+  handleResult(core, config, event, 1)
+  expect(
+    claimNotification(core, 2, ready(settings(undefined, percentile))),
+  ).toBeNull()
+  const delivery = claimNotification(core, 3, ready(config))?.request
+  if (!delivery) throw new Error("Missing balance decrease notice")
+  expect(renderNotification(delivery).split("\n").slice(0, 6)).toEqual([
+    "Native balance decrease",
+    `Asset Hub ${assetHubGenesis}`,
+    "Account Alice",
+    "Free plus reserved changed from 100 to 80 base units",
+    "Decrease 20 base units (minimum 20 base units)",
+    `Observed block #42 ${source.hash}`,
+  ])
 })
 
 test("statistical notices and corrections require readiness from their own chain", () => {
-  using core = {
-    ...openCoreDatabase(":memory:"),
-    [Symbol.dispose]() {
-      this.close()
-    },
-  }
-  const config = settings("review", "ops", true, true)
-  const statisticalRoute = config.notifications.find(
-    ({ id }) => id === "statistics",
-  )
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review", percentile)
   const initial = statisticalFrame(1)
   const relay = { ...initial, genesis: relayGenesis } as const
   handleResult(core, config, relay, 1)
   handleResult(core, config, initial, 2)
-  const readyAssetHub = {
-    eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute }],
-  } as const
-  const readyRelay = {
-    eventDelivery: [{ genesis: relayGenesis, statisticalRoute }],
-  } as const
+  const readyAssetHub = ready(config)
+  const readyRelay = ready(config, relayGenesis)
   const assetHubNotice = claimNotification(core, 3, readyAssetHub)?.request
   if (!assetHubNotice) throw new Error("Missing Asset Hub notice")
   expect(assetHubNotice.genesis).toBe(assetHubGenesis)
@@ -375,11 +327,7 @@ test("statistical notices and corrections require readiness from their own chain
     "Magnitude cutoff 10000000000 base units",
   ])
   expect(claimNotification(core, 7, readyRelay)).toBeNull()
-  expect(
-    claimNotification(core, 8, {
-      eventDelivery: [{ genesis: assetHubGenesis }],
-    })?.request,
-  ).toMatchObject({
+  expect(claimNotification(core, 8, ready(settings()))?.request).toMatchObject({
     genesis: assetHubGenesis,
     notice: {
       change: "orphaned",

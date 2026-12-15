@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm"
+import { and, eq, isNotNull, notInArray, or, sql } from "drizzle-orm"
 import type { KnownIssue, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { latestEvent } from "../db/core-repository.ts"
@@ -31,39 +31,18 @@ function dispatchableNotifications({
 }: NotificationScope) {
   const belongsToIncident = isNotNull(actions.incidentId)
   const correction = eq(actions.kind, "correction")
-  const matchesRoute = (
-    route: NonNullable<EventRoutes["fixedTransferRoute"]>,
-  ) =>
-    and(
-      eq(actions.notificationProviderId, route.providerId),
-      eq(actions.destination, route.destination),
-      sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
-    )
   const eventSendAllowed = or(
-    ...eventDelivery.map(
-      ({ genesis, fixedTransferRoute, statisticalRoute, decreaseRoute }) =>
+    ...eventDelivery.map(({ genesis, routes }) => {
+      const destinations = Object.entries(routes).map(([detector, route]) =>
         and(
-          eq(actions.genesis, genesis),
-          or(
-            correction,
-            fixedTransferRoute &&
-              and(
-                eq(actions.ruleId, "large-transfer"),
-                matchesRoute(fixedTransferRoute),
-              ),
-            decreaseRoute &&
-              and(
-                eq(actions.ruleId, "balance-decrease"),
-                matchesRoute(decreaseRoute),
-              ),
-            statisticalRoute &&
-              and(
-                inArray(actions.ruleId, ["balance-change", "balance-burst"]),
-                matchesRoute(statisticalRoute),
-              ),
-          ),
+          eq(actions.ruleId, detector),
+          eq(actions.notificationProviderId, route.providerId),
+          eq(actions.destination, route.destination),
+          sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
         ),
-    ),
+      )
+      return and(eq(actions.genesis, genesis), or(correction, ...destinations))
+    }),
   )
   const monitorSendAllowed = blockedMonitors.length
     ? or(

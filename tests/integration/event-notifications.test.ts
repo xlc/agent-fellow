@@ -18,6 +18,7 @@ import { loadConfig } from "../../src/config.ts"
 import type { ObservationEvent } from "../../src/core/observations.ts"
 import { encodeFrame, PROTOCOL_VERSION } from "../../src/core/protocol.ts"
 import { operatorStatus } from "../../src/operator/status.ts"
+import type { BalancePolicy } from "../../src/statistics/outliers.ts"
 import { chopsticksStorage } from "../chain/chopsticks-fork.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
 import {
@@ -267,7 +268,7 @@ async function relayTransferEncoder() {
     )
 }
 
-async function balanceFixture(policy: Record<string, string | number>) {
+async function balanceFixture(policy: BalancePolicy) {
   const storage = chopsticksStorage()
   const layers = new Map<Hex, string>()
   const layer = (block: Hex) => {
@@ -372,6 +373,7 @@ async function balanceFixture(policy: Record<string, string | number>) {
       }
     })
     core = new Database(join(directory, "agent.sqlite"), { readonly: true })
+    if (!monitor) throw new Error("Missing balance monitor database")
     const hasFacts = (block: FixtureBlock, branch: string) =>
       Boolean(
         monitor
@@ -380,26 +382,47 @@ async function balanceFixture(policy: Record<string, string | number>) {
       )
     return {
       node,
-      eventsKey,
       address,
       key,
       encode,
       block,
-      config,
       log,
       until,
       hasFacts,
       monitor,
-      core,
+      deliveries: () => deliveredNotifications(core),
+      eventReads: () =>
+        node.requests.filter(({ params }) =>
+          JSON.stringify(params).includes(eventsKey),
+        ),
+      async status() {
+        const result = await operatorStatus(
+          await loadConfig(config),
+          relayGenesis,
+        )
+        return result.chains[0]?.checkpoint?.outliers
+      },
+      async skipTo(skipped: FixtureBlock, target: FixtureBlock) {
+        node.announce(skipped)
+        node.announce(target)
+        node.select(target)
+        await until(
+          "jump committed",
+          () =>
+            monitor
+              ?.query<{ hash: Hex }, []>(
+                "SELECT json_extract(best,'$.block.hash') AS hash FROM monitor_checkpoint",
+              )
+              .get()?.hash === target.hash,
+        )
+      },
       async restartAt(selected: FixtureBlock) {
         child.kill("SIGTERM")
         await child.exited
         node.select(selected)
         child = launchCli(config, log)
       },
-      async [Symbol.asyncDispose]() {
-        await close()
-      },
+      [Symbol.asyncDispose]: close,
     }
   } catch (cause) {
     const output = await log.text()
@@ -428,18 +451,14 @@ test("all changed relay accounts feed balance outliers and fork corrections with
   })
   const {
     node,
-    eventsKey,
     address,
     key,
     encode,
     block,
-    config,
-    log,
     until,
-    hasFacts,
     monitor,
-    core,
-    restartAt,
+    hasFacts,
+    deliveries,
   } = fixture
   try {
     const training: FixtureBlock[] = []
@@ -474,11 +493,8 @@ test("all changed relay accounts feed balance outliers and fork corrections with
     }
     node.announce(spike)
     node.select(spike)
-    await until(
-      "three account changes",
-      () => deliveredNotifications(core).length === 3,
-    )
-    const balances = deliveredNotifications(core).map(({ notice }) =>
+    await until("three account changes", () => deliveries().length === 3)
+    const balances = deliveries().map(({ notice }) =>
       "outlier" in notice ? notice.outlier : undefined,
     )
     expect(balances).toEqual(
@@ -505,8 +521,8 @@ test("all changed relay accounts feed balance outliers and fork corrections with
     )
     node.announce(end)
     node.select(end)
-    await until("live burst", () => deliveredNotifications(core).length === 4)
-    expect(deliveredNotifications(core).at(-1)?.notice).toMatchObject({
+    await until("live burst", () => deliveries().length === 4)
+    expect(deliveries().at(-1)?.notice).toMatchObject({
       change: "initial",
       source: { hash: end.hash },
       outlier: {
@@ -516,8 +532,7 @@ test("all changed relay accounts feed balance outliers and fork corrections with
         baseline: { start: 1, end: { number: 6, hash: next.hash } },
       },
     })
-    const status = await operatorStatus(await loadConfig(config), relayGenesis)
-    expect(status.chains[0]?.checkpoint?.outliers).toMatchObject({
+    expect(await fixture.status()).toMatchObject({
       window: {
         start: 7,
         end: 8,
@@ -528,42 +543,23 @@ test("all changed relay accounts feed balance outliers and fork corrections with
         { detector: "balance-change", branch: "selected", count: 3 },
       ],
     })
-    await restartAt(alternate)
-    await until(
-      "orphan corrections",
-      () => deliveredNotifications(core).length === 8,
-    )
+    await fixture.restartAt(alternate)
+    await until("orphan corrections", () => deliveries().length === 8)
     node.announce(spike)
     node.announce(end)
     node.select(end)
-    await until(
-      "reinstatements",
-      () => deliveredNotifications(core).length === 12,
-    )
+    await until("reinstatements", () => deliveries().length === 12)
     expect(
-      deliveredNotifications(core).map(
-        ({ notice }) => "change" in notice && notice.change,
-      ),
+      deliveries().map(({ notice }) => "change" in notice && notice.change),
     ).toEqual([
       ...Array(4).fill("initial"),
       ...Array(4).fill("orphaned"),
       ...Array(4).fill("reinstated"),
     ])
-    node.announce(skipped)
-    node.announce(jump)
-    node.select(jump)
-    await until(
-      "jump committed",
-      () =>
-        monitor
-          ?.query<{ hash: Hex }, []>(
-            "SELECT json_extract(best,'$.block.hash') AS hash FROM monitor_checkpoint",
-          )
-          .get()?.hash === jump.hash,
-    )
+    await fixture.skipTo(skipped, jump)
     expect(
       monitor
-        ?.query("SELECT COUNT(*) AS count FROM outlier_blocks WHERE height > ?")
+        .query("SELECT COUNT(*) AS count FROM outlier_blocks WHERE height > ?")
         .get(end.number),
     ).toEqual({ count: 0 })
     node.finalize(jump)
@@ -581,42 +577,33 @@ test("all changed relay accounts feed balance outliers and fork corrections with
     await until("zero-change block", () => hasFacts(unchanged, "selected"))
     expect(
       monitor
-        ?.query<{ facts: string }, [Hex]>(
+        .query<{ facts: string }, [Hex]>(
           "SELECT facts FROM outlier_blocks WHERE hash=?",
         )
         .get(unchanged.hash)?.facts,
     ).toBe(JSON.stringify({ amounts: [], count: 0, volume: "0" }))
-    const afterGap = await operatorStatus(
-      await loadConfig(config),
-      relayGenesis,
-    )
-    expect(afterGap.chains[0]?.checkpoint?.outliers?.window?.model).toEqual({
+    expect((await fixture.status())?.window?.model).toEqual({
       reason: "coverage-gap",
     })
-    expect(
-      node.requests.some(({ params }) =>
-        JSON.stringify(params).includes(eventsKey),
-      ),
-    ).toBe(false)
+    expect(fixture.eventReads()).toEqual([])
   } catch (cause) {
-    throw new Error(await log.text(), { cause })
+    throw new Error(await fixture.log.text(), { cause })
   }
 }, 20_000)
 
 test("the first covered block detects an inclusive decrease with no training or events", async () => {
-  await using f = await balanceFixture({ minimumDecrease: "20" })
+  await using fixture = await balanceFixture({ minimumDecrease: "20" })
   const {
     node,
     block,
     key,
     encode,
-    core,
     monitor,
     until,
     hasFacts,
-    config,
     address,
-  } = f
+    deliveries,
+  } = fixture
   // Both siblings start at 1000, 20 and 50. A change in reserves alone has no net cost.
   const common: [Hex, Hex | null][] = [
     [key(3), encode(100n)],
@@ -632,13 +619,11 @@ test("the first covered block detects an inclusive decrease with no training or 
     [key(2), null],
     ...common,
   ])
-  const status = async () =>
-    (await operatorStatus(await loadConfig(config), relayGenesis)).chains[0]
-      ?.checkpoint?.outliers
-  expect((await status())?.coverage).toBe("waiting for policy activation")
+  expect((await fixture.status())?.coverage).toBe(
+    "waiting for policy activation",
+  )
   node.announce(spike)
   node.select(spike)
-  const deliveries = () => deliveredNotifications(core)
   await until("two first-block decreases", () => deliveries().length === 2)
   const findings = deliveries().map(
     ({ notice }) => "outlier" in notice && notice.outlier,
@@ -661,7 +646,7 @@ test("the first covered block detects an inclusive decrease with no training or 
       },
     ]),
   )
-  expect(await status()).toMatchObject({
+  expect(await fixture.status()).toMatchObject({
     coverage: "sampled",
     minimumDecrease: "20",
     window: null,
@@ -669,7 +654,7 @@ test("the first covered block detects an inclusive decrease with no training or 
   expect(
     monitor?.query("SELECT count(*) AS n FROM outlier_windows").get(),
   ).toEqual({ n: 0 })
-  await f.restartAt(permitted)
+  await fixture.restartAt(permitted)
   await until("orphaned after restart", () => deliveries().length === 4)
   expect(hasFacts(spike, "orphaned")).toBe(true)
   node.announce(spike)
@@ -693,19 +678,8 @@ test("the first covered block detects an inclusive decrease with no training or 
   )
   const skipped = await block(4, spike, [[key(1), encode(800n)]])
   const jump = await block(5, skipped, [[key(1), encode(600n)]])
-  node.announce(skipped)
-  node.announce(jump)
-  node.select(jump)
-  await until(
-    "jump committed",
-    () =>
-      monitor
-        ?.query<{ hash: Hex }, []>(
-          "SELECT json_extract(best,'$.block.hash') AS hash FROM monitor_checkpoint",
-        )
-        .get()?.hash === jump.hash,
-  )
-  expect((await status())?.coverage).toBe("gap")
+  await fixture.skipTo(skipped, jump)
+  expect((await fixture.status())?.coverage).toBe("gap")
   const normal = await block(6, jump, [[key(1), encode(581n)]])
   node.announce(normal)
   node.select(normal)
@@ -714,16 +688,12 @@ test("the first covered block detects an inclusive decrease with no training or 
   )
   expect(
     monitor
-      ?.query("SELECT findings FROM outlier_blocks WHERE hash=?")
+      .query("SELECT findings FROM outlier_blocks WHERE hash=?")
       .get(normal.hash),
   ).toEqual({ findings: "[]" })
   expect(deliveries()).toHaveLength(6)
-  expect(
-    node.requests.some(({ params }) =>
-      JSON.stringify(params).includes(f.eventsKey),
-    ),
-  ).toBe(false)
-}, 20000)
+  expect(fixture.eventReads()).toEqual([])
+}, 20_000)
 
 test("collects finalized transfers even when timestamp storage cannot be reported", async () => {
   const node = new RpcFixture()

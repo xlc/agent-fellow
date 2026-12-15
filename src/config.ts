@@ -11,9 +11,8 @@ import {
 import {
   balancePolicy,
   decreasePolicy,
-  outlierModelShape,
+  outlierModelSettings,
   positiveBalance,
-  validOutlierModel,
 } from "./statistics/outliers.ts"
 import {
   findingScope,
@@ -147,12 +146,7 @@ const monitorSchema = z.strictObject({
   balanceOutliers: z
     .union([
       decreasePolicy.extend({ notificationId: idSchema.optional() }),
-      z
-        .strictObject({
-          ...outlierModelShape,
-          notificationId: idSchema.optional(),
-        })
-        .refine(validOutlierModel),
+      outlierModelSettings.safeExtend({ notificationId: idSchema.optional() }),
     ])
     .transform(({ notificationId, ...model }) => ({ model, notificationId }))
     .optional(),

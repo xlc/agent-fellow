@@ -17,6 +17,7 @@ import {
   loadInvariantGroup,
   loadInvariants,
 } from "../src/invariants/definition.ts"
+import type { BalancePolicy } from "../src/statistics/outliers.ts"
 
 import {
   genesis as source,
@@ -597,29 +598,54 @@ test.each(["executable", "general", "migration-health"] as const)(
   },
 )
 
+function balanceConfig(balanceOutliers: BalancePolicy) {
+  return validateConfig(
+    {
+      chains: [
+        {
+          genesis: source,
+          label: "Source",
+          rpc: "ws://localhost:9944",
+          monitor: { balanceOutliers },
+        },
+      ],
+    },
+    import.meta.dir,
+  )
+}
+
 test("a balance decrease needs an exact positive base-unit amount and no training options", () => {
-  const configure = (minimumDecrease: string, extra = {}) =>
-    validateConfig(
-      {
-        chains: [
-          {
-            genesis: source,
-            label: "Source",
-            rpc: "ws://localhost:9944",
-            monitor: { balanceOutliers: { minimumDecrease, ...extra } },
-          },
-        ],
-      },
-      import.meta.dir,
-    )
   const max = (2n ** 128n - 1n).toString()
-  const config = configure(max)
+  const config = balanceConfig({ minimumDecrease: max })
   const chain = config.chains[0]
   if (!chain) throw new Error("Missing balance monitor")
   expect(monitorConfig(config, chain).balanceOutliers).toEqual({
     minimumDecrease: max,
   })
   for (const value of ["0", "01", "0.1", "-1", (2n ** 128n).toString()])
-    expect(() => configure(value)).toThrow()
-  expect(() => configure("1", { windowBlocks: 1 })).toThrow()
+    expect(() => balanceConfig({ minimumDecrease: value })).toThrow()
+  expect(() =>
+    balanceConfig({ minimumDecrease: "1", windowBlocks: 1 }),
+  ).toThrow()
+})
+
+test("percentile settings require a usable training window in the owner configuration", () => {
+  const policy = {
+    windowBlocks: 2,
+    trainingWindows: 10,
+    minimumTail: 1,
+    maxTrainingLagBlocks: 0,
+  }
+  expect(() => balanceConfig(policy)).toThrow()
+  expect(() =>
+    balanceConfig({ ...policy, burstPercentile: "90" }),
+  ).not.toThrow()
+  expect(() => balanceConfig({ ...policy, burstPercentile: "91" })).toThrow()
+  expect(() =>
+    balanceConfig({
+      ...policy,
+      sizePercentile: "95",
+      windowBlocks: Number.MAX_SAFE_INTEGER,
+    }),
+  ).toThrow()
 })

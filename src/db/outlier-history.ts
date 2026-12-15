@@ -21,6 +21,8 @@ import {
   fitOutlierModel,
   type OutlierModelSettings,
   outlierFacts,
+  recentBalanceBlocks,
+  trainingHorizon,
   windowStart,
   windowTotals,
 } from "../statistics/outliers.ts"
@@ -67,8 +69,35 @@ function receipts(
   return block.findings.map((finding) => receipt(block, finding))
 }
 
-function windowEnd(height: number, width: number) {
-  return Math.ceil(height / width) * width
+function windowEnd(height: number, policy: BalancePolicy | null | undefined) {
+  if (!policy || "minimumDecrease" in policy) return height
+  return Math.ceil(height / policy.windowBlocks) * policy.windowBlocks
+}
+
+// Resolve the comparison and its evidence once for the whole block.
+function accountRule(settings: BalancePolicy, window: Window | undefined) {
+  if ("minimumDecrease" in settings) {
+    const minimum = BigInt(settings.minimumDecrease)
+    return {
+      matches: (delta: bigint) => -delta >= minimum,
+      evidence: {
+        kind: "balance-decrease",
+        minimum: settings.minimumDecrease,
+      } as const,
+    }
+  }
+  if (!window || !("baseline" in window.model)) return
+  const { size, baseline } = window.model
+  if (!size) return
+  return {
+    matches: (delta: bigint) => exceeds(delta < 0n ? -delta : delta, size),
+    evidence: {
+      kind: "balance-change",
+      scoringStart: window.start,
+      baseline,
+      size,
+    } as const,
+  }
 }
 
 /** All writes participate in the monitor checkpoint transaction. */
@@ -83,13 +112,8 @@ export class OutlierHistory {
     const revision = settings
       ? createHash("sha256").update(JSON.stringify(settings)).digest("hex")
       : "disabled"
-    let active = this.db
-      .select()
-      .from(outlierPolicies)
-      .orderBy(desc(outlierPolicies.start))
-      .limit(1)
-      .get()
-    if (active?.revision === revision || (!active && !settings)) return
+    let active = this.policyAt()
+    if ((active?.revision ?? "disabled") === revision) return
     const lastWindow = this.db
       .select({ end: outlierWindows.end })
       .from(outlierWindows)
@@ -115,16 +139,11 @@ export class OutlierHistory {
         .where(eq(outlierPolicies.start, active.start))
         .run()
       active = this.policyAt(effectiveBest)
-      if (active?.revision === revision || (!active && !settings)) return
+      if ((active?.revision ?? "disabled") === revision) return
     }
-    const after =
-      active?.settings && "windowBlocks" in active.settings
-        ? windowEnd(effectiveBest, active.settings.windowBlocks)
-        : effectiveBest
-    const start =
-      settings && "windowBlocks" in settings
-        ? windowEnd(after, settings.windowBlocks) + 1
-        : after + 1
+    // Finish the current window, then align to the new policy's first full window.
+    const after = windowEnd(effectiveBest, active?.settings)
+    const start = windowEnd(after, settings) + 1
     if (!Number.isSafeInteger(start))
       throw new Error("Outlier model activation height exhausted")
     this.db
@@ -156,49 +175,27 @@ export class OutlierHistory {
     const policy = this.policyAt(height)
     const settings = policy?.settings
     if (!settings) return []
-    let window: Window | undefined
-    let minimum: bigint | undefined
-    if ("minimumDecrease" in settings)
-      minimum = BigInt(settings.minimumDecrease)
-    else
-      window =
-        this.windowAt(height) ??
-        this.freezeWindow(height, finalized, { ...policy, settings })
+    const window =
+      "windowBlocks" in settings
+        ? (this.windowAt(height) ??
+          this.freezeWindow(height, finalized, { ...policy, settings }))
+        : undefined
+    const rule = accountRule(settings, window)
     const findings: OutlierBlock["findings"] = []
     const deltas: bigint[] = []
-    const model =
-      window && "baseline" in window.model ? window.model : undefined
     for (const [account, { before, after }] of balances) {
       const delta = after - before
       deltas.push(delta)
-      if (minimum !== undefined && -delta >= minimum)
-        findings.push({
-          live: true,
-          outlier: {
-            kind: "balance-decrease",
-            account,
-            before: before.toString(),
-            after: after.toString(),
-            minimum: minimum.toString(),
-          },
-        })
-      if (
-        window &&
-        model?.size &&
-        exceeds(delta < 0n ? -delta : delta, model.size)
-      )
-        findings.push({
-          live: true,
-          outlier: {
-            kind: "balance-change",
-            scoringStart: window.start,
-            baseline: model.baseline,
-            account,
-            before: before.toString(),
-            after: after.toString(),
-            size: model.size,
-          },
-        })
+      if (!rule?.matches(delta)) continue
+      findings.push({
+        live: true,
+        outlier: {
+          ...rule.evidence,
+          account,
+          before: before.toString(),
+          after: after.toString(),
+        },
+      })
     }
     const block: OutlierBlock = {
       hash,
@@ -262,11 +259,13 @@ export class OutlierHistory {
     return blocks.changes === limit || windows.changes === limit
   }
 
-  private policyAt(height: number) {
+  private policyAt(height?: number) {
     return this.db
       .select()
       .from(outlierPolicies)
-      .where(lte(outlierPolicies.start, height))
+      .where(
+        height === undefined ? undefined : lte(outlierPolicies.start, height),
+      )
       .orderBy(desc(outlierPolicies.start))
       .limit(1)
       .get()
@@ -281,14 +280,12 @@ export class OutlierHistory {
       .all()
     let horizon = 0
     for (const { settings } of policies) {
-      if (settings && "minimumDecrease" in settings)
-        horizon = Math.max(horizon, 100)
-      else if (settings)
-        horizon = Math.max(
-          horizon,
-          settings.windowBlocks * (settings.trainingWindows + 1) +
-            settings.maxTrainingLagBlocks,
-        )
+      if (!settings) continue
+      const blocks =
+        "minimumDecrease" in settings
+          ? recentBalanceBlocks
+          : trainingHorizon(settings)
+      horizon = Math.max(horizon, blocks)
     }
     return Math.max(1, best - horizon + 1)
   }
@@ -311,7 +308,7 @@ export class OutlierHistory {
   ): Window | undefined {
     const { settings } = policy
     const start = windowStart(height, settings.windowBlocks)
-    const end = windowEnd(height, settings.windowBlocks)
+    const end = windowEnd(height, settings)
     const changesWithinWindow = this.db
       .select({ start: outlierPolicies.start })
       .from(outlierPolicies)

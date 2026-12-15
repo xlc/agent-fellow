@@ -11,15 +11,18 @@ import { monitorConfig, validateConfig } from "../src/config.ts"
 import { ProtocolError } from "../src/core/protocol.ts"
 import { handleResult } from "../src/core/rules.ts"
 import { runMonitorSession } from "../src/core/supervisor.ts"
-import { readDatabaseSnapshot } from "../src/db/connection.ts"
+import {
+  type DatabaseConnection,
+  readDatabaseSnapshot,
+} from "../src/db/connection.ts"
 import {
   latestMonitorReceipt,
   openCoreDatabase,
   recordMonitorFinality,
 } from "../src/db/core-repository.ts"
 import { readMonitorPosition } from "../src/db/state-repository.ts"
+import type { MonitorPosition } from "../src/db/state-types.ts"
 import { assetHubStarter } from "../src/operator/starter.ts"
-import type { Hex } from "../src/types.ts"
 
 const [, , rpc, mode, count = "30"] = process.argv
 const reserve = "native-reserve-obligations-covered"
@@ -67,7 +70,7 @@ const entry = join(import.meta.dir, "../src/monitor/main.ts")
 async function verifyCheckpoint(
   endpoint: string,
   path: string,
-  block: { hash: Hex; number: number },
+  block: MonitorPosition["block"],
 ) {
   const signal = AbortSignal.timeout(30000)
   const client = createClient(getWsProvider(endpoint))
@@ -102,8 +105,11 @@ async function verifyCheckpoint(
   }
 }
 
-function snapshot(path: string) {
-  return readDatabaseSnapshot(path, (db) =>
+function checkpoint(core: DatabaseConnection, path: string) {
+  const position = readMonitorPosition(path, genesis)
+  assert(position)
+  assert.deepEqual(latestMonitorReceipt(core, genesis), position)
+  const state = readDatabaseSnapshot(path, (db) =>
     db
       .query(`SELECT finalized,
     (SELECT count(*) FROM raw_storage WHERE generation=monitor_checkpoint.generation) AS rows,
@@ -111,29 +117,38 @@ function snapshot(path: string) {
     (SELECT count(*) FROM sync_events) AS syncEvents FROM monitor_checkpoint`)
       .get(),
   )
+  assert(state)
+  return { position, state }
 }
 
-async function run(directory: string, phase: string, target: number) {
+async function run(
+  directory: string,
+  target: number,
+  previous?: ReturnType<typeof checkpoint>,
+) {
   const { config, monitor } = workload(directory)
   const { statePath } = monitor
-  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  using core = openCoreDatabase(join(directory, "agent.sqlite"))
+  const phase = previous ? "warm-restore" : "cold"
+  const report = (fields: object) =>
+    console.log(JSON.stringify({ mode, phase, ...fields }))
+  if (previous) assert.deepEqual(checkpoint(core, statePath), previous)
   const stop = new AbortController()
   const start = performance.now()
   const elapsed = () => Math.round(performance.now() - start)
   const durations: number[] = []
   const ages: number[] = []
-  let began: number | undefined
-  let firstReady: number | undefined
   let sequence = 0
-  let last = 0
-  let firstCommit: number | undefined
-  let disconnected: number | undefined
+  let last: number | undefined
   const signal = AbortSignal.any([
     stop.signal,
     AbortSignal.timeout(360_000 + target * 10_000),
   ])
-  const session = () =>
-    runMonitorSession(entry, genesis, monitor, signal, {
+  function session(disconnected?: number) {
+    let ready = false
+    let began: number | undefined
+    let firstCommit: number | undefined
+    return runMonitorSession(entry, genesis, monitor, signal, {
       record(frame) {
         handleResult(core, config, frame)
         if (frame.kind !== "result") return
@@ -142,12 +157,10 @@ async function run(directory: string, phase: string, target: number) {
         if (frame.sequence === sequence) return
         sequence = frame.sequence
         firstCommit ??= elapsed()
-        if (firstReady !== undefined) {
-          ages.push(Date.now() - frame.observedAt)
-        }
+        if (ready) ages.push(Date.now() - frame.observedAt)
       },
       status(frame) {
-        if (frame.kind === "evaluation" && firstReady !== undefined) {
+        if (frame.kind === "evaluation" && ready) {
           if (frame.phase === "started") began = performance.now()
           else if (began !== undefined) {
             durations.push(performance.now() - began)
@@ -156,96 +169,64 @@ async function run(directory: string, phase: string, target: number) {
         }
         if (frame.kind !== "health" || frame.state.kind !== "ready") return
         recordMonitorFinality(core, genesis, frame.state)
-        if (firstReady === undefined) {
-          firstReady = elapsed()
-          console.log(
-            JSON.stringify({
-              mode,
-              phase,
-              at: new Date().toISOString(),
-              firstCommit,
-              firstReady,
-              readyHeight: frame.state.block.number,
-            }),
-          )
-        }
-        if (disconnected !== undefined) {
-          console.log(
-            JSON.stringify({
-              mode,
-              phase,
-              reconnectMs: elapsed() - disconnected,
+        if (!ready) {
+          ready = true
+          const firstReady = elapsed()
+          const readyHeight = frame.state.block.number
+          report({
+            at: new Date().toISOString(),
+            firstCommit,
+            firstReady,
+            readyHeight,
+          })
+          if (disconnected !== undefined)
+            report({
+              reconnectMs: firstReady - disconnected,
               from: last,
-              to: frame.state.block.number,
-            }),
-          )
-          disconnected = undefined
+              to: readyHeight,
+            })
         }
         last = frame.state.block.number
         if (ages.length >= target) stop.abort()
       },
     })
-  try {
-    try {
-      await session()
-    } catch (error) {
-      const closed =
-        error instanceof ProtocolError && error.reason === "session-closed"
-      if (!closed || firstReady === undefined) throw error
-      disconnected = elapsed()
-      began = undefined
-      firstReady = undefined
-      firstCommit = undefined
-      await session()
-    }
-    assert(stop.signal.aborted, "Timed out before enough ready blocks")
-    const durationMs = elapsed()
-    const position = readMonitorPosition(statePath, genesis)
-    const receipt = latestMonitorReceipt(core, genesis)
-    assert(position && position.block.number === last)
-    assert.deepEqual(receipt, position)
-    await verifyCheckpoint(monitor.rpc, statePath, position.block)
-    const state = snapshot(statePath)
-    console.log(
-      JSON.stringify({
-        mode,
-        phase,
-        last,
-        elapsed: durationMs,
-        evaluationMs: sample(durations),
-        firstReceiptAgeMs: sample(ages),
-        position,
-        state,
-        bytes: statSync(statePath).size,
-      }),
-    )
-    return { position, state }
-  } finally {
-    core.close()
   }
+  try {
+    await session()
+  } catch (error) {
+    const closed =
+      error instanceof ProtocolError && error.reason === "session-closed"
+    if (!closed || last === undefined) throw error
+    await session(elapsed())
+  }
+  assert(stop.signal.aborted, "Timed out before enough ready blocks")
+  const durationMs = elapsed()
+  const result = checkpoint(core, statePath)
+  assert.equal(result.position.block.number, last)
+  if (previous) assert(result.position.sequence > previous.position.sequence)
+  await verifyCheckpoint(monitor.rpc, statePath, result.position.block)
+  report({
+    last,
+    elapsed: durationMs,
+    evaluationMs: sample(durations),
+    firstReceiptAgeMs: sample(ages),
+    ...result,
+    bytes: statSync(statePath).size,
+  })
+  return result
 }
 
 const root = mkdtempSync(join(tmpdir(), "fellow-monitor-"))
 const original = join(root, "original")
 const restored = join(root, "restored")
 try {
-  const before = await run(original, "cold", blocks)
+  const before = await run(original, blocks)
   cpSync(original, restored, {
     recursive: true,
     errorOnExist: true,
     force: false,
   })
-  const copy = workload(restored).monitor.statePath
-  assert.deepEqual(readMonitorPosition(copy, genesis), before.position)
-  assert.deepEqual(snapshot(copy), before.state)
-  const core = openCoreDatabase(join(restored, "agent.sqlite"))
-  try {
-    assert.deepEqual(latestMonitorReceipt(core, genesis), before.position)
-  } finally {
-    core.close()
-  }
-  const after = await run(restored, "warm-restore", 2)
-  assert(after.position.sequence > before.position.sequence)
+  await run(restored, 2, before)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

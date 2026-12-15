@@ -6,7 +6,10 @@ import { findKnownIssue } from "../core/known-issues.ts"
 import { hasTable, readDatabaseSnapshot } from "../db/connection.ts"
 import type { SyncEvent } from "../db/state-types.ts"
 import { loadInvariants } from "../invariants/definition.ts"
-import type { ModelSnapshot } from "../statistics/outliers.ts"
+import {
+  type ModelSnapshot,
+  recentBalanceBlocks,
+} from "../statistics/outliers.ts"
 import { type CheckOutcome, type Hex, hashSchema } from "../types.ts"
 
 type CheckResult = {
@@ -127,7 +130,7 @@ function readOutlierStatus(
      FROM outlier_blocks b JOIN json_each(b.findings) f
      WHERE b.height BETWEEN ?1 AND ?2 GROUP BY detector,b.branch ORDER BY detector,b.branch`,
     )
-    .all(Math.max(1, best.number - 99), best.number)
+    .all(Math.max(1, best.number - recentBalanceBlocks + 1), best.number)
   const head = db
     .query<
       { enabled: number; sampled: number; minimumDecrease: string | null },

@@ -18,9 +18,7 @@ import type { ObservationEvent } from "./observations.ts"
 type Route = Pick<Notification, "id" | "providerId" | "destination">
 export type EventRoutes = {
   genesis: Hex
-  fixedTransferRoute?: Route
-  statisticalRoute?: Route
-  decreaseRoute?: Route
+  routes: Partial<Record<ReturnType<typeof detectorId>, Route>>
 }
 
 export function eventRoutes(
@@ -29,15 +27,21 @@ export function eventRoutes(
 ): EventRoutes {
   const route = (id?: string) =>
     config.notifications.find((entry) => entry.id === id)
+  const routes: EventRoutes["routes"] = {}
+  const transfer = route(chain.monitor?.largeTransfers?.notificationId)
+  if (transfer) routes["large-transfer"] = transfer
+
   const balance = chain.monitor?.balanceOutliers
-  const decrease = balance && "minimumDecrease" in balance.model
-  return {
-    genesis: chain.genesis,
-    fixedTransferRoute: route(chain.monitor?.largeTransfers?.notificationId),
-    ...(decrease
-      ? { decreaseRoute: route(balance.notificationId) }
-      : { statisticalRoute: route(balance?.notificationId) }),
+  const destination = route(balance?.notificationId)
+  if (balance && destination) {
+    if ("minimumDecrease" in balance.model)
+      routes["balance-decrease"] = destination
+    else {
+      routes["balance-change"] = destination
+      routes["balance-burst"] = destination
+    }
   }
+  return { genesis: chain.genesis, routes }
 }
 
 function scope(event: ObservationEvent) {
@@ -69,13 +73,8 @@ export function queueInitialEvent(
   if (!event.live) return
   const chain = config.chains.find(({ genesis }) => genesis === event.genesis)
   if (!chain) return
-  const routes = eventRoutes(config, chain)
-  const route =
-    "transfer" in event
-      ? routes.fixedTransferRoute
-      : event.outlier.kind === "balance-decrease"
-        ? routes.decreaseRoute
-        : routes.statisticalRoute
+  const detector = detectorId(event)
+  const route = eventRoutes(config, chain).routes[detector]
   if (!route) return
   queueDelivery(
     core,
@@ -94,7 +93,7 @@ export function queueInitialEvent(
         route.destination,
         "initial",
       ]),
-      ruleId: detectorId(event),
+      ruleId: detector,
       evidence: event.id,
       nextAttemptAt: now,
       notificationProviderId: route.providerId,

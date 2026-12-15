@@ -59,11 +59,8 @@ export function openDatabase(
     native.run("PRAGMA foreign_keys = ON")
     const db = drizzle({ client: native })
     migrate(db, { migrationsFolder })
-    return {
-      native,
-      db,
-      close: () => native.close(),
-    }
+    const close = () => native.close()
+    return { native, db, close, [Symbol.dispose]: close }
   } catch (error) {
     native.close()
     throw error

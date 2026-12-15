@@ -35,22 +35,21 @@ export const transferEvidenceSchema = eventSourceSchema.extend({
   minimum: z.string().regex(/^[1-9][0-9]{0,38}$/),
 })
 
+const accountChange = z.strictObject({
+  account: accountIdSchema,
+  before: baseUnitAmountSchema,
+  after: baseUnitAmountSchema,
+})
 const metricSchema = cutoffSchema.extend({ value: baseUnitAmountSchema })
 const outlierSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
+  accountChange.extend({
     kind: z.literal("balance-decrease"),
-    account: accountIdSchema,
-    before: baseUnitAmountSchema,
-    after: baseUnitAmountSchema,
     minimum: positiveBalance,
   }),
-  z.strictObject({
+  accountChange.extend({
     kind: z.literal("balance-change"),
     baseline: baselineSchema,
     scoringStart: z.int().positive(),
-    account: accountIdSchema,
-    before: baseUnitAmountSchema,
-    after: baseUnitAmountSchema,
     size: cutoffSchema,
   }),
   z.strictObject({

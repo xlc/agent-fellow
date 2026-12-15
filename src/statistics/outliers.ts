@@ -1,6 +1,5 @@
 import { z } from "zod"
 import { blockIdentitySchema } from "../types.ts"
-
 import {
   type Cutoff,
   distribution,
@@ -9,37 +8,39 @@ import {
   percentileSchema,
 } from "./percentiles.ts"
 
-export const outlierModelShape = {
+const percentileModel = z.strictObject({
   windowBlocks: z.int().positive(),
   trainingWindows: z.int().positive(),
   sizePercentile: percentileSchema.optional(),
   burstPercentile: percentileSchema.optional(),
   minimumTail: z.int().positive(),
   maxTrainingLagBlocks: z.int().nonnegative(),
-}
+})
 
-export function validOutlierModel(
-  settings: z.output<z.ZodObject<typeof outlierModelShape>>,
-) {
+export const outlierModelSettings = percentileModel.refine((settings) => {
+  const { sizePercentile, burstPercentile, trainingWindows, minimumTail } =
+    settings
+  if (!sizePercentile && !burstPercentile) return false
+  if (!Number.isSafeInteger(trainingHorizon(settings))) return false
+  if (burstPercentile === undefined) return true
+  // Other field checks may already have failed. Only rank valid inputs.
+  if (
+    !Number.isSafeInteger(trainingWindows) ||
+    !percentileSchema.safeParse(burstPercentile).success
+  )
+    return false
   return (
-    (settings.sizePercentile !== undefined ||
-      settings.burstPercentile !== undefined) &&
-    (settings.burstPercentile === undefined ||
-      (Number.isSafeInteger(settings.trainingWindows) &&
-        percentileSchema.safeParse(settings.burstPercentile).success &&
-        settings.trainingWindows -
-          percentileRank(settings.trainingWindows, settings.burstPercentile) >=
-          settings.minimumTail)) &&
-    Number.isSafeInteger(
-      settings.windowBlocks * (settings.trainingWindows + 1) +
-        settings.maxTrainingLagBlocks,
-    )
+    trainingWindows - percentileRank(trainingWindows, burstPercentile) >=
+    minimumTail
+  )
+})
+
+export function trainingHorizon(settings: z.output<typeof percentileModel>) {
+  return (
+    settings.windowBlocks * (settings.trainingWindows + 1) +
+    settings.maxTrainingLagBlocks
   )
 }
-
-export const outlierModelSettings = z
-  .strictObject(outlierModelShape)
-  .refine(validOutlierModel)
 
 export type OutlierModelSettings = z.output<typeof outlierModelSettings>
 
@@ -53,6 +54,7 @@ export const decreasePolicy = z.strictObject({
 })
 export const balancePolicy = z.union([decreasePolicy, outlierModelSettings])
 export type BalancePolicy = z.output<typeof balancePolicy>
+export const recentBalanceBlocks = 100
 
 export const baseUnitAmountSchema = z.string().regex(/^(?:0|[1-9][0-9]*)$/)
 export const cutoffSchema = z.strictObject({

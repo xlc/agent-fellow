@@ -6,6 +6,6 @@ exports[`complete pinned pages decode the deployed inline and lookup terms and r
 
 exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 3`] = `"Invalid SCALE storage value"`;
 
-exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 1`] = `"Unverified Fellowship voting policy"`;
+exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 1`] = `"Unverified Fellowship voting track"`;
 
 exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 2`] = `"Selected referendum is absent"`;

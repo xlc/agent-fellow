@@ -7,7 +7,7 @@ import {
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
-import { ChainError, type Hex } from "../../src/chain/source.ts"
+import type { Hex } from "../../src/chain/source.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
@@ -18,10 +18,6 @@ import {
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
-import {
-  assetHubV271CodeHash,
-  peopleV271CodeHash,
-} from "./reference-runtimes.ts"
 
 const relaySession = (await storageFor(relay)).entries.Session
 const paraSession = assetHubStorage.entries.Session
@@ -43,17 +39,9 @@ export function resolveAuthorityDiscoverySessionEntry<
   Entry extends keyof AuthorityDiscoverySessionValues,
 >(runtime: RuntimeContext, codecs: StorageCodecs, entry: Entry) {
   const { genesis, installed } = runtime
-  const supported =
-    (genesis === assetHubGenesis &&
-      installed.codeHash === assetHubV271CodeHash) ||
-    (genesis === peopleGenesis && installed.codeHash === peopleV271CodeHash)
-  if (!supported) return undefined
+  if (genesis !== assetHubGenesis && genesis !== peopleGenesis) return undefined
   const codec = codecs.get(installed, "Session", entry)
-  if (codec.layout !== authorityDiscoveryLayouts[entry])
-    throw new ChainError(
-      "unsupported",
-      `Unknown authority discovery Session.${entry} layout`,
-    )
+  if (codec.layout !== authorityDiscoveryLayouts[entry]) return undefined
   return {
     ...codec,
     decode: (raw: Uint8Array) =>

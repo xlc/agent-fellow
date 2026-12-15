@@ -67,6 +67,16 @@ export class StorageCodecs {
     }
   }
 
+  palletIndex(
+    runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
+    pallet: string,
+  ): number {
+    const index = this.#forRuntime(runtime).palletIndex(pallet)
+    if (index === undefined)
+      throw new ChainError("unsupported", `Missing runtime pallet ${pallet}`)
+    return index
+  }
+
   u32Constant(
     runtime: Pick<RuntimeDescriptor, "metadata" | "metadataHash">,
     pallet: string,
@@ -188,6 +198,9 @@ function buildMetadataCodecs(raw: Uint8Array, identity: Hex) {
 
   return {
     storage: storageCodec,
+    palletIndex(pallet: string) {
+      return metadata.pallets.find((item) => item.name === pallet)?.index
+    },
     constant(pallet: string, name: string): unknown {
       return readConstant(pallet, name, runtimeConstant(pallet, name).value)
     },

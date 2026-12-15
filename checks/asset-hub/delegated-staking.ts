@@ -1,29 +1,12 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
-import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import {
-  assetHubV271CodeHash,
-  polkadotV270CodeHash,
-} from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const sampleLimit = 5
-
-function requireDelegatedStakingRuntime({ installed }: RuntimeContext) {
-  if (
-    installed.codeHash !== assetHubV271CodeHash &&
-    installed.codeHash !== polkadotV270CodeHash(assetHubGenesis)
-  )
-    throw new ChainError(
-      "unsupported",
-      "Delegated staking semantics are unreviewed for this runtime",
-    )
-}
 
 export const delegatedStakingIntegrity = defineProfiledCheck(
   "error",
@@ -75,7 +58,6 @@ export const delegatedStakingHoldCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requireDelegatedStakingRuntime(runtime)
     const { Balances, DelegatedStaking } = assetHubStorage.entries
     const delegators = keyedStorage(
       DelegatedStaking.Delegators.resolve(runtime, codecs),
@@ -174,7 +156,6 @@ export const delegatedStakingAgentStakeCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requireDelegatedStakingRuntime(runtime)
     const { DelegatedStaking, Staking } = assetHubStorage.entries
     const agents = keyedStorage(
       DelegatedStaking.Agents.resolve(runtime, codecs),

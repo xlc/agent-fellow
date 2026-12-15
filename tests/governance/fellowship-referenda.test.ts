@@ -138,9 +138,6 @@ async function pinnedState() {
     getLookupFn(unifyMetadata(decAnyMetadata(metadata))),
   )
   const state = new Map<string, string>()
-  const runtime = {
-    code: "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332",
-  }
   const client = createClient((receive) => ({
     send({ id, method, params }) {
       if (id === undefined) return
@@ -153,10 +150,6 @@ async function pinnedState() {
           expect(params).toEqual([block])
           result = toHex(metadata)
           break
-        case "state_getStorageHash":
-          expect(params).toEqual(["0x3a636f6465", block])
-          result = runtime.code
-          break
         case "state_getStorage":
           expect(params?.[1]).toBe(block)
           result = state.get(String(params?.[0])) ?? null
@@ -168,12 +161,12 @@ async function pinnedState() {
     },
     disconnect() {},
   }))
-  return { client, builder, state, runtime }
+  return { client, builder, state }
 }
 
 test("the selected poll checks its terms, deposit, member rank and recorded vote at one hash", async () => {
   const voter = "1682A5hxfiS1Kn1jrUnMYv14T9EuEnsgnBbujGfYbeEbSK3w"
-  const { client, builder, state, runtime } = await pinnedState()
+  const { client, builder, state } = await pinnedState()
   const polls = builder.buildStorage("FellowshipReferenda", "ReferendumInfoFor")
   const record = polls.keys.enc(703)
   const member = builder
@@ -219,8 +212,11 @@ test("the selected poll checks its terms, deposit, member rank and recorded vote
     expect(
       await view.poll(703, { ...proposal, call: "0x0102" }, voter, signal),
     ).toEqual({ kind: "replaced" })
-    runtime.code = collectivesGenesis
-    await expect(inspect()).rejects.toThrowErrorMatchingSnapshot()
+    ongoing.value.track = 99
+    state.set(record, toHex(polls.value.enc(ongoing)))
+    await expect(
+      view.poll(703, { ...proposal, track: 99 }, voter, signal),
+    ).rejects.toThrowErrorMatchingSnapshot()
     state.set(record, "0x0192a216000000")
     expect(await inspect()).toEqual({ kind: "closed" })
     state.delete(record)

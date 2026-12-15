@@ -10,7 +10,6 @@ import {
 } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 import { relayClock } from "../shared/relay-clock.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
@@ -41,7 +40,6 @@ export const vestingLockCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requirePolkadotV270(runtime, "Vesting clock is unreviewed for this runtime")
     const schedules = keyedStorage(Vesting.Vesting.resolve(runtime, codecs))
     const locks = keyedStorage(Balances.Locks.resolve(runtime, codecs))
     const clock = relayClock(

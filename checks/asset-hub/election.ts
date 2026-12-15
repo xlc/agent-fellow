@@ -12,7 +12,6 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import type { ReactiveMap } from "../../src/reactive/collection.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { MultiBlockElection: Election, MultiBlockElectionSigned: Signed } =
   assetHubStorage.entries
@@ -47,10 +46,6 @@ export const electionSnapshotHashes = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requirePolkadotV270(
-      runtime,
-      "Election snapshot hashing is unreviewed for this runtime",
-    )
     const phase = storageValue(Election.CurrentPhase.resolve(runtime, codecs))
     const round = storageValue(Election.Round.resolve(runtime, codecs))
     const voterPages = snapshotDigests(

@@ -8,7 +8,6 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
 const { entries } = await storageFor(relay)
@@ -157,10 +156,6 @@ export const registrarDepositsCovered = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requirePolkadotV270(
-      runtime,
-      "Relay registrar deposit accounting is unreviewed for this runtime",
-    )
     const registrar = keyedStorage(
       entries.Registrar.Paras.resolve(runtime, codecs),
     )

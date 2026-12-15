@@ -1,6 +1,5 @@
 import { z } from "zod"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -9,7 +8,6 @@ import {
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { assetHubV271CodeHash } from "../shared/reference-runtimes.ts"
 
 const maximumScore = (1n << 64n) - 1n
 const thresholdsSchema = z
@@ -112,11 +110,6 @@ export const stakingVoterMembership = defineProfiledCheck(
   "error",
   { ...frameProfile, chains: [assetHubGenesis] },
   (runtime, codecs) => {
-    if (runtime.installed.codeHash !== assetHubV271CodeHash)
-      throw new ChainError(
-        "unsupported",
-        "Voter-list membership semantics are unreviewed for this runtime",
-      )
     const { Staking, VoterList } = assetHubStorage.entries
     const validators = keyedStorage(Staking.Validators.resolve(runtime, codecs))
     const nominators = keyedStorage(Staking.Nominators.resolve(runtime, codecs))

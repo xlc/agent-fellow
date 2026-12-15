@@ -9,7 +9,6 @@ import {
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import { numericFrequencies } from "../shared/numeric-frequencies.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 import { relayClock } from "../shared/relay-clock.ts"
 
 const profile = { ...frameProfile, chains: [collectivesGenesis] as const }
@@ -17,10 +16,6 @@ const { entries } = await storageFor(collectives)
 
 function coreMembers(pallet: "FellowshipCore" | "AmbassadorCore") {
   return defineProfiledCheck("error", profile, (runtime, codecs) => {
-    requirePolkadotV270(
-      runtime,
-      "Core fellowship clock is unreviewed for this runtime",
-    )
     const { Member, MemberEvidence } = entries[pallet]
     const members = keyedStorage(Member.resolve(runtime, codecs))
     const evidence = keyedStorage(MemberEvidence.resolve(runtime, codecs))

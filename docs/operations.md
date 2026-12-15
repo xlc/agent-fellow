@@ -435,6 +435,8 @@ Use [upstream track work](https://github.com/polkadot-fellows/runtimes/pull/1411
 
 The offline retention fixture compares inline submissions and decision deposits on tracks 11 and 13, and a proxied vote on track 11, with finalized Collectives call bytes. It uses a stub signer and simulated broadcast. [Fixture](../tests/governance/retention-target.test.ts) · [Track 11 submission](https://collectives-polkadot.subscan.io/extrinsic/10290584-2) · [Track 13 proxy submission](https://collectives-polkadot.subscan.io/extrinsic/10255374-2) · [Track 11 proxy vote](https://collectives-polkadot.subscan.io/extrinsic/10303329-2)
 
+The Fellowship poll reader verifies storage layouts and applies the known minimum rank for the selected track. Tracks outside that policy return an unsupported outcome.
+
 Run `bun scripts/inspect-fellowship-referenda.ts <collectives-ws> [finalized-height] --proxy <owner> <delegate>` to read the grants for that pair. The inspector checks the pinned `Proxy.Proxies` layout and reports every matching grant. It reports an exclusive immediate type only when the delegate has exactly one grant from that owner and its delay is zero. The runtime filter determines what calls that type permits.
 
 ### Inspect ongoing Fellowship referenda

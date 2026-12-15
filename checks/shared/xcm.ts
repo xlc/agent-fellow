@@ -14,21 +14,9 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
-import { requirePolkadotV270 } from "./reference-runtimes.ts"
 
 const maximumQueryId = 0xffff_ffff_ffff_ffffn
 const relayStorage = await storageFor(relay)
-
-const reviewedProfile: typeof frameProfile = {
-  ...frameProfile,
-  guard(runtime, codecs) {
-    requirePolkadotV270(
-      runtime,
-      "XCM configuration is unreviewed for this runtime",
-    )
-    return frameProfile.guard(runtime, codecs)
-  },
-}
 
 function xcmChecks(pallet: "PolkadotXcm" | "XcmPallet") {
   const isRelay = pallet === "XcmPallet"
@@ -94,7 +82,7 @@ function xcmChecks(pallet: "PolkadotXcm" | "XcmPallet") {
     {
       ...profile,
       guard(runtime, codecs) {
-        const frame = reviewedProfile.guard(runtime, codecs)
+        const frame = frameProfile.guard(runtime, codecs)
         const migration = storageValue(
           entries.CurrentMigration.resolve(runtime, codecs),
         )
@@ -178,7 +166,7 @@ export const xcmAuthorizedAliases = frameCheck(
     )
     return () => expect(oversized()).toEqual(0n)
   },
-  { ...reviewedProfile, chains: polkadotParachains },
+  { ...frameProfile, chains: polkadotParachains },
 )
 
 export const xcmBridgeFeeFactor = frameCheck(
@@ -189,7 +177,7 @@ export const xcmBridgeFeeFactor = frameCheck(
     return () =>
       expect(10n ** 18n).toBeLessThanOrEqual(bridge().delivery_fee_factor)
   },
-  { ...reviewedProfile, chains: [assetHubGenesis] },
+  { ...frameProfile, chains: [assetHubGenesis] },
 )
 export const parachainXcm = xcmChecks("PolkadotXcm")
 export const relayXcm = xcmChecks("XcmPallet")

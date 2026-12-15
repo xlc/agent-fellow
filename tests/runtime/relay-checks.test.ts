@@ -17,7 +17,6 @@ import {
 import * as relayParas from "../../checks/relay/paras.ts"
 import * as stakingForwarding from "../../checks/relay/staking-forwarding.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
-import { relayV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import exampleConfig from "../../config.example.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
@@ -64,7 +63,6 @@ async function sessionRows(f: Awaited<ReturnType<typeof fixture>>) {
 
 test("Relay Scheduler groups match the current parachain session through rotation", async () => {
   using f = await fixture(relayGenesis, { paraSessionValidatorGroups })
-  const runtime = f.withCodeHash(relayV271CodeHash)
   const { current, live, stored } = await sessionRows(f)
   const first = [
     [0, 1],
@@ -74,20 +72,18 @@ test("Relay Scheduler groups match the current parachain session through rotatio
     [2, 3],
     [0, 1],
   ]
-  expect(f.run([f.ready], runtime)).toEqual([ok])
-  expect(f.run([current(8), live(first), stored(8, first)], runtime)).toEqual([
-    ok,
-  ])
+  expect(f.run([f.ready])).toEqual([ok])
+  expect(f.run([current(8), live(first), stored(8, first)])).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([live(second)], runtime)).toMatchObject([
+  expect(f.run([live(second)])).toMatchObject([
     {
       status: "error",
       details: { session: 8, liveGroups: 2, retainedGroups: 2 },
     },
   ])
-  expect(f.run([current(9), stored(9, second)], runtime)).toEqual([ok])
-  expect(f.run([remove(stored(8, first))], runtime)).toEqual([ok])
-  expect(f.run([remove(stored(9, second))], runtime)).toMatchObject([
+  expect(f.run([current(9), stored(9, second)])).toEqual([ok])
+  expect(f.run([remove(stored(8, first))])).toEqual([ok])
+  expect(f.run([remove(stored(9, second))])).toMatchObject([
     {
       status: "error",
       details: { session: 9, retainedGroups: null },
@@ -114,9 +110,9 @@ test("relay reserve backing retains a registrar deposit until its pending refund
       ...f.runtime.installed,
       metadata: bytes,
       metadataHash: toHex(Blake2256(bytes)),
-      codeHash: relayV271CodeHash,
+      codeHash: assetHubGenesis,
     },
-  }
+  } as const
   const { query } = await getTypedCodecs(relay)
   const account = f.address(1)
   const para = 2001
@@ -506,10 +502,7 @@ test("relay parachain registration reconciles live rows, code references and man
     }),
   )
   const okResults = Array(4).fill(ok)
-  expect(f.run([f.ready], f.withCodeHash(f.runtime.genesis))[3]).toMatchObject({
-    kind: "unsupported",
-  })
-  expect(f.run([])).toEqual(okResults)
+  expect(f.run([f.ready])).toEqual(okResults)
   expect(
     f.run([
       list(2),
@@ -855,7 +848,6 @@ test("BEEFY authority roots follow activation and ordered current and queued set
 
 test("pending candidates use the current scheduling session through timeout and rotation", async () => {
   using f = await fixture(relayGenesis, { paraPendingAvailability })
-  const runtime = f.withCodeHash(relayV271CodeHash)
   const { current, stored } = await sessionRows(f)
   const { query } = await getTypedCodecs(relay)
   const pending = (core: number, backing_group: number, para_id = 1000) =>
@@ -903,19 +895,19 @@ test("pending candidates use the current scheduling session through timeout and 
   ]
   const error = [{ status: "error", details: { session: 8 } }]
   expect(
-    f.run([f.ready, current(8), stored(7, groups), pending(1, 0)], runtime),
+    f.run([f.ready, current(8), stored(7, groups), pending(1, 0)]),
   ).toMatchObject(error)
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([stored(8, groups)], runtime)).toEqual([ok])
+  expect(f.run([stored(8, groups)])).toEqual([ok])
   for (const invalid of [pending(2, 0), pending(0, 2), pending(0, 1, 2000)])
-    expect(f.run([invalid], runtime)).toMatchObject(error)
-  expect(f.run([remove(pending(1, 0))], runtime)).toEqual([ok])
-  expect(f.run([pending(0, 1)], runtime)).toEqual([ok])
+    expect(f.run([invalid])).toMatchObject(error)
+  expect(f.run([remove(pending(1, 0))])).toEqual([ok])
+  expect(f.run([pending(0, 1)])).toEqual([ok])
   expect(
-    f.run([current(9), stored(9, [[0, 1]]), remove(pending(0, 1))], runtime),
+    f.run([current(9), stored(9, [[0, 1]]), remove(pending(0, 1))]),
   ).toEqual([ok])
-  expect(f.run([pending(0, 0)], runtime)).toEqual([ok])
-  expect(f.run([current(10)], runtime)).toMatchObject([
+  expect(f.run([pending(0, 0)])).toEqual([ok])
+  expect(f.run([current(10)])).toMatchObject([
     { status: "error", details: { session: 10 } },
   ])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)

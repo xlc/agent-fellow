@@ -7,7 +7,6 @@ import {
   people,
   relay,
 } from "../../.papi/descriptors/dist/index.js"
-import { polkadotV270CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -51,12 +50,6 @@ export const runtimes = [
   },
 ] as const
 
-export function referenceCodeHash(genesis: Hex) {
-  const codeHash = polkadotV270CodeHash(genesis)
-  if (!codeHash) throw new Error("Missing reference runtime code hash")
-  return codeHash
-}
-
 export async function fixture(genesis: Hex, checks: InvariantGroup) {
   const profile = runtimes.find((runtime) => runtime.genesis === genesis)
   if (!profile) throw new Error("Missing runtime fixture")
@@ -66,7 +59,7 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
     blockHash: genesis,
     metadata,
     metadataHash: toHex(Blake2256(metadata)),
-    codeHash: referenceCodeHash(genesis),
+    codeHash: toHex(new Uint8Array(32)),
     specName,
     specVersion: 2007000,
   } as const

@@ -7,25 +7,20 @@ import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { entries } = assetHubStorage
 type AssetLocation = Parameters<
   ReturnType<typeof entries.Psm.Psm.resolve>["key"]
 >[0]
-const trustBackedAssetsPallet = 50
 const maximumBalance = (1n << 128n) - 1n
 const accountId = AccountId(0)
 
-function trustBackedAsset(location: AssetLocation) {
+function trustBackedAsset(location: AssetLocation, palletIndex: number) {
   const { parents, interior } = location
   if (parents !== 0 || interior.type === "Here" || interior.type === "X1")
     return undefined
   const [prefix, id] = interior.value
-  if (
-    prefix?.type !== "PalletInstance" ||
-    prefix.value !== trustBackedAssetsPallet
-  )
+  if (prefix?.type !== "PalletInstance" || prefix.value !== palletIndex)
     return undefined
   return id?.type === "GeneralIndex" && id.value <= 0xffff_ffffn
     ? Number(id.value)
@@ -59,10 +54,6 @@ export const psmIntegrity = defineProfiledCheck(
   "error",
   { ...frameProfile, chains: [assetHubGenesis] },
   (runtime, codecs) => {
-    requirePolkadotV270(
-      runtime,
-      "PSM reserve and asset routing are unreviewed for this runtime",
-    )
     const palletId = codecs.constant(
       runtime.installed,
       "Psm",
@@ -74,6 +65,7 @@ export const psmIntegrity = defineProfiledCheck(
       },
     )
     const { Psm, ExternalAssets, PsmDebt } = entries.Psm
+    const assetsPalletIndex = codecs.palletIndex(runtime.installed, "Assets")
     const instances = keyedStorage(Psm.resolve(runtime, codecs))
     const externals = keyedStorage<
       [AssetLocation, AssetLocation],
@@ -147,7 +139,7 @@ export const psmIntegrity = defineProfiledCheck(
               decimals,
             )
             if (required === 0n) continue
-            const assetId = trustBackedAsset(external)
+            const assetId = trustBackedAsset(external, assetsPalletIndex)
             const [account, balance] =
               assetId === undefined
                 ? [

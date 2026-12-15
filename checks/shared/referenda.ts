@@ -14,7 +14,6 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
-import { requirePolkadotV270 } from "./reference-runtimes.ts"
 
 const collectiveEntries = (await storageFor(collectives)).entries
 const assetHubReferenda = assetHubStorage.entries.Referenda
@@ -40,10 +39,6 @@ function referenda(
     "error",
     { ...frameProfile, chains: [genesis] },
     (runtime, codecs) => {
-      requirePolkadotV270(
-        runtime,
-        "Referendum track configuration is unreviewed for this runtime",
-      )
       const tracks = codecs.constant(
         runtime.installed,
         pallet,

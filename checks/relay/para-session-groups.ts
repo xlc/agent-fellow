@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util"
 import { relay } from "../../.papi/descriptors/dist/index.js"
 import type { StorageCodecs } from "../../src/chain/codecs.ts"
 import { relayGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import {
@@ -12,18 +11,12 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { relayV271CodeHash } from "../shared/reference-runtimes.ts"
 
 const { entries } = await storageFor(relay)
 
 const relayProfile = { ...frameProfile, chains: [relayGenesis] } as const
 
 function sessionStorage(runtime: RuntimeContext, codecs: StorageCodecs) {
-  if (runtime.installed.codeHash !== relayV271CodeHash)
-    throw new ChainError(
-      "unsupported",
-      "Parachain session semantics are unreviewed for this runtime",
-    )
   return {
     session: storageValue(
       entries.ParasShared.CurrentSessionIndex.resolve(runtime, codecs),

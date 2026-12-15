@@ -17,12 +17,6 @@ import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import type { JsonValue } from "../../src/types.ts"
 import { frameProfile } from "./frame-check.ts"
-import {
-  assetHubV271CodeHash,
-  collectivesV271CodeHash,
-  polkadotV270CodeHash,
-  relayV271CodeHash,
-} from "./reference-runtimes.ts"
 
 const sampleLimit = 5
 const relayStorage = await storageFor(relay)
@@ -33,15 +27,9 @@ const pendingRefundsLayout =
 
 function reserveStorage(runtime: RuntimeContext, codecs: StorageCodecs) {
   const { genesis, installed } = runtime
-  const { codeHash } = installed
-  if (
-    genesis === assetHubGenesis &&
-    (codeHash === assetHubV271CodeHash ||
-      codeHash === polkadotV270CodeHash(genesis))
-  )
-    return { entries: assetHubStorage.entries }
+  if (genesis === assetHubGenesis) return { entries: assetHubStorage.entries }
 
-  if (genesis === collectivesGenesis && codeHash === collectivesV271CodeHash) {
+  if (genesis === collectivesGenesis) {
     const { entries } = collectivesStorage
     return {
       entries,
@@ -51,7 +39,7 @@ function reserveStorage(runtime: RuntimeContext, codecs: StorageCodecs) {
     }
   }
 
-  if (genesis === relayGenesis && codeHash === relayV271CodeHash) {
+  if (genesis === relayGenesis) {
     const { entries } = relayStorage
     const registrar = entries.Registrar.Paras.resolve(runtime, codecs)
     const refunds = codecs.get(installed, "Registrar", "PendingRefunds")
@@ -74,7 +62,7 @@ function reserveStorage(runtime: RuntimeContext, codecs: StorageCodecs) {
 
   throw new ChainError(
     "unsupported",
-    "Native reserve obligations are unreviewed for this runtime",
+    "Native reserve obligations are unsupported on this chain",
   )
 }
 

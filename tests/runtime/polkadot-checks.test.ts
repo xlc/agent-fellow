@@ -40,10 +40,6 @@ import {
 } from "../../checks/shared/preimage.ts"
 import * as proxyAndMultisig from "../../checks/shared/proxy-and-multisig.ts"
 import {
-  assetHubV271CodeHash,
-  peopleV271CodeHash,
-} from "../../checks/shared/reference-runtimes.ts"
-import {
   ambassadorReferendaIntegrity,
   fellowshipReferendaIntegrity,
   referendaIntegrity,
@@ -87,7 +83,6 @@ import {
   fixture,
   ok,
   poolReason,
-  referenceCodeHash,
   remove,
   runtimes,
   sessionReason,
@@ -1175,7 +1170,7 @@ test.each([
     )
     const okResults = Array(3).fill(ok)
     const otherChain = genesis === relayGenesis ? assetHubGenesis : relayGenesis
-    const foreignRuntime = f.withCodeHash(referenceCodeHash(otherChain))
+    const foreignRuntime = { ...f.runtime, genesis: otherChain } as const
     expect(f.run([f.ready], foreignRuntime)[2]?.kind).toBe("unsupported")
     expect(
       f.run([
@@ -1307,9 +1302,8 @@ test.each([
       hub.Referenda.MetadataOf.value.enc(relayGenesis),
     )
     expect(
-      f.run([f.ready], f.withCodeHash(f.runtime.genesis))[0],
-    ).toMatchObject({ kind: "unsupported" })
-    expect(f.run([count(1), ongoing(99, 2), metadata, queue])).toMatchSnapshot(
+      f.run([f.ready, count(1), ongoing(99, 2), metadata, queue]),
+    ).toMatchSnapshot(
       "out of range ID, unknown track, invalid deadline and missing referenced poll",
     )
     expect(f.run([count(2), ongoing(knownTrack, 3), completed(0)])).toEqual([
@@ -1440,12 +1434,9 @@ test("Aura slots and collator deposits agree with timestamp and balances", async
   expect(f.run([remove(candidate)])).toEqual(okResults)
 })
 
-test.each([
-  [assetHubGenesis, assetHubV271CodeHash],
-  [peopleGenesis, peopleV271CodeHash],
-] as const)(
+test.each([assetHubGenesis, peopleGenesis] as const)(
   "parachain Session defers mixed key layouts and then checks both key types on %s",
-  async (genesis, codeHash) => {
+  async (genesis) => {
     using f = await fixture(genesis, {
       parachainSessionKeys,
       queuedValidatorIds: parachainConsensus.queuedValidatorIds,
@@ -1471,8 +1462,8 @@ test.each([
       specVersion: 2007001,
       metadata: upgraded,
       metadataHash: toHex(Blake2256(upgraded)),
-      codeHash,
-    }
+      codeHash: genesis,
+    } as const
     const runtime = { ...f.runtime, installed, execution: f.runtime.installed }
     const { query } = await getTypedCodecs(assetHub)
     const account = f.address(1)

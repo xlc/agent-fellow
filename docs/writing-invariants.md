@@ -41,6 +41,8 @@ A failing check can attach a `fingerprint` in its assertion context to support [
 
 `frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
+Resolve the storage layouts and constants a check uses from runtime metadata. Use migration state or a check-specific condition when a runtime change affects the check's assumptions. Runtime code hashes identify the runtime in preflight and reference evidence.
+
 ### Qualify a cross-pallet check
 
 1. Identify a discrepancy the current checks miss and a healthy state that a stricter rule would reject. Trace the runtime's writers, hooks, adapters, cleanup and migrations. Specify the join key, units, defaults and phases where either side can lag. For asynchronous links, check each chain's local state separately. A cross-chain diagnostic needs correlated pins and evidence of the delivery boundary.

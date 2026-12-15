@@ -4,7 +4,6 @@ import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const { entries } = assetHubStorage
@@ -124,14 +123,5 @@ export const dapBudgetRecipients = frameCheck(
         ),
       ).toEqual(true)
   },
-  {
-    ...profile,
-    guard(runtime, codecs) {
-      requirePolkadotV270(
-        runtime,
-        "DAP budget recipients are unreviewed for this runtime",
-      )
-      return frameProfile.guard(runtime, codecs)
-    },
-  },
+  profile,
 )

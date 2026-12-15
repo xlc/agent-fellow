@@ -10,10 +10,6 @@ import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import {
-  collectivesV271CodeHash,
-  polkadotV270CodeHash,
-} from "../shared/reference-runtimes.ts"
 
 const { entries } = await storageFor(collectives)
 const referendumPallets = [
@@ -47,15 +43,6 @@ export const referendaSchedulerAlarms = defineProfiledCheck(
   "error",
   { ...frameProfile, chains: [collectivesGenesis], revision: "2" },
   (runtime, codecs) => {
-    const { codeHash } = runtime.installed
-    if (
-      codeHash !== collectivesV271CodeHash &&
-      codeHash !== polkadotV270CodeHash(collectivesGenesis)
-    )
-      throw new ChainError(
-        "unsupported",
-        "Referendum alarm semantics are unreviewed for this runtime",
-      )
     const metadata = unifyMetadata(decAnyMetadata(runtime.installed.metadata))
     const agenda = keyedStorage(
       entries.Scheduler.Agenda.resolve(runtime, codecs),

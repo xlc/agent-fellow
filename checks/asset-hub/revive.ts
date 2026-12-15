@@ -1,31 +1,21 @@
 import { AccountId, Keccak256 } from "@polkadot-api/substrate-bindings"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, toHex } from "../../src/chain/rpc.ts"
-import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const { Revive } = assetHubStorage.entries
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const zeroHash = toHex(new Uint8Array(32))
 const accountId = AccountId(0)
 
-function requireReviveRuntime(runtime: RuntimeContext) {
-  requirePolkadotV270(
-    runtime,
-    "Revive semantics are unreviewed for this runtime",
-  )
-}
-
 export const reviveCodeIntegrity = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requireReviveRuntime(runtime)
     const code = keyedStorage(Revive.PristineCode.resolve(runtime, codecs))
     const info = keyedStorage(Revive.CodeInfoOf.resolve(runtime, codecs))
     const accounts = keyedStorage(Revive.AccountInfoOf.resolve(runtime, codecs))
@@ -101,7 +91,6 @@ export const reviveAccountMappings = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requireReviveRuntime(runtime)
     const originals = keyedStorage(
       Revive.OriginalAccount.resolve(runtime, codecs),
     )

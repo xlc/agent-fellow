@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
+import {
+  AccountId,
+  Blake2256,
+  decAnyMetadata,
+  metadata,
+} from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import {
   assetHub,
@@ -37,7 +42,6 @@ import {
 } from "../../checks/asset-hub/voter-list.ts"
 import { assetHolderChecks } from "../../checks/shared/asset-holder.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
-import { assetHubV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import {
   assetHubGenesis,
@@ -370,7 +374,7 @@ test("asset precompile indexes retain bidirectional matches below the allocator"
   expect(f.run([forward(0, null), reverse(0, null), next(null)])).toEqual([ok])
 })
 
-test("vesting joins schedules to locks at the pinned relay clock", async () => {
+test("vesting joins schedules to locks at the relay clock across an upgrade", async () => {
   using f = await fixture(assetHubGenesis, vesting)
   const { query } = await getTypedCodecs(assetHub)
   const account = f.address(1)
@@ -405,20 +409,39 @@ test("vesting joins schedules to locks at the pinned relay clock", async () => {
         max_pov_size: 0,
       }),
     )
-  const statuses = (rows: StorageChange[], at = f.runtime) =>
+  const upgraded = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      codeHash: assetHubGenesis,
+      specVersion: f.runtime.installed.specVersion + 1,
+    },
+    execution: f.runtime.installed,
+  } as const
+  const upgradedMarker = f.row(
+    f.key("System", "LastRuntimeUpgrade"),
+    query.System.LastRuntimeUpgrade.value.enc({
+      spec_name: upgraded.installed.specName,
+      spec_version: upgraded.installed.specVersion,
+    }),
+  )
+  const statuses = (
+    rows: StorageChange[],
+    at: Parameters<typeof f.run>[1] = upgraded,
+  ) =>
     f
       .run(rows, at)
       .map((outcome) =>
         outcome.kind === "evaluated" ? outcome.status : outcome.kind,
       )
-  expect(statuses([f.ready], f.withCodeHash(assetHubGenesis))).toEqual([
-    "unsupported",
-    "ok",
-  ])
-  expect(statuses([schedules([schedule]), lastRelay(9), lock(11n)])).toEqual([
-    "error",
-    "ok",
-  ])
+  expect(
+    statuses(
+      [f.ready, schedules([schedule]), lastRelay(9), lock(11n)],
+      f.runtime,
+    ),
+  ).toEqual(["error", "ok"])
+  expect(statuses([])).toEqual(["deferred", "deferred"])
+  expect(statuses([upgradedMarker])).toEqual(["error", "ok"])
   expect(statuses([lock(12n)])).toEqual(["ok", "ok"])
   expect(statuses([validation(13), lock(6n)])).toEqual(["ok", "ok"])
   expect(statuses([lastRelay(16), validation(12)])).toEqual(["error", "ok"])
@@ -578,14 +601,10 @@ test("conviction class lock maximum follows both storage maps", async () => {
     }
   }
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
-  expect(f.run([], f.withCodeHash(`0x${"ff".repeat(32)}`))).toMatchSnapshot(
-    "unreviewed lock semantics",
-  )
 })
 
 test("conviction votes reference the track of retained ongoing referenda", async () => {
   using f = await fixture(assetHubGenesis, { convictionVotingReferendumTracks })
-  const runtime = f.withCodeHash(assetHubV271CodeHash)
   const { query } = await getTypedCodecs(assetHub)
   const account = f.address(1)
   const casting = (klass: number, ...indexes: number[]) =>
@@ -625,11 +644,11 @@ test("conviction votes reference the track of retained ongoing referenda", async
       f.key("Referenda", "ReferendumInfoFor", index),
       query.Referenda.ReferendumInfoFor.value.enc({ type: "Killed", value: 7 }),
     )
-  expect(
-    f.run([f.ready, casting(5, 7, 8, 9), poll(7, 5), killed(8)], runtime),
-  ).toEqual([ok])
+  expect(f.run([f.ready, casting(5, 7, 8, 9), poll(7, 5), killed(8)])).toEqual([
+    ok,
+  ])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([poll(7, 6)], runtime)).toMatchObject([
+  expect(f.run([poll(7, 6)])).toMatchObject([
     {
       status: "error",
       details: {
@@ -640,8 +659,8 @@ test("conviction votes reference the track of retained ongoing referenda", async
       },
     },
   ])
-  expect(f.run([killed(7)], runtime)).toEqual([ok])
-  expect(f.run([poll(9, 1), casting(5, 7, 8, 9)], runtime)).toMatchObject([
+  expect(f.run([killed(7)])).toEqual([ok])
+  expect(f.run([poll(9, 1), casting(5, 7, 8, 9)])).toMatchObject([
     {
       status: "error",
       details: {
@@ -651,7 +670,7 @@ test("conviction votes reference the track of retained ongoing referenda", async
       },
     },
   ])
-  expect(f.run([casting(5, 7, 8)], runtime)).toEqual([ok])
+  expect(f.run([casting(5, 7, 8)])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 
@@ -1327,11 +1346,9 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
       f.key("ForeignAssets", "Account", foreign, reserve),
       ForeignAssets.Account.value.enc({ ...fields, balance }),
     )
-  expect(f.run([f.ready], f.withCodeHash(f.runtime.genesis))[0]).toMatchObject({
-    kind: "unsupported",
-  })
   expect(
     f.run([
+      f.ready,
       instance(1),
       market(trustBacked, 2),
       market(foreign, 6),
@@ -1375,6 +1392,41 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
     kind: "execution-error",
   })
   expect(f.run([debt(foreign, 2n)])).toEqual([ok])
+
+  const upgradedMetadata = decAnyMetadata(f.runtime.installed.metadata)
+  if (upgradedMetadata.metadata.tag !== "v14")
+    throw new Error("Expected Asset Hub reference metadata v14")
+  const assets = upgradedMetadata.metadata.value.pallets.find(
+    ({ name }) => name === "Assets",
+  )
+  if (!assets) throw new Error("Missing Assets pallet in reference metadata")
+  assets.index = 248
+  const upgradedBytes = metadata.enc(upgradedMetadata)
+  const upgradedRuntime = {
+    ...f.runtime,
+    installed: {
+      ...f.runtime.installed,
+      metadata: upgradedBytes,
+      metadataHash: toHex(Blake2256(upgradedBytes)),
+      codeHash: assetHubGenesis,
+    },
+  } as const
+  const movedAsset: Location = {
+    parents: 0,
+    interior: { type: "X2", value: [{ ...prefix, value: 248 }, index(2n)] },
+  }
+  expect(
+    f.run(
+      [
+        remove(market(trustBacked, 2)),
+        remove(debt(trustBacked, 99n)),
+        market(movedAsset, 2),
+        debt(movedAsset, 1_000n),
+        localReserve(10n),
+      ],
+      upgradedRuntime,
+    ),
+  ).toEqual([ok])
 })
 
 test("the asset bound skips destruction and defers during a migration", async () => {
@@ -1507,7 +1559,6 @@ test("Revive checks bytecode, both reference types and both account mappings", a
 
 test("staking voters can stay in the rebag queue until their list entries are installed", async () => {
   using f = await fixture(assetHubGenesis, { stakingVoterMembership })
-  const runtime = f.withCodeHash(assetHubV271CodeHash)
   const {
     query: { Staking, VoterList },
   } = await getTypedCodecs(assetHub)
@@ -1541,14 +1592,11 @@ test("staking voters can stay in the rebag queue until their list entries are in
     VoterList.PendingRebag.value.enc(null),
   )
   expect(
-    f.run(
-      [f.ready, nominator, validator, node(nominatorAccount), pending],
-      runtime,
-    ),
+    f.run([f.ready, nominator, validator, node(nominatorAccount), pending]),
   ).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
   expect(
-    f.run([remove(node(nominatorAccount)), node(f.address(3))], runtime),
+    f.run([remove(node(nominatorAccount)), node(f.address(3))]),
   ).toMatchObject([
     {
       status: "error",
@@ -1556,21 +1604,16 @@ test("staking voters can stay in the rebag queue until their list entries are in
     },
   ])
   expect(
-    f.run(
-      [node(nominatorAccount), remove(pending), node(validatorAccount)],
-      runtime,
-    ),
+    f.run([node(nominatorAccount), remove(pending), node(validatorAccount)]),
   ).toEqual([ok])
-  expect(f.run([remove(validator)], runtime)).toEqual([ok])
-  expect(
-    f.run([validator, remove(node(validatorAccount))], runtime),
-  ).toMatchObject([
+  expect(f.run([remove(validator)])).toEqual([ok])
+  expect(f.run([validator, remove(node(validatorAccount))])).toMatchObject([
     {
       status: "error",
       details: { count: 1, accounts: [validatorAccount] },
     },
   ])
-  expect(f.run([pending], runtime)).toEqual([ok])
+  expect(f.run([pending])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
 

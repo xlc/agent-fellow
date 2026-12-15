@@ -9,7 +9,6 @@ import { join } from "node:path"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub } from "../../.papi/descriptors/dist/index.js"
-import { assetHubV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
@@ -376,10 +375,8 @@ test("account and voting lock findings retain their evidence across a fork and r
   const log = Bun.file(join(directory, "service.log"))
   let child: ReturnType<typeof launchCli> | undefined
   try {
-    for (const block of [node.base, left, right]) {
+    for (const block of [node.base, left, right])
       block.metadata = toHex(metadata)
-      block.code = assetHubV271CodeHash
-    }
     await storage.overlay(baseline, [
       [
         upgrade,

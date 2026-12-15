@@ -3,7 +3,6 @@ import { AccountId } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { coretime } from "../../.papi/descriptors/dist/index.js"
 import * as broker from "../../checks/coretime/broker.ts"
-import { coretimeV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { coretimeGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { fixture, ok, remove } from "./polkadot-fixture.ts"
 
@@ -94,7 +93,6 @@ test("broker pays recorded claims from the configured pot after revenue arrives"
   using f = await fixture(coretimeGenesis, {
     brokerPayoutsCovered: broker.brokerPayoutsCovered,
   })
-  const runtime = f.withCodeHash(coretimeV271CodeHash)
   const { query } = await getTypedCodecs(coretime)
   const pot = AccountId(0).dec(
     Uint8Array.fromHex(
@@ -121,24 +119,24 @@ test("broker pays recorded claims from the configured pot after revenue arrives"
         maybe_payout: payout,
       }),
     )
-  expect(f.run([f.ready, history(1), history(2)], runtime)).toEqual([ok])
+  expect(f.run([f.ready, history(1), history(2)])).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
   expect(
-    f.run([history(1, 7n), history(2, 6n), potBalance(11n)], runtime),
+    f.run([history(1, 7n), history(2, 6n), potBalance(11n)]),
   ).toMatchObject([
     {
       status: "error",
       details: { account: pot, required: "13", free: "11" },
     },
   ])
-  expect(f.run([potBalance(13n)], runtime)).toEqual([ok])
-  expect(f.run([history(1, 4n), potBalance(10n)], runtime)).toEqual([ok])
-  expect(f.run([remove(potBalance(10n))], runtime)).toMatchObject([
+  expect(f.run([potBalance(13n)])).toEqual([ok])
+  expect(f.run([history(1, 4n), potBalance(10n)])).toEqual([ok])
+  expect(f.run([remove(potBalance(10n))])).toMatchObject([
     {
       status: "error",
       details: { account: pot, required: "10", free: "0" },
     },
   ])
-  expect(f.run([remove(history(1)), remove(history(2))], runtime)).toEqual([ok])
+  expect(f.run([remove(history(1)), remove(history(2))])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

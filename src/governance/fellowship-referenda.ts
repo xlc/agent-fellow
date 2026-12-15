@@ -208,20 +208,6 @@ export async function fellowshipReferenda(
       if (!matchProposal(proposal)(ongoing.candidate))
         return { kind: "replaced" }
 
-      // Voting policy is runtime code. The poll and membership layouts alone cannot establish eligibility.
-      const code = await client.request(
-        "state_getStorageHash",
-        ["0x3a636f6465", blockHash],
-        signal,
-      )
-      if (
-        code !==
-        "0x94c5f0bab639b97b5b06a59bab8402309634a1d9a033f78fe29ad2c3cdaa0332"
-      )
-        throw new ChainError(
-          "unsupported",
-          "Unverified Fellowship voting policy",
-        )
       const required = minimumRank(ongoing.candidate.track)
       const voter = address(account)
       const [rank, vote] = await Promise.all([

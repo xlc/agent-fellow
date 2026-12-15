@@ -2,7 +2,6 @@ import { AccountId } from "@polkadot-api/substrate-bindings"
 import { coretime } from "../../.papi/descriptors/dist/index.js"
 import { coretimeGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex } from "../../src/chain/rpc.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { type Assertion, expect } from "../../src/invariants/expect.ts"
 import {
   keyedStorage,
@@ -15,7 +14,6 @@ import {
   defineStorageCheck,
 } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { coretimeV271CodeHash } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [coretimeGenesis] as const }
 const { checks, entries } = await storageFor(coretime)
@@ -99,13 +97,6 @@ export const brokerPayoutsCovered = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    const { codeHash } = runtime.installed
-    if (codeHash !== coretimeV271CodeHash)
-      throw new ChainError(
-        "unsupported",
-        "Broker payout semantics are unreviewed for this runtime",
-      )
-
     const palletId = codecs.constant(
       runtime.installed,
       "Broker",

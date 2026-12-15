@@ -1,14 +1,9 @@
 import { people } from "../../.papi/descriptors/dist/index.js"
 import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import {
-  peopleV271CodeHash,
-  polkadotV270CodeHash,
-} from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [peopleGenesis] as const }
 const { entries, checks } = await storageFor(people)
@@ -128,15 +123,6 @@ export const identityDepositsCovered = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    const { codeHash } = runtime.installed
-    if (
-      codeHash !== peopleV271CodeHash &&
-      codeHash !== polkadotV270CodeHash(peopleGenesis)
-    )
-      throw new ChainError(
-        "unsupported",
-        "Identity deposit semantics are unreviewed for this runtime",
-      )
     const registrations = keyedStorage(
       Identity.IdentityOf.resolve(runtime, codecs),
     )

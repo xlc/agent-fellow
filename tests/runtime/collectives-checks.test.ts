@@ -14,7 +14,6 @@ import {
 } from "../../checks/collectives/ranks.ts"
 import { referendaSchedulerAlarms } from "../../checks/collectives/referenda-alarms.ts"
 import { nativeReserveObligationsCovered } from "../../checks/shared/native-reserves.ts"
-import { collectivesV271CodeHash } from "../../checks/shared/reference-runtimes.ts"
 import { totalIssuance } from "../../checks/shared/total-issuance.ts"
 import exampleConfig from "../../config.example.ts"
 import { StorageCodecs } from "../../src/chain/codecs.ts"
@@ -29,7 +28,7 @@ import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
-import { fixture, ok, referenceCodeHash, remove } from "./polkadot-fixture.ts"
+import { fixture, ok, remove } from "./polkadot-fixture.ts"
 
 test("referendum alarms address their own instance and ID across rescheduling", async () => {
   using f = await fixture(collectivesGenesis, { referendaSchedulerAlarms })
@@ -397,10 +396,7 @@ test.each([
         new Uint8Array(),
       ]),
     )
-    expect(
-      f.run([f.ready], f.withCodeHash(f.runtime.genesis))[0],
-    ).toMatchObject({ kind: "unsupported" })
-    expect(f.run([height(10), localHeight, evidence])).toMatchSnapshot(
+    expect(f.run([f.ready, height(10), localHeight, evidence])).toMatchSnapshot(
       "evidence without a member",
     )
     expect(f.run([member(9, 11)])).toMatchSnapshot(
@@ -557,7 +553,7 @@ test("issuance evaluates on Collectives using the upgrade marker without a migra
     blockHash: collectivesGenesis,
     metadata,
     metadataHash: toHex(Blake2256(metadata)),
-    codeHash: referenceCodeHash(collectivesGenesis),
+    codeHash: collectivesGenesis,
     specName: "collectives",
     specVersion: 2007000,
   } as const
@@ -641,7 +637,6 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
   using f = await fixture(collectivesGenesis, {
     nativeReserveObligationsCovered,
   })
-  const runtime = f.withCodeHash(collectivesV271CodeHash)
   const { query } = await getTypedCodecs(collectives)
   const who = f.address(1)
   const reserved = (amount: bigint) =>
@@ -664,11 +659,9 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
       25n,
     ]),
   )
-  expect(
-    f.run([f.ready, reserved(100n), proxy, candidates(75n)], runtime),
-  ).toEqual([ok])
+  expect(f.run([f.ready, reserved(100n), proxy, candidates(75n)])).toEqual([ok])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([candidates(76n)], runtime)).toMatchObject([
+  expect(f.run([candidates(76n)])).toMatchObject([
     {
       status: "error",
       details: {
@@ -680,10 +673,10 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
       },
     },
   ])
-  expect(f.run([reserved(25n), remove(candidates(76n))], runtime)).toEqual([ok])
-  expect(f.run([remove(proxy), candidates(26n)], runtime)).toMatchObject([
+  expect(f.run([reserved(25n), remove(candidates(76n))])).toEqual([ok])
+  expect(f.run([remove(proxy), candidates(26n)])).toMatchObject([
     { status: "error", details: { jointOnly: 0 } },
   ])
-  expect(f.run([reserved(26n)], runtime)).toEqual([ok])
+  expect(f.run([reserved(26n)])).toEqual([ok])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

@@ -1,14 +1,9 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
-import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import {
-  assetHubV271CodeHash,
-  polkadotV270CodeHash,
-} from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [assetHubGenesis] as const }
 const ConvictionVoting = assetHubStorage.entries.ConvictionVoting
@@ -88,15 +83,6 @@ export const convictionVotingLockCoverage = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    const { codeHash } = runtime.installed
-    if (
-      codeHash !== assetHubV271CodeHash &&
-      codeHash !== polkadotV270CodeHash(assetHubGenesis)
-    )
-      throw new ChainError(
-        "unsupported",
-        "Conviction voting lock semantics are unreviewed for this runtime",
-      )
     const classLocks = keyedStorage(
       ConvictionVoting.ClassLocksFor.resolve(runtime, codecs),
     )
@@ -160,11 +146,6 @@ export const convictionVotingReferendumTracks = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    if (runtime.installed.codeHash !== assetHubV271CodeHash)
-      throw new ChainError(
-        "unsupported",
-        "Conviction voting track semantics are unreviewed for this runtime",
-      )
     const votes = keyedStorage(
       ConvictionVoting.VotingFor.resolve(runtime, codecs),
     )

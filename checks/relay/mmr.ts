@@ -11,7 +11,6 @@ import {
 } from "../../src/invariants/papi-storage.ts"
 import { defineProfiledCheck } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
-import { requirePolkadotV270 } from "../shared/reference-runtimes.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
 const { entries, checks } = await storageFor(relay)
@@ -149,11 +148,6 @@ export const beefyMmrAuthorityRoots = defineProfiledCheck(
   "error",
   profile,
   (runtime, codecs) => {
-    requirePolkadotV270(
-      runtime,
-      "BEEFY key commitments are unreviewed for this runtime",
-    )
-
     const { Beefy, BeefyMmrLeaf, System } = entries
     const start = storageValue(Beefy.GenesisBlock.resolve(runtime, codecs))
     const height = storageValue(System.Number.resolve(runtime, codecs))

@@ -2,14 +2,11 @@
 
 Run, configure, and recover `agent-fellow` and its full nodes.
 
+[Setup](#operator-quickstart) · [Health](#check-service-and-monitor-health) · [Configuration](#configuration-surface) · [Chat](#configure-chat-providers) · [Detectors](#choose-a-detector) · [Recovery](#back-up-and-restore-a-release) · [Pause](#fellowship-pause-support) · [Inspect state](#inspect-persisted-state)
+
 ## Operator quickstart
 
-From the repository root, use Docker with Compose 2.30 or newer and a readable `config.ts`. On a fresh checkout, start with the bundled Polkadot relay and Asset Hub nodes.
-
-```sh
-cp -n config.compose.example.ts config.ts
-docker compose up -d
-```
+Follow the [bundled-node quickstart](../README.md#quickstart) from the repository root, or use [guided setup](#guided-setup-and-day-to-day-commands) for an existing node or chat delivery.
 
 The nodes use named volumes and wait for their readiness checks before the monitor starts. During cold synchronization, `docker compose ps -a` shows node health, and `docker compose logs -f polkadot asset-hub-polkadot` shows progress. Rerunning `docker compose up -d` reuses those volumes. `AGENT_FELLOW_NODE_START_PERIOD` sets the bundled node health-check grace period, which defaults to two hours. The service checks config mounts and state-directory access at startup. Each monitor checks its chain identity and RPC capabilities for the declared watches on its own connection before beginning its first snapshot.
 
@@ -77,8 +74,6 @@ Compose starts the shared Polkadot relay node with Asset Hub. To run every confi
 
 The stock nodes supply best-head events, main-trie writes, and reads for recovery. Attach the monitor to `agent-fellow-rpc` and connect to `ws://<service-name>:9944`. All five services enable `--rpc-methods=unsafe` for wildcard `state_subscribeStorage`. RPC access is controlled by membership in the trusted Docker network, and no RPC ports are published to the host.
 
-The [five-chain configuration example](../config.example.ts) registers the two System account checks and `total-issuance` on every bundled chain. It also enables migration checks on Asset Hub.
-
 All nodes use warp sync and ParityDB. State and block pruning use the same block count for each chain, targeting about 12 hours at its usual cadence. The relay and Asset Hub use 256 MiB trie caches. Coretime, People, and Collectives use 128 MiB.
 
 ### Verify the chain adapter
@@ -129,17 +124,9 @@ The check resumes once the FRAME controls indicate stable state. It watches the 
 
 ### Cold start
 
-On startup with no active checkpoint, the monitor clears abandoned snapshot generations before connecting to the node. Before each new snapshot import, it also clears any generations abandoned during the current session. Cleanup commits one batch at a time so a restart can resume it. SQLite can reuse the freed pages even if the database file keeps its previous size.
+The monitor clears abandoned snapshot generations in resumable batches before importing a fresh snapshot. SQLite can reuse freed pages even if the file keeps its previous size. Budget space for the active and incoming generations and the WAL.
 
-1. Connect, verify genesis hash and required capabilities, and follow best heads and finality. Start the storage-change feed before selecting the snapshot block.
-2. Select a best block B, record its finalized ancestor, and pin B for the complete download.
-3. Resolve the runtime and the storage declarations needed for runtime selection, migration detection, and active invariants. Fetch exact keys and enumerate the declared prefixes into an inactive database generation in bounded batches.
-4. Load the completed generation into memory.
-5. Resolve its runtime and migration context, build supported invariants, and calculate initial outcomes.
-6. Reconcile with the latest best head and establish a rollback path to its finalized ancestor.
-7. Atomically activate the generation and publish the initial results for the selected best head.
-
-Track the latest best head and bound the buffer of writes while downloading. If B is orphaned, reconcile pinned state onto the replacement branch or restart at a newer best block when the snapshot is incomplete.
+During import the monitor follows heads and buffers writes. It pins one best block, resolves declarations and downloads the watched state. If the block is orphaned, the monitor reconciles to the replacement branch or restarts an incomplete download. Expect the first results after [snapshot activation](architecture.md#atomic-persistence). Check [service health](#check-service-and-monitor-health) to distinguish node synchronization from monitor readiness.
 
 ### Warm start
 
@@ -149,19 +136,11 @@ When the selected best hash matches the durable best hash, the monitor reuses ca
 
 ### Recovery after gaps or lag
 
-Use complete buffered writes when available. For a fork, find the common ancestor, reverse orphaned writes, then apply the replacement branch. If any writes are missing, reconcile the cache against the pinned latest best state. Reread all declared exact keys and enumerate every declared prefix at that hash. Apply additions and deletions and advance the checkpoint only after all reads complete.
+Check the skipped intervals in [operator status](#inspect-persisted-state). A transient invariant violation between the recorded endpoints can go unseen. Transfer scans can recover intermediate events while history is retained. Balance models leave a sample gap for skipped transitions.
 
-Rebuild the declared coverage from the latest best state when the checkpoint is unavailable or rebuilding is cheaper. Preserve the previous durable generation until activation. Keep a recoverable finalized baseline when a gap is represented by a single net transition. When finality passes into that interval, rebase on pinned finalized state before pruning undo data needed to recover the best branch.
+While evaluating a pinned head, the monitor buffers subsequent heads and writes. It drains same-branch heads in order and [reconciles forks](architecture.md#forks-and-rollback). If the buffer overflows, it discards unfinished work and reconciles the latest best hash from the durable checkpoint. Missing writes require rereading all watched keys and prefixes. If finality moves inside a net transition, the monitor rebases on pinned finalized state before pruning undo history.
 
-The monitor records the source and target of skipped intervals for diagnostics. Checks evaluate the states the monitor observes, so a transient violation inside an interval can go unseen.
-
-An evaluation can take several block intervals. The monitor buffers best-head updates and their available writes while an evaluation runs. On the same branch, it finishes the pinned evaluation and processes buffered heads in order. On a fork, it reconciles to the replacement branch.
-
-When the buffer fills and another head arrives, discard stale unfinished work and queued heads. Start fresh at the latest best hash, reconciling from the last durable checkpoint. A timeout or discarded run must never publish a partial result. Previously committed violations keep their block hashes and delivery history.
-
-Before deployment, verify that average processing time per block is shorter than the chain’s average block interval on a representative workload.
-
-Migration detection and invariant selection must work from current state even when all migration events were missed.
+Repeated gaps warrant checking RPC retention, read deadlines and processing time against the chain's block interval. [Verify the chain adapter](#verify-the-chain-adapter) · [Capacity checks](v1-implementation-plan.md#verification-and-performance-acceptance)
 
 ## Configuration surface
 
@@ -170,9 +149,9 @@ passed to `--config` start from the directory you run the command in. Relative
 paths inside the file, including the data directory, invariant modules, and
 command entries and working directories, start from the config file's directory.
 
-The [example configuration](../config.example.ts) uses the five bundled genesis hashes and Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example sends notifications for Asset Hub issuance and migration findings. It sets dry-run and disables governance proposal and vote permissions.
+The [example configuration](../config.example.ts) uses the five bundled genesis hashes and Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example runs both System account checks and `total-issuance` on every chain. Its rules notify on Asset Hub issuance and migration findings, Collectives Scheduler errors and Relay HRMP errors, subject to [known-issue suppression](#suppress-reviewed-findings). Proposal and vote permissions are disabled. **Dry-run still sends configured notifications.**
 
-Configure:
+The [configuration schema](../src/config.ts) defines these settings.
 
 - Chain labels, expected genesis hashes, full-node RPC endpoints, and connection/retry limits. Each monitored chain restarts its child after a failed session using exponential backoff up to `retry.maxDelayMs`. A ready checkpoint resets the failure count. Exhausting the retry count stops that monitor until the service restarts. The Compose parachain nodes share one Polkadot relay RPC.
 - Invariant modules, supported runtime profiles, and semantic settings.
@@ -181,18 +160,28 @@ Configure:
 - Migration-specific progress expectations where supported.
 - Explicit proposal/vote permissions, the public `governance.proxyFor` account, and `governance.signer.secretEnv` for live signing.
 - Named chat providers, their credentials, and notification routes with destinations and retry settings.
-- Executable check commands, intervals in milliseconds, and explicit environments. Each check starts on a pinned best block and skips ticks while running. Set its `revision` when changing the script (default `1`). The core persists the result and verifies its branch before allowing an alert. After restart, the core rechecks prior provisional results and sends fork corrections to the original destinations. Changing a route applies to newly classified results.
+- [Executable checks](#run-an-executable-check) and their schedules.
 - [Governance dry-run mode](#export-unsigned-governance-transactions).
 
-Best-head evaluation, declared storage coverage, persistent checkpoints, one monitor per chain, and fork recovery are the baseline behavior. Invariants own their runtime compatibility and migration semantics.
+### Run an executable check
+
+Add an entry under `chains[].checks` with `id`, `intervalMs` and `command`. Set `command.runtime` to `bun` or `exec` and `command.entry` to the script or executable path. Optional `args`, `cwd` and `env` specify arguments, working directory and environment variable names. Change `revision` (default `"1"`) when the check changes. The scheduler skips ticks while a run is in progress.
+
+The [scheduler](../src/core/scheduled-checks.ts) writes one JSON object to stdin with `genesis`, `label`, `checkId` and `block` containing `hash` and `number`. Pin any chain reads to that hash. Exit successfully and write one [result](../src/types.ts) to stdout, such as `{"status":"ok"}` or `{"status":"warning","message":"Report overdue"}`. Findings (`warning` or `error`) require a message and can include a fingerprint. Any result can include JSON `details`. A timeout, nonzero exit or invalid output produces an execution failure.
+
+The core verifies the branch before allowing an alert and rechecks provisional results after restart. Fork corrections use the original destination. Executable results cannot authorize Pause. [Integration fixture](../tests/integration/scripts.test.ts) · [Command limits](#limits-and-defaults)
+
+### Choose a detector
+
+Both detectors can record findings in shadow mode. Omit `notificationId` until the owner selects a review route. Neither detector authorizes Pause. Use a [paired backup](#back-up-and-restore-a-release) for both. [Core-only repair restrictions](#rebuild-a-monitor-from-a-surviving-core-database)
 
 ### Monitor large DOT transfers
 
-Set `monitor.largeTransfers` on the Polkadot Asset Hub entry. `minimumDot` is a positive decimal string and the threshold applies to each individual native `Balances.Transfer` event. With only `minimumDot` set, matching events are recorded in shadow mode. Add `notificationId` for an existing review route after choosing a threshold. Remove `notificationId` to pause initial sends while scanning and any follow-ups for prior notices continue. Dry-run also permits notifications when a route is configured.
+Add `monitor.largeTransfers` to a Polkadot Asset Hub monitor that already runs invariants or balance outliers. Set `minimumDot` to a positive decimal string with up to ten fractional digits. Each native `Balances.Transfer` event at or above that amount matches independently. The [pilot sample](implementation/outstanding-event-notifications.md) shows how match volume varied with the threshold. Remove `notificationId` to pause initial sends while scanning and follow-ups for prior notices continue.
 
 Live notices are provisional until the source block finalizes. A delivered notice is corrected if its block leaves the selected branch, and reinstated if that block returns after a correction was delivered. Catch-up scans record historical matches without sending initial notices. A threshold edit applies when a block is first successfully scanned, including pending recovery work. A block already scanned keeps its recorded outcome.
 
-`bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A pruned interval can leave a gap even when the monitor keeps scanning new blocks. List recent observations with `bun scripts/inspect-state.ts --database <data>/agent.sqlite`. Pass `--genesis <chain-genesis> --result <receipt-id>` to see the source hash, event index, raw amount, threshold, and linked delivery attempts. For a missing or stale monitor database, [restore a paired backup](#back-up-and-restore-a-release). The core-only repair command stops when event monitoring is configured or event receipts survive. Reconcile deliveries since the backup before reopening the route.
+`bun run operator status` shows transfer scan progress, the oldest gap, and recent match and delivery counts. The scan position is independent of the finalized head. A pruned interval can leave a gap even when the monitor keeps scanning new blocks. [Inspect the receipt](#inspect-persisted-state) for the source hash, event index, raw amount, threshold and linked delivery attempts.
 
 ### Monitor native balance outliers
 
@@ -204,13 +193,41 @@ The notice reports net movement from all causes. Authorization and intermediate 
 
 For **percentile scoring**, omit `minimumDecrease`. Collect consecutive finalized state samples and a separate holdout across quiet and busy periods. Check sample balances independently. Measure gaps, lag, tail availability, notice volume and resource costs against a run with the detector disabled before choosing per-chain settings.
 
-Set `monitor.balanceOutliers` on each chain to monitor every account in `System.Account`. It can run by itself or alongside invariants. The monitor compares `free + reserved` at consecutive blocks using the storage-change feed and pinned recovery reads. It scores the magnitude of each net change with `sizePercentile`. It scores windows with `burstPercentile` when the number of account balance changes or the sum of decreases exceeds its learned cutoff. The same account can contribute once per block. Movements that offset within one block leave no net change. Values are in the chain's native base units.
+Set `monitor.balanceOutliers` on any configured chain, alone or alongside invariants. It measures each account's net change in `free + reserved` from all causes, including fees and rewards. Offsetting movements within a block cancel out. A shift between free and reserved also leaves the total unchanged.
 
-Percentiles are decimal strings. `windowBlocks` sets the window width, `trainingWindows` sets the number of finalized training windows, `minimumTail` sets the required number of ranks above the cutoff, and `maxTrainingLagBlocks` limits how far the baseline can lag. Configure at least one percentile. Snapshots after a block jump, skipped blocks, and incompatible account layouts leave gaps in the sample history. Each model needs a contiguous finalized training span. Burst scoring also needs a complete scoring window.
+| Setting | Meaning |
+| --- | --- |
+| `sizePercentile` | Score the absolute size of each nonzero change in native base units. |
+| `burstPercentile` | At the end of a complete window, compare the number of changes and the sum of decreases to separate cutoffs. Either can trigger a finding. An account can contribute once per block. |
+| `windowBlocks`, `trainingWindows` | Blocks per aligned window and number of consecutive finalized windows used for training. |
+| `minimumTail` | Minimum sample ranks above the selected rank. For bursts, the training window count must allow this many ranks. |
+| `maxTrainingLagBlocks` | Maximum distance from the training end to the block before the scoring window. |
 
-Omit `notificationId` for shadow mode. Run `bun run operator status` for best-head coverage, training bounds, cutoffs, and findings. Inspect evidence and delivery history by receipt ID with `scripts/inspect-state.ts`. Use paired backups for monitor and core databases.
+Supply at least one percentile as a decimal string strictly between 0 and 100 with up to six fractional digits. A value equal to the cutoff does not trigger a finding. Use positive integers for window sizes and `minimumTail`. Lag can be zero.
 
-When upgrading from the statistical transfer pilot, replace `monitor.transferOutliers` with `monitor.balanceOutliers` and begin in shadow mode. The migration starts a new baseline, retires queued statistical transfer notices, and retains historical core receipts and delivery records. The separate Asset Hub `monitor.largeTransfers` policy continues to scan transfer events when configured.
+This example enables both scores in shadow mode. Its values illustrate the configuration. Select production settings using the chain's own measurements.
+
+```ts
+balanceOutliers: {
+  windowBlocks: 10,
+  trainingWindows: 100,
+  minimumTail: 5,
+  maxTrainingLagBlocks: 20,
+  sizePercentile: "99",
+  burstPercentile: "95",
+},
+```
+
+Check `bun run operator status` for coverage, training bounds, cutoffs and recent findings. The [model](architecture.md#transfer-events-and-balance-outliers) keeps its decision for the entire scoring window.
+
+| Baseline status | What to check |
+| --- | --- |
+| `warming-up` | Wait for enough finalized windows since sampling began. |
+| `coverage-gap` | Inspect skipped heads and layout changes. The training span must become contiguous again. |
+| `stale` | Compare applied finality and aligned training end with the lag limit. |
+| `insufficient-tail` | Check the sample count against the percentile and `minimumTail`. Size scoring can be unavailable while bursts still run. |
+
+When upgrading from the statistical transfer pilot, replace `monitor.transferOutliers` with `monitor.balanceOutliers` and begin in shadow mode. The migration starts a new baseline, retires queued statistical transfer notices, and retains historical core receipts and delivery records. The historical [collector](../scripts/collect-transfer-history.ts) and [replay](../scripts/replay-transfer-outliers.ts) measure transfer events. Balance models need consecutive account-state samples.
 
 ### Export unsigned governance transactions
 
@@ -331,12 +348,10 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 ## Deployment and upgrades
 
-- Keep the data directory on persistent storage. Budget space for the active state, an incoming snapshot generation, and the SQLite WAL. Reclaim obsolete generations in bounded batches after activation.
-- Apply the core and monitor migrations before starting writers. Restore each monitor from its active generation and synchronize it to the latest best state before allowing automated actions.
+- Keep the data directory on persistent storage. Include [snapshot staging](#cold-start) and [core history growth](implementation/core-database-growth.md) in the disk budget.
+- The core and each monitor [apply their own migrations](../src/db/connection.ts) on startup. Test upgrades on a [backup copy](#back-up-and-restore-a-release).
 - Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. Use a verified test adapter to also exercise unsigned transaction export. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
-- Keep the primary Fellowship key outside the service. Validate the restricted proxy and its authorized calls against the governance runtime before enabling signing.
-
-Measure capacity on the deployment host with the intended watch set before setting budgets.
+- Review the [Pause prerequisites](#fellowship-pause-support) and [capacity criteria](v1-implementation-plan.md#verification-and-performance-acceptance).
 
 ### Run the service
 
@@ -395,6 +410,8 @@ For an upgrade, start the new release on a copy of the backup so each process ca
 
 ### Rebuild a monitor from a surviving core database
 
+**Use [paired restore](#back-up-and-restore-a-release) if the affected chain has `largeTransfers` or `balanceOutliers` configured, or the core retains event receipts for it.** The [repair command](../src/operator/repair-monitor.ts) rejects these cases even in shadow mode. Removing a detector from configuration leaves existing receipts in place.
+
 When one chain's monitor database is missing or older than its core receipts, the service reports the mismatch and holds new sends backed by that chain's unchecked monitor results. The repair uses the finalized boundary recorded by a previously ready monitor. It requires node finality to cover the stored results under review and enough retained headers to classify them. Use a paired backup when core history has also been lost or the repair cannot establish the branch.
 
 Stop the service and copy the data directory as in the backup procedure. Point a copy of the configuration at that stopped data copy and use a reachable RPC for the affected genesis. Run:
@@ -407,7 +424,14 @@ The command stages a monitor snapshot at a verified finalized block and commits 
 
 ## Fellowship Pause support
 
-Live signing requires a verified Pause adapter. Before enabling signing, confirm that the deployed Collectives runtime supports the Pause track and its minimum voting rank. Verify the enactment origin, destination call, and restricted proxy permissions against both deployed runtimes. Use your own authorized delegate. [Live adapter prerequisites and acceptance](implementation/08-governance.md#blocked-live-pause-adapter)
+**Live Pause is blocked.** The shipped service has no verified Pause adapter. Keep the primary Fellowship key outside the service. Keep issuance-triggered signing disabled until the [Asset Hub issuance discrepancy](#issuance-and-migration-checks) is reconciled.
+
+Before enabling an adapter, verify the following at pinned finalized blocks on the intended chains.
+
+- On Collectives, confirm the deployed Pause tracks, minimum voting rank, voter eligibility, proposal representation, fees and deposits. Verify that the authorized delegate has the required restricted proxy and call permissions.
+- On Asset Hub, confirm the destination call and accepted enactment origin. Check the complete path from the authorized proposal through enactment and verify finalized receipts, including the inner proxy outcome.
+
+Use [upstream track work](https://github.com/polkadot-fellows/runtimes/pull/1411) and the [runtime changelog](https://github.com/polkadot-fellows/runtimes/blob/main/CHANGELOG.md) to identify candidate changes. Deployment requires independent verification.
 
 The offline retention fixture compares inline submissions and decision deposits on tracks 11 and 13, and a proxied vote on track 11, with finalized Collectives call bytes. It uses a stub signer and simulated broadcast. [Fixture](../tests/governance/retention-target.test.ts) · [Track 11 submission](https://collectives-polkadot.subscan.io/extrinsic/10290584-2) · [Track 13 proxy submission](https://collectives-polkadot.subscan.io/extrinsic/10255374-2) · [Track 11 proxy vote](https://collectives-polkadot.subscan.io/extrinsic/10303329-2)
 
@@ -420,6 +444,8 @@ Run `bun scripts/inspect-fellowship-referenda.ts <collectives-ws> [finalized-hei
 ### Inspect a finalized governance extrinsic
 
 Run `bun scripts/inspect-finalized-extrinsic.ts <retained-history-ws> <expected-genesis> <height> <extrinsic-hash>`. The node must retain the selected block body, its events and the parent’s runtime metadata. The inspector uses `chain_getBlock` and `chain_getHeader`, checks finality and the canonical header hash, locates the exact extrinsic in the block body and decodes its events using the parent block’s runtime metadata. Output contains only events in that extrinsic’s execution phase. The command has a 30-second deadline. [Inspector](../scripts/inspect-finalized-extrinsic.ts)
+
+### Reconcile pending submissions
 
 On restart the core checks its database for signed attempts awaiting settlement. Keep the original target genesis and RPC endpoint in the configuration so the core can read finalized history after removing a signer, a rule or its adapter. This also works in dry-run mode. A missing endpoint leaves the attempt pending until the chain is configured again. The history connection closes when the outstanding attempts settle.
 
@@ -436,7 +462,7 @@ bun scripts/inspect-state.ts --database "$MONITOR_DB" --prefix 0x --limit 10
 
 For a service summary, run `bun scripts/inspect-state.ts --config ./config.ts`. Add `--genesis <hash>` to select a chain or `--json` for structured output. The summary reads a snapshot of each database and compares the per-check result sequence with the captured checkpoint. It shows stale results, monitor results awaiting core ingestion, synchronization gaps, and pending or uncertain deliveries.
 
-To inspect a warning or error, copy the chain genesis hash and result ID from `bun run operator status` or the alert. Status JSON includes `result.id` for the result shown for each check.
+For a check, copy the chain genesis hash and result ID from `bun run operator status` or the alert. Status JSON includes `result.id` for each displayed result. For a transfer or balance finding, use the receipt ID from the core observations as `RESULT_ID`.
 
 ```sh
 bun scripts/inspect-state.ts --database data/agent.sqlite --genesis "$GENESIS" --result "$RESULT_ID"

@@ -2,20 +2,20 @@
 
 ## Scope and order
 
-Keep the starter on a synchronized node while qualifying the [heavier watch sets](operations.md#deployment-verification). Use the same node for transfer calibration.
+Keep the starter on a synchronized node while qualifying the [heavier watch sets](operations.md#deployment-verification). Use the intended deployment's nodes for detector calibration.
 
-All governance work is deferred until the upstream changes are released. This includes governance-related invariant candidates. Keep signing disabled. Documentation maintenance is outside this plan.
+Governance work and governance-related invariant candidates are deferred pending the upstream releases and [deployment verification](operations.md#fellowship-pause-support). Keep signing disabled.
 
-## 1. Verify deployment capacity and recovery
+## 1. Qualify cold deployment and sustained capacity
 
 - Repeat the [empty-volume import](operations.md#deployment-verification) twice on an isolated VM with more headroom. Record available and peak memory, swap, disk growth and elapsed time from Compose startup to the first committed monitor result. The shared guest ran out of memory during Asset Hub import.
-- Measure sustained busy traffic for all four watch sets. Include repeated reconnects and report receipt age through backlog recovery. The short samples establish restart and paired restore behavior but cannot establish peak capacity.
+- Measure all four watch sets under sustained busy traffic. Include repeated reconnects and report receipt age through backlog recovery.
 
 **Done when** both cold starts reach a verified checkpoint and the selected continuous checks keep up without accumulating lag. Keep the combined reserve and delegation workloads in preflight until then.
 
 ## 2. Expand invariant coverage
 
-The [check catalog](writing-invariants.md) records pinned results and fixture limits. Keep these live evidence gaps open.
+The [check catalog](writing-invariants.md#polkadot-checks) records pinned results and fixture limits. Keep these live evidence gaps open.
 
 | Runtime | Remaining qualification |
 | --- | --- |
@@ -24,15 +24,16 @@ The [check catalog](writing-invariants.md) records pinned results and fixture li
 | Relay | Capture a finalized registration moving through a nonempty pending refund to payment. Reconcile payer totals at all three points. Exercise the scheduling checks across a live session change. |
 | Coretime | Find positive unpaid Broker claims. Compare the native pot and independent totals before and after a partial payment. |
 
-Continue in batches across the five runtimes. Prioritize uncovered state with an exact accounting or lifecycle relation. Recheck the intended runtime before selecting an uncovered pallet from the inventory. For existing reads, verify the predicate covers the relevant lifecycle. Use replay or configuration assertions for behavior without durable state.
+Continue in batches across the five runtimes. Prioritize uncovered state with an exact accounting or lifecycle relation. Recheck the intended runtime before selecting an uncovered pallet from the [inventory](invariant-coverage-inventory.md). For existing reads, verify the predicate covers the relevant lifecycle. Use replay or configuration assertions for behavior without durable state.
 
 **Done per relation** when independent and incremental results agree, the relevant runtime and recovery cases pass, and continuous execution meets the capacity criteria below. Where the live sample is empty or required history is unavailable, retain the fixture and leave live verification open. Keep ambiguous relations diagnostic.
 
-## 4. Calibrate Asset Hub transfer notices
+## 3. Calibrate detector notices
 
-Run the [transfer pilot](implementation/outstanding-event-notifications.md#before-enabling-live-delivery) in shadow mode. For each candidate minimum, compare daily volume, peak matches per block and examples of routine transfers across quiet and busy periods. Separate intervals with missing coverage from fully scanned intervals.
+- Run the [Asset Hub transfer pilot](implementation/outstanding-event-notifications.md#before-enabling-live-delivery) in shadow mode. For each candidate minimum, compare daily volume, peak matches per block and examples of routine transfers across quiet and busy periods. Report gaps alongside the fully scanned intervals.
+- Calibrate [native balance percentiles](operations.md#monitor-native-balance-outliers) per chain. Compare fitting and holdout periods using consecutive finalized account-state samples. Independently verify selected block deltas and measure coverage, cutoff availability, notice volume, and snapshot, recovery and storage costs against a run with the detector disabled.
 
-**Done when** the sample supports a threshold recommendation with expected review volume, coverage limits and workload cost. Keep delivery in shadow mode until the owner confirms the threshold, provisional delivery and destination. Verify the first authorized notice against its source block.
+**Done when** each detector's sample supports settings with expected review volume, coverage limits and workload cost. Keep delivery in shadow mode until the owner confirms the settings, provisional delivery and destination. Verify the first authorized notice against its source block.
 
 ## Verification and performance acceptance
 

@@ -1,6 +1,10 @@
-# Outstanding event notifications pilot
+# Asset Hub transfer pilot
 
-Agent Fellow can scan native DOT transfer events on Polkadot Asset Hub and deliver provisional notices, orphan corrections, and reinstatements through its existing notification queue. Recovered events appear in operator history. The first successful scan fixes the threshold used for that block. Paired restore preserves scan and delivery state. [Configuration and recovery](../operations.md#monitor-large-dot-transfers) · [Research findings](../outstanding-event-notifications-research.md)
+Use the [operator guide](../operations.md#monitor-large-dot-transfers) for configuration and the [architecture](../architecture.md#transfer-events-and-balance-outliers) for scan and receipt semantics.
+
+The pilot uses a fixed native DOT amount per emitted transfer. An extrinsic can contain multiple transfers or fail before emitting one. State deltas also include fees, rewards and offsetting movements. The event vector identifies the actual parties and amount for each occurrence. The pilot excludes other asset instances and end-to-end XCM attribution.
+
+The design draws on [OpenZeppelin Monitor](https://docs.openzeppelin.com/monitor/1.3.x) for independent matching and routing, [CloudEvents](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md) for event identity and [Quicknode](https://www.quicknode.com/docs/streams/reorg-handling) for branch updates. Thresholds depend on the owner's review capacity and observed Asset Hub traffic.
 
 ## Verification
 
@@ -21,5 +25,6 @@ The probe decoded all 2,048 finalized blocks from `24347265` through `24349312`,
 
 ## Before enabling live delivery
 
-1. Use the existing trial and Asset Hub node to collect a representative shadow sample. Measure coverage lag, invariant evaluation latency, RPC volume, and SQLite growth against a disabled baseline. Compare candidate alert counts across quiet and busy periods and review the transfers that would fire. The read-only sample above covers about 70 minutes.
-2. Have the owner choose the minimum and an existing review destination, and confirm provisional delivery. Verify the first live delivery against its source block. To pause initial delivery, remove `notificationId` and keep the detector in shadow mode. [Operator instructions](../operations.md#monitor-large-dot-transfers)
+1. When the intended node retains an upgrade boundary, compare event indexes, parties and raw amounts against an independent full-vector scan across that boundary. The [local reader fixture](../../tests/chain/source.test.ts) exercises parent-runtime decoding. Record the retained range and unresolved gaps.
+2. Collect a representative shadow sample on the intended node. Measure coverage lag, invariant evaluation latency, RPC volume, and SQLite growth against a disabled baseline. Compare candidate alert counts across quiet and busy periods and review the transfers that would fire. The read-only sample above covers about 70 minutes.
+3. Have the owner choose the minimum and an existing review destination, and confirm provisional delivery. Verify the first live delivery against its source block.

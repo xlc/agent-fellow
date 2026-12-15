@@ -1,39 +1,17 @@
 # Architecture
 
-This document specifies the V1 architecture for `agent-fellow`. See the [implementation plan](v1-implementation-plan.md) for remaining work and its acceptance criteria.
-
-## Goal and architectural decisions
-
-Build an independently operated Bun/TypeScript service that evaluates reactive invariants at the latest best block and sends alerts as soon as evaluation finishes. It can also execute owner-configured Fellowship Pause-track proposal and voting actions through a restricted proxy.
-
-The monitor uses a pruned full node for best-head events, live storage changes, and reads at retained blocks, including recovery after gaps. It keeps a local cache of the keys and prefixes that its invariants declare. Tests supply simulated storage through Chopsticks.
-
-Decisions:
-
-- Use MobX core for reactivity, with focused incremental collection helpers.
-- Use `bun:sqlite` through Drizzle ORM; use Drizzle Kit for local database migrations.
-- Discover each invariant's dependencies for the selected runtime branch, then share and deduplicate those keys and prefixes across the chain monitor.
-- Run one monitor subprocess per chain; share raw state, decoded views, and computations across its invariants.
-- Maintain the persisted snapshot continuously as accepted state transitions arrive.
-- Keep reactive graphs and intermediate computation caches in memory; rebuild them from local state after restart.
-- Follow the best chain selected by the configured provider. Send alerts for its best head before finality and preserve observed violations and update the branch status of their blocks after a fork.
-- Use the finalized head as the rollback boundary. Keep enough history to reverse every applied transition above it.
-- Recover by reconciling watched values at the latest best block. Rebuild the watched snapshot if its cached state or declarations are unusable.
-- Make invariants explicitly aware of runtime versions, storage layouts, and migration phases.
-- Support temporary deferral of individual invariants during multi-block migrations.
-
-V1 includes reactive checks, executable checks, persistent incidents/actions, proxy governance, and notifications. Off-chain coordination between operators remains outside V1. Owner scripts may use external analysis tools; the core remains deterministic.
+Agent Fellow evaluates reactive invariants at the latest best block and can alert before finality. Finality bounds rollback. The core retains violations and their source hashes even after a fork. The shipped service has no verified live Fellowship Pause adapter. [Remaining V1 work](v1-implementation-plan.md) · [Pause prerequisites](operations.md#fellowship-pause-support)
 
 ## Process model and ownership
 
 The core service owns configuration, subprocess supervision, incidents, rules, signing, governance, and delivery records.
 
-Each chain monitor owns:
+Each monitored genesis has one Bun subprocess and one state-transition writer. The monitor owns the following resources.
 
 - The configured PAPI chain session and live storage-change source.
 - One in-memory raw-state cache covering the active declarations.
 - One rolling SQLite snapshot with a best-head checkpoint and undo history back to the finalized boundary.
-- Shared decoded storage views and reactive collections.
+- Shared decoded storage views and MobX collections built from the deduplicated watches of active checks.
 - All configured reactive invariant instances for that chain.
 - A durable result outbox.
 
@@ -41,7 +19,7 @@ Use `data/agent.sqlite` for core records and `data/chains/<genesis-hash>/state.s
 
 Governance-only connections can query specific finalized storage without starting a monitor. Owner-written executable checks run as subprocesses on their configured schedules. Their chain session verifies genesis, follows heads, and retains the selected block for the run. Reactive monitors also subscribe to storage changes and read pinned storage and runtime metadata.
 
-Use Pino for structured logs. Monitor stdout carries protocol messages; monitor logs go to stderr.
+Pino writes monitor logs to stderr. Monitor stdout carries protocol messages.
 
 ## Chain access and watched state
 
@@ -66,13 +44,17 @@ Use `bestBlockChanged` from `chainHead_v1_follow` to select the target and retai
 
 Declare child-trie dependencies with their child identifiers. The monitor allows child-trie watches only on Polkadot Asset Hub, identified by its genesis hash. On other chains, checks with child-trie dependencies report `unsupported`. The stock node's wildcard feed includes main-trie writes. Use block-specific child reads and prefix enumeration for declared child dependencies.
 
-### Native balance outliers
+### Transfer events and balance outliers
 
-An opted-in balance model adds the complete `System.Account` prefix to the chain's storage watch. It compares touched accounts with the verified parent state under the same storage layout. Missing rows at either endpoint contribute zero. An observed block with no balance changes contributes zero activity. Skipped blocks and incompatible layouts leave holes in training coverage. Changes to `free + reserved` are net state movements and can include fees, rewards, issuance and other balance mutations.
+Both detectors produce notification-only evidence. The [occurrence identity](../src/chain/event-evidence.ts) includes genesis, detector and source block hash. Transfers add the absolute event index, balance changes add the account, and a burst uses its closing block. A branch update has its own receipt. The core checks monitor readiness for delivery and uses indexed receipt evidence to look up prior deliveries for the occurrence. Corrections and reinstatements follow the initial notice's route and wait for any uncertain send to be reconciled. [Detector delivery](../src/core/event-notices.ts)
 
-The fixed decrease policy evaluates the first covered parent-child pair. For each account it compares the opening total minus the closing total with the configured inclusive minimum using exact integers. It creates no scoring window. A policy change preserves already sampled heights on shorter forks and any open percentile window. The [receipt](../src/chain/event-evidence.ts) identifies the account and source block and carries both totals and the minimum.
+**Transfer events.** A net storage change can hide an intermediate transfer. The [chain reader](../src/chain/client.ts) takes the explicit `System.Events` value for the source hash from the feed or reads it at that hash. The [decoder](../src/chain/events.ts) uses execution metadata and the entire ordered vector, so two transfers in a batch have distinct indexes. The monitor tracks empty scans and gaps independently of the state checkpoint. Catch-up commits can advance receipt ordering without refreshing the last invariant evaluation. [Scan history](../src/db/event-history.ts) · [Transfer operations](operations.md#monitor-large-dot-transfers)
 
-Commit samples, findings, corrected branch states and their outbox receipts with the state checkpoint. Fit each scoring window from complete finalized samples and keep its cutoff fixed across forks. Balance receipts use the notification-only occurrence lifecycle, with genesis, detector, source block and account identifying an individual change. The independent fixed DOT transfer policy uses event reads.
+**Native balance outliers.** The monitor watches the full `System.Account` prefix. For each covered consecutive block with a compatible layout, it compares touched accounts against their prior values using the feed or pinned reconciliation. A missing endpoint contributes zero. A skipped transition, incompatible layout or decoding failure leaves a gap. Samples and findings commit with the state checkpoint. A fork preserves samples on shared ancestry and retains unfinalized branch samples for reinstatement. [Balance changes](../src/chain/account-balances.ts) · [Outlier operations](operations.md#monitor-native-balance-outliers)
+
+The fixed decrease policy begins at the first covered parent-child pair after activation. For each account it compares the opening total minus the closing total with the configured inclusive minimum using exact integers. It creates no scoring window. Policy changes preserve already sampled heights and finish any open percentile window before activating. New percentile policies start at an aligned window boundary. The [fixed decrease receipt](../src/chain/event-evidence.ts) identifies the account and source block and carries both totals and the minimum.
+
+Use rolling nearest-rank percentiles with strict exceedance. On the first eligible sample in a scoring window, take the monitor's applied finalized height and cap it at the block before that window. Round down to the previous aligned window end and take the configured number of training windows ending there. A hole anywhere in that range makes the model unavailable for the scoring window. Freeze the fit or its unavailable reason, including across forks and later finality updates. Record the training range, sample size, cutoff, and policy revision with each finding. Require the configured minimum number of ranks above each cutoff and bound how far the aligned training end can lag. Zero-change blocks count in burst coverage and contribute no size samples. [Model fitting](../src/statistics/outliers.ts) · [Window persistence](../src/db/outlier-history.ts)
 
 ### Forks and rollback
 
@@ -85,7 +67,7 @@ Advance the rollback boundary when the source reports a descendant of the previo
 
 ### Validation
 
-Validate chain identity, runtime layout, target hash, ancestry, operation completion, and declared storage coverage. Record which full node the monitor trusts for storage values. Recover missing or inconsistent writes with complete pinned reads from that node. A fork fixture supplies best-head and finality events independently while Chopsticks serves simulated storage.
+Validate chain identity, runtime layout, target hash, ancestry, operation completion, and declared storage coverage. Record which full node the monitor trusts for storage values. Recover missing or inconsistent writes with complete pinned reads from that node. [Fork simulation](operations.md#fork-simulation) exercises branch selection independently of storage.
 
 No cryptographic trie reconstruction or multiple-provider verification is required for V1. An interrupted stream is not a complete snapshot or diff.
 
@@ -93,17 +75,15 @@ No cryptographic trie reconstruction or multiple-provider verification is requir
 
 ### Monitor schema
 
-Define these Drizzle tables:
+The [monitor schema](../src/db/monitor-schema.ts) separates the following records from the [core database](../src/db/core-schema.ts).
 
-- `state_generations`: generation ID, snapshot base block, loading/complete status, creation time.
-- `raw_storage`: generation ID, trie BLOB, key BLOB, value BLOB; composite primary key `(generation_id, trie, key)`.
-- `monitor_checkpoint`: active generation, genesis hash, block number/hash, parent hash, state root, runtime identity, update time.
-- `runtime_metadata`: metadata bytes and descriptors keyed by chain/code/metadata identity.
-- `result_outbox`: stable message ID, block identity, check revision, payload, delivery state.
-- `migration_observations`: current known migration, progress observation, last observation block, and restart-safe health bookkeeping.
-- `sync_events`: resnapshot reasons and skipped intervals, with bounded retention.
-
-Use a non-null empty BLOB as the main-trie identifier. Preserve the difference between a missing row and an empty value. Store balances as raw SCALE bytes or decimal strings in JSON; calculate with `bigint`.
+| Records | Role |
+| --- | --- |
+| `state_generations`, `raw_storage`, `monitor_checkpoint` | Active snapshot, best and finalized blocks, receipt sequence and evaluation sequence. The main trie uses an empty BLOB identifier. |
+| `applied_transitions`, `storage_undo`, `runtime_metadata`, `migration_observations` | Direct and net transitions, previous values, decoding context and restart-safe migration state. |
+| `retractable_results`, `result_outbox`, `sync_events` | Correction targets, ordered unacknowledged frames and skipped intervals. |
+| `event_progress`, `event_scans` | Transfer coverage and matches across snapshot generations. |
+| `outlier_policies`, `outlier_windows`, `outlier_blocks` | Policy activation, frozen models, per-block samples and findings. |
 
 ### Atomic persistence
 
@@ -113,13 +93,7 @@ For a new snapshot of the watched state, import into an inactive generation. Swi
 
 A crash during download leaves the previous generation intact. A crash during activation leaves either the old or new generation active, never a mixture.
 
-Use WAL and `synchronous=FULL` initially. Stream restoration instead of loading all rows into a second temporary array. Budget temporary disk space for both generations and the WAL.
-
-### Persistence boundary
-
-Persist raw state, metadata, checkpoints, operational records, and pending results. Keep decoded values, MobX graphs, and per-entry contributions in memory.
-
-Rebuild computation caches after restart. Do not serialize TypeScript closures or claim that persisted raw state preserves in-memory computation caches.
+The [Drizzle connection](../src/db/connection.ts) uses `bun:sqlite` with WAL and `synchronous=FULL`. Stream rows during restoration and rebuild decoded values, MobX graphs and per-entry contributions from durable state.
 
 ## Atomic transition processing
 
@@ -153,11 +127,11 @@ Use versioned NDJSON over stdout/stdin. The core initializes each monitor, ackno
 
 A result contains a stable ID, chain genesis hash, committed transition sequence, block hash/number, check ID/revision, branch/runtime identity, and outcome. A correction references the orphaned result and the replacement best block. The transition sequence distinguishes new evaluations when a previously orphaned block becomes best again.
 
-A transfer event receipt carries the commit's selected head and the event's own source block and branch status. Individual transfers carry their absolute event index and amount. Statistical findings carry the baseline and cutoff used for that chain, in its native base units, and the core checks readiness for the source monitor before sending notifications. The monitor tracks blocks scanned independently of invariant evaluation, including scans with no matches and unresolved gaps. It commits event evidence and its outbox receipts together. Scan progress can advance across event-only commits while readiness continues to identify the last invariant evaluation. [Large transfer operations](operations.md#monitor-large-dot-transfers)
+Detector receipts carry both the commit's selected head and the occurrence's source block and branch status. [Transfer events and balance outliers](#transfer-events-and-balance-outliers)
 
 The monitor persists results before sending. The core records a result and its planned actions atomically before acknowledging it. Unacknowledged results are resent. When a duplicate ID is already durably recorded, acknowledge it again without recreating actions. Acknowledgement permits outbox cleanup.
 
-A ready checkpoint reports the applied finalized boundary. The core records it after ingesting the preceding receipts. On startup the core compares its latest monitor receipt with the active monitor checkpoint and holds new sends backed by unchecked evidence if the monitor is missing or behind. Core-only repair verifies invariant evidence against retained finalized ancestry and replays corrections before installing a finalized snapshot. Use paired restore for a chain with event detection or event receipts. [Repair procedure](operations.md#rebuild-a-monitor-from-a-surviving-core-database) · [Paired restore](operations.md#back-up-and-restore-a-release)
+A ready checkpoint reports the applied finalized boundary. The core records it after ingesting the preceding receipts. On startup the core compares its latest monitor receipt with the active monitor checkpoint and holds new sends backed by unchecked evidence if the monitor is missing or behind. Core-only repair verifies invariant evidence against retained finalized ancestry and replays corrections before installing a finalized snapshot. [Repair procedure](operations.md#rebuild-a-monitor-from-a-surviving-core-database) · [Paired restore](operations.md#back-up-and-restore-a-release)
 
 This provides at-least-once delivery. A governance submission requires a supported, evaluated violation detected at a selected best head. A processing or delivery delay of a few blocks is acceptable within the configured freshness limit. Revalidate eligibility before signing and discard superseded pending actions. Historical replay serves recovery and incident history.
 
@@ -169,24 +143,20 @@ Rules map an evaluated warning/error to configured actions. A Pause rule must na
 
 Notify as soon as an unsuppressed best-head violation commits and matches an alert rule. Include the block hash and the provisional status. Configured suppression keeps the observation and incident and reports fresh matches periodically in the local log. If a fork orphans the block, retain the violation and its block hash as bug evidence. Include the updated branch status in queued alerts and send a follow-up for alerts already delivered. Record the replacement evaluation separately and revalidate pending actions before signing.
 
-The governance executor:
+With a verified target adapter, the governance executor has these responsibilities.
 
-- Constructs only owner-configured Pause-track actions.
+- Constructs only owner-configured Pause-track actions. Script output cannot specify transactions.
 - Looks for an equivalent existing referendum before creating one.
 - Submits any required proposal/preimage and then votes as authorized.
-- Uses a restricted proxy; keeps the primary Fellowship key outside the service.
+- Uses a restricted proxy and keeps the primary Fellowship key outside the service.
 - Verifies finalization and the inner proxy-call outcome.
 - Reconciles uncertain submissions before retrying.
 
-Validate track identifiers, proposal requirements, proxy filters, fees, and deposits against the intended governance runtime. No script message becomes executable transaction instructions.
-
-Dry-run uses the same owner rule, runtime adapter, and verified outer call as live submission. It writes the unsigned extrinsic and call data to stdout after revalidating the source and target views. The service leaves signing and submission to the operator and continues reading the chain for subsequent eligible steps.
+[Adapter verification](operations.md#fellowship-pause-support) · [Unsigned export](operations.md#export-unsigned-governance-transactions)
 
 ### Executable checks and notifications
 
-Executable checks receive chain identity and the pinned best block hash/number as JSON on stdin. Preserve `ok`, `warning`, and `error` results, with separate execution failures for timeouts, crashes, or malformed output.
-
-Spawn argument arrays with explicit environments, timeouts, and bounded output. Exclude signing secrets; use `--no-env-file` for Bun subprocesses. These controls prevent accidental inheritance, not malicious owner-code access.
+The core launches [executable checks](operations.md#run-an-executable-check) with argument arrays, explicit environments, timeouts and bounded output. It excludes signing secrets and uses `--no-env-file` for Bun subprocesses. These controls limit accidental inheritance. Only run trusted owner code.
 
 Each notification route selects a named provider and destination. The core records both when it queues a delivery and reuses them for retries, reconciliation, and fork corrections. Built-in providers use Chat SDK. Slack, Telegram, and send-only Matrix routes use the bundled notifier subprocess. A command-enabled Matrix provider uses one persistent subprocess for encrypted sync and outbound delivery. The subprocess holds the exclusive device lock for its sync and encryption state. Custom scripts receive a destination, delivery ID, and rendered message as arguments and return a delivery result. [18]
 

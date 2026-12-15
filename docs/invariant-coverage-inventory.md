@@ -1,6 +1,6 @@
 # Runtime pallet coverage inventory
 
-This inventory is the checklist for the [invariant coverage plan](invariant-coverage-plan.md). The scope is the five Polkadot runtimes in the repository's [genesis registry](../checks/index.ts) and [PAPI configuration](../.papi/polkadot-api.json). Count each `(chain genesis, metadata pallet name)` separately. For example, each Collectives salary instance needs its own binding and lifecycle evidence. The 129 distinct names below represent 233 instances across the five runtimes.
+Track remaining coverage here, one row per pallet name. The five Polkadot runtimes come from the [genesis registry](../checks/index.ts) and [PAPI configuration](../.papi/polkadot-api.json). Count each `(chain genesis, metadata pallet name)` separately. For example, each Collectives salary instance needs its own binding and lifecycle evidence. The 129 distinct names below represent 233 instances across the five runtimes.
 
 | Runtime | Metadata fixture | Pallet instances | With storage | With a registered check's declared data read |
 | --- | --- | ---: | ---: | ---: |
@@ -13,7 +13,13 @@ This inventory is the checklist for the [invariant coverage plan](invariant-cove
 
 **Existing data read** means that at least one registered check declares a data key or prefix matching a storage entry in that pallet on the checked-in reference metadata. The audit instantiated the registry against the recorded v2.7.0 runtime identities. A dash means no matching data read. Control-only watches, runtime API calls and constants are outside this column. A declared read provides a starting point for reviewing predicates. Check availability, evaluation, and live deployment must be established separately. All parachains means Asset Hub, Collectives, People and Coretime. [Reference runtime identities](../checks/shared/reference-runtimes.ts) · [Registered predicates](writing-invariants.md#polkadot-checks)
 
-The last column describes work to qualify. Read the exact configured source before treating any candidate as an invariant. Use an end-of-block check where the state proves a relation, a replay test for a transition or dispatch contract, and a pinned diagnostic for a costly or ambiguous relation. Record the evidence and disposition per instance as work lands.
+Of the 207 storage-bearing instances in the fixtures, 75 have no declared check data read. A further 26 instances [declare no storage](#pallets-without-declared-storage).
+
+The last column in the pallet tables tracks outstanding work. A check can read a pallet on a later runtime even if this reference audit shows a dash. For example, the Relay validator group check targets v2.7.1. See [how to qualify a relation](writing-invariants.md#qualify-a-cross-pallet-check) and [how to refresh this inventory](#refresh-the-inventory).
+
+## Evidence still needed
+
+The [V1 plan](v1-implementation-plan.md#2-expand-invariant-coverage) sets the active work order and acceptance criteria. Governance-related rows are deferred until the upstream changes are released. The [check catalog](writing-invariants.md#polkadot-checks) records the scope of prior measurements. A successful decode or an empty map alone leaves a relation unverified.
 
 ## Finalized inventory on 13 December 2026
 
@@ -34,7 +40,7 @@ Each RPC returned the expected genesis. All five pins used spec version `2007001
 | `ValidatorCollators` | Asset Hub, People | Trace received validator sets and drawn collator rotations into Session and Aura. Cover the disabled mode, incomplete or stale inputs, and report settlement on each chain. |
 | `ValidatorSetAnnouncer` | Asset Hub | No declared storage. Replay announcement eligibility and routing through the configured validator-set and cross-chain message producers. |
 
-Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and release audit so a deposit contributes once across registration and pending refund. The comparison also found changed layouts for `System.Events`, `Session.QueuedKeys`, and `Session.NextKeys` on Asset Hub and People, and for `Parameters.Parameters` on Asset Hub. The baseline establishes these metadata changes. Qualification of the affected checks and of each live storage relation is tracked separately.
+Relay added `Registrar.PendingRefunds`. The comparison also found changed layouts for `System.Events`, `Session.QueuedKeys`, and `Session.NextKeys` on Asset Hub and People, and for `Parameters.Parameters` on Asset Hub.
 
 ## Shared storage-bearing pallets
 
@@ -58,7 +64,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Indices` | Asset Hub, Relay | Asset Hub | Trace stored deposit payers and permanent indices. Compare qualifying amounts against native reserves and cover transfer, free, and permanent conversion. |
 | `MessageQueue` | All five | All five | Exercise routed enqueue, overweight retention, and service or drop. Attribute a message to the configured origin and delivery path before requiring any persistent cross-store match. |
 | `MultiBlockMigrations` | Asset Hub, Relay, People | — | Already used as a control. Pin start, progress, interruption and completion. For every affected predicate prove which pallet version and postconditions authorize resumption. |
-| `Multisig` | All five | All five | Reuse the stored depositor and amount for joint reserve coverage. Exercise cancel and execution refund and preserve account versus multisig identity. |
+| `Multisig` | All five | All five | Extend joint reserve coverage beyond Asset Hub and Relay after verifying the depositor and refund path. Exercise cancellation and execution separately. |
 | `NetworkSuffix` | Asset Hub, People | — | Replay suffix-dependent alias or location resolution against local consumers. Apply the installed value only where the runtime explicitly says older registrations follow it. |
 | `NominationPools` | Asset Hub, Relay | Asset Hub | Recompute member and pool obligations using the configured staking adapter. Cover unlocking, pool destruction and reward pots, and review any retained Relay state separately. |
 | `OriginRestriction` | Asset Hub, People | — | Replay usage consumption, reset, and the downstream alias or origin-gated action. Derive any state bound from the configured key and rate window. |
@@ -68,9 +74,9 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `PolkadotXcm` | All parachains | All parachains | Review authorized aliases and live deposit or lock obligations against their configured backing. Replay a version change and origin conversion, with pending notifications allowed. |
 | `PoolAssets` | Asset Hub, People | Asset Hub, People | Match allocated LP asset IDs to `AssetConversion` and its configured lifecycle. Exercise creation and last withdrawal and allow valid states outside that allocator's remit. |
 | `Preimage` | Asset Hub, Relay, Collectives | Asset Hub, Relay, Collectives | Qualify request ownership by hash across Scheduler, Referenda and Whitelist wherever wired. Exercise pending bytes, other request owners, and lazy status conversion. |
-| `Proxy` | All five | All five | Reconcile definitions and announcements with joint reserves. Verify recorded payer and lifecycle on each chain instead of assuming its proxy type layout matches Asset Hub. |
+| `Proxy` | All five | All five | Verify payer, type layout and deposit release on Collectives, Coretime and People before extending joint reserve coverage. |
 | `Referenda` | Asset Hub, Relay | Asset Hub | Trace deposits, preimage references and Scheduler alarms by referendum state. Add Relay bindings with migration and terminal-state fixtures. |
-| `Scheduler` | Asset Hub, Relay, Collectives | Asset Hub, Collectives | Audit alarms and preimage request ownership through servicing, retries and retained unavailable tasks. Port agenda and lookup checks to Relay once its bindings pass. |
+| `Scheduler` | Asset Hub, Relay, Collectives | Asset Hub, Collectives | Qualify Asset Hub alarms and request ownership through servicing, retries and retained unavailable tasks. Port agenda and lookup checks to Relay once its bindings pass. |
 | `Session` | All five | All five | Asset Hub and People v2.7.1 key ownership and queued IDs have been verified with the new authority-discovery layout. Qualify joins to downstream authorities and retained sessions around rotation and key retirement. [Session checks](../checks/shared/session-keys.ts) |
 | `Staking` | Asset Hub, Relay | Asset Hub | Audit each runtime's active and retained state separately. Reconcile bonded ledger and voter roles where applicable, and verify when forwarding owns the current Relay validator view. |
 | `System` | All five | All five | Extend account references only from proven sources and reconcile reserve, hold and lock obligations at the account key. Exercise runtime identity around upgrades. |
@@ -128,7 +134,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `Mmr` | Yes | Validate a representative root update and leaf provenance with runtime replay, bounded by retained nodes and off-chain storage availability. |
 | `Offences` | Yes | Prove linkage from active reports to retained Session data or forwarding pages. Replay a duplicate report and a report whose session has been pruned. |
 | `OnDemand` | — | Trace orders and credits to eligible paras and assigned supply; reconcile revenue or credit backing only where ownership and settlement are represented locally. |
-| `ParaInclusion` | — | Verify the claim queue assignment and timing of backing separately from the v2.7.1 session bounds. |
+| `ParaInclusion` | — | Pending candidate core and group bounds are covered on Relay v2.7.1. Verify claim queue assignment and backing timing through timeout and reassignment. [Pending availability check](../checks/relay/para-session-groups.ts) |
 | `ParaInherent` | — | Check transition-scoped included candidates and votes in a replay with `ParaInclusion` and `ParasDisputes`. Identify marker lifetime before attempting a durable join. |
 | `ParaScheduler` | — | Relay v2.7.1 reconciles all validator groups with the current retained parachain session. Audit core descriptors, schedules, and inclusion across reuse. [Session groups check](../checks/relay/para-session-groups.ts) |
 | `ParaSessionInfo` | — | Current validator group linkage is covered. Derive dimensions and index bounds for retained candidate sessions and audit session-specific key mappings. [Session groups check](../checks/relay/para-session-groups.ts) |
@@ -150,7 +156,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 | `AllianceMotion` | Yes | Extend the Alliance roster and proposal ticket checks through the configured membership and hold hooks. Exercise a membership change during an active proposal. |
 | `AmbassadorCollective` | Yes | Join the rank expected by `AmbassadorCore` and retained vote references by phase. Exercise promotion and disqualification. |
 | `AmbassadorCore` | Yes | Verify membership and rank synchronization with `AmbassadorCollective`, using the verified relay clock for evidence timing. |
-| `AmbassadorReferenda` | Yes | Scheduler alarm ownership is covered by replay. The finalized pin had no active alarms. Match live decision and submission deposits to the payer where supported. [Alarm check](../checks/collectives/referenda-alarms.ts) |
+| `AmbassadorReferenda` | Yes | Scheduler alarm ownership is covered by replay. Match live decision and submission deposits to the payer where supported. [Alarm check](../checks/collectives/referenda-alarms.ts) |
 | `AmbassadorSalary` | Yes | Verify the eligibility and rank snapshot at claim registration and funding for unpaid claims if represented. Exercise a later membership change. |
 | `AmbassadorTreasury` | Yes | Follow spend asset kind through the configured `AssetRate` and paymaster. Check balance backing only for obligations that are local to this chain. |
 | `FellowshipCollective` | Yes | Compare `FellowshipCore` rank and membership under its configured hook. Exercise tracked and untracked membership states. |
@@ -180,7 +186,7 @@ Relay added `Registrar.PendingRefunds`. Include it in the reserve ownership and 
 
 | Pallet | Existing data read | Next coverage to qualify |
 | --- | --- | --- |
-| `Broker` | Yes | The native pot check covers recorded payouts. The finalized pin had an empty claim liability, and replay covers positive payouts. Audit workplan, workload and renewal across a sale boundary. [Broker checks](../checks/coretime/broker.ts) |
+| `Broker` | Yes | The native pot check covers recorded payouts. Audit workplan, workload and renewal across a sale boundary. [Broker checks](../checks/coretime/broker.ts) |
 
 ## Pallets without declared storage
 
@@ -201,3 +207,25 @@ These 26 runtime instances have no storage entries in the checked-in metadata. G
 | `VerifySignature` | Asset Hub, People | Replay the configured authorization path with a valid signature and a rejected origin or invalid signature. Confirm the downstream mutation follows the authorized call only. |
 | `VestingPrecompiles` | Asset Hub | Replay the configured precompile and compare its vesting and balance effects with the native Vesting path at the same block. |
 | `WeightReclaim` | All parachains | Verify reclaim accounting in the configured transaction extension path with successful and failing dispatches and the resulting block weight and fee handling. |
+
+## Refresh the inventory
+
+After a metadata refresh, list the pallet names, indices and storage entries from the checked-in metadata. Compare them with the previous inventory and the candidate finalized runtime for each genesis.
+
+```sh
+bun - <<'TS'
+import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
+
+const config = await Bun.file(".papi/polkadot-api.json").json()
+for (const [runtime, { metadata }] of Object.entries(config.entries)) {
+  const bytes = new Uint8Array(await Bun.file(metadata).arrayBuffer())
+  const { pallets } = unifyMetadata(decAnyMetadata(bytes))
+  for (const { name, index, storage } of pallets) {
+    const fields = storage?.items.map(({ name }) => name).join(", ")
+    console.log(runtime, index, name, fields || "no storage entries")
+  }
+}
+TS
+```
+
+Compare additions, removals, renames and layout changes with the runtime declarations and adapters. Follow custom keys and child tries through their owners. For the read column, resolve the [registered checks](../checks/index.ts) against the matching [reference runtime](../tests/runtime/polkadot-fixture.ts) and match each declaration's data keys and prefixes to the pallet storage entries. Recheck behavior even when the layout is unchanged. Keep installed runtime hashes and evidence for each pin separate from the checked-in fixture counts. [Descriptor workflow](writing-invariants.md#generate-descriptors) · [Watch policy](architecture.md#chain-access-and-watched-state)

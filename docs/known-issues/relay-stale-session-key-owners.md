@@ -1,6 +1,6 @@
 # Relay session key ownership entries lack matching registrations
 
-Verified on 11 December 2026 at finalized Relay block **34,260,225** (`0x5a2bc48cfdf43a7013d6d58854c429485535a7841897ce0b2a07dd0c155e8aac`, runtime spec version `2007000`). Invariant `relay-session-keys`.
+Verified on 11 December 2026 at finalized Relay block **34,260,225** (`0x5a2bc48cfdf43a7013d6d58854c429485535a7841897ce0b2a07dd0c155e8aac`, runtime spec version `2007000`). The original report used `relay-session-keys`. The [registry](../../checks/shared/checks-for.ts) now exposes `session-key-ownership`.
 
 The 666 `Session.KeyOwner` rows below use supported key types and had no matching key for the recorded owner in `Session.NextKeys` or `Session.QueuedKeys`. Every forward reference from `NextKeys` resolved to the expected owner. The registration and purge paths clear prior ownership entries when supported keys are replaced or removed. Consensus impact remains unverified. [Session registration and purge](https://github.com/paritytech/polkadot-sdk/blob/0ef46015315b7fb3579422d3ce0f20951dc36d7d/substrate/frame/session/src/lib.rs#L1015-L1068)
 

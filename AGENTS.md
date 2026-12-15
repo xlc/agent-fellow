@@ -26,7 +26,7 @@ This project is currently a proof of concept (PoC). Breaking changes are encoura
 - Commit raw state, best-head checkpoint, undo history, migration observations, and result outbox together before sending results. Preserve violation alerts and their block hashes when a fork orphans the source block. Record the fork and evaluate the replacement best head. Rebuild in-memory state from the durable checkpoint if transition processing or its commit leaves state inconsistent.
 - Keep runtime compatibility explicit. Preserve evaluated, deferred, unsupported, and execution-error outcomes. Only a current, supported, evaluated violation can authorize an accounting-triggered Pause action.
 - Keep signing and rule evaluation in the core. Construct transactions from owner configuration, revalidate eligibility before signing, and reconcile uncertain submissions before retrying. Keep the primary Fellowship key outside the service and exclude signing secrets from script environments.
-- Keep Asset Hub issuance-triggered Pause signing disabled while the issuance discrepancy is being reconciled. Verify the deployed runtime, Pause tracks, and restricted proxy before enabling the live adapter. [Issuance diagnostics](docs/operations.md#issuance-and-migration-checks) · [Pause prerequisites](docs/implementation/08-governance.md#blocked-live-pause-adapter)
+- Keep Asset Hub issuance-triggered Pause signing disabled while the issuance discrepancy is being reconciled. Verify the deployed runtime, Pause tracks, and restricted proxy before enabling the live adapter. [Issuance diagnostics](docs/operations.md#issuance-and-migration-checks) · [Pause prerequisites](docs/operations.md#fellowship-pause-support)
 
 ## Verification
 

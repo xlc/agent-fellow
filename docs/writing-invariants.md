@@ -2,7 +2,7 @@
 
 The examples use the V1 invariant SDK. Checks share the raw watch cache and compatible decoded views within each chain monitor. See [atomic transition processing](architecture.md#atomic-transition-processing) for when checks run and when results become durable.
 
-See the [cross-pallet invariant coverage plan](invariant-coverage-plan.md) for the next checks, their storage relationships, and the verification steps for enabling them.
+Use the [runtime pallet inventory](invariant-coverage-inventory.md) to choose the next relation to verify. The [check catalog](#polkadot-checks) records existing predicates and pinned evidence.
 
 ## Define an invariant group
 
@@ -12,12 +12,12 @@ Export checks by name. `checksFor` collects the checks from each supplied module
 
 A typed check registers its storage reads and returns a function that evaluates one assertion. The SDK settles the declared inputs first. A failed assertion reports its expected and actual values alongside the check ID. [System checks](../checks/shared/system.ts)
 
-The evaluation function can accept a `settings` getter for the JSON settings on its configured check entry. [Issuance check](../checks/shared/total-issuance.ts)
+The evaluation function can accept a `settings` getter for the JSON settings on its configured check entry.
 
 - `Session.Validators()` registers a plain read, and `System.Account(address)` registers a read of one map key. An absent defaulted entry uses its FRAME metadata default. An absent optional entry returns `undefined`.
 - `System.Account.count(predicate)` counts matching rows. `System.Account.sum(project)` adds a `bigint` contribution per row. Both update incrementally after the initial scan. Their callbacks can use the row and constants. Use the reactive map operators for projections that depend on other storage reads.
 - Compute expensive diagnostic details lazily with a function and encode large amounts as strings in JSON. [Issuance check](../checks/shared/total-issuance.ts)
-- The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage. [Shared issuance check](../checks/shared/total-issuance.ts)
+- The monitor verifies compatibility before reading cached state. An unknown layout produces `unsupported`. Malformed bytes produce `execution-error`. Runtime profiles can defer a check during migration. Use `defineInvariant` for custom branch selection or operators such as reactive maps and child-trie storage.
 
 ### Assign checks to chains
 
@@ -41,7 +41,21 @@ A failing check can attach a `fingerprint` in its assertion context to support [
 
 `frameCheck` uses the Asset Hub descriptor as a reference for storage layouts and applies the FRAME migration guard. The chain configuration selects where to run each check. For checks with chain-specific assumptions, pass `chains` in the check's third argument to enforce a genesis allowlist. The System account checks rely on runtime layout validation. The issuance check specifies a chain allowlist because its tolerance is denominated in DOT.
 
+### Qualify a cross-pallet check
+
+1. Identify a discrepancy the current checks miss and a healthy state that a stricter rule would reject. Trace the runtime's writers, hooks, adapters, cleanup and migrations. Specify the join key, units, defaults and phases where either side can lag. For asynchronous links, check each chain's local state separately. A cross-chain diagnostic needs correlated pins and evidence of the delivery boundary.
+2. Record the genesis, finalized block number and hash, installed code and metadata hashes, and matching source revision. Include the execution runtime for upgrade transitions. If the relevant map is empty, find a second pin with active data.
+3. Independently decode both sides at the same hash. Use plain maps and exact integer arithmetic, then compare affected keys and amounts as well as totals. Preserve a small SCALE fixture for [offline replay](../tests/runtime/polkadot-fixture.ts).
+4. For a dynamic join, use [`defineProfiledCheck`](../src/invariants/storage.ts) with `keyedStorage` and the [FRAME guard](../checks/shared/frame-check.ts) where applicable. Watch both sides if orphans matter. Resolve runtime-specific semantics before decoding. Include one-sided and paired updates, removal and lifecycle transitions in the comparison. [Voting lock example](../checks/asset-hub/conviction-voting.ts) · [Fork and restart fixture](../tests/integration/chain.test.ts)
+5. Start with a `general` check and no notification or signing routes. Inspect the [preflight outcome](operations.md#preflight-a-runtime-upgrade) even on exit code zero. Apply the [verification and performance criteria](v1-implementation-plan.md#verification-and-performance-acceptance) before routing alerts. Record evidence and limitations in the catalog and update the [inventory](invariant-coverage-inventory.md).
+
 ### Polkadot checks
+
+For the full list of IDs by chain, see the [registry snapshot](../tests/__snapshots__/config.test.ts.snap). Each `available` list comes from the [registry](../checks/index.ts). The corresponding `invariants` list shows what the [example configuration](../config.example.ts) actually enables. Use [operator status](operations.md#check-service-and-monitor-health) for deployed results. The sections below describe selected predicates at specific runtime versions.
+
+[Shared checks and messaging](#shared-checks-and-messaging) · [Balances and assets](#balances-and-assets) · [Governance and scheduling](#governance-and-scheduling) · [Asset Hub](#asset-hub) · [Relay](#relay) · [Collectives](#collectives) · [People](#people) · [Coretime](#coretime)
+
+#### Shared checks and messaging
 
 | Module and check ID | Chains | Predicate |
 | --- | --- | --- |
@@ -54,61 +68,15 @@ A failing check can attach a `fingerprint` in its assertion context to support [
 | [`migration-health`](../checks/shared/migration-health.ts) | Relay, Asset Hub, People reference layouts | Report a stuck FRAME migration cursor. |
 | [`migration-progress`](../checks/shared/migration-health.ts) | Asset Hub | Report a verified migration phase that has stopped progressing past its configured deadline. |
 
-The [example configuration](../config.example.ts) registers both account checks and issuance on all five runtimes and the two migration checks on Asset Hub. To enable the session or asset checks, add their IDs under the corresponding network's monitor. The account checks share the `System.Account` watch prefix and update their counts from subsequent row changes.
+FRAME can store a nonce without retaining a provider or sufficient reference. This is why the existence check requires balance state.
 
-FRAME can store a nonce without retaining a provider or sufficient reference. The existence check requires balance state. The consumer check applies to every stored account. [FRAME System 50.0.0](https://docs.rs/crate/frame-system/50.0.0/source/src/lib.rs)
+At the Relay and Asset Hub [reference blocks](#generate-descriptors), both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
 
 The optional consensus checks cover the v2.7.0 reference layouts. The [relay module](../checks/relay/consensus.ts) covers authority lists, BABE epochs and slots, queued validator IDs, and the accumulation forwarding clock. The [parachain module](../checks/shared/parachain-consensus.ts) covers queued validator IDs, Aura initialization, and collator lists. The [forwarding module](../checks/shared/parachain-forwarding.ts) checks the relay clock on Collectives, Coretime, and People. [Collator selection storage rules](https://github.com/paritytech/polkadot-sdk/blob/master/cumulus/pallets/collator-selection/src/lib.rs) · [Relay fixtures](../tests/runtime/relay-checks.test.ts) · [Parachain fixtures](../tests/runtime/polkadot-checks.test.ts)
 
-The Relay history checks validate offence report references, retained historical session bounds, GRANDPA set-to-session coverage, and unique parachain validator indices within the matching full session set. All four passed at finalized Relay block 34,257,122. [Relay history checks](../checks/relay/history.ts)
+The block production checks use the installed Aura slot duration to reconcile the current slot with the timestamp and verify coverage for collator candidate deposits. The session check compares each key type and its raw bytes with the ownership index in both directions. All checks passed on Asset Hub at 24,253,190, Collectives at 10,309,206, Coretime at 5,683,050, and People at 13,409,369. [Block production checks](../checks/shared/parachain-block-production.ts) · [Session key check](../checks/shared/session-keys.ts)
 
-On Relay v2.7.1, [`para-pending-availability`](../checks/relay/para-session-groups.ts) checks the para key, core and backing group against the current scheduling session. Session change drains pending candidates. An older relay parent is valid. Independent reads and preflight agreed on 42 candidates across 28 paras in session 14,361 at finalized block 34,314,682. The session had 80 cores and 80 groups. No `Registrar.PendingRefunds` entry appeared in the 7,100 finalized blocks ending at that pin.
-
-On Relay v2.7.1, `para-session-validator-groups` reconciles the Scheduler's ordered validator groups against the retained `ParaSessionInfo` record for `ParasShared.CurrentSessionIndex`. The initializer applies the parachain session before copying the groups into that record. Preflight matched an independent read of all 80 groups in session 14,350 at finalized block 34,289,139. Fixtures cover group ordering, session rotation, and a missing current record. [Session groups check](../checks/relay/para-session-groups.ts) · [Initializer session order](https://github.com/paritytech/polkadot-sdk/blob/00e1348a3f01fd6e7857ac6b68d08329982fdf36/polkadot/runtime/parachains/src/initializer.rs)
-
-On Relay, `mmr-peak-positions` derives the on-chain peak positions from the leaf count. Once BEEFY starts, its checks verify the current set’s session mapping and both commitment IDs and lengths. The root check recomputes the Merkle trees from the ordered Ethereum addresses derived from both authority lists and caches each root until its list changes. Both roots matched at finalized Relay block 34,257,791. [Relay MMR and BEEFY checks](../checks/relay/mmr.ts) · [Relay v2.7.0 BEEFY configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/relay/polkadot/src/lib.rs#L414-L435)
-
-The optional accounting checks cover Asset Hub staking, delegated staking, vesting, indices, DAP, and asset freeze reasons. Balance holds use chain-specific reason layouts on all five references. Relay and Asset Hub also expose balance freeze reasons. The asset holder checks cover amounts and reason uniqueness on Asset Hub and People. [Asset Hub accounting](../checks/asset-hub/accounting.ts) · [Balance reasons](../checks/shared/balance-reasons.ts) · [Asset holder checks](../checks/shared/asset-holder.ts)
-
-On all five reference layouts, `balance-holds-covered` checks each account’s reserved balance against the sum of its holds. `balance-restrictions-covered` checks its frozen balance against every lock and freeze. A missing account contributes zero. Both checks track account changes only for owners with a relevant hold, lock, or freeze row. [Balance checks](../checks/shared/balance-reasons.ts)
-
-On the Asset Hub and People reference layouts, the asset holder checks reconcile each asset and account’s stored held balance with its individual holds and verify the trust-backed account exists for a nonzero held balance. On Asset Hub, the freezer check reconciles the stored frozen balance with the largest individual freeze. Both checks examine rows on either side of their respective join. [Holder checks](../checks/shared/asset-holder.ts) · [Asset Hub accounting](../checks/asset-hub/accounting.ts)
-
-`asset-conversion-pools` checks that each pool pairs distinct assets, uses a unique registered LP asset ID below the next allocation, and that every fee row refers to a pool. It tracks the largest allocated ID independently of changes to the next ID. [Asset conversion check](../checks/shared/asset-conversion.ts)
-
-`asset-precompile-indexes` verifies Asset Hub’s foreign-asset mappings are inverse in both directions and that the next index exceeds every allocated index. The missing allocator uses the zero default. [Precompile index check](../checks/asset-hub/asset-precompiles.ts)
-
-`vesting-schedule-bound` reads the schedule limit from installed runtime metadata. `vesting-lock-coverage` checks the native vesting lock at the relay height used by the reviewed Asset Hub v2.7.0 runtime. A synthetic one-block relay clock increase on the finalized Asset Hub 24,251,258 snapshot reevaluated 1,086 schedule rows without scanning a prefix. Both checks are opt-in. [Vesting checks](../checks/asset-hub/vesting.ts) · [Asset Hub runtime v2.7.0](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L338-L350)
-
-The asset ledger checks verify references from accounts, approvals, metadata and reserves to their asset. For assets outside destruction they reconcile recorded account, sufficient-account and approval counters and require supply to cover account balances and any holds from the instance’s configured holder. Asset Hub has three ledger checks and People has two, one per pallet instance. [Asset ledger checks](../checks/shared/asset-ledger.ts)
-
-On the pinned Asset Hub runtime, `psm-integrity` reconciles each instance's external asset count and verifies that debt belongs to an approved asset. It converts debt into external asset units and checks the combined obligation against each reserve account's balance. Locations that resolve to the same trust-backed asset share one balance. [PSM check](../checks/asset-hub/psm.ts) · [Asset Hub v2.7.0 PSM configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L1196-L1216)
-
-The Asset Hub election checks compare the current round's retained voter and target page hashes with their raw SCALE values while an election is active. During the signed phase, the ranking must contain each current-round submitter exactly once, match their claimed score, and order scores from weakest to strongest. At finalized block 24,253,986 the election was off. The phase-transition fixture exercises active rounds, signed scores and cleanup. [Election checks](../checks/asset-hub/election.ts) · [Election fixture](../tests/runtime/asset-hub-checks.test.ts)
-
-On Asset Hub, `voter-list-integrity` uses the runtime's bag thresholds and each voter's stored score. It walks each linked bag from its head, verifies reciprocal links and the tail, rejects repeated or unreachable nodes, and checks the stored node count. It passed at finalized Asset Hub block 24,253,885 and remains opt-in. [Voter list check](../checks/asset-hub/voter-list.ts)
-
-On Asset Hub v2.7.1, `staking-voter-membership` requires every stored staking validator or nominator to have a voter node or a pending rebag entry. Preflight matched the independent scan of 556 validators and 27,869 nominators at finalized block 24,346,347. Fixtures cover queued insertions and cleanup. Reverse membership remains a pinned diagnostic because removal can leave a node for later rebagging after an election lock. [Voter membership check](../checks/asset-hub/voter-list.ts) · [Bags-list update paths](https://docs.rs/crate/pallet-bags-list/50.0.0/source/src/lib.rs)
-
-The Asset Hub Revive checks verify bytecode hashes, reconcile code metadata with contract and delegated-account references, and verify the original account mapping. Bytecode and address hashes update when their input rows change. Both checks passed at finalized Asset Hub block 24,253,828 and remain opt-in. The address map contained about 1.95 million rows at a nearby finalized block. The check retains a single mismatch count in addition to the monitor's raw checkpoint state. [Revive checks](../checks/asset-hub/revive.ts) · [Asset Hub v2.7.0 address mapper](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L1597-L1606)
-
-`nft-ownership` and `uniques-ownership` reconcile Asset Hub collection and item ownership with their reverse indexes in both directions. They compare each recorded item count with a grouped count of the stored items and report items whose collection is missing. The NFT check also verifies references from collection metadata and configurations. [Ownership checks](../checks/asset-hub/nft-ownership.ts)
-
-Coretime’s Broker checks compare reservations and auto-renewals with the limits in installed runtime metadata, verify auto-renewals are ordered by core index, and check that sold capacity stays within the offer. The region check requires a positive timeslice span and a nonzero core mask. [Broker checks](../checks/coretime/broker.ts) · [Broker storage definitions](https://docs.rs/crate/pallet-broker/0.30.0/source/src/lib.rs)
-
-`broker-payouts-covered` compares recorded, unpaid private Coretime pool payouts with the free balance in the Broker's configured native pot. The check follows the pot account by exact key and treats history awaiting a revenue report as uncommitted. Preflight and the independent scan agreed at finalized block 5,711,485, which contained 141,343 history entries with zero payable claims. The fixture covers a payable claim, partial payment, and a missing pot. [Broker payout check](../checks/coretime/broker.ts) · [Coretime v2.7.1 wiring](https://github.com/polkadot-fellows/runtimes/blob/v2.7.1/system-parachains/coretime/coretime-polkadot/src/coretime.rs)
-
-On Collectives v2.7.1, [`native-reserve-obligations-covered`](../checks/shared/native-reserves.ts) adds each listed candidate's recorded deposit to holds, Proxy and Multisig obligations. Removing a candidate releases that obligation. Preflight and an independent scan at finalized block 10,337,359 found one candidate and 12 distinct payers. Both shortfalls were Proxy deposits with zero reserves. The shared-payer shortfall and refund cases are covered by fixtures.
-
-The Alliance checks verify role membership and order, retirement notices, deposit owners, the motion roster and prime member, and agreement between active proposals and their vote records. The voting check treats duplicate votes and accounts recorded on both sides as findings. [Collectives Alliance checks](../checks/collectives/alliance.ts)
-
-FellowshipCore and AmbassadorCore check that member evidence has a matching member and that proof and promotion timestamps are within the relay height recorded by Collectives. The three Salary instances compare claimant cycles with the recorded cycle and enforce the unregistered payout budget from the registration cutoff using the local clock. All five checks passed at finalized Collectives block 10,308,989. [Collectives member and salary checks](../checks/collectives/members-and-salary.ts) · [Fellowship relay clock](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/collectives/collectives-polkadot/src/fellowship/mod.rs#L206-L209) · [Ambassador relay clock](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/collectives/collectives-polkadot/src/ambassador/mod.rs#L212-L215)
-
-The People Identity checks reconcile parent and sub-account associations in both directions, verify username assignment, pending and unbinding relationships, and enforce registrar ordering within judgements. The sub-account check compares associations as sets because `set_subs` can store repeated entries for the same parent. All three checks passed at finalized People block 13,408,217. [People Identity checks](../checks/people/identity.ts)
-
-`identity-deposits-covered` compares each People account's reserved balance with its identity deposit, pending `FeePaid` judgements, and its recorded sub-account deposit. Full preflight and an independent calculation at finalized block 13,578,046 agreed on zero shortfalls for 3,119 identities, 332 sub-account rows and 138 pending fees. All 452 usernames used allocation and none were pending. A deposit-backed username records the amount. The suffix authority can change before expiry or removal, so the current authority cannot establish the original payer. Exclude that deposit from payer totals. [Identity deposit check](../checks/people/identity.ts)
-
-Treasury checks require the spend counter to exceed every allocated spend ID, verify each spend has a payout window, and resolve every local approval to its proposal. The checks passed at finalized Asset Hub block 24,252,193 and Collectives block 10,309,039. [Shared Treasury checks](../checks/shared/treasury.ts)
+Asset Hub and People v2.7.1 add authority-discovery keys to their Session bundles. The Session ownership check verifies both `aura` and `audi` keys and the queued-ID check reads the updated queue layout. At the finalized inventory pins the two checks matched independent reads of 75 Asset Hub bundles and 22 People bundles, with 14 unique queued validators on each chain. Upgrade fixtures defer while the old bytes remain and resume once the upgrade marker and new bundle bytes are present. [Session key check](../checks/shared/session-keys.ts) · [Finalized pins](invariant-coverage-inventory.md#finalized-inventory-on-13-december-2026)
 
 The four parachains share checks for the unincluded segment's UMP and per-channel HRMP bandwidth, XCMP queue thresholds, and exact outbound page coverage. The XCMP check combines a per-recipient page count with an index bound check, so a page outside the half-open range cannot hide a gap. Pinned samples passed on Asset Hub at 24,252,265, Collectives at 10,309,051, Coretime at 5,682,895, and People at 13,408,439. [Parachain messaging checks](../checks/shared/parachain-messaging.ts)
 
@@ -116,37 +84,41 @@ The four parachains share checks for the unincluded segment's UMP and per-channe
 
 The XCM checks validate allocated query IDs and positive trap counters on all five runtimes. The version-key check uses the advertised version on the reviewed runtimes and defers while the pallet's version migration is active. The parachains also check the alias limit, and Asset Hub checks the Kusama bridge's minimum fee factor. The cross-runtime checks passed on Relay at 34,257,217, Asset Hub at 24,252,427, Collectives at 10,309,078, Coretime at 5,682,923, and People at 13,408,601. The bridge check passed at Asset Hub block 24,252,469. [XCM checks](../checks/shared/xcm.ts)
 
-The Relay parachain checks compare the ordered parachain list with live lifecycles in both directions, require retained validation-code hashes to resolve by key, and compare the active PVF vote list and map. The registry check passed at finalized Relay block 34,257,852. The validation-code and PVF checks passed at block 34,257,260. At block 34,257,260, the registrar deposit check found 21 managers whose Relay account reserves were below their recorded deposit totals. An independent read of 121 registrations and the corresponding manager accounts confirmed the counts. [Relay parachain checks](../checks/relay/paras.ts) · [Registrar currency configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/relay/polkadot/src/lib.rs#L1321-L1328)
+#### Balances and assets
 
-The Relay messaging checks reconcile active downward message pages, HRMP channel indexes and payloads, and the HRMP request list and sender counters. Both channel indexes must be strictly ordered. The checks reject empty or orphaned channel contents and duplicate request-list entries. The sender counter map must contain exactly the senders with pending requests. At finalized Relay block 34,257,309, DMP page coverage and HRMP channel reconciliation passed. The request list matched its map, but four sender counters exceeded their live request totals by one each. An independent read of 52 requests and 10 counters confirmed the mismatch. [Relay messaging checks](../checks/relay/messaging.ts)
+The [Asset Hub accounting module](../checks/asset-hub/accounting.ts) includes index deposit and asset freeze checks. Native holds use chain-specific reason layouts on all five references. Relay and Asset Hub also expose balance freeze reasons.
 
-The People Individuality checks reconcile the compound Coinage asset index, compare the key counter with stored keys, and require an existing commitment for each uploaded chunk page after the initialization migration. Commitments for future uploads are valid. All three checks passed at finalized People block 13,408,936. [People Individuality checks](../checks/people/individuality.ts) · [People initialization migration](https://github.com/polkadot-fellows/runtimes/blob/v2.5.1/system-parachains/people/people-polkadot/src/lib.rs#L177-L189)
+On all five reference layouts, `balance-holds-covered` checks each account’s reserved balance against the sum of its holds. `balance-restrictions-covered` checks its frozen balance against every lock and freeze. A missing account contributes zero. Both checks track account changes only for owners with a relevant hold, lock, or freeze row. [Balance checks](../checks/shared/balance-reasons.ts)
 
-The Asset Hub bounty checks reconcile allocated IDs, descriptions, approvals, and curator fees, validate native child counts against the recorded counters and limit, and check the references and aggregate limits for multi-asset child bounties. All three checks passed at finalized Asset Hub block 24,252,820. [Bounty checks](../checks/asset-hub/bounties.ts)
+Proxy and Multisig checks use raw account ordering and group deposits by their recorded owner. Proxy uses the deployed declaration order for proxy types and compares the combined proxy and announcement deposits with reserved native balance. Multisig also requires the depositor to appear among the approvals. Multisig passed its samples across all five runtimes, as did Proxy on Relay and Coretime. [Proxy and Multisig checks](../checks/shared/proxy-and-multisig.ts)
+
+Independent pinned reads reproduced the Proxy findings. Asset Hub block 24,253,094 had seven lists out of order, four lists with self-delegation and 681 accounts with recorded deposits above native reserves. Collectives block 10,309,188 had two accounts with reserve gaps, and People block 13,409,258 had five.
+
+On the Asset Hub and People reference layouts, the asset holder checks reconcile each asset and account’s stored held balance with its individual holds and verify the trust-backed account exists for a nonzero held balance. On Asset Hub, the freezer check reconciles the stored frozen balance with the largest individual freeze. Both checks examine rows on either side of their respective join. [Holder checks](../checks/shared/asset-holder.ts) · [Asset Hub accounting](../checks/asset-hub/accounting.ts)
+
+`asset-conversion-pools` checks that each pool pairs distinct assets, uses a unique registered LP asset ID below the next allocation, and that every fee row refers to a pool. It tracks the largest allocated ID independently of changes to the next ID. [Asset conversion check](../checks/shared/asset-conversion.ts)
+
+The asset ledger checks verify references from accounts, approvals, metadata and reserves to their asset. For assets outside destruction they reconcile recorded account, sufficient-account and approval counters and require supply to cover account balances and any holds from the instance’s configured holder. Asset Hub has three ledger checks and People has two, one per pallet instance. [Asset ledger checks](../checks/shared/asset-ledger.ts)
+
+#### Governance and scheduling
+
+Treasury checks require the spend counter to exceed every allocated spend ID, verify each spend has a payout window, and resolve every local approval to its proposal. The checks passed at finalized Asset Hub block 24,252,193 and Collectives block 10,309,039. [Shared Treasury checks](../checks/shared/treasury.ts)
 
 The referendum checks reconcile the retained ID range, metadata and queue references, and confirmation timing. Ongoing referendum tracks must appear in the instance's installed runtime track table. A completed referendum can still have queue entries. The checks passed at finalized Asset Hub block 24,252,923 and Collectives block 10,309,161. [Referendum checks](../checks/shared/referenda.ts)
 
-On Collectives, `referenda-scheduler-alarms` verifies that an ongoing Fellowship or Ambassador referendum's recorded alarm points to the inline root-origin nudge call for its own instance and referendum ID. The original call comparison passed for all nine Fellowship alarms at finalized block 10,324,843. The Ambassador instance had no active alarms at that pin. A fixture verifies both instances, wrong calls and dispatch origins, rescheduling, and terminal cleanup. [Alarm check](../checks/collectives/referenda-alarms.ts)
+`scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)
 
-Collectives checks compare Alliance proposal tickets with each owner's proposal hold and require Fellowship and Ambassador vote rows to reference a referendum in the matching instance. All three checks passed at finalized Collectives block 10,309,172. [Alliance proposal holds](../checks/collectives/alliance.ts) · [Collective vote references](../checks/collectives/ranks.ts)
+At finalized Collectives block 10,308,924, the Scheduler check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed. [Reviewed lookup evidence](known-issues/collectives-stale-scheduler-lookups.md)
 
-Proxy and Multisig checks use raw account ordering and group deposits by their recorded owner. Proxy uses the deployed declaration order for proxy types and compares the combined proxy and announcement deposits with reserved native balance. Multisig also requires the depositor to appear among the approvals. Multisig passed its samples across all five runtimes, as did Proxy on Relay and Coretime. [Proxy and Multisig checks](../checks/shared/proxy-and-multisig.ts)
+`preimage-integrity` checks each stored preimage’s Blake2-256 digest and decoded byte length. It requires stored bytes when the current request status names a length. A request-only update reuses the check result for unchanged preimage bytes. `whitelist-preimage-requests` accepts a positive pending request before the bytes arrive. [Shared preimage checks](../checks/shared/preimage.ts)
+
+At finalized Relay block 34,256,938, all six whitelist entries had no row in either preimage request-status map. An independent pinned read of both maps at those six keys confirmed the result. The preimage integrity check passed on Relay, Asset Hub, and Collectives.
+
+#### Asset Hub
 
 On Asset Hub, [`alias-account-mappings`](../checks/asset-hub/alias-accounts.ts) checks both directions by collection and contextual alias. A stale stamp needs a retained mapping. Reproof can change ring and revision, and retirement releases both keys and the stamp. All three maps were empty at finalized block 24,421,270. Fixtures exercise retained aliases, missing and conflicting owners, removal and reuse.
 
 On Asset Hub, `native-reserve-obligations-covered` compares each recorded Proxy or Multisig payer's reserved balance with their native holds plus their combined deposits from both pallets. At finalized block 24,346,347, preflight and an independent calculation agreed on 915 shortfalls across 3,034 payers. The separate hold, proxy and multisig predicates each passed for 193 of those payers. The isolated cold preflight took about 79 seconds and peaked at 3.0 GiB RSS. The check is opt-in. [Joint reserve check](../checks/shared/native-reserves.ts) · [Pinned runtime identity](invariant-coverage-inventory.md#finalized-inventory-on-13-december-2026)
-
-The Relay v2.7.1 profile also includes Registrar deposits, including deposits moved to `PendingRefunds` while offboarding. At finalized Relay block 34,289,139, the 21 shortfalls matched the independent calculation. The pending refunds map was empty at that pin. A fixture moves a deposit from active registration to pending refund, then verifies that removing the refund and reducing reserves together clears the obligation. [Joint reserve check](../checks/shared/native-reserves.ts) · [Registrar refund semantics](https://github.com/paritytech/polkadot-sdk/blob/00e1348a3f01fd6e7857ac6b68d08329982fdf36/polkadot/runtime/common/src/paras_registrar/mod.rs)
-
-Independent pinned reads reproduced the Proxy findings. Asset Hub block 24,253,094 had seven lists out of order, four lists with self-delegation and 681 accounts with recorded deposits above native reserves. Collectives block 10,309,188 had two accounts with reserve gaps, and People block 13,409,258 had five.
-
-The block production checks use the installed Aura slot duration to reconcile the current slot with the timestamp and verify coverage for collator candidate deposits. The session check compares each key type and its raw bytes with the ownership index in both directions. All checks passed on Asset Hub at 24,253,190, Collectives at 10,309,206, Coretime at 5,683,050, and People at 13,409,369. [Block production checks](../checks/shared/parachain-block-production.ts) · [Session key check](../checks/shared/session-keys.ts)
-
-Asset Hub and People v2.7.1 add authority-discovery keys to their Session bundles. The Session ownership check verifies both `aura` and `audi` keys and the queued-ID check reads the updated queue layout. At the finalized inventory pins the two checks matched independent reads of 75 Asset Hub bundles and 22 People bundles, with 14 unique queued validators on each chain. Upgrade fixtures defer while the old bytes remain and resume once the upgrade marker and new bundle bytes are present. [Session key check](../checks/shared/session-keys.ts) · [Finalized pins](invariant-coverage-inventory.md#finalized-inventory-on-13-december-2026)
-
-At finalized Relay block 34,257,475, all current session key bundles resolved to their stored owners. An independent read of 2,995 bundles and 18,793 owner entries found 823 owner entries without corresponding bundle keys. Of these, 157 belonged to the retired ImOnline key type and 666 belonged to current key types.
-
-Relay staking forwarding checks that a complete buffered validator set is strictly ordered by account bytes and that the offence queue covers every page through its cursor. Both checks passed at finalized Relay block 34,257,502. [Staking forwarding checks](../checks/relay/staking-forwarding.ts)
 
 Asset Hub staking checks reconcile bonded stashes, their ledgers and payees, staking holds for non-virtual stashes, and validator, nominator and virtual-staker counters. The DAP check resolves allocation keys against the reviewed recipient configuration. All checks passed at finalized Asset Hub block 24,253,376. The combined preflight process reported about 6.7 GiB RSS when it produced the result. [Staking and DAP checks](../checks/asset-hub/staking.ts) · [DAP budget configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/staking/mod.rs#L122-L134)
 
@@ -158,9 +130,11 @@ The opt-in `delegated-staking-agent-stake-coverage` check resolves agent bonds t
 
 The nomination pool check derives bonded accounts from the installed pallet ID, verifies the reverse lookup and member counts, and sums the bonded accounts' staking ledger totals, including unlocking stake. It passed at finalized Asset Hub block 24,253,507. [Nomination pool check](../checks/asset-hub/nomination-pools.ts)
 
-Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
+The Asset Hub election checks compare the current round's retained voter and target page hashes with their raw SCALE values while an election is active. During the signed phase, the ranking must contain each current-round submitter exactly once, match their claimed score, and order scores from weakest to strongest. At finalized block 24,253,986 the election was off. The phase-transition fixture exercises active rounds, signed scores and cleanup. [Election checks](../checks/asset-hub/election.ts) · [Election fixture](../tests/runtime/asset-hub-checks.test.ts)
 
-`scheduler-integrity` verifies named tasks agree with their lookup entries in both directions. It also checks that every retry refers to an occupied agenda slot and has no more attempts remaining than the configured total for that task. [Asset Hub and Collectives scheduler check](../checks/shared/scheduler.ts)
+On Asset Hub, `voter-list-integrity` uses the runtime's bag thresholds and each voter's stored score. It walks each linked bag from its head, verifies reciprocal links and the tail, rejects repeated or unreachable nodes, and checks the stored node count. It passed at finalized Asset Hub block 24,253,885 and remains opt-in. [Voter list check](../checks/asset-hub/voter-list.ts)
+
+On Asset Hub v2.7.1, `staking-voter-membership` requires every stored staking validator or nominator to have a voter node or a pending rebag entry. Preflight matched the independent scan of 556 validators and 27,869 nominators at finalized block 24,346,347. Fixtures cover queued insertions and cleanup. Reverse membership remains a pinned diagnostic because removal can leave a node for later rebagging after an election lock. [Voter membership check](../checks/asset-hub/voter-list.ts) · [Bags-list update paths](https://docs.rs/crate/pallet-bags-list/50.0.0/source/src/lib.rs)
 
 The Asset Hub conviction voting checks require strictly increasing vote indices and distinct class lock IDs and report self-delegations. [Conviction voting checks](../checks/asset-hub/conviction-voting.ts)
 
@@ -168,13 +142,65 @@ The opt-in `conviction-voting-lock-coverage` check compares each account's maxim
 
 On Asset Hub v2.7.1, `conviction-voting-referendum-tracks` verifies that each cast vote referencing a retained ongoing poll uses the poll's track. Completed polls can retain votes. Preflight agreed with an independent scan of 45,063 voting rows at finalized block 24,346,347. All 46 votes in that scan that referred to an ongoing poll matched its track. [Track check](../checks/asset-hub/conviction-voting.ts)
 
-At finalized Collectives block 10,308,924, the check found two lookup entries with no task at their recorded slots and three agendas containing named tasks with no lookup entry. An independent read of all 15 agenda rows and both lookup rows reproduced the finding. All retry rows passed.
+`asset-precompile-indexes` verifies Asset Hub’s foreign-asset mappings are inverse in both directions and that the next index exceeds every allocated index. The missing allocator uses the zero default. [Precompile index check](../checks/asset-hub/asset-precompiles.ts)
 
-`preimage-integrity` checks each stored preimage’s Blake2-256 digest and decoded byte length. It requires stored bytes when the current request status names a length. A request-only update reuses the check result for unchanged preimage bytes. `whitelist-preimage-requests` accepts a positive pending request before the bytes arrive. [Shared preimage checks](../checks/shared/preimage.ts)
+`vesting-schedule-bound` reads the schedule limit from installed runtime metadata. `vesting-lock-coverage` checks the native vesting lock at the relay height used by the reviewed Asset Hub v2.7.0 runtime. A synthetic one-block relay clock increase on the finalized Asset Hub 24,251,258 snapshot reevaluated 1,086 schedule rows without scanning a prefix. Both checks are opt-in. [Vesting checks](../checks/asset-hub/vesting.ts) · [Asset Hub runtime v2.7.0](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L338-L350)
 
-At finalized Relay block 34,256,938, all six whitelist entries had no row in either preimage request-status map. An independent pinned read of both maps at those six keys confirmed the result. The preimage integrity check passed on Relay, Asset Hub, and Collectives.
+On the pinned Asset Hub runtime, `psm-integrity` reconciles each instance's external asset count and verifies that debt belongs to an approved asset. It converts debt into external asset units and checks the combined obligation against each reserve account's balance. Locations that resolve to the same trust-backed asset share one balance. [PSM check](../checks/asset-hub/psm.ts) · [Asset Hub v2.7.0 PSM configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L1196-L1216)
 
-At the Relay and Asset Hub reference blocks below, both complete disabled lists were empty and all 764 trust-backed asset records met the recorded-counter bound.
+The Asset Hub Revive checks verify bytecode hashes, reconcile code metadata with contract and delegated-account references, and verify the original account mapping. Bytecode and address hashes update when their input rows change. Both checks passed at finalized Asset Hub block 24,253,828 and remain opt-in. The address map contained about 1.95 million rows at a nearby finalized block. The check retains a single mismatch count in addition to the monitor's raw checkpoint state. [Revive checks](../checks/asset-hub/revive.ts) · [Asset Hub v2.7.0 address mapper](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/asset-hubs/asset-hub-polkadot/src/lib.rs#L1597-L1606)
+
+`nft-ownership` and `uniques-ownership` reconcile Asset Hub collection and item ownership with their reverse indexes in both directions. They compare each recorded item count with a grouped count of the stored items and report items whose collection is missing. The NFT check also verifies references from collection metadata and configurations. [Ownership checks](../checks/asset-hub/nft-ownership.ts)
+
+The Asset Hub bounty checks reconcile allocated IDs, descriptions, approvals, and curator fees, validate native child counts against the recorded counters and limit, and check the references and aggregate limits for multi-asset child bounties. All three checks passed at finalized Asset Hub block 24,252,820. [Bounty checks](../checks/asset-hub/bounties.ts)
+
+#### Relay
+
+The Relay history checks validate offence report references, retained historical session bounds, GRANDPA set-to-session coverage, and unique parachain validator indices within the matching full session set. All four passed at finalized Relay block 34,257,122. [Relay history checks](../checks/relay/history.ts)
+
+On Relay v2.7.1, [`para-pending-availability`](../checks/relay/para-session-groups.ts) checks the para key, core and backing group against the current scheduling session. Session change drains pending candidates. An older relay parent is valid. Independent reads and preflight agreed on 42 candidates across 28 paras in session 14,361 at finalized block 34,314,682. The session had 80 cores and 80 groups. No `Registrar.PendingRefunds` entry appeared in the 7,100 finalized blocks ending at that pin.
+
+On Relay v2.7.1, `para-session-validator-groups` reconciles the Scheduler's ordered validator groups against the retained `ParaSessionInfo` record for `ParasShared.CurrentSessionIndex`. The initializer applies the parachain session before copying the groups into that record. Preflight matched an independent read of all 80 groups in session 14,350 at finalized block 34,289,139. Fixtures cover group ordering, session rotation, and a missing current record. [Session groups check](../checks/relay/para-session-groups.ts) · [Initializer session order](https://github.com/paritytech/polkadot-sdk/blob/00e1348a3f01fd6e7857ac6b68d08329982fdf36/polkadot/runtime/parachains/src/initializer.rs)
+
+On Relay, `mmr-peak-positions` derives the on-chain peak positions from the leaf count. Once BEEFY starts, its checks verify the current set’s session mapping and both commitment IDs and lengths. The root check recomputes the Merkle trees from the ordered Ethereum addresses derived from both authority lists and caches each root until its list changes. Both roots matched at finalized Relay block 34,257,791. [Relay MMR and BEEFY checks](../checks/relay/mmr.ts) · [Relay v2.7.0 BEEFY configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/relay/polkadot/src/lib.rs#L414-L435)
+
+At finalized Relay block 34,257,475, all current session key bundles resolved to their stored owners. An independent read of 2,995 bundles and 18,793 owner entries found 823 owner entries without corresponding bundle keys. Of these, 157 belonged to the retired ImOnline key type and 666 belonged to current key types. See the [historical evidence](known-issues/relay-stale-session-key-owners.md) for the current key types.
+
+Relay staking forwarding checks that a complete buffered validator set is strictly ordered by account bytes and that the offence queue covers every page through its cursor. Both checks passed at finalized Relay block 34,257,502. [Staking forwarding checks](../checks/relay/staking-forwarding.ts)
+
+The Relay parachain checks compare the ordered parachain list with live lifecycles in both directions, require retained validation-code hashes to resolve by key, and compare the active PVF vote list and map. The registry check passed at finalized Relay block 34,257,852. The validation-code and PVF checks passed at block 34,257,260. At block 34,257,260, the registrar deposit check found 21 managers whose Relay account reserves were below their recorded deposit totals. An independent read of 121 registrations and the corresponding manager accounts confirmed the counts. [Relay parachain checks](../checks/relay/paras.ts) · [Registrar currency configuration](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/relay/polkadot/src/lib.rs#L1321-L1328)
+
+The Relay messaging checks reconcile active downward message pages, HRMP channel indexes and payloads, and the HRMP request list and sender counters. Both channel indexes must be strictly ordered. The checks reject empty or orphaned channel contents and duplicate request-list entries. The sender counter map must contain exactly the senders with pending requests. At finalized Relay block 34,257,309, DMP page coverage and HRMP channel reconciliation passed. The request list matched its map, but four sender counters exceeded their live request totals by one each. An independent read of 52 requests and 10 counters confirmed the mismatch. [Relay messaging checks](../checks/relay/messaging.ts)
+
+On Relay v2.7.1, `native-reserve-obligations-covered` includes active Registrar deposits and those moved to `PendingRefunds` while offboarding. At finalized Relay block 34,289,139, the 21 shortfalls matched the independent calculation. The pending refunds map was empty at that pin. A fixture moves a deposit from active registration to pending refund, then verifies that removing the refund and reducing reserves together clears the obligation. [Joint reserve check](../checks/shared/native-reserves.ts) · [Registrar refund semantics](https://github.com/paritytech/polkadot-sdk/blob/00e1348a3f01fd6e7857ac6b68d08329982fdf36/polkadot/runtime/common/src/paras_registrar/mod.rs)
+
+#### Collectives
+
+On Collectives v2.7.1, [`native-reserve-obligations-covered`](../checks/shared/native-reserves.ts) adds each listed candidate's recorded deposit to holds, Proxy and Multisig obligations. Removing a candidate releases that obligation. Preflight and an independent scan at finalized block 10,337,359 found one candidate and 12 distinct payers. Both shortfalls were Proxy deposits with zero reserves. The shared-payer shortfall and refund cases are covered by fixtures.
+
+The Alliance checks verify role membership and order, retirement notices, deposit owners, the motion roster and prime member, and agreement between active proposals and their vote records. The voting check treats duplicate votes and accounts recorded on both sides as findings. [Collectives Alliance checks](../checks/collectives/alliance.ts)
+
+FellowshipCore and AmbassadorCore check that member evidence has a matching member and that proof and promotion timestamps are within the relay height recorded by Collectives. The three Salary instances compare claimant cycles with the recorded cycle and enforce the unregistered payout budget from the registration cutoff using the local clock. All five checks passed at finalized Collectives block 10,308,989. [Collectives member and salary checks](../checks/collectives/members-and-salary.ts) · [Fellowship relay clock](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/collectives/collectives-polkadot/src/fellowship/mod.rs#L206-L209) · [Ambassador relay clock](https://github.com/polkadot-fellows/runtimes/blob/v2.7.0/system-parachains/collectives/collectives-polkadot/src/ambassador/mod.rs#L212-L215)
+
+Fellowship, Ambassador, and Secretary rank checks reconcile cumulative membership counts and both directions of the member indexes. They require a contiguous index at each populated rank and one entry per member for each rank through the member's own. [Ranked collective checks](../checks/collectives/ranks.ts)
+
+On Collectives, `referenda-scheduler-alarms` verifies that an ongoing Fellowship or Ambassador referendum's recorded alarm points to the inline root-origin nudge call for its own instance and referendum ID. The original call comparison passed for all nine Fellowship alarms at finalized block 10,324,843. The Ambassador instance had no active alarms at that pin. A fixture verifies both instances, wrong calls and dispatch origins, rescheduling, and terminal cleanup. [Alarm check](../checks/collectives/referenda-alarms.ts)
+
+Collectives checks compare Alliance proposal tickets with each owner's proposal hold and require Fellowship and Ambassador vote rows to reference a referendum in the matching instance. All three checks passed at finalized Collectives block 10,309,172. [Alliance proposal holds](../checks/collectives/alliance.ts) · [Collective vote references](../checks/collectives/ranks.ts)
+
+#### People
+
+The People Identity checks reconcile parent and sub-account associations in both directions, verify username assignment, pending and unbinding relationships, and enforce registrar ordering within judgements. The sub-account check compares associations as sets because `set_subs` can store repeated entries for the same parent. All three checks passed at finalized People block 13,408,217. [People Identity checks](../checks/people/identity.ts)
+
+`identity-deposits-covered` compares each People account's reserved balance with its identity deposit, pending `FeePaid` judgements, and its recorded sub-account deposit. Full preflight and an independent calculation at finalized block 13,578,046 agreed on zero shortfalls for 3,119 identities, 332 sub-account rows and 138 pending fees. All 452 usernames used allocation and none were pending. A deposit-backed username records the amount. The suffix authority can change before expiry or removal, so the current authority cannot establish the original payer. Exclude that deposit from payer totals. [Identity deposit check](../checks/people/identity.ts)
+
+The People Individuality checks reconcile the compound Coinage asset index, compare the key counter with stored keys, and require an existing commitment for each uploaded chunk page after the initialization migration. Commitments for future uploads are valid. All three checks passed at finalized People block 13,408,936. [People Individuality checks](../checks/people/individuality.ts) · [People initialization migration](https://github.com/polkadot-fellows/runtimes/blob/v2.5.1/system-parachains/people/people-polkadot/src/lib.rs#L177-L189)
+
+#### Coretime
+
+Coretime’s Broker checks compare reservations and auto-renewals with the limits in installed runtime metadata, verify auto-renewals are ordered by core index, and check that sold capacity stays within the offer. The region check requires a positive timeslice span and a nonzero core mask. [Broker checks](../checks/coretime/broker.ts) · [Broker storage definitions](https://docs.rs/crate/pallet-broker/0.30.0/source/src/lib.rs)
+
+`broker-payouts-covered` compares recorded, unpaid private Coretime pool payouts with the free balance in the Broker's configured native pot. The check follows the pot account by exact key and treats history awaiting a revenue report as uncommitted. Preflight and the independent scan agreed at finalized block 5,711,485, which contained 141,343 history entries with zero payable claims. The fixture covers a payable claim, partial payment, and a missing pot. [Broker payout check](../checks/coretime/broker.ts) · [Coretime v2.7.1 wiring](https://github.com/polkadot-fellows/runtimes/blob/v2.7.1/system-parachains/coretime/coretime-polkadot/src/coretime.rs)
 
 ### Generate descriptors
 
@@ -204,23 +230,7 @@ The store owns byte buffers; scripts must not mutate cached raw or decoded value
 
 ### Public computation API
 
-```ts
-interface Value<T> {
-  get(): T;
-}
-
-interface ReactiveMap<K, V> {
-  get(key: K): V | undefined;
-  has(key: K): boolean;
-  keys(): Iterable<K>;
-  entries(): Iterable<[K, V]>;
-
-  map<U>(name: string, project: (value: V, key: K) => U): ReactiveMap<K, U>;
-  filter(name: string, test: (value: V, key: K) => boolean): ReactiveMap<K, V>;
-  sum(name: string, project: (value: V, key: K) => bigint): Value<bigint>;
-  count(name: string, test?: (value: V, key: K) => boolean): Value<number>;
-}
-```
+Read a [`Value<T>`](../src/reactive/computed.ts) with `get()`. A [`ReactiveMap<K, V>`](../src/reactive/collection.ts) supports keyed reads with `get` and `has`, iteration with `keys` and `entries`, and incremental `map`, `filter`, `sum`, `count` and `reduceIncremental` operations. The typed storage factory returns a `bigint` count through a getter. The reactive map's `count` returns a `Value<number>`.
 
 Named `computed` helpers are backed directly by MobX. Use `keys()` to inspect membership without reading the row values. Enumerating a collection has collection-wide cost. Iteration order may differ across snapshots and restores, so sort explicitly for order-sensitive calculations.
 
@@ -325,7 +335,7 @@ The declaration covers the raw keys and prefixes needed by the candidate branche
 
 ### Reference issuance calculation
 
-A stable profile can construct this graph:
+This simplified graph assumes exact equality. The [registered DOT check](../checks/shared/total-issuance.ts) applies the [configured tolerance](operations.md#issuance-and-migration-checks).
 
 ```ts
 const accounts = ctx.storage.map(profile.accounts)

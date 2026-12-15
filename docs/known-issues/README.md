@@ -1,8 +1,8 @@
 # Known on-chain issues
 
-These records describe discrepancies verified at finalized Polkadot blocks sampled on 11 December 2026. Each issue includes its verification block, runtime, invariant ID, affected records, and a root-cause investigation updated on 12 December 2026. The original evidence tables are snapshots; the status column describes additional reads at newer finalized heads.
+These records describe discrepancies verified at finalized Polkadot blocks sampled on 11 December 2026. Each issue includes its verification block, runtime, invariant ID, affected records, and a root-cause investigation updated on 12 December 2026. The status column summarizes the follow-up reads at the recorded blocks. Check newer finalized state before relying on these observations.
 
-| Chain | Verified block | Finding | Creation path today |
+| Chain | Verified block | Finding | Follow-up as of 12 December 2026 |
 | --- | ---: | --- | --- |
 | Asset Hub | 24,261,329 | [Native holds exceed reserved balances](asset-hub-native-hold-shortfalls.md) | Still possible where unbacked legacy deposits remain; multiple mechanisms identified |
 | Relay | 34,260,225 | [Registrar deposits exceed manager reserves](relay-registrar-deposit-shortfalls.md) | Observed lease-expiry trigger exhausted; other reserve changes not ruled out |

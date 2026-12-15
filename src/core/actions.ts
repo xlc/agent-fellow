@@ -11,7 +11,7 @@ import {
   reconcileRequest,
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
-import { orphanCorrection, queueAcceptedCorrection } from "./alerts.ts"
+import { orphanCorrection, queueAlertCorrection } from "./alerts.ts"
 import { type EventRoutes, syncEventDelivery } from "./event-notices.ts"
 import { hasConfiguredSuppression } from "./known-issues.ts"
 
@@ -213,16 +213,6 @@ export function finishNotification(
       let nextAttemptAt: number | null = null
       if (result?.status === "delivered") {
         status = "done"
-        const correction = orphanCorrection(core, request)
-        if (correction)
-          queueAcceptedCorrection(
-            core,
-            action,
-            request,
-            result,
-            correction,
-            now,
-          )
       } else if (outcome === "unknown") {
         status = "unknown"
         if (request.operation === "send") nextAttemptAt = now
@@ -255,6 +245,15 @@ export function finishNotification(
         .set({ status, nextAttemptAt })
         .where(eq(actions.id, action.id))
         .run()
+      // An inconclusive lookup leaves the original send possibly visible.
+      if (
+        status === "done" ||
+        (status === "unknown" && nextAttemptAt === null)
+      ) {
+        const correction = orphanCorrection(core, request)
+        if (correction)
+          queueAlertCorrection(core, action, request, result, correction, now)
+      }
       if (request.notice.kind === "event") {
         const event = latestEvent(core, {
           genesis: request.genesis,

@@ -113,6 +113,37 @@ function settings(
   )
 }
 
+test("an inconclusive transfer lookup releases the waiting fork correction", () => {
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review")
+  const routed = ready(config)
+  handleResult(core, config, frame(1, "selected"), 1)
+  const initial = claimNotification(core, 2, routed)?.request
+  if (!initial) throw new Error("Missing transfer alert")
+  finishNotification(
+    core,
+    initial.attemptId,
+    { status: "unknown" },
+    undefined,
+    3,
+  )
+  handleResult(core, config, frame(2, "orphaned"), 4)
+  const lookup = claimNotification(core, 5, routed)?.request
+  if (lookup?.operation !== "reconcile")
+    throw new Error("Missing transfer lookup")
+  finishNotification(
+    core,
+    lookup.attemptId,
+    { status: "unknown" },
+    undefined,
+    6,
+  )
+  expect(claimNotification(core, 7, routed)?.request.notice).toMatchObject({
+    change: "orphaned",
+    originalDeliveryId: initial.deliveryId,
+  })
+})
+
 test("transfer notices follow confirmed provider state through replay, uncertain sends and reinstatement", () => {
   using core = openCoreDatabase(":memory:")
   const config = settings("review")

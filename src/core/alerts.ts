@@ -21,7 +21,8 @@ function nextAlert(
   core: DatabaseConnection,
   scope: readonly string[],
   providerId: string,
-  reminderCutoff: number | null,
+  cutoff: number | null,
+  repeat: boolean,
   knownEvidence: string,
 ): "initial" | "reminder" | null {
   const upperBound = JSON.stringify(scope)
@@ -31,19 +32,18 @@ function nextAlert(
   const history = core.native
     .query<
       {
-        hasSurvivingAlert: 0 | 1 | null
+        delivered: 0 | 1 | null
         busy: 0 | 1 | null
         lastFinishedAt: number | null
       },
       [string, string, string, string]
     >(
-      `SELECT max(o.orphaned=0) AS hasSurvivingAlert,
-        max(a.status IN ('pending', 'running', 'unknown')) AS busy,
+      `SELECT max(CASE WHEN o.orphaned=0 THEN a.status='done' END) AS delivered,
+        max(a.status IN ('pending', 'running') OR a.next_attempt_at IS NOT NULL) AS busy,
         max(t.finished_at) AS lastFinishedAt
       FROM actions a
       JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
       LEFT JOIN attempts t ON t.action_id=a.id
-        AND t.status IN ('delivered', 'retryable', 'permanent')
       WHERE a.dedup_key>=?1 AND a.dedup_key<?2 AND a.status!='superseded'
         AND a.notification_provider_id=?4
         AND NOT EXISTS (
@@ -53,14 +53,12 @@ function nextAlert(
         )`,
     )
     .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence, providerId)
-  if (!history?.hasSurvivingAlert) return "initial"
-  if (
-    reminderCutoff === null ||
-    history.busy ||
-    history.lastFinishedAt === null
-  )
+  if (history?.delivered == null) return "initial"
+  if (history.busy || cutoff === null || history.lastFinishedAt === null)
     return null
-  return history.lastFinishedAt <= reminderCutoff ? "reminder" : null
+  if (history.lastFinishedAt > cutoff) return null
+  if (repeat) return "reminder"
+  return history.delivered ? null : "initial"
 }
 
 export function queueDelivery(
@@ -151,15 +149,16 @@ export function enqueueAlerts(
         notification.destination,
         status,
       ]
-      const reminderCutoff =
-        canRemind && action.repeat.kind === "interval"
-          ? frame.observedAt - action.repeat.intervalMs
-          : null
+      const interval =
+        action.repeat.kind === "interval"
+          ? action.repeat.intervalMs
+          : notification.retry.maxDelayMs
       const alert = nextAlert(
         core,
         scope,
         notification.providerId,
-        reminderCutoff,
+        canRemind ? frame.observedAt - interval : null,
+        action.repeat.kind === "interval",
         knownEvidence,
       )
       if (!alert) continue
@@ -229,16 +228,15 @@ export function orphanCorrection(
   return frame
 }
 
-export function queueAcceptedCorrection(
+export function queueAlertCorrection(
   core: DatabaseConnection,
   action: Action,
   request: NotificationRequest,
-  result: NotificationResult,
+  result: NotificationResult | null,
   frame: ObservationCorrection,
   now: number,
 ) {
   if (
-    result.status !== "delivered" ||
     request.notice.kind !== "alert" ||
     request.notice.branch.kind !== "provisional"
   )
@@ -255,7 +253,8 @@ export function queueAcceptedCorrection(
         resultId: request.notice.resultId,
         block: request.notice.block,
         replacement: frame.block,
-        originalReceipt: result.receipt,
+        originalReceipt:
+          result?.status === "delivered" ? result.receipt : undefined,
       },
     },
     {
@@ -286,16 +285,19 @@ export function correctDeliveredAlerts(
         eq(actions.genesis, frame.genesis),
         eq(actions.evidence, frame.orphanedResultId),
         eq(actions.kind, "notify"),
-        eq(attempts.status, "delivered"),
+        sql`(${attempts.status} = 'delivered' OR
+            (${actions.status} = 'unknown' AND ${actions.nextAttemptAt} IS NULL
+              AND json_extract(${attempts.request}, '$.operation') = 'reconcile'
+              AND ${attempts.status} = 'unknown'))`,
       ),
     )
     .all()
   for (const row of delivered)
-    queueAcceptedCorrection(
+    queueAlertCorrection(
       core,
       row.action,
       notificationRequestSchema.parse(row.request),
-      notificationResultSchema.parse(row.receipt),
+      row.receipt === null ? null : notificationResultSchema.parse(row.receipt),
       frame,
       now,
     )

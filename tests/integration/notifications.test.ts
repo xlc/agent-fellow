@@ -609,6 +609,60 @@ test("an uncertain send gets one read-only lookup, even if the source forks or t
   }
 })
 
+test.each(["permanent", "unknown"] as const)(
+  "once-only delivery recovers after a delivery marked %s without replaying an old send",
+  (status) => {
+    using core = openCoreDatabase(":memory:")
+    const config = alertConfig()
+    const { result, correction } = monitorReplayFixture()
+    const receive = (sequence: number, observedAt: number) =>
+      handleResult(
+        core,
+        config,
+        { ...result, id: String(sequence), sequence, observedAt },
+        observedAt,
+      )
+    receive(1, 100)
+    const first = claimNotification(core, 100)?.request
+    if (!first) throw new Error("Missing initial alert")
+    finishNotification(core, first.attemptId, { status }, retry, 101)
+    if (status === "unknown") {
+      const lookup = claimNotification(core, 101)?.request
+      if (lookup?.operation !== "reconcile") throw new Error("Missing lookup")
+      finishNotification(core, lookup.attemptId, { status }, retry, 101)
+    }
+    receive(2, 30_100)
+    expect(claimNotification(core, 30_100)).toBeNull()
+    receive(3, 30_101)
+    const fresh = claimNotification(core, 30_101)?.request
+    if (!fresh) throw new Error("Missing fresh alert")
+    expect(fresh.notice).toMatchObject({ resultId: "3", isRepeated: false })
+    expect(fresh.deliveryId).not.toBe(first.deliveryId)
+    finishNotification(
+      core,
+      fresh.attemptId,
+      { status: "delivered" },
+      retry,
+      30_102,
+    )
+    receive(4, 70_000)
+    expect(claimNotification(core, 70_000)).toBeNull()
+    handleResult(
+      core,
+      config,
+      { ...correction, sequence: 5, orphanedResultId: "1" },
+      70_001,
+    )
+    const followUp = claimNotification(core, 70_001)
+    if (status === "unknown")
+      expect(followUp?.request.notice).toMatchObject({
+        kind: "correction",
+        originalDeliveryId: first.deliveryId,
+      })
+    else expect(followUp).toBeNull()
+  },
+)
+
 test("a confirmed unsent attempt uses the durable backoff and the same delivery ID", () => {
   const core = openCoreDatabase(":memory:")
   const config = alertConfig()

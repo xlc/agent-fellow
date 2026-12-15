@@ -104,10 +104,14 @@ export function syncEventDelivery(
   const history = eventDeliveries(core, event)
   const initial = history.find(({ kind }) => kind === "notify")
   if (!initial) return
-  const last = history.find(({ status }) => status === "done")
+  const last = history.find(
+    ({ status, nextAttemptAt }) =>
+      status === "done" || (status === "unknown" && nextAttemptAt === null),
+  )
   const pending = history.find(({ status }) => status === "pending")
   const uncertain = history.some(
-    ({ status }) => status === "running" || status === "unknown",
+    ({ status, nextAttemptAt }) =>
+      status === "running" || (status === "unknown" && nextAttemptAt !== null),
   )
   const lastNotice =
     last && notificationDeliverySchema.parse(last.intent).notice

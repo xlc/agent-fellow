@@ -494,7 +494,7 @@ test("restores BLOB identity and removes interrupted imports without changing th
   expect(reopened.cleanup(1, 0)).toBe(0)
 })
 
-test("an oversized invariant result commits as an execution error alongside other results", () => {
+test("an oversized violation retains its identity and status alongside other results", () => {
   const fixture = openFixture()
   const initial = coldStart(fixture.repo, [row("0xaa", [1])])
   const best = next(base, 2)
@@ -505,6 +505,7 @@ test("an oversized invariant result commits as an execution error alongside othe
       kind: "evaluated",
       status: "error",
       message: "Large diagnostic",
+      fingerprint: hash(42),
       details: "é".repeat(MAX_FRAME_BYTES / 2),
     },
   }
@@ -515,7 +516,20 @@ test("an oversized invariant result commits as an execution error alongside othe
     finalized: base,
     path: [edge(head(base), best, [row("0xaa", [1])])],
     changes: [row("0xaa", [2])],
-    results: [oversized, result],
+    results: [
+      oversized,
+      {
+        ...result,
+        checkId: "migration",
+        branch: "a".repeat(MAX_FRAME_BYTES),
+        outcome: {
+          kind: "deferred",
+          migrationId: "pending",
+          reason: "\0".repeat(200_000),
+        },
+      },
+      result,
+    ],
   })
 
   const repo = fixture.reopen()
@@ -527,9 +541,23 @@ test("an oversized invariant result commits as an execution error alongside othe
       checkId: oversized.checkId,
       runtime: oversized.runtime,
       block: { hash: best.hash, number: best.number },
+      branch: oversized.branch,
       outcome: {
-        kind: "execution-error",
-        message: "Invariant result exceeds the monitor frame size limit",
+        kind: "evaluated",
+        status: "error",
+        message: "Large diagnostic",
+        fingerprint: hash(42),
+        details: { omitted: "Frame size limit" },
+      },
+    },
+    {
+      kind: "result",
+      checkId: "migration",
+      branch: expect.any(String),
+      outcome: {
+        kind: "deferred",
+        migrationId: "pending",
+        reason: `${"\0".repeat(16_384)}… [truncated]`,
       },
     },
     { kind: "result", checkId: result.checkId, outcome: result.outcome },

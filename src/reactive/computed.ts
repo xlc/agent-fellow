@@ -58,7 +58,7 @@ export function namedComputed<T>(
   evaluate: () => T,
 ): TracedValue<T> {
   scope.assertActive()
-  const node = new Derivation(name, operator(false))
+  const node = new Derivation(name, operator(scope, false))
   const work = scope.work
   const value = computed(() => work.trace.track(node, evaluate), { name })
   const removeListener =

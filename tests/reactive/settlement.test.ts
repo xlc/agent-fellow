@@ -348,6 +348,10 @@ for (const oscillates of [false, true]) {
         coverage,
         () => {},
         () => {
+          mount(sdk, "healthy", (ctx) => {
+            const total = ctx.storage.map(accounts).sum("total", BigInt)
+            return ctx.computed("sum", () => result(total.get()))
+          })
           const ctx = sdk.branch(full)
           let total: Value<bigint> | undefined
           const feedback = ctx.computed("feedback", () => total?.get())
@@ -366,11 +370,21 @@ for (const oscillates of [false, true]) {
           )
         },
       )
-      expect(actual).toMatchObject({
-        kind: "shared-failure",
-        error: { kind: oscillates ? "nonconverging" : "cycle" },
+      const { outcomes } = settled(actual)
+      expect(outcomes.get("cycle")).toEqual({
+        kind: "execution-error",
+        message: oscillates
+          ? "Reactive settlement failed (nonconverging)"
+          : "Reactive settlement failed (cycle)",
       })
+      expect(outcomes.get("healthy")).toEqual(result(1n))
       expect(sdk.counters.queuedJobs).toBe(0)
+      expect(sdk.counters.slots).toBe(1)
+      const next = settled(
+        sdk.settle(coverage, () => sdk.raw.applyTransition([row(1, 5)])),
+      )
+      expect([...next.outcomes]).toEqual([["healthy", result(5n)]])
+      sdk.dispose()
       expect(sdk.counters.slots).toBe(0)
     },
   )

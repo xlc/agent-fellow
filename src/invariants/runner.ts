@@ -50,7 +50,6 @@ class CheckInstance {
 
   dropBranch() {
     this.branch?.scope.dispose()
-    this.branch = undefined
   }
 
   select(
@@ -97,6 +96,10 @@ class CheckInstance {
       this.dropBranch()
       const scope = this.sdk.branch(plan.data)
       this.branch = { key: decision.key, scope }
+      // Settlement can dispose a failed graph independently of selection.
+      scope.scope.own(() => {
+        this.branch = undefined
+      })
       const result = decision.build(scope)
       this.sdk.observeResult(scope.scope, id, {
         get: () => assertionOutcome(this.loaded.definition.level, result.get()),

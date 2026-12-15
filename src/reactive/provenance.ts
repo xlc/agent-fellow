@@ -1,5 +1,6 @@
 import type { StorageAddress } from "../chain/source.ts"
 import type { StoragePrefix } from "../monitor/prefix-index.ts"
+import type { Scope } from "./scope.ts"
 
 export type Input =
   | { kind: "address"; address: StorageAddress }
@@ -7,6 +8,7 @@ export type Input =
   | { kind: "runtime" | "block" | "configuration"; name: string }
 
 export type Operator = {
+  readonly scope: Scope
   readonly incremental: boolean
   readonly dependencies: Map<Operator, number>
 }
@@ -27,16 +29,14 @@ export class Derivation implements Dependency {
   links = () => this.reads
 }
 
-export function operator(incremental = true): Operator {
-  return { incremental, dependencies: new Map() }
+export function operator(scope: Scope, incremental = true): Operator {
+  return { scope, incremental, dependencies: new Map() }
 }
 
 /** SDK boundary links are for provenance and incremental cycle detection. MobX tracks invalidation. */
 export class Provenance {
   #current: Set<Dependency> | undefined
   readonly #added = new Map<Operator, Set<Operator>>()
-
-  constructor(private readonly cycle: () => void) {}
 
   read(node: Dependency): void {
     this.#current?.add(node)
@@ -75,7 +75,7 @@ export class Provenance {
           owner.dependencies.has(target) &&
           closesIncrementalCycle(owner, target)
         )
-          this.cycle()
+          owner.scope.reject("cycle")
       }
     }
     this.#added.clear()

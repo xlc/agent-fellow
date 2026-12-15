@@ -144,6 +144,7 @@ export function observeEntries<K, V, T>(
       if (slots.get(id)?.node === node) stage(id, result)
     }
     const stop = work.watch(
+      scope,
       node.name,
       "collection",
       () => {
@@ -186,7 +187,7 @@ function derived<K, V, U>(
 ): Collection<K, U> {
   const { scope, source } = input
   const { work } = scope
-  const owner = operator()
+  const owner = operator(scope)
   const rows = new Map<Hex, Row<U>>()
   const pending = new Map<Hex, Row<U> | undefined>()
   const listeners = new Set<MemberListener>()

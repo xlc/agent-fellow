@@ -83,7 +83,7 @@ function aggregate<K, V, C, A>(
 ): TracedValue<A> {
   const { scope, source } = input
   const { work } = scope
-  const owner = operator()
+  const owner = operator(scope)
   const contributions = new Map<Hex, Contribution<C>>()
   const failures = new Map<Hex, Attempt<never>>()
   const pending = new Map<

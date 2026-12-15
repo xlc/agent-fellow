@@ -991,6 +991,98 @@ test.each(["warm", "rebuild"] as const)(
   },
 )
 
+test("an oscillating check commits an error beside a healthy sum and rebuilds at the next head", async () => {
+  const node = new RpcFixture()
+  node.base.tries.get(null)?.set("0xaa0001", "0x01")
+  const next = node.block(2, node.base, { "0xaa0001": "0x05" })
+  const unstable: LoadedInvariant = {
+    reference: { ...sum.reference, id: "feedback" },
+    definition: {
+      revision: "1",
+      level: "error",
+      declare: () => ({
+        controls: empty,
+        data: { keys: [], mainTriePrefixes: ["0xaa"] },
+        select: () => ({
+          kind: "run",
+          key: "stable",
+          build({ storage, computed }) {
+            const total: { get(): bigint } = storage
+              .map(accounts)
+              .sum("feedback", (value): bigint => {
+                if (value !== 1) return BigInt(value)
+                try {
+                  return total.get() === 1n ? 0n : 1n
+                } catch {
+                  return 1n
+                }
+              })
+            return computed("result", () =>
+              invariantExpect(total.get()).toEqual(5n),
+            )
+          },
+        }),
+      }),
+    },
+  }
+  const signal = AbortSignal.timeout(3000)
+  const source = await openStateSource(
+    { provider: node.provider, expectedGenesisHash: node.base.hash },
+    signal,
+  )
+  const repo = openStateRepository(":memory:", node.base.hash)
+  const writer = new MonitorTransitions(
+    repo,
+    source,
+    new InvariantRegistry([unstable, sum]),
+    configuration(node),
+  )
+  const apply = () =>
+    source.withBlock(source.getBestHead().hash, signal, async (pin) => {
+      const commit = await writer.prepare({
+        head: source.getBestObservation(),
+        recovery: "head-gap",
+        pin,
+        check: () => pin.signal.throwIfAborted(),
+      })
+      if (!commit) throw new Error("Unexpected lagging head")
+      commit()
+    })
+  try {
+    await apply()
+    node.announce(next)
+    node.select(next)
+    await waitForHead(source, "best", next.hash, signal)
+    await apply()
+    expect(repo.readCheckpoint().active?.best.block.hash).toBe(next.hash)
+    expect(
+      repo.outbox
+        .pending(10)
+        .map(({ frame }) => JSON.parse(new TextDecoder().decode(frame))),
+    ).toMatchObject([
+      {
+        sequence: 1,
+        checkId: "feedback",
+        outcome: {
+          kind: "execution-error",
+          message: "Reactive settlement failed (nonconverging)",
+        },
+      },
+      { sequence: 1, checkId: "sum", outcome: { details: { total: "1" } } },
+      {
+        sequence: 2,
+        checkId: "feedback",
+        outcome: { kind: "evaluated", status: "ok" },
+      },
+      { sequence: 2, checkId: "sum", outcome: { details: { total: "5" } } },
+    ])
+  } finally {
+    writer.dispose()
+    repo.close()
+    source.close()
+  }
+})
+
 test("head events drive pre-finality publication, sibling corrections and finality-only maintenance", async () => {
   const node = new RpcFixture()
   const left = node.block(2, node.base, { "0xaa0001": "0x01" })

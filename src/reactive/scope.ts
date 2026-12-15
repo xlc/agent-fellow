@@ -23,10 +23,10 @@ type WorkCounters = {
 
 type JobKey = symbol | (() => void)
 
+type Job = { scope: Scope; run: () => void }
+
 export class WorkQueue {
-  readonly trace = new Provenance(() =>
-    this.fail(new SettlementFailure("cycle")),
-  )
+  readonly trace = new Provenance()
   readonly counters: WorkCounters = {
     decodes: 0,
     projections: 0,
@@ -37,9 +37,9 @@ export class WorkQueue {
     slots: 0,
   }
   readonly #phase = createAtom("settlement results")
-  readonly #collections = new Map<JobKey, () => void>()
-  readonly #publish = new Map<JobKey, () => void>()
-  readonly #results = new Map<JobKey, () => void>()
+  readonly #collections = new Map<JobKey, Job>()
+  readonly #publish = new Map<JobKey, Job>()
+  readonly #results = new Map<JobKey, Job>()
   #failure: SettlementFailure | undefined
   #releaseObserver: (() => void) | undefined
   #actionReleased = false
@@ -102,6 +102,7 @@ export class WorkQueue {
   }
 
   watch(
+    scope: Scope,
     name: string,
     lane: "collection" | "result",
     read: () => void,
@@ -118,8 +119,11 @@ export class WorkQueue {
       {
         name,
         scheduler: (run) => {
-          queue.set(key, () => {
-            if (active) run()
+          queue.set(key, {
+            scope,
+            run: () => {
+              if (active) run()
+            },
           })
         },
         onError: error,
@@ -133,10 +137,7 @@ export class WorkQueue {
   }
 
   publish(scope: Scope, flush: () => void): void {
-    if (scope.active)
-      this.#publish.set(flush, () => {
-        if (scope.active) flush()
-      })
+    if (scope.active) this.#publish.set(flush, { scope, run: flush })
   }
 
   cancelPublication(flush: () => void): void {
@@ -151,16 +152,19 @@ export class WorkQueue {
       })
     }
     const runs = new Map<JobKey, number>()
-    const batch = (queue: Map<JobKey, () => void>) => {
+    const batch = (queue: Map<JobKey, Job>) => {
       const ready = [...queue]
       queue.clear()
-      for (const [key, work] of ready) {
+      for (const [key, job] of ready) {
         this.check()
+        if (!job.scope.active) continue
         const count = (runs.get(key) ?? 0) + 1
-        if (count > this.maxRunsPerJob)
-          throw new SettlementFailure("nonconverging")
+        if (count > this.maxRunsPerJob) {
+          job.scope.reject("nonconverging")
+          continue
+        }
         runs.set(key, count)
-        work()
+        job.run()
       }
     }
     while (this.#collections.size || this.#publish.size) {
@@ -186,6 +190,7 @@ export class Scope {
   #disposers: (() => void)[] = []
   readonly #lifetime = createAtom("scope lifetime")
   #active = true
+  #failure?: SettlementFailure
 
   constructor(
     readonly work: WorkQueue,
@@ -195,6 +200,18 @@ export class Scope {
 
   get active(): boolean {
     return this.#active
+  }
+
+  get failure() {
+    return this.#failure
+  }
+
+  reject(kind: "cycle" | "nonconverging") {
+    if (!this.#active) return
+    const error = new SettlementFailure(kind)
+    if (this.kind !== "branch") throw error
+    this.#failure = error
+    this.dispose()
   }
 
   assertActive(): void {

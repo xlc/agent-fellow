@@ -38,6 +38,7 @@ export class ReactiveSdk {
   readonly #storage: StorageViews
   readonly #scopes = new Map<Scope, () => void>()
   readonly #results = new Map<string, CheckOutcome | undefined>()
+  readonly #failed = new Map<string, CheckOutcome>()
   #coverage: WatchCoverage | undefined
   #settling = false
   #disposed = false
@@ -147,6 +148,7 @@ export class ReactiveSdk {
     })
     this.#results.set(id, undefined)
     const stop = this.#work.watch(
+      scope,
       `result ${id}`,
       "result",
       () => {
@@ -162,6 +164,11 @@ export class ReactiveSdk {
     scope.own(() => {
       stop()
       this.#results.delete(id)
+      if (scope.failure)
+        this.#failed.set(id, {
+          kind: "execution-error",
+          message: scope.failure.message,
+        })
     })
   }
 
@@ -195,7 +202,8 @@ export class ReactiveSdk {
         }
       })
       this.#work.drain()
-      const outcomes = new Map<string, CheckOutcome>()
+      const outcomes = new Map(this.#failed)
+      this.#failed.clear()
       for (const [id, result] of this.#results) {
         if (!result) throw new Error("Result root did not settle")
         outcomes.set(id, structuredClone(result))

@@ -111,7 +111,7 @@ Each evaluation run has a wall-clock deadline covering reads, computation, and s
 
 Use documented per-reaction scheduler callbacks for collection/result queues. Scheduler priority alone is not the guard against incompatible decoding: branch selection and disposal happen before the outer action releases reactions. This coordinates MobX with incremental operators; it does not replace its dependency engine. Queue tasks carry scope/generation identities so disposed work cannot run. [14]
 
-No network I/O or `await` occurs during settlement or database transactions. Result observers perform no external actions. Reject cyclic operator graphs and fail nonconverging settlement instead of looping indefinitely or publishing partial values.
+No network I/O or `await` occurs during settlement or database transactions. Result observers perform no external actions. When an incremental cycle or nonconverging job belongs to a branch, dispose that branch, report an execution error for its roots and settle the remaining work. Rebuild the failed branch on its next eligible evaluation.
 
 If one check fails, record its execution failure and keep unrelated checks running. If state application or shared settlement becomes inconsistent, discard the tentative memory state and restore the last durable checkpoint. A failed SQLite commit also requires restoring memory before processing another transition.
 

@@ -196,13 +196,21 @@ Live notices are provisional until the source block finalizes. A delivered notic
 
 ### Monitor native balance outliers
 
+Choose one policy per chain. For an owner-defined minimum decrease, use `monitor: { balanceOutliers: { minimumDecrease: "20" } }`. This synthetic example uses native base units. Set a positive integer string within the balance range. There is no default. Omit `notificationId` for shadow mode. Use a named notification route only after agreeing on the threshold, provisional delivery and destination.
+
+The first snapshot establishes opening balances. On each covered consecutive block the fixed rule compares the decrease in each account's `free + reserved` to the inclusive minimum. In the [paired fixture](../tests/integration/event-notifications.test.ts), losing 19 units passes, losing 21 triggers, and deleting an account with 20 triggers at equality. Account creation and a transfer from free to reserved produce no decrease. A gap or incompatible account layout leaves the transition unavailable. Check coverage with `bun run operator status`.
+
+The notice reports net movement from all causes. Authorization and intermediate transfers cannot be inferred from these endpoints. The detector needs no training, event reads or signing. A delivered provisional finding gets a correction if the source leaves the selected branch and a reinstatement if it returns.
+
+For **percentile scoring**, omit `minimumDecrease`. Collect consecutive finalized state samples and a separate holdout across quiet and busy periods. Check sample balances independently. Measure gaps, lag, tail availability, notice volume and resource costs against a run with the detector disabled before choosing per-chain settings.
+
 Set `monitor.balanceOutliers` on each chain to monitor every account in `System.Account`. It can run by itself or alongside invariants. The monitor compares `free + reserved` at consecutive blocks using the storage-change feed and pinned recovery reads. It scores the magnitude of each net change with `sizePercentile`. It scores windows with `burstPercentile` when the number of account balance changes or the sum of decreases exceeds its learned cutoff. The same account can contribute once per block. Movements that offset within one block leave no net change. Values are in the chain's native base units.
 
 Percentiles are decimal strings. `windowBlocks` sets the window width, `trainingWindows` sets the number of finalized training windows, `minimumTail` sets the required number of ranks above the cutoff, and `maxTrainingLagBlocks` limits how far the baseline can lag. Configure at least one percentile. Snapshots after a block jump, skipped blocks, and incompatible account layouts leave gaps in the sample history. Each model needs a contiguous finalized training span. Burst scoring also needs a complete scoring window.
 
 Omit `notificationId` for shadow mode. Run `bun run operator status` for best-head coverage, training bounds, cutoffs, and findings. Inspect evidence and delivery history by receipt ID with `scripts/inspect-state.ts`. Use paired backups for monitor and core databases.
 
-When upgrading from the statistical transfer pilot, replace `monitor.transferOutliers` with `monitor.balanceOutliers` and begin in shadow mode. The migration starts a new baseline, retires queued statistical transfer notices, and retains historical core receipts and delivery records. The separate Asset Hub `monitor.largeTransfers` policy continues to scan transfer events when configured. [Model and calibration plan](statistical-outlier-monitor-plan.md)
+When upgrading from the statistical transfer pilot, replace `monitor.transferOutliers` with `monitor.balanceOutliers` and begin in shadow mode. The migration starts a new baseline, retires queued statistical transfer notices, and retains historical core receipts and delivery records. The separate Asset Hub `monitor.largeTransfers` policy continues to scan transfer events when configured.
 
 ### Export unsigned governance transactions
 

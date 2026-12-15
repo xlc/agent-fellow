@@ -51,17 +51,20 @@ function frame(
 function settings(
   notificationId?: string,
   destination = "ops",
-  withStatistics = false,
+  withStatistics: boolean | "decrease" = false,
   withRelay = false,
 ) {
-  const balanceOutliers = {
-    sizePercentile: "99.5",
-    windowBlocks: 10,
-    trainingWindows: 10,
-    minimumTail: 1,
-    maxTrainingLagBlocks: 10,
-    notificationId: "statistics",
-  }
+  const balanceOutliers =
+    withStatistics === "decrease"
+      ? { minimumDecrease: "20", notificationId: "statistics" }
+      : {
+          sizePercentile: "99.5",
+          windowBlocks: 10,
+          trainingWindows: 10,
+          minimumTail: 1,
+          maxTrainingLagBlocks: 10,
+          notificationId: "statistics",
+        }
   const invariants = [
     {
       module: "checks/demo.ts",
@@ -287,6 +290,44 @@ function statisticalFrame(
     },
   }
 }
+
+test("decrease notices require the matching policy route and show the observed net loss", () => {
+  const core = openCoreDatabase(":memory:")
+  try {
+    const config = settings(undefined, "ops", "decrease")
+    const route = config.notifications.find((n) => n.id === "statistics")
+    const event = {
+      ...statisticalFrame(1),
+      outlier: {
+        kind: "balance-decrease",
+        account: "Alice",
+        before: "100",
+        after: "80",
+        minimum: "20",
+      },
+    } as const
+    handleResult(core, config, event, 1)
+    expect(
+      claimNotification(core, 2, {
+        eventDelivery: [{ genesis: assetHubGenesis, statisticalRoute: route }],
+      }),
+    ).toBeNull()
+    const delivery = claimNotification(core, 3, {
+      eventDelivery: [{ genesis: assetHubGenesis, decreaseRoute: route }],
+    })?.request
+    if (!delivery) throw new Error("Missing balance decrease notice")
+    expect(renderNotification(delivery).split("\n").slice(0, 6)).toEqual([
+      "Native balance decrease",
+      `Asset Hub ${assetHubGenesis}`,
+      "Account Alice",
+      "Free plus reserved changed from 100 to 80 base units",
+      "Decrease 20 base units (minimum 20 base units)",
+      `Observed block #42 ${source.hash}`,
+    ])
+  } finally {
+    core.close()
+  }
+})
 
 test("statistical notices and corrections require readiness from their own chain", () => {
   using core = {

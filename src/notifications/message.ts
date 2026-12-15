@@ -52,6 +52,19 @@ function eventDetails(notice: EventNotice) {
     }
   }
   const { outlier } = notice
+  if (outlier.kind === "balance-decrease") {
+    const title = "Native balance decrease"
+    const amount = BigInt(outlier.before) - BigInt(outlier.after)
+    return {
+      title: change === "initial" ? title : `${title} ${change}`,
+      lines: [
+        `Account ${singleLine(outlier.account, 256)}`,
+        `Free plus reserved changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
+        `Decrease ${baseUnits(amount.toString())} (minimum ${baseUnits(outlier.minimum)})`,
+        `Observed block ${blockLabel(source)}`,
+      ],
+    }
+  }
   const burst = outlier.kind === "balance-burst"
   const name = burst
     ? "Native balance activity burst"

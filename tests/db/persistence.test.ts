@@ -36,6 +36,7 @@ import {
   migrationStateSchema,
   observeMigration,
 } from "../../src/runtime/migrations.ts"
+import type { BalancePolicy } from "../../src/statistics/outliers.ts"
 import type { Hex } from "../../src/types.ts"
 
 const hash = (value: number): Hex => `0x${value.toString(16).padStart(64, "0")}`
@@ -130,7 +131,7 @@ function load(repo: StateRepository, at: BlockRef, rows: StorageChange[]) {
 function coldStart(
   repo: StateRepository,
   rows: StorageChange[] = [],
-  outlierSettings?: typeof sizeModel,
+  outlierSettings?: BalancePolicy,
 ) {
   const generation = load(repo, base, rows)
   return repo.activateGeneration({
@@ -232,7 +233,7 @@ function extendMonitor(
   parent: BlockRef,
   block: BlockRef,
   balances?: ReturnType<typeof balanceChanges>,
-  outlierSettings?: typeof sizeModel,
+  outlierSettings?: BalancePolicy,
 ) {
   const expected = repo.readCheckpoint()
   const finalized = expected.active?.finalized
@@ -249,6 +250,53 @@ function extendMonitor(
     outlierSettings,
   })
 }
+
+test("fixed decreases are exact at full precision and preserve the policy on a shorter fork", () => {
+  const fixture = openFixture()
+  let { repo } = fixture
+  const first = next(base, 2)
+  const second = next(first, 3)
+  const large = 2n ** 100n
+  const debit = (delta: bigint) =>
+    new Map([["payer", { before: large + delta, after: large }]])
+  coldStart(repo, [], { minimumDecrease: "20" })
+  extendMonitor(repo, base, first, debit(19n))
+  expect(pending(repo)).toEqual([])
+  extendMonitor(repo, first, second, debit(20n))
+  repo = fixture.reopen()
+  expect(pending(repo)).toMatchObject([
+    {
+      source: { hash: second.hash },
+      outlier: {
+        minimum: "20",
+        before: (large + 20n).toString(),
+        after: large.toString(),
+      },
+    },
+  ])
+  const other = next(first, 4)
+  repo.commitTransition({
+    expected: repo.readCheckpoint(),
+    best: head(first),
+    anchor: first,
+    finalized: base,
+    path: [],
+    changes: [],
+    results: [],
+    eventBranches: [{ hash: second.hash, branch: "orphaned" }],
+  })
+  extendMonitor(repo, first, first, undefined, { minimumDecrease: "21" })
+  extendMonitor(repo, first, other, debit(20n))
+  expect(pending(repo).at(-1)).toMatchObject({
+    source: { hash: other.hash },
+    outlier: { minimum: "20" },
+  })
+  const third = next(other, 5)
+  extendMonitor(repo, other, third, debit(20n))
+  expect(pending(repo)).toHaveLength(3)
+  extendMonitor(repo, third, next(third, 6), debit(21n))
+  expect(pending(repo).at(-1)).toMatchObject({ outlier: { minimum: "21" } })
+})
 
 test("a window-width change leaves the alignment gap unscored and trains from its facts", () => {
   const fixture = openFixture()

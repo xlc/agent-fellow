@@ -14,6 +14,7 @@ import {
 import type { AccountBalanceChanges } from "../chain/account-balances.ts"
 import type { BalanceOutlier, EventEvidence } from "../chain/event-evidence.ts"
 import {
+  type BalancePolicy,
   type BlockFacts,
   completeRange,
   exceedsBurst,
@@ -78,7 +79,7 @@ export class OutlierHistory {
     return this.connection.db
   }
 
-  configure(settings: OutlierModelSettings | undefined, best: number) {
+  configure(settings: BalancePolicy | undefined, best: number) {
     const revision = settings
       ? createHash("sha256").update(JSON.stringify(settings)).digest("hex")
       : "disabled"
@@ -96,7 +97,17 @@ export class OutlierHistory {
       .limit(1)
       .get()
     // A restart on a shorter fork must never replace a policy already used for scoring.
-    const effectiveBest = Math.max(best, lastWindow?.end ?? 0)
+    const latestSample = this.db
+      .select({ height: outlierBlocks.height })
+      .from(outlierBlocks)
+      .orderBy(desc(outlierBlocks.height))
+      .limit(1)
+      .get()
+    const effectiveBest = Math.max(
+      best,
+      lastWindow?.end ?? 0,
+      latestSample?.height ?? 0,
+    )
     // A configuration superseded before its activation has never been used to score.
     if (active && active.start > effectiveBest) {
       this.db
@@ -106,12 +117,14 @@ export class OutlierHistory {
       active = this.policyAt(effectiveBest)
       if (active?.revision === revision || (!active && !settings)) return
     }
-    const after = active?.settings
-      ? windowEnd(effectiveBest, active.settings.windowBlocks)
-      : effectiveBest
-    const start = settings
-      ? windowEnd(after, settings.windowBlocks) + 1
-      : after + 1
+    const after =
+      active?.settings && "windowBlocks" in active.settings
+        ? windowEnd(effectiveBest, active.settings.windowBlocks)
+        : effectiveBest
+    const start =
+      settings && "windowBlocks" in settings
+        ? windowEnd(after, settings.windowBlocks) + 1
+        : after + 1
     if (!Number.isSafeInteger(start))
       throw new Error("Outlier model activation height exhausted")
     this.db
@@ -143,9 +156,14 @@ export class OutlierHistory {
     const policy = this.policyAt(height)
     const settings = policy?.settings
     if (!settings) return []
-    const window =
-      this.windowAt(height) ??
-      this.freezeWindow(height, finalized, { ...policy, settings })
+    let window: Window | undefined
+    let minimum: bigint | undefined
+    if ("minimumDecrease" in settings)
+      minimum = BigInt(settings.minimumDecrease)
+    else
+      window =
+        this.windowAt(height) ??
+        this.freezeWindow(height, finalized, { ...policy, settings })
     const findings: OutlierBlock["findings"] = []
     const deltas: bigint[] = []
     const model =
@@ -153,6 +171,17 @@ export class OutlierHistory {
     for (const [account, { before, after }] of balances) {
       const delta = after - before
       deltas.push(delta)
+      if (minimum !== undefined && -delta >= minimum)
+        findings.push({
+          live: true,
+          outlier: {
+            kind: "balance-decrease",
+            account,
+            before: before.toString(),
+            after: after.toString(),
+            minimum: minimum.toString(),
+          },
+        })
       if (
         window &&
         model?.size &&
@@ -252,7 +281,9 @@ export class OutlierHistory {
       .all()
     let horizon = 0
     for (const { settings } of policies) {
-      if (settings)
+      if (settings && "minimumDecrease" in settings)
+        horizon = Math.max(horizon, 100)
+      else if (settings)
         horizon = Math.max(
           horizon,
           settings.windowBlocks * (settings.trainingWindows + 1) +

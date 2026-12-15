@@ -70,6 +70,8 @@ Declare child-trie dependencies with their child identifiers. The monitor allows
 
 An opted-in balance model adds the complete `System.Account` prefix to the chain's storage watch. It compares touched accounts with the verified parent state under the same storage layout. Missing rows at either endpoint contribute zero. An observed block with no balance changes contributes zero activity. Skipped blocks and incompatible layouts leave holes in training coverage. Changes to `free + reserved` are net state movements and can include fees, rewards, issuance and other balance mutations.
 
+The fixed decrease policy evaluates the first covered parent-child pair. For each account it compares the opening total minus the closing total with the configured inclusive minimum using exact integers. It creates no scoring window. A policy change preserves already sampled heights on shorter forks and any open percentile window. The [receipt](../src/chain/event-evidence.ts) identifies the account and source block and carries both totals and the minimum.
+
 Commit samples, findings, corrected branch states and their outbox receipts with the state checkpoint. Fit each scoring window from complete finalized samples and keep its cutoff fixed across forks. Balance receipts use the notification-only occurrence lifecycle, with genesis, detector, source block and account identifying an individual change. The independent fixed DOT transfer policy uses event reads.
 
 ### Forks and rollback

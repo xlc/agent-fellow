@@ -6,7 +6,7 @@ import type {
   WatchPlan,
 } from "../chain/source.ts"
 import type { ResultFrame } from "../core/protocol.ts"
-import type { OutlierModelSettings } from "../statistics/outliers.ts"
+import type { BalancePolicy } from "../statistics/outliers.ts"
 import type { Hex, JsonValue } from "../types.ts"
 import type { EventBranch } from "./event-history.ts"
 
@@ -99,7 +99,7 @@ export type Evaluation = {
   readonly syncEvent?: SyncEvent
   readonly eventBranches?: readonly EventBranch[]
   readonly scanEvents?: boolean
-  readonly outlierSettings?: OutlierModelSettings | null
+  readonly outlierSettings?: BalancePolicy | null
   readonly balanceChanges?: AccountBalanceChanges
 }
 

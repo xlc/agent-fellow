@@ -1,8 +1,8 @@
 import type { BalanceOutlier } from "../chain/event-evidence.ts"
 import type {
+  BalancePolicy,
   ModelSnapshot,
   OutlierFacts,
-  OutlierModelSettings,
 } from "../statistics/outliers.ts"
 
 type StoredOutlier = { outlier: BalanceOutlier; live: boolean }
@@ -183,7 +183,7 @@ export const eventScans = sqliteTable(
 export const outlierPolicies = sqliteTable("outlier_policies", {
   start: integer().primaryKey(),
   revision: text().notNull(),
-  settings: text({ mode: "json" }).$type<OutlierModelSettings | null>(),
+  settings: text({ mode: "json" }).$type<BalancePolicy | null>(),
 })
 
 export const outlierWindows = sqliteTable("outlier_windows", {

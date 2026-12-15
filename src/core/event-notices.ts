@@ -20,6 +20,7 @@ export type EventRoutes = {
   genesis: Hex
   fixedTransferRoute?: Route
   statisticalRoute?: Route
+  decreaseRoute?: Route
 }
 
 export function eventRoutes(
@@ -28,10 +29,14 @@ export function eventRoutes(
 ): EventRoutes {
   const route = (id?: string) =>
     config.notifications.find((entry) => entry.id === id)
+  const balance = chain.monitor?.balanceOutliers
+  const decrease = balance && "minimumDecrease" in balance.model
   return {
     genesis: chain.genesis,
     fixedTransferRoute: route(chain.monitor?.largeTransfers?.notificationId),
-    statisticalRoute: route(chain.monitor?.balanceOutliers?.notificationId),
+    ...(decrease
+      ? { decreaseRoute: route(balance.notificationId) }
+      : { statisticalRoute: route(balance?.notificationId) }),
   }
 }
 
@@ -64,8 +69,13 @@ export function queueInitialEvent(
   if (!event.live) return
   const chain = config.chains.find(({ genesis }) => genesis === event.genesis)
   if (!chain) return
-  const { fixedTransferRoute, statisticalRoute } = eventRoutes(config, chain)
-  const route = "outlier" in event ? statisticalRoute : fixedTransferRoute
+  const routes = eventRoutes(config, chain)
+  const route =
+    "transfer" in event
+      ? routes.fixedTransferRoute
+      : event.outlier.kind === "balance-decrease"
+        ? routes.decreaseRoute
+        : routes.statisticalRoute
   if (!route) return
   queueDelivery(
     core,

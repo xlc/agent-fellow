@@ -129,10 +129,14 @@ function readOutlierStatus(
     )
     .all(Math.max(1, best.number - 99), best.number)
   const head = db
-    .query<{ enabled: number; sampled: number }, [number, string]>(
-      `SELECT coalesce((SELECT settings IS NOT NULL FROM outlier_policies
-         WHERE start<=?1 ORDER BY start DESC LIMIT 1),0) AS enabled,
-         EXISTS(SELECT 1 FROM outlier_blocks WHERE hash=?2) AS sampled`,
+    .query<
+      { enabled: number; sampled: number; minimumDecrease: string | null },
+      [number, string]
+    >(
+      `SELECT settings IS NOT NULL AS enabled,
+         json_extract(settings,'$.minimumDecrease') AS minimumDecrease,
+         EXISTS(SELECT 1 FROM outlier_blocks WHERE hash=?2) AS sampled
+       FROM outlier_policies WHERE start<=?1 ORDER BY start DESC LIMIT 1`,
     )
     .get(best.number, best.hash)
   const coverage = !balanceLayout
@@ -144,6 +148,7 @@ function readOutlierStatus(
         : "waiting for policy activation"
   return {
     coverage,
+    ...(head?.minimumDecrease && { minimumDecrease: head.minimumDecrease }),
     window: row && { ...row, model: JSON.parse(row.model) as ModelSnapshot },
     counts,
   }
@@ -249,6 +254,8 @@ export async function operatorStatus(
             : "shadow",
         }),
         ...(chain.monitor?.balanceOutliers && {
+          fixedDecrease:
+            "minimumDecrease" in chain.monitor.balanceOutliers.model,
           outlierMode: chain.monitor.balanceOutliers.notificationId
             ? "routed"
             : "shadow",
@@ -428,9 +435,13 @@ export function formatOperatorStatus(
     if (chain.outlierMode) {
       const stats = checkpoint?.outliers
       const window = stats?.window
-      lines.push(
-        `  Balance outliers (${chain.outlierMode}) — ${window ? `blocks #${window.start}–#${window.end}` : "waiting for a scoring window"}`,
-      )
+      let scoring = chain.fixedDecrease
+        ? "waiting for a covered transition"
+        : "waiting for a scoring window"
+      if (stats?.minimumDecrease)
+        scoring = `minimum decrease ${stats.minimumDecrease} base units`
+      if (window) scoring = `blocks #${window.start}–#${window.end}`
+      lines.push(`  Balance outliers (${chain.outlierMode}) — ${scoring}`)
       if (window) {
         const model = window.model
         if ("reason" in model)

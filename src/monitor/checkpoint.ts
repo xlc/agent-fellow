@@ -29,7 +29,7 @@ import type {
   InvariantRegistry,
   PreparedInvariants,
 } from "../runtime/registry.ts"
-import type { OutlierModelSettings } from "../statistics/outliers.ts"
+import type { BalancePolicy } from "../statistics/outliers.ts"
 import type { JsonValue } from "../types.ts"
 import type { HeadRun } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
@@ -144,7 +144,7 @@ export async function prepareGeneration(
   registry: InvariantRegistry,
   batchSize: number,
   scanEvents = false,
-  outlierSettings?: OutlierModelSettings | null,
+  outlierSettings?: BalancePolicy | null,
 ) {
   const finalized = source.getFinalizedHead()
   const prepare = (base: PinnedBlock) =>
@@ -174,7 +174,7 @@ async function preparePinnedGeneration(
   base: PinnedBlock,
   initialFinality: BlockRef,
   scanEvents: boolean,
-  outlierSettings?: OutlierModelSettings | null,
+  outlierSettings?: BalancePolicy | null,
 ) {
   const expected = repo.readCheckpoint()
   const { pin } = run

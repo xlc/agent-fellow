@@ -4,6 +4,7 @@ import {
   baseUnitAmountSchema,
   cutoffSchema,
   exceedsBurst,
+  positiveBalance,
 } from "../statistics/outliers.ts"
 import { exceeds } from "../statistics/percentiles.ts"
 import { blockIdentitySchema, type Hex } from "../types.ts"
@@ -36,6 +37,13 @@ export const transferEvidenceSchema = eventSourceSchema.extend({
 
 const metricSchema = cutoffSchema.extend({ value: baseUnitAmountSchema })
 const outlierSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("balance-decrease"),
+    account: accountIdSchema,
+    before: baseUnitAmountSchema,
+    after: baseUnitAmountSchema,
+    minimum: positiveBalance,
+  }),
   z.strictObject({
     kind: z.literal("balance-change"),
     baseline: baselineSchema,
@@ -70,13 +78,17 @@ export function detectorId(event: EventEvidence) {
 
 export function occurrenceKey(event: EventEvidence) {
   if ("transfer" in event) return event.transfer.index
-  return event.outlier.kind === "balance-change" ? event.outlier.account : null
+  return event.outlier.kind === "balance-burst" ? null : event.outlier.account
 }
 
 export function matchedEvent(event: EventEvidence) {
   if ("transfer" in event)
     return BigInt(event.transfer.amount) >= BigInt(event.minimum)
   const outlier = event.outlier
+  if (outlier.kind === "balance-decrease")
+    return (
+      BigInt(outlier.before) - BigInt(outlier.after) >= BigInt(outlier.minimum)
+    )
   if (
     outlier.baseline.start > outlier.baseline.end.number ||
     outlier.baseline.end.number >= outlier.scoringStart ||

@@ -9,8 +9,10 @@ import {
   validateChatDestination,
 } from "./notifications/destinations.ts"
 import {
-  outlierModelSettings,
+  balancePolicy,
+  decreasePolicy,
   outlierModelShape,
+  positiveBalance,
   validOutlierModel,
 } from "./statistics/outliers.ts"
 import {
@@ -130,12 +132,6 @@ const invariantGroupSchema = z.strictObject({
   checks: z.array(invariantOptionsSchema).min(1),
 })
 
-const maxBalance = 2n ** 128n - 1n
-const plancks = z
-  .string()
-  .refine(
-    (value) => /^[1-9][0-9]{0,38}$/.test(value) && BigInt(value) <= maxBalance,
-  )
 const minimumDot = z
   .string()
   .regex(/^[0-9]{1,29}(?:\.[0-9]{1,10})?$/)
@@ -145,15 +141,19 @@ const minimumDot = z
     const fraction = point === -1 ? "" : value.slice(point + 1)
     return BigInt(whole + fraction.padEnd(10, "0")).toString()
   })
-  .pipe(plancks)
+  .pipe(positiveBalance)
 
 const monitorSchema = z.strictObject({
   balanceOutliers: z
-    .strictObject({
-      ...outlierModelShape,
-      notificationId: idSchema.optional(),
-    })
-    .refine(validOutlierModel)
+    .union([
+      decreasePolicy.extend({ notificationId: idSchema.optional() }),
+      z
+        .strictObject({
+          ...outlierModelShape,
+          notificationId: idSchema.optional(),
+        })
+        .refine(validOutlierModel),
+    ])
     .transform(({ notificationId, ...model }) => ({ model, notificationId }))
     .optional(),
   largeTransfers: z
@@ -665,8 +665,8 @@ export const monitorConfigSchema = z
     heartbeatTimeoutMs: milliseconds,
     connectionTimeoutMs: milliseconds,
     invariants: z.array(invariantSchema.extend({ module: absolutePath })),
-    largeTransferMinimum: plancks.optional(),
-    balanceOutliers: outlierModelSettings.optional(),
+    largeTransferMinimum: positiveBalance.optional(),
+    balanceOutliers: balancePolicy.optional(),
   })
   .refine(
     ({ invariants, balanceOutliers }) =>

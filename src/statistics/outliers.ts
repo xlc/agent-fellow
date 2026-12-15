@@ -43,6 +43,17 @@ export const outlierModelSettings = z
 
 export type OutlierModelSettings = z.output<typeof outlierModelSettings>
 
+export const positiveBalance = z
+  .string()
+  .refine(
+    (value) => /^[1-9][0-9]{0,38}$/.test(value) && BigInt(value) < 2n ** 128n,
+  )
+export const decreasePolicy = z.strictObject({
+  minimumDecrease: positiveBalance,
+})
+export const balancePolicy = z.union([decreasePolicy, outlierModelSettings])
+export type BalancePolicy = z.output<typeof balancePolicy>
+
 export const baseUnitAmountSchema = z.string().regex(/^(?:0|[1-9][0-9]*)$/)
 export const cutoffSchema = z.strictObject({
   percentile: percentileSchema,

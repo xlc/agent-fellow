@@ -40,23 +40,29 @@ function dispatchableNotifications({
       sql`json_extract(${actions.intent},'$.notificationId')=${route.id}`,
     )
   const eventSendAllowed = or(
-    ...eventDelivery.map(({ genesis, fixedTransferRoute, statisticalRoute }) =>
-      and(
-        eq(actions.genesis, genesis),
-        or(
-          correction,
-          fixedTransferRoute &&
-            and(
-              eq(actions.ruleId, "large-transfer"),
-              matchesRoute(fixedTransferRoute),
-            ),
-          statisticalRoute &&
-            and(
-              inArray(actions.ruleId, ["balance-change", "balance-burst"]),
-              matchesRoute(statisticalRoute),
-            ),
+    ...eventDelivery.map(
+      ({ genesis, fixedTransferRoute, statisticalRoute, decreaseRoute }) =>
+        and(
+          eq(actions.genesis, genesis),
+          or(
+            correction,
+            fixedTransferRoute &&
+              and(
+                eq(actions.ruleId, "large-transfer"),
+                matchesRoute(fixedTransferRoute),
+              ),
+            decreaseRoute &&
+              and(
+                eq(actions.ruleId, "balance-decrease"),
+                matchesRoute(decreaseRoute),
+              ),
+            statisticalRoute &&
+              and(
+                inArray(actions.ruleId, ["balance-change", "balance-burst"]),
+                matchesRoute(statisticalRoute),
+              ),
+          ),
         ),
-      ),
     ),
   )
   const monitorSendAllowed = blockedMonitors.length

@@ -267,7 +267,7 @@ async function relayTransferEncoder() {
     )
 }
 
-test("all changed relay accounts feed balance outliers and fork corrections without event reads", async () => {
+async function balanceFixture(policy: Record<string, string | number>) {
   const storage = chopsticksStorage()
   const layers = new Map<Hex, string>()
   const layer = (block: Hex) => {
@@ -326,25 +326,6 @@ test("all changed relay accounts feed balance outliers and fork corrections with
     layers.set(next.hash, next.hash)
     return next
   }
-  const training: FixtureBlock[] = []
-  let next = node.base
-  for (let tag = 2; tag <= 7; tag++) {
-    next = await block(tag, next, [
-      [key(1), encode(1000n - 10n * BigInt(tag - 1))],
-    ])
-    training.push(next)
-  }
-  const spike = await block(8, next, [
-    [key(1), encode(841n)],
-    [key(2), null],
-    [key(3), encode(30n)],
-    [key(4), encode(30n, 20n)],
-  ])
-  const end = await block(9, spike, [[key(1), encode(831n)]])
-  const alternate = await block(10, next, [[key(1), encode(930n)]])
-  const skipped = await block(11, end, [[key(1), encode(731n)]])
-  const jump = await block(12, skipped, [[key(1), encode(631n)]])
-  const unchanged = await block(13, jump, [])
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "fellow-outlier-service-"))
   const config = join(directory, "config.ts")
@@ -366,12 +347,7 @@ test("all changed relay accounts feed balance outliers and fork corrections with
           rpc: `ws://127.0.0.1:${server.port}`,
           monitor: {
             balanceOutliers: {
-              windowBlocks: 2,
-              trainingWindows: 3,
-              sizePercentile: "50",
-              burstPercentile: "50",
-              minimumTail: 1,
-              maxTrainingLagBlocks: 2,
+              ...policy,
               notificationId: "ops",
             },
           },
@@ -384,7 +360,7 @@ test("all changed relay accounts feed balance outliers and fork corrections with
   let monitor: Database | undefined
   let core: Database | undefined
   try {
-    await until("statistical policy activated", () => {
+    await until("balance policy activated", () => {
       try {
         monitor ??= new Database(
           join(directory, "chains", relayGenesis, "state.sqlite"),
@@ -402,6 +378,89 @@ test("all changed relay accounts feed balance outliers and fork corrections with
           ?.query("SELECT 1 FROM outlier_blocks WHERE hash=? AND branch=?")
           .get(block.hash, branch),
       )
+    return {
+      node,
+      eventsKey,
+      address,
+      key,
+      encode,
+      block,
+      config,
+      log,
+      until,
+      hasFacts,
+      monitor,
+      core,
+      async restartAt(selected: FixtureBlock) {
+        child.kill("SIGTERM")
+        await child.exited
+        node.select(selected)
+        child = launchCli(config, log)
+      },
+      async [Symbol.asyncDispose]() {
+        await close()
+      },
+    }
+  } catch (cause) {
+    const output = await log.text()
+    await close()
+    throw new Error(output, { cause })
+  }
+  async function close() {
+    child.kill("SIGTERM")
+    await child.exited
+    core?.close()
+    monitor?.close()
+    server.stop(true)
+    await storage.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test("all changed relay accounts feed balance outliers and fork corrections without event reads", async () => {
+  await using fixture = await balanceFixture({
+    windowBlocks: 2,
+    trainingWindows: 3,
+    sizePercentile: "50",
+    burstPercentile: "50",
+    minimumTail: 1,
+    maxTrainingLagBlocks: 2,
+  })
+  const {
+    node,
+    eventsKey,
+    address,
+    key,
+    encode,
+    block,
+    config,
+    log,
+    until,
+    hasFacts,
+    monitor,
+    core,
+    restartAt,
+  } = fixture
+  try {
+    const training: FixtureBlock[] = []
+    let next = node.base
+    for (let tag = 2; tag <= 7; tag++) {
+      next = await block(tag, next, [
+        [key(1), encode(1000n - 10n * BigInt(tag - 1))],
+      ])
+      training.push(next)
+    }
+    const spike = await block(8, next, [
+      [key(1), encode(841n)],
+      [key(2), null],
+      [key(3), encode(30n)],
+      [key(4), encode(30n, 20n)],
+    ])
+    const end = await block(9, spike, [[key(1), encode(831n)]])
+    const alternate = await block(10, next, [[key(1), encode(930n)]])
+    const skipped = await block(11, end, [[key(1), encode(731n)]])
+    const jump = await block(12, skipped, [[key(1), encode(631n)]])
+    const unchanged = await block(13, jump, [])
     for (const selected of training) {
       node.announce(selected)
       node.select(selected)
@@ -469,10 +528,7 @@ test("all changed relay accounts feed balance outliers and fork corrections with
         { detector: "balance-change", branch: "selected", count: 3 },
       ],
     })
-    child.kill("SIGTERM")
-    await child.exited
-    node.select(alternate)
-    child = launchCli(config, log)
+    await restartAt(alternate)
     await until(
       "orphan corrections",
       () => deliveredNotifications(core).length === 8,
@@ -544,16 +600,130 @@ test("all changed relay accounts feed balance outliers and fork corrections with
     ).toBe(false)
   } catch (cause) {
     throw new Error(await log.text(), { cause })
-  } finally {
-    child.kill("SIGTERM")
-    await child.exited
-    core?.close()
-    monitor?.close()
-    server.stop(true)
-    await storage.close()
-    await rm(directory, { recursive: true, force: true })
   }
 }, 20_000)
+
+test("the first covered block detects an inclusive decrease with no training or events", async () => {
+  await using f = await balanceFixture({ minimumDecrease: "20" })
+  const {
+    node,
+    block,
+    key,
+    encode,
+    core,
+    monitor,
+    until,
+    hasFacts,
+    config,
+    address,
+  } = f
+  // Both siblings start at 1000, 20 and 50. A change in reserves alone has no net cost.
+  const common: [Hex, Hex | null][] = [
+    [key(3), encode(100n)],
+    [key(4), encode(30n, 20n)],
+  ]
+  const permitted = await block(2, node.base, [
+    [key(1), encode(981n)],
+    [key(2), encode(1n)],
+    ...common,
+  ])
+  const spike = await block(3, node.base, [
+    [key(1), encode(979n)],
+    [key(2), null],
+    ...common,
+  ])
+  const status = async () =>
+    (await operatorStatus(await loadConfig(config), relayGenesis)).chains[0]
+      ?.checkpoint?.outliers
+  expect((await status())?.coverage).toBe("waiting for policy activation")
+  node.announce(spike)
+  node.select(spike)
+  const deliveries = () => deliveredNotifications(core)
+  await until("two first-block decreases", () => deliveries().length === 2)
+  const findings = deliveries().map(
+    ({ notice }) => "outlier" in notice && notice.outlier,
+  )
+  expect(findings).toEqual(
+    expect.arrayContaining([
+      {
+        kind: "balance-decrease",
+        account: address(1),
+        before: "1000",
+        after: "979",
+        minimum: "20",
+      },
+      {
+        kind: "balance-decrease",
+        account: address(2),
+        before: "20",
+        after: "0",
+        minimum: "20",
+      },
+    ]),
+  )
+  expect(await status()).toMatchObject({
+    coverage: "sampled",
+    minimumDecrease: "20",
+    window: null,
+  })
+  expect(
+    monitor?.query("SELECT count(*) AS n FROM outlier_windows").get(),
+  ).toEqual({ n: 0 })
+  await f.restartAt(permitted)
+  await until("orphaned after restart", () => deliveries().length === 4)
+  expect(hasFacts(spike, "orphaned")).toBe(true)
+  node.announce(spike)
+  node.select(spike)
+  await until("same occurrences reinstated", () => deliveries().length === 6)
+  expect(
+    deliveries().map(
+      ({ notice }) => "change" in notice && [notice.change, notice.source.hash],
+    ),
+  ).toEqual(
+    (
+      [
+        "initial",
+        "initial",
+        "orphaned",
+        "orphaned",
+        "reinstated",
+        "reinstated",
+      ] as const
+    ).map((change) => [change, spike.hash]),
+  )
+  const skipped = await block(4, spike, [[key(1), encode(800n)]])
+  const jump = await block(5, skipped, [[key(1), encode(600n)]])
+  node.announce(skipped)
+  node.announce(jump)
+  node.select(jump)
+  await until(
+    "jump committed",
+    () =>
+      monitor
+        ?.query<{ hash: Hex }, []>(
+          "SELECT json_extract(best,'$.block.hash') AS hash FROM monitor_checkpoint",
+        )
+        .get()?.hash === jump.hash,
+  )
+  expect((await status())?.coverage).toBe("gap")
+  const normal = await block(6, jump, [[key(1), encode(581n)]])
+  node.announce(normal)
+  node.select(normal)
+  await until("permitted decrease evaluated", () =>
+    hasFacts(normal, "selected"),
+  )
+  expect(
+    monitor
+      ?.query("SELECT findings FROM outlier_blocks WHERE hash=?")
+      .get(normal.hash),
+  ).toEqual({ findings: "[]" })
+  expect(deliveries()).toHaveLength(6)
+  expect(
+    node.requests.some(({ params }) =>
+      JSON.stringify(params).includes(f.eventsKey),
+    ),
+  ).toBe(false)
+}, 20000)
 
 test("collects finalized transfers even when timestamp storage cannot be reported", async () => {
   const node = new RpcFixture()

@@ -28,12 +28,6 @@ Continue in batches across the five runtimes. Prioritize uncovered state with an
 
 **Done per relation** when independent and incremental results agree, the relevant runtime and recovery cases pass, and continuous execution meets the capacity criteria below. Where the live sample is empty or required history is unavailable, retain the fixture and leave live verification open. Keep ambiguous relations diagnostic.
 
-## 3. Detect exceptional balance changes from an empty database
-
-Follow the [state-only detector plan](statistical-outlier-monitor-plan.md). Select one condition justified by observable state and a runtime rule or owner policy. Define its earliest evaluation point and calculate expected results for paired permitted and violating fixtures before implementing it. Reuse the account watch, checkpoint transaction and notification receipt path.
-
-**Done when** the first covered checkpoint or consecutive transition produces the expected result without training history or event reads. Missing inputs must yield an unavailable outcome. Verify that a restart preserves the finding and a fork corrects or reinstates the same occurrence.
-
 ## 4. Calibrate Asset Hub transfer notices
 
 Run the [transfer pilot](implementation/outstanding-event-notifications.md#before-enabling-live-delivery) in shadow mode. For each candidate minimum, compare daily volume, peak matches per block and examples of routine transfers across quiet and busy periods. Separate intervals with missing coverage from fully scanned intervals.

@@ -596,3 +596,30 @@ test.each(["executable", "general", "migration-health"] as const)(
       ).toThrowErrorMatchingSnapshot()
   },
 )
+
+test("a balance decrease needs an exact positive base-unit amount and no training options", () => {
+  const configure = (minimumDecrease: string, extra = {}) =>
+    validateConfig(
+      {
+        chains: [
+          {
+            genesis: source,
+            label: "Source",
+            rpc: "ws://localhost:9944",
+            monitor: { balanceOutliers: { minimumDecrease, ...extra } },
+          },
+        ],
+      },
+      import.meta.dir,
+    )
+  const max = (2n ** 128n - 1n).toString()
+  const config = configure(max)
+  const chain = config.chains[0]
+  if (!chain) throw new Error("Missing balance monitor")
+  expect(monitorConfig(config, chain).balanceOutliers).toEqual({
+    minimumDecrease: max,
+  })
+  for (const value of ["0", "01", "0.1", "-1", (2n ** 128n).toString()])
+    expect(() => configure(value)).toThrow()
+  expect(() => configure("1", { windowBlocks: 1 })).toThrow()
+})

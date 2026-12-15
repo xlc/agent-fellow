@@ -112,6 +112,10 @@ export async function followSelectedHeads(
           await buffer.runNext(bounded, async (run) => {
             const commit = await writer.prepare(run)
             return () => {
+              if (!commit) {
+                evaluationSequence = undefined
+                return
+              }
               const checkpoint = commit()
               evaluationSequence = checkpoint.sequence
               void output.publish(checkpoint.sequence, null).catch(fail)
@@ -120,7 +124,9 @@ export async function followSelectedHeads(
         }
         const boundary = source.getFinalizedHead()
         finalityDirty = false
-        verified = Boolean(await writer.advanceFinality(boundary, bounded))
+        verified =
+          evaluationSequence !== undefined &&
+          Boolean(await writer.advanceFinality(boundary, bounded))
         bounded.throwIfAborted()
       } finally {
         await output.evaluation("finished")

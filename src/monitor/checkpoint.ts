@@ -469,12 +469,45 @@ export class MonitorTransitions {
     }
   }
 
-  async prepare(run: HeadRun): Promise<() => MonitorCheckpoint> {
+  private async isLagging(active: ActiveState, pin: PinnedBlock) {
+    const target = pin.block
+    if (target.number < active.finalized.number) return true
+    let block = active.best.block
+    while (block.number > target.number) {
+      if (block.parentHash === target.hash) return true
+      try {
+        const edge = rollbackFrom(this.repo, block, active.finalized)
+        if (edge.from.block.number < target.number) break
+        block = edge.from.block
+      } catch (error) {
+        if (!(error instanceof UnusableRollback)) throw error
+        break
+      }
+    }
+    // A net edge can skip the incoming height. A lagging peer may also
+    // lack the intermediate headers needed to prove a competing branch.
+    try {
+      return await new TargetAncestry(block, this.source, pin.signal).contains(
+        target,
+      )
+    } catch (error) {
+      if (error instanceof ChainError && error.kind === "unavailable")
+        return true
+      throw error
+    }
+  }
+
+  async prepare(run: HeadRun): Promise<(() => MonitorCheckpoint) | undefined> {
     const { repo, source, registry } = this
     const expected = repo.readCheckpoint()
     if (expected.active) {
+      if (
+        run.pin.block.number < expected.active.best.block.number &&
+        (await this.isLagging(expected.active, run.pin))
+      )
+        return
       try {
-        if (run.recovery === "startup") {
+        if (!this.#runner) {
           let block = expected.active.best.block
           const boundary = expected.active.finalized
           while (block.number > boundary.number)

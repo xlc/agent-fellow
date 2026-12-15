@@ -160,6 +160,7 @@ test("scans a skipped transfer, preserves a finalized gap and reuses a returning
         check: () => pin.signal.throwIfAborted(),
         pin,
       })
+      if (!commit) throw new Error("Unexpected lagging head")
       commit()
     })
   }
@@ -251,6 +252,7 @@ test.each(["direct", "net"] as const)(
             },
           },
         })
+        if (!commit) throw new Error("Unexpected lagging head")
         return commit()
       })
     }
@@ -342,14 +344,63 @@ test.each(["direct", "net"] as const)(
         { id: "sum", observation: { state: "0xaa" } },
       ])
       reopen(sum)
-      node.select(node.base)
-      await waitForHead(source, "best", node.base.hash, signal)
+      const beforeLag = repo.readCheckpoint()
+      const receipts = repo.outbox.pending(30)
+      for (const ancestor of kind === "net" ? [node.base, mid] : [node.base]) {
+        node.select(ancestor)
+        await waitForHead(source, "best", ancestor.hash, signal)
+        await source.withBlock(ancestor.hash, signal, async (pin) => {
+          expect(
+            await writer.prepare({
+              head: source.getBestObservation(),
+              recovery: "startup",
+              check: () => pin.signal.throwIfAborted(),
+              pin,
+            }),
+          ).toBeUndefined()
+        })
+      }
+      expect(repo.readCheckpoint()).toEqual(beforeLag)
+      expect(repo.outbox.pending(30)).toEqual(receipts)
+      const sibling = node.block(4, node.base, { "0xaa0001": "0x02" })
+      node.announce(sibling)
+      node.select(sibling)
+      await waitForHead(source, "best", sibling.hash, signal)
       await start()
       expect(requests.map((w) => w.mainTriePrefixes)).toEqual([["0xaa"]])
       expect<StorageChange[]>([
         ...repo.iterateState(active.generation),
       ]).toEqual([row(1, 2)])
       expect(feed).not.toHaveBeenCalled()
+      node.finalize(sibling, [tip])
+      await waitForHead(source, "finalized", sibling.hash, signal)
+      await writer.advanceFinality(source.getFinalizedHead(), signal)
+      const lagging = new RpcFixture()
+      const peer = await openStateSource(
+        { provider: lagging.provider, expectedGenesisHash: repo.genesis },
+        signal,
+      )
+      try {
+        const restarted = new MonitorTransitions(
+          repo,
+          peer,
+          new InvariantRegistry([sum]),
+          configuration(node),
+        )
+        await peer.withBlock(node.base.hash, signal, async (pin) => {
+          expect(
+            await restarted.prepare({
+              head: peer.getBestObservation(),
+              recovery: "startup",
+              check: () => pin.signal.throwIfAborted(),
+              pin,
+            }),
+          ).toBeUndefined()
+        })
+        expect(repo.readCheckpoint().active?.finalized.hash).toBe(sibling.hash)
+      } finally {
+        peer.close()
+      }
     } finally {
       feed.mockRestore()
       writer.dispose()
@@ -502,6 +553,7 @@ test("typed account and queue checks follow a replacement best head after reopen
         pin,
         check: () => pin.signal.throwIfAborted(),
       })
+      if (!commit) throw new Error("Unexpected lagging head")
       expect(commit().active?.best.block.hash).toBe(block.hash)
     })
     const rows = block.tries.get(null)
@@ -701,6 +753,7 @@ test("cold activation commits only the best result, with reverse state and migra
             pin,
             check: () => pin.signal.throwIfAborted(),
           })
+          if (!commit) throw new Error("Unexpected lagging head")
           commit()
         })
         break
@@ -837,6 +890,7 @@ test.each(["warm", "rebuild"] as const)(
             recovery,
             check: () => pin.signal.throwIfAborted(),
           })
+          if (!commit) throw new Error("Unexpected lagging head")
           return commit()
         })
       }

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
-import { and, desc, eq, type SQL, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm"
 import {
   detectorId,
   type EventOccurrence,
@@ -11,13 +11,14 @@ import {
 import { applyIncident } from "../core/incidents.ts"
 import {
   monitorPayload,
+  type ObservationEvent,
   type ObservationInput,
   type ObservationResult,
 } from "../core/observations.ts"
 import type { DurableFrame, ReadyCheckpoint } from "../core/protocol.ts"
 import type { Hex } from "../types.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
-import { monitorFinality, observations } from "./core-schema.ts"
+import { actions, monitorFinality, observations } from "./core-schema.ts"
 import type { MonitorPosition } from "./state-types.ts"
 
 const migrationsFolder = fileURLToPath(
@@ -102,23 +103,68 @@ export function latestCheckResult(
   return frame?.kind === "result" ? frame : undefined
 }
 
+function sameOccurrence(event: EventOccurrence) {
+  return and(
+    eq(observations.genesis, event.genesis),
+    sql`json_extract(${observations.payload},'$.kind')='event'`,
+    sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
+    sql`coalesce(json_extract(${observations.payload},'$.outlier.kind'),'large-transfer')=${detectorId(event)}`,
+    sql`coalesce(json_extract(${observations.payload},'$.transfer.index'),json_extract(${observations.payload},'$.outlier.account'),-1)=${occurrenceKey(event) ?? -1}`,
+  )
+}
+
+export function eventDeliveries(
+  core: DatabaseConnection,
+  event: EventOccurrence,
+) {
+  // Resolve the small set of receipt IDs before looking up actions by evidence.
+  const receipts = core.db
+    .select({ id: observations.id })
+    .from(observations)
+    .where(sameOccurrence(event))
+  return core.db
+    .select()
+    .from(actions)
+    .where(
+      and(
+        eq(actions.genesis, event.genesis),
+        inArray(actions.evidence, receipts),
+      ),
+    )
+    .orderBy(sql`rowid DESC`)
+    .all()
+}
+
 export function latestEvent(core: DatabaseConnection, event: EventOccurrence) {
   const payload = core.db
     .select({ payload: observations.payload })
     .from(observations)
-    .where(
-      and(
-        eq(observations.genesis, event.genesis),
-        sql`json_extract(${observations.payload},'$.kind')='event'`,
-        sql`json_extract(${observations.payload},'$.source.hash')=${event.source.hash}`,
-        sql`coalesce(json_extract(${observations.payload},'$.outlier.kind'),'large-transfer')=${detectorId(event)}`,
-        sql`coalesce(json_extract(${observations.payload},'$.transfer.index'),json_extract(${observations.payload},'$.outlier.account'),-1)=${occurrenceKey(event) ?? -1}`,
-      ),
-    )
+    .where(sameOccurrence(event))
     .orderBy(desc(observations.sequence))
     .limit(1)
     .get()?.payload
   return payload?.kind === "event" ? payload : undefined
+}
+
+function validEventUpdate(
+  event: ObservationEvent,
+  previous?: ObservationEvent,
+) {
+  if (!previous) {
+    if (event.branch === "orphaned") return false
+    if (event.live && !isDeepStrictEqual(event.block, event.source))
+      return false
+    return matchedEvent(event)
+  }
+  if (previous.sequence >= event.sequence || previous.live !== event.live)
+    return false
+  if (previous.branch === "finalized" || previous.branch === event.branch)
+    return false
+  // Branch is the only part of the evidence that can change on a fork.
+  return isDeepStrictEqual(eventEvidence(previous), {
+    ...eventEvidence(event),
+    branch: previous.branch,
+  })
 }
 
 type ReceiptOptions = {
@@ -180,21 +226,7 @@ export function recordObservation(
         )
           throw new Error("Conflicting event checkpoint")
         const previous = latestEvent(core, frame)
-        if (
-          (!previous &&
-            (frame.branch === "orphaned" ||
-              (frame.live && !isDeepStrictEqual(frame.block, frame.source)) ||
-              !matchedEvent(frame))) ||
-          (previous &&
-            (previous.sequence >= frame.sequence ||
-              previous.branch === "finalized" ||
-              previous.branch === frame.branch ||
-              previous.live !== frame.live ||
-              !isDeepStrictEqual(eventEvidence(previous), {
-                ...eventEvidence(frame),
-                branch: previous.branch,
-              })))
-        )
+        if (!validEventUpdate(frame, previous))
           throw new Error("Invalid event branch update")
         const observation: Observation = {
           genesis: frame.genesis,

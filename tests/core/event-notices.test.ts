@@ -201,6 +201,41 @@ test("transfer notices follow confirmed provider state through replay, uncertain
   ])
 })
 
+test("a fork correction only cancels its own transfer on a shared block", () => {
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review")
+  const first = frame(1, "selected")
+  const other = {
+    ...first,
+    id: "other",
+    transfer: { ...first.transfer, index: 10 },
+  }
+  handleResult(core, config, first, 1)
+  handleResult(core, config, other, 1)
+  handleResult(core, config, frame(2, "orphaned"), 2)
+  expect(
+    claimNotification(core, 3, ready(config))?.request.notice,
+  ).toMatchObject({
+    change: "initial",
+    transfer: other.transfer,
+  })
+  expect(claimNotification(core, 3, ready(config))).toBeNull()
+})
+
+test("branch receipts preserve the original evidence and stop at finality", () => {
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review")
+  handleResult(core, config, frame(1, "selected"))
+  const altered = { ...frame(2, "orphaned"), minimum: "1" }
+  expect(() =>
+    handleResult(core, config, altered),
+  ).toThrowErrorMatchingInlineSnapshot(`"Invalid event branch update"`)
+  expect(handleResult(core, config, frame(2, "finalized"))).toBe(true)
+  expect(() =>
+    handleResult(core, config, frame(3, "orphaned")),
+  ).toThrowErrorMatchingInlineSnapshot(`"Invalid event branch update"`)
+})
+
 test("recovered and shadow matches are recorded without an action or source-block checkpoint confusion", () => {
   using core = openCoreDatabase(":memory:")
   const recovered = frame(1, "finalized", false)

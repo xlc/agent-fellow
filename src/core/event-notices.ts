@@ -1,11 +1,8 @@
-import { and, eq, sql } from "drizzle-orm"
-import {
-  detectorId,
-  eventEvidence,
-  occurrenceKey,
-} from "../chain/event-evidence.ts"
+import { eq } from "drizzle-orm"
+import { detectorId, eventEvidence } from "../chain/event-evidence.ts"
 import type { Config, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { eventDeliveries } from "../db/core-repository.ts"
 import { actions } from "../db/core-schema.ts"
 import {
   type EventNotice,
@@ -44,11 +41,19 @@ export function eventRoutes(
   return { genesis: chain.genesis, routes }
 }
 
-function scope(event: ObservationEvent) {
-  const occurrence = [event.genesis, event.source.hash, occurrenceKey(event)]
-  return "outlier" in event
-    ? ["outlier", detectorId(event), ...occurrence]
-    : ["event", ...occurrence]
+// Each receipt authorizes at most one delivery, including branch changes.
+function eventAction(
+  event: ObservationEvent,
+  notificationProviderId: string | null,
+  now: number,
+) {
+  return {
+    dedupKey: JSON.stringify(["event", event.genesis, event.id]),
+    ruleId: detectorId(event),
+    evidence: event.id,
+    nextAttemptAt: now,
+    notificationProviderId,
+  }
 }
 
 function eventNotice(
@@ -86,18 +91,7 @@ export function queueInitialEvent(
       label: chain.label,
       notice: eventNotice(event, "initial"),
     },
-    {
-      dedupKey: JSON.stringify([
-        ...scope(event),
-        route.providerId,
-        route.destination,
-        "initial",
-      ]),
-      ruleId: detector,
-      evidence: event.id,
-      nextAttemptAt: now,
-      notificationProviderId: route.providerId,
-    },
+    eventAction(event, route.providerId, now),
   )
 }
 
@@ -107,22 +101,7 @@ export function syncEventDelivery(
   event: ObservationEvent,
   now: number,
 ) {
-  const base = scope(event)
-  const prefix = JSON.stringify(base).slice(0, -1)
-  // The comma bounds this event index independently of longer indices such as 10 and 11.
-  const lowerBound = `${prefix},`
-  const upperBound = `${prefix}-`
-  const history = core.db
-    .select()
-    .from(actions)
-    .where(
-      and(
-        eq(actions.genesis, event.genesis),
-        sql`${actions.dedupKey} >= ${lowerBound} AND ${actions.dedupKey} < ${upperBound}`,
-      ),
-    )
-    .orderBy(sql`rowid DESC`)
-    .all()
+  const history = eventDeliveries(core, event)
   const initial = history.find(({ kind }) => kind === "notify")
   if (!initial) return
   const last = history.find(({ status }) => status === "done")
@@ -170,17 +149,6 @@ export function syncEventDelivery(
       deliveryId: crypto.randomUUID(),
       notice: eventNotice(event, desired, initial.id),
     },
-    {
-      dedupKey: JSON.stringify([
-        ...base,
-        initial.notificationProviderId,
-        initial.destination,
-        event.id,
-      ]),
-      ruleId: initial.ruleId,
-      evidence: event.id,
-      nextAttemptAt: now,
-      notificationProviderId: initial.notificationProviderId,
-    },
+    eventAction(event, initial.notificationProviderId, now),
   )
 }

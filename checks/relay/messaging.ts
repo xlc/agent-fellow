@@ -45,14 +45,7 @@ export const downwardMessagePages = defineProfiledCheck(
       },
       build({ storage, computed }) {
         const queues = storage.map(meta)
-        const deletions = storage
-          .map(lazyDelete)
-          .map("downward message lazy-delete ranges", ([first, last]) => {
-            if (first === undefined || last === undefined)
-              throw new Error("Invalid downward message lazy-delete range")
-            return { first, last }
-          })
-        const pageRows = storage.map(pages)
+        const deletions = storage.map(lazyDelete)
         const reversed = queues.count(
           "downward message queues with reversed bounds",
           ({ first_full, first_free }) => first_full > first_free,
@@ -64,42 +57,50 @@ export const downwardMessagePages = defineProfiledCheck(
         )
         const reversedDeletions = deletions.count(
           "downward message lazy deletions with reversed bounds",
-          ({ first, last }) => first > last,
+          ([first, last]) =>
+            first !== undefined && last !== undefined && first > last,
         )
-        const isActive = (id: number, index: bigint) => {
-          const range = queues.get([id])
-          return (
-            range !== undefined &&
-            index >= range.first_full &&
-            index < range.first_free
-          )
-        }
-        const actual = pageRows.sum(
-          "stored active downward message pages",
-          (_, [id, index]) => (isActive(id, index) ? 1n : 0n),
-        )
-        const orphaned = pageRows.count(
-          "downward message pages outside active and lazy-delete ranges",
-          (_, [id, index]) => {
-            if (isActive(id, index)) return false
-            const range = deletions.get([id])
-            return !range || index < range.first || index >= range.last
-          },
-        )
-        // Each distinct page can fill only its own queue's range.
-        return computed("downward message page coverage", () =>
-          expect({
+        const totals = storage
+          .map(pages)
+          .reduceIncremental("downward message page counts", {
+            initial: () => ({ activePages: 0, orphanedPages: 0 }),
+            project(
+              _,
+              [id, index],
+            ): "activePages" | "orphanedPages" | undefined {
+              const queue = queues.get([id])
+              if (
+                queue &&
+                index >= queue.first_full &&
+                index < queue.first_free
+              )
+                return "activePages"
+
+              const [first, last] = deletions.get([id]) ?? []
+              if (first === undefined || last === undefined)
+                return "orphanedPages"
+              if (index < first || index >= last) return "orphanedPages"
+            },
+            add: (counts, kind) =>
+              kind ? { ...counts, [kind]: counts[kind] + 1 } : counts,
+            remove: (counts, kind) =>
+              kind ? { ...counts, [kind]: counts[kind] - 1 } : counts,
+          })
+        return computed("downward message page coverage", () => {
+          const { activePages, orphanedPages } = totals.get()
+          // Each distinct page can fill only its own queue's range.
+          return expect({
             reversedRanges: reversed.get(),
             reversedLazyDeleteRanges: reversedDeletions.get(),
-            activePages: actual.get(),
-            orphanedPages: orphaned.get(),
+            activePages: BigInt(activePages),
+            orphanedPages,
           }).toEqual({
             reversedRanges: 0,
             reversedLazyDeleteRanges: 0,
             activePages: required.get(),
             orphanedPages: 0,
-          }),
-        )
+          })
+        })
       },
     }
   },

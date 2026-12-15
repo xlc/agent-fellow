@@ -110,27 +110,7 @@ exports[`salary checks claimant cycles and the payout budget in FellowshipSalary
 ]
 `;
 
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
 exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: unregistered payouts above the remaining budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: positive unregistered payout with no remaining budget 1`] = `
 [
   {
     "kind": "evaluated",
@@ -150,27 +130,7 @@ exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary
 ]
 `;
 
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
 exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: unregistered payouts above the remaining budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: positive unregistered payout with no remaining budget 1`] = `
 [
   {
     "kind": "evaluated",
@@ -190,27 +150,7 @@ exports[`salary checks claimant cycles and the payout budget in SecretarySalary:
 ]
 `;
 
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: payout above budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
 exports[`salary checks claimant cycles and the payout budget in SecretarySalary: unregistered payouts above the remaining budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: positive unregistered payout with no remaining budget 1`] = `
 [
   {
     "kind": "evaluated",

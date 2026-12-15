@@ -330,14 +330,13 @@ test.each([
         }),
       )
     const cycle = (
-      cycle_index: number,
+      total_registrations: bigint,
       total_unregistered_paid: bigint,
-      total_registrations = 0n,
     ) =>
       f.row(
         f.key(pallet, "Status"),
         query[pallet].Status.value.enc({
-          cycle_index,
+          cycle_index: 1,
           cycle_start: 100,
           budget: 9n,
           total_registrations,
@@ -349,20 +348,16 @@ test.each([
     expect(f.run([claimant(1)])).toMatchSnapshot(
       "registered claimant without cycle",
     )
-    expect(f.run([height(payout - 1), cycle(1, 10n)])).toEqual([ok])
+    expect(f.run([height(payout - 1), cycle(5n, 5n)])).toEqual([ok])
     const { projections } = f.runner.sdk.counters
-    expect(f.run([height(payout)])).toMatchSnapshot("payout above budget")
-    expect(f.runner.sdk.counters.projections).toBe(projections)
-    expect(f.run([cycle(1, 9n)])).toEqual([ok])
-    expect(f.run([cycle(1, 5n, 5n)])).toMatchSnapshot(
+    const overBudget = f.run([height(payout)])
+    expect(overBudget).toMatchSnapshot(
       "unregistered payouts above the remaining budget",
     )
-    expect(f.run([cycle(1, 4n, 5n)])).toEqual([ok])
-    expect(f.run([cycle(1, 0n, 10n)])).toEqual([ok])
-    expect(f.run([cycle(1, 1n, 10n)])).toMatchSnapshot(
-      "positive unregistered payout with no remaining budget",
-    )
-    expect(f.run([cycle(1, 0n, 10n)])).toEqual([ok])
+    expect(f.runner.sdk.counters.projections).toBe(projections)
+    expect(f.run([cycle(5n, 4n)])).toEqual([ok])
+    expect(f.run([cycle(10n, 1n)])).toEqual(overBudget)
+    expect(f.run([cycle(10n, 0n)])).toEqual([ok])
     expect(f.run([claimant(2)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",

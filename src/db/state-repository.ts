@@ -591,13 +591,7 @@ export class StateRepository {
     return this.transaction(() => {
       const scanned = this.events.compact()
       const active = this.readCheckpoint().active
-      const pruned =
-        active &&
-        this.outliers.prune(
-          active.best.block.number,
-          active.finalized.number,
-          256,
-        )
+      const pruned = active && this.outliers.prune(active.finalized.number, 256)
       return scanned || Boolean(pruned)
     })
   }

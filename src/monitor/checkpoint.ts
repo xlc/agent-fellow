@@ -47,11 +47,11 @@ import { prepareStorage, type StorageUpdates } from "./transition.ts"
 async function classifyFindings(
   repo: StateRepository,
   ancestry: TargetAncestry,
-  previousFinality: number,
+  afterHeight: number,
   finality: number,
 ): Promise<EventBranch[]> {
   const changes = new Map<BlockRef["hash"], EventBranch>()
-  for (const finding of repo.provisionalFindings(previousFinality)) {
+  for (const finding of repo.provisionalFindings(afterHeight)) {
     const branch = !(await ancestry.contains(finding))
       ? "orphaned"
       : finding.number <= finality
@@ -574,7 +574,7 @@ export class MonitorTransitions {
       const eventBranches = await classifyFindings(
         repo,
         ancestry,
-        active.finalized.number,
+        anchor.block.number,
         active.finalized.number,
       )
       return () => {

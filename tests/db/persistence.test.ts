@@ -336,6 +336,57 @@ test("a window-width change leaves the alignment gap unscored and trains from it
   })
 })
 
+test("a long unfinalized jump cannot discard training samples on a shorter fork", () => {
+  const fixture = openFixture()
+  let { repo } = fixture
+  coldStart(repo, [], sizeModel)
+  const one = next(base, 2)
+  extendMonitor(repo, base, one, balanceChanges(1n, 3n))
+  function jump(anchor: BlockRef, target: BlockRef, finalized: BlockRef) {
+    repo.commitTransition({
+      expected: repo.readCheckpoint(),
+      best: head(target),
+      finalized,
+      anchor,
+      path: [edge(head(anchor), target, [], [], "net")],
+      changes: [],
+      results: [],
+    })
+    repo.compactFindings()
+  }
+  const distant = { ...next(one, 200), number: 199, parentHash: hash(199) }
+  jump(one, distant, base)
+  repo = fixture.reopen()
+  const two = next(one, 3)
+  repo.commitTransition({
+    expected: repo.readCheckpoint(),
+    best: head(two),
+    finalized: one,
+    anchor: one,
+    path: [edge(head(one), two, [])],
+    changes: [],
+    results: [],
+    eventBranches: [{ hash: one.hash, branch: "finalized" }],
+    balanceChanges: balanceChanges(5n),
+  })
+  expect(pending(repo).at(-1)).toMatchObject({
+    source: { hash: two.hash },
+    outlier: { scoringStart: 2, size: { cutoff: "1" } },
+  })
+
+  const settled = { ...distant, hash: hash(201) }
+  jump(two, settled, settled)
+  expect(
+    readDatabaseSnapshot(fixture.path, (db) =>
+      db
+        .query(
+          "SELECT (SELECT count(*) FROM outlier_blocks) AS blocks, (SELECT count(*) FROM outlier_windows) AS windows",
+        )
+        .get(),
+    ),
+  ).toEqual({ blocks: 0, windows: 0 })
+})
+
 test("compaction preserves a frozen model until finality rules out replacing its window", () => {
   const fixture = openFixture()
   let { repo } = fixture

@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   lte,
   ne,
@@ -242,19 +243,31 @@ export class OutlierHistory {
     return found
   }
 
-  prune(best: number, finalized: number, limit: number) {
-    const before = this.retainedFrom(best)
+  prune(finalized: number, limit: number) {
+    const active = this.policyAt(finalized)
+    if (!active) return false
+    // A shorter fork can still use any policy from the finalized head onward.
+    const policies = this.db
+      .select({ settings: outlierPolicies.settings })
+      .from(outlierPolicies)
+      .where(gte(outlierPolicies.start, active.start))
+      .all()
+    let horizon = recentBalanceBlocks
+    for (const { settings } of policies) {
+      if (settings && "windowBlocks" in settings)
+        horizon = Math.max(horizon, trainingHorizon(settings))
+    }
+    const before = finalized - horizon + 1
     if (before <= 1) return false
     const blocks = this.connection.native.run(
       `DELETE FROM outlier_blocks WHERE hash IN (
-        SELECT hash FROM outlier_blocks WHERE height < ?1
-          AND (height <= ?2 OR findings = '[]') ORDER BY height LIMIT ?3)`,
-      [before, finalized, limit],
+        SELECT hash FROM outlier_blocks WHERE height < ?1 ORDER BY height LIMIT ?2)`,
+      [before, limit],
     )
-    // A shorter replacement branch must reuse the same model while the window can still fork.
     const windows = this.connection.native.run(
-      "DELETE FROM outlier_windows WHERE start IN (SELECT start FROM outlier_windows WHERE end < ?1 AND end <= ?2 ORDER BY start LIMIT ?3)",
-      [before, finalized, limit],
+      `DELETE FROM outlier_windows WHERE start IN (
+        SELECT start FROM outlier_windows WHERE end < ?1 ORDER BY start LIMIT ?2)`,
+      [before, limit],
     )
     return blocks.changes === limit || windows.changes === limit
   }
@@ -269,25 +282,6 @@ export class OutlierHistory {
       .orderBy(desc(outlierPolicies.start))
       .limit(1)
       .get()
-  }
-
-  private retainedFrom(best: number) {
-    const policies = this.db
-      .select()
-      .from(outlierPolicies)
-      .orderBy(desc(outlierPolicies.start))
-      .limit(2)
-      .all()
-    let horizon = 0
-    for (const { settings } of policies) {
-      if (!settings) continue
-      const blocks =
-        "minimumDecrease" in settings
-          ? recentBalanceBlocks
-          : trainingHorizon(settings)
-      horizon = Math.max(horizon, blocks)
-    }
-    return Math.max(1, best - horizon + 1)
   }
 
   private windowAt(height: number) {

@@ -357,7 +357,17 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 
 Use a deployment-specific TypeScript configuration with verified chain identities and `dataDirectory: "/var/lib/agent-fellow"`. Place it at `/opt/agent-fellow/config.ts` in either deployment. Relative invariant and executable paths resolve under that directory. Run one service per data directory.
 
-**Compose.** Start the configured full nodes and wait for readiness. Set `AGENT_FELLOW_CONFIG` to the absolute host path of the owner configuration. The monitor service shares the private RPC network and stores its databases in the `agent-data` volume. Pass each enabled provider’s named environment variables to the `agent-fellow` service in a Compose override. For example, `environment: [SLACK_BOT_TOKEN]` passes the host’s bot token to the core. Include the override with a second `-f` on the Compose commands below.
+**Compose with a published image.** Copy [compose.pull.yaml](../deploy/compose.pull.yaml) to the remote host alongside `config.ts` and the optional `.env.agent-fellow`. Use synchronized RPC endpoints reachable from the container. Set `AGENT_FELLOW_CONFIG` or `AGENT_FELLOW_ENV_FILE` to use a different file. For a private package, authenticate Docker to GHCR with a token that has `read:packages` and access to the package.
+
+```sh
+docker compose -f compose.pull.yaml run --rm agent-fellow check
+docker compose -f compose.pull.yaml up -d
+docker compose -f compose.pull.yaml exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status --wait
+```
+
+CI publishes Linux amd64 and arm64 images to `ghcr.io/xlc/agent-fellow`. Compose checks GHCR for `latest` whenever you run `up`. After [backing up state](#back-up-and-restore-a-release), set `AGENT_FELLOW_IMAGE` to a digest reference to deploy that exact image.
+
+**Compose with the bundled full nodes.** Start the configured full nodes and wait for readiness. Set `AGENT_FELLOW_CONFIG` to the absolute host path of the owner configuration. The monitor service shares the private RPC network and stores its databases in the `agent-data` volume. Pass each enabled provider’s named environment variables to the `agent-fellow` service in a Compose override. For example, `environment: [SLACK_BOT_TOKEN]` passes the host’s bot token to the core. Include the override with a second `-f` on the Compose commands below.
 
 ```sh
 docker compose -f deploy/compose.yaml up -d --build agent-fellow

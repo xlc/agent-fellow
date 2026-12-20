@@ -1,5 +1,33 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`relay reserve backing retains a registrar deposit until its pending refund is paid: pending refund and proxy share a payer 1`] = `
+[
+  {
+    "details": {
+      "accounts": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "announcement": "0",
+          "held": "0",
+          "multisig": "0",
+          "pendingRefund": "30",
+          "proxy": "40",
+          "registration": "0",
+          "required": "70",
+          "reserved": "60",
+        },
+      ],
+      "count": 1,
+      "jointOnly": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
 exports[`relay MMR peaks match a straightforward postorder append simulation: unexpected non-peak node 1`] = `
 [
   {

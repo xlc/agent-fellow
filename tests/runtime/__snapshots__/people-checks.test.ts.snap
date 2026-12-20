@@ -1,5 +1,20 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`People asset holds distinguish nested reason variants: duplicate reason and zero amount 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+]
+`;
+
 exports[`identity checks reconcile sub-accounts and username owners through changes: missing reverse sub-account and username assignments 1`] = `
 [
   {
@@ -62,6 +77,34 @@ exports[`identity registrations keep judgements ordered and reserve their deposi
     "kind": "evaluated",
     "message": "Expected 0n, received 1n",
     "status": "error",
+  },
+]
+`;
+
+exports[`identity registrations keep judgements ordered and reserve their deposits and fees: sub-account deposit remains after registration removal 1`] = `
+[
+  {
+    "details": {
+      "accounts": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "fees": "0",
+          "identity": "0",
+          "required": "15",
+          "reserved": "0",
+          "subs": "15",
+        },
+      ],
+      "count": 1,
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
   },
 ]
 `;

@@ -153,6 +153,9 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
         })
       return row(key("System", "Account", address(id)), value)
     },
+    reserved(id: number, reserved: bigint) {
+      return this.account(id, [1, 0, 0, { reserved }])
+    },
     validators: row(
       key("Session", "Validators"),
       query.Session.Validators.value.enc([address(1), address(2)]),
@@ -162,35 +165,6 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
       return row(
         key("Session", "DisabledValidators"),
         query.Session.DisabledValidators.value.enc(values),
-      )
-    },
-    asset(
-      id: number,
-      accounts: number,
-      sufficients: number,
-      destroying = false,
-      pallet = "Assets",
-    ) {
-      const owner = address(id)
-      return row(
-        key(pallet, "Asset", id),
-        query.Assets.Asset.value.enc({
-          owner,
-          issuer: owner,
-          admin: owner,
-          freezer: owner,
-          supply: BigInt(accounts),
-          deposit: 0n,
-          min_balance: 1n,
-          is_sufficient: true,
-          accounts,
-          sufficients,
-          approvals: 0,
-          status: {
-            type: destroying ? "Destroying" : "Live",
-            value: undefined,
-          },
-        }),
       )
     },
     expectOk(rows: StorageChange[], target?: RuntimeContext) {
@@ -239,3 +213,45 @@ export const poolReason = {
   type: "NominationPools",
   value: { type: "PoolMinBalance", value: undefined },
 } as const
+
+export function location(parents: number) {
+  return { parents, interior: { type: "Here", value: undefined } } as const
+}
+
+export const wrappedReason = {
+  type: "Coinage",
+  value: { type: "Wrapped", value: undefined },
+} as const
+
+export function proxyGrant<T extends "Any" | "NonTransfer" | "CancelProxy">(
+  delegate: string,
+  type: T,
+  delay = 0,
+) {
+  return { delegate, proxy_type: { type, value: undefined }, delay }
+}
+
+export function assetDetails(
+  owner: string,
+  accounts = 0,
+  sufficients = accounts,
+  destroying = false,
+) {
+  return {
+    owner,
+    issuer: owner,
+    admin: owner,
+    freezer: owner,
+    supply: BigInt(accounts),
+    deposit: 0n,
+    min_balance: 1n,
+    is_sufficient: true,
+    accounts,
+    sufficients,
+    approvals: 0,
+    status: {
+      type: destroying ? ("Destroying" as const) : ("Live" as const),
+      value: undefined,
+    },
+  }
+}

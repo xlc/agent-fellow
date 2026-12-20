@@ -79,13 +79,17 @@ import {
 import { fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import {
+  assetDetails,
   type FixtureAccount,
   fixture,
+  proxyGrant as grant,
+  location,
   ok,
   poolReason,
   remove,
   runtimes,
   sessionReason,
+  wrappedReason,
 } from "./polkadot-fixture.ts"
 
 test("reference runtimes select the expected shared checks", async () => {
@@ -400,24 +404,18 @@ test.each([assetHubGenesis, peopleGenesis] as const)(
     const { query: hubQuery } = await getTypedCodecs(assetHub)
     const { query: peopleQuery } = await getTypedCodecs(people)
     const query = hub ? hubQuery : peopleQuery
-    const asset = hub
-      ? 1
-      : { parents: 0, interior: { type: "Here", value: undefined } }
+    const asset = hub ? 1 : location(0)
     const owner = f.address(1)
     const holds = f.key("AssetsHolder", "Holds", asset, owner)
     const total = f.key("AssetsHolder", "BalancesOnHold", asset, owner)
     const account = f.key("Assets", "Account", asset, owner)
-    const coinage = {
-      type: "Coinage",
-      value: { type: "Wrapped", value: undefined },
-    } as const
     const encodedHolds = (amounts: readonly bigint[]) =>
       hub
         ? hubQuery.AssetsHolder.Holds.value.enc(
             amounts.map((amount) => ({ id: sessionReason, amount })),
           )
         : peopleQuery.AssetsHolder.Holds.value.enc(
-            amounts.map((amount) => ({ id: coinage, amount })),
+            amounts.map((amount) => ({ id: wrappedReason, amount })),
           )
     const accountValue = query.Assets.Account.value.enc({
       balance: 1n,
@@ -466,167 +464,111 @@ test.each([assetHubGenesis, peopleGenesis] as const)(
   async (genesis) => {
     using f = await fixture(genesis, { assetConversionPools })
     const { query } = await getTypedCodecs(assetHub)
-    const location = (parents: number) => ({
-      parents,
-      interior: { type: "Here", value: undefined },
-    })
-    const key = (store: "Pools" | "PoolFees", left: number, right: number) =>
-      f.key("AssetConversion", store, [location(left), location(right)])
-    const pool = (left: number, right: number, id: number | null) =>
-      f.row(
-        key("Pools", left, right),
-        id === null ? null : query.AssetConversion.Pools.value.enc(id),
-      )
-    const fee = (left: number, right: number, value: number | null) =>
-      f.row(
-        key("PoolFees", left, right),
-        value === null ? null : query.AssetConversion.PoolFees.value.enc(value),
-      )
-    const next = (id: number | null) =>
-      f.row(
-        f.key("AssetConversion", "NextPoolAssetId"),
-        id === null
-          ? null
-          : query.AssetConversion.NextPoolAssetId.value.enc(id),
-      )
+    const write = f.rows(query)
+    const pool = (right: number, id: number) =>
+      write("AssetConversion", "Pools", [[location(0), location(right)]], id)
+    const fee = write(
+      "AssetConversion",
+      "PoolFees",
+      [[location(0), location(3)]],
+      1,
+    )
+    const next = (id: number) =>
+      write("AssetConversion", "NextPoolAssetId", [], id)
+    const lp = (id: number) =>
+      write("PoolAssets", "Asset", [id], assetDetails(f.address(id), 1))
+    const invalid = pool(0, 8)
+    const first = pool(1, 8)
+    const second = pool(2, 3)
     f.expectOk([f.ready])
-    expect(
-      f.run([
-        pool(0, 0, 8),
-        pool(0, 1, 8),
-        pool(0, 2, 3),
-        fee(0, 3, 1),
-        next(8),
-      ]),
-    ).toMatchSnapshot(
+    expect(f.run([invalid, first, second, fee, next(8)])).toMatchSnapshot(
       "duplicate asset, same-asset pair, missing assets, stale fee, and next id",
     )
-    f.expectOk([
-      pool(0, 0, null),
-      fee(0, 3, null),
-      f.asset(8, 1, 1, false, "PoolAssets"),
-      f.asset(3, 1, 1, false, "PoolAssets"),
-      next(9),
-    ])
+    f.expectOk([remove(invalid), remove(fee), lp(8), lp(3), next(9)])
     const { projections } = f.runner.sdk.counters
     expect(f.run([next(8)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
     })
     expect(f.runner.sdk.counters.projections).toBe(projections)
-    f.expectOk([pool(0, 1, null), next(4)])
-    f.expectOk([pool(0, 2, null), next(null)])
+    f.expectOk([remove(first), next(4)])
+    f.expectOk([remove(second), remove(next(4))])
   },
 )
 
-const localAsset = { parents: 0, interior: { type: "Here", value: undefined } }
-
 test.each([
-  [assetHubGenesis, "Assets", 1, assetHubLedgers.assetLedger],
-  [assetHubGenesis, "PoolAssets", 1, assetHubLedgers.poolAssetLedger],
-  [
-    assetHubGenesis,
-    "ForeignAssets",
-    localAsset,
-    assetHubLedgers.foreignAssetLedger,
-  ],
-  [peopleGenesis, "Assets", localAsset, peopleLedgers.assetLedger],
-  [peopleGenesis, "PoolAssets", 1, peopleLedgers.poolAssetLedger],
+  [assetHubGenesis, assetHub, assetHubLedgers],
+  [peopleGenesis, people, peopleLedgers],
 ] as const)(
-  "asset ledgers reconcile counters, supply and references on %s %s",
-  async (genesis, pallet, id, assetLedger) => {
-    using f = await fixture(genesis, { assetLedger })
-    const { query } = await getTypedCodecs(assetHub)
+  "asset ledgers reconcile counters, supply and references independently on %s",
+  async (genesis, descriptor, checks) => {
+    using f = await fixture(genesis, checks)
+    const { query } = await getTypedCodecs(descriptor)
+    const write = f.rows(query)
     const owner = f.address(1)
-    const spender = f.address(2)
-    const asset = (
-      supply: bigint,
-      accounts: number,
-      sufficients: number,
-      approvals: number,
-      destroying = false,
-    ) =>
-      f.row(
-        f.key(pallet, "Asset", id),
-        query.Assets.Asset.value.enc({
-          owner,
-          issuer: owner,
-          admin: owner,
-          freezer: owner,
-          supply,
-          accounts,
-          sufficients,
-          approvals,
-          deposit: 0n,
-          min_balance: 1n,
-          is_sufficient: true,
-          status: {
-            type: destroying ? "Destroying" : "Live",
-            value: undefined,
-          },
-        }),
-      )
-    const child = (
-      entry: string,
-      value: Uint8Array | null,
-      ...args: unknown[]
-    ) => f.row(f.key(pallet, entry, id, ...args), value)
-    const account = child(
-      "Account",
-      query.Assets.Account.value.enc({
-        balance: 4n,
-        status: { type: "Liquid", value: undefined },
-        reason: { type: "Sufficient", value: undefined },
+    const key: [number] | [ReturnType<typeof location>] =
+      genesis === assetHubGenesis ? [1] : [location(0)]
+    const balance = 4n
+    const held = 2n
+    const asset = {
+      ...assetDetails(owner, 1),
+      supply: balance + held,
+      approvals: 1,
+    }
+    const account = {
+      balance,
+      status: { type: "Liquid", value: undefined },
+      reason: { type: "Sufficient", value: undefined },
+    } as const
+    const children = [
+      write("Assets", "Account", [...key, owner], account),
+      write("Assets", "Approvals", [...key, owner, f.address(2)], {
+        amount: 1n,
+        deposit: 0n,
       }),
-      owner,
-    )
-    const approval = child(
-      "Approvals",
-      query.Assets.Approvals.value.enc({ amount: 1n, deposit: 0n }),
-      owner,
-      spender,
-    )
-    const metadata = child(
-      "Metadata",
-      query.Assets.Metadata.value.enc({
+      write("Assets", "Metadata", key, {
         deposit: 0n,
         name: new Uint8Array(),
         symbol: new Uint8Array(),
         decimals: 1,
         is_frozen: false,
       }),
-    )
-    const reserves = child("Reserves", query.Assets.Reserves.value.enc([]))
-    const held = pallet === "Assets" ? 2n : 0n
-    const heldRows =
-      held === 0n
-        ? []
-        : [
-            f.row(
-              f.key("AssetsHolder", "BalancesOnHold", id, owner),
-              query.AssetsHolder.BalancesOnHold.value.enc(held),
-            ),
-          ]
-    const children = [account, approval, metadata, reserves, ...heldRows]
-    f.expectOk([f.ready])
-    expect(f.run(children)).toMatchSnapshot(
-      "orphan account, approval, metadata, and reserves",
-    )
-    f.expectOk([asset(4n + held, 1, 1, 1)])
+      write("Assets", "Reserves", key, []),
+      write("AssetsHolder", "BalancesOnHold", [...key, owner], held),
+    ]
+    const pool = write("PoolAssets", "Account", [1, owner], account)
+    const orphans = [f.ready, ...children, pool]
+    const repairs = [
+      write("PoolAssets", "Asset", [1], {
+        ...assetDetails(owner, 1),
+        supply: balance,
+      }),
+    ]
+    if (genesis === assetHubGenesis) {
+      const hub = f.rows((await getTypedCodecs(assetHub)).query)
+      orphans.push(hub("ForeignAssets", "Reserves", [location(0)], []))
+      repairs.push(
+        hub("ForeignAssets", "Asset", [location(0)], assetDetails(owner)),
+      )
+    }
+    expect(f.run(orphans)).toMatchSnapshot("orphan rows in each ledger")
+    const record = (changes: Partial<typeof asset> = {}) =>
+      write("Assets", "Asset", key, { ...asset, ...changes })
+    f.expectOk([record(), ...repairs])
     for (const invalid of [
-      asset(3n + held, 1, 1, 1),
-      asset(4n + held, 2, 1, 1),
-      asset(4n + held, 1, 0, 1),
-      asset(4n + held, 1, 1, 0),
+      { supply: asset.supply - 1n },
+      { accounts: 2 },
+      { sufficients: 0 },
+      { approvals: 0 },
     ]) {
-      expect(f.run([invalid])[0]).toMatchObject({
+      expect(f.run([record(invalid)])[0]).toMatchObject({
         kind: "evaluated",
         status: "error",
       })
     }
-    f.expectOk([asset(0n, 0, 0, 0, true)])
+    f.expectOk([write("Assets", "Asset", key, assetDetails(owner, 0, 0, true))])
     f.expectOk(children.map(remove))
-    f.expectOk([asset(0n, 0, 0, 0)])
+    f.expectOk([write("Assets", "Asset", key, assetDetails(owner))])
   },
 )
 
@@ -757,10 +699,7 @@ test.each([
     const { query: hub } = await getTypedCodecs(assetHub)
     const { query: councils } = await getTypedCodecs(collectives)
     const treasury = hub.Treasury
-    const here = {
-      parents: 0,
-      interior: { type: "Here", value: undefined },
-    } as const
+    const here = location(0)
     const counter = (next: number) =>
       f.row(f.key(pallet, "SpendCount"), treasury.SpendCount.value.enc(next))
     const proposal = f.row(
@@ -997,6 +936,8 @@ test.each([
   },
 )
 
+const here = { type: "V5", value: location(0) } as const
+
 test.each([
   [assetHubGenesis, "PolkadotXcm", parachainXcm],
   [relayGenesis, "XcmPallet", relayXcm],
@@ -1008,10 +949,7 @@ test.each([
       pallet === "XcmPallet"
         ? (await getTypedCodecs(relay)).query.XcmPallet
         : (await getTypedCodecs(assetHub)).query.PolkadotXcm
-    const here = {
-      type: "V5",
-      value: { parents: 0, interior: { type: "Here", value: undefined } },
-    } as const
+
     const counter = (next: bigint) =>
       f.row(f.key(pallet, "QueryCounter"), xcm.QueryCounter.value.enc(next))
     const queryRow = (id: bigint) =>
@@ -1089,10 +1027,7 @@ test("XCM aliases and bridge fees enforce the reviewed parachain runtime bounds"
   })
   const { query } = await getTypedCodecs(assetHub)
   const write = f.rows(query)
-  const here = {
-    type: "V5",
-    value: { parents: 0, interior: { type: "Here", value: undefined } },
-  } as const
+
   const aliases = (count: number) =>
     write("PolkadotXcm", "AuthorizedAliases", [here], {
       aliasers: Array.from({ length: count }, (_, parents) => ({
@@ -1195,15 +1130,6 @@ test.each(runtimes)(
     const a = f.address(1)
     const b = f.address(2)
     const c = f.address(3)
-    const grant = (
-      delegate: string,
-      type: "NonTransfer" | "CancelProxy",
-      delay = 0,
-    ) => ({
-      delegate,
-      proxy_type: { type, value: undefined },
-      delay,
-    })
     const proxies = (...grants: ReturnType<typeof grant>[]) =>
       write("Proxy", "Proxies", [a], [grants, 4n])
     const announcement = write(
@@ -1219,8 +1145,6 @@ test.each(runtimes)(
         depositor: b,
         approvals,
       })
-    const reserve = (id: number, reserved: bigint) =>
-      f.account(id, [1, 0, 0, { reserved }])
     f.expectOk([f.ready])
     expect(
       f.run([
@@ -1230,10 +1154,10 @@ test.each(runtimes)(
           grant(b, "NonTransfer"),
         ),
         announcement,
-        reserve(1, 8n),
+        f.reserved(1, 8n),
         multisig(relayGenesis, [c, c, a]),
         multisig(assetHubGenesis, [a, b]),
-        reserve(2, 9n),
+        f.reserved(2, 9n),
       ]),
     ).toMatchSnapshot(
       "wrong ordering, missing approvals and combined deposits above reserves",
@@ -1244,15 +1168,15 @@ test.each(runtimes)(
         grant(b, "NonTransfer", 1),
         grant(b, "CancelProxy"),
       ),
-      reserve(1, 9n),
+      f.reserved(1, 9n),
       multisig(relayGenesis, [a, b, c]),
-      reserve(2, 10n),
+      f.reserved(2, 10n),
     ])
     f.expectOk([
       remove(announcement),
-      reserve(1, 4n),
+      f.reserved(1, 4n),
       remove(multisig(relayGenesis, [])),
-      reserve(2, 5n),
+      f.reserved(2, 5n),
     ])
   },
 )
@@ -1279,12 +1203,11 @@ test("Aura slots and collator deposits agree with timestamp and balances", async
     [],
     [{ who: f.address(1), deposit: 7n }],
   )
-  const reserve = (reserved: bigint) => f.account(1, [1, 0, 0, { reserved }])
   f.expectOk([f.ready, slot(1n)])
   expect(
-    f.run([stamp(2n * duration + 1n), candidate, reserve(6n)]),
+    f.run([stamp(2n * duration + 1n), candidate, f.reserved(1, 6n)]),
   ).toMatchSnapshot("mismatched slot and reservation")
-  f.expectOk([slot(2n), reserve(7n)])
+  f.expectOk([slot(2n), f.reserved(1, 7n)])
   expect(f.run([f.account(1, null)])[1]).toMatchSnapshot(
     "candidate account removed",
   )

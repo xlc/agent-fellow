@@ -7,16 +7,17 @@ import {
   callIdentity,
   type ReferendumCandidate,
 } from "../../src/governance/referenda.ts"
+import { retention, voter } from "./fixtures.ts"
 
-const account = "1682A5hxfiS1Kn1jrUnMYv14T9EuEnsgnBbujGfYbeEbSK3w"
+const { index } = retention
 function event(type: string, name: string, value?: unknown) {
   return { type, value: { type: name, value } }
 }
 const outer = event("System", "ExtrinsicSuccess")
 const proxy = event("Proxy", "ProxyExecuted", { result: { success: true } })
 const vote = event("FellowshipCollective", "Voted", {
-  who: account,
-  poll: 703,
+  who: voter,
+  poll: index,
   vote: { type: "Aye", value: 1 },
 })
 
@@ -24,21 +25,21 @@ const signal = AbortSignal.timeout(30000)
 function unexpected(): never {
   throw new Error("Unexpected storage read")
 }
-function voteReceipt(events: RuntimeEvent[], who = account) {
+function voteReceipt(events: RuntimeEvent[], who = voter) {
   return fellowshipReceipt(
     events,
-    { kind: "vote", account: who, index: 703, vote: "aye" },
+    { kind: "vote", account: who, index, vote: "aye" },
     unexpected,
     signal,
   )
 }
 
 test("attributes a single recorded vote to the matching account in either address format", async () => {
-  for (const expected of [account, toHex(AccountId().enc(account))]) {
+  for (const expected of [voter, toHex(AccountId().enc(voter))]) {
     expect(await voteReceipt([vote, proxy, outer], expected)).toEqual({
       outer: "ok",
       proxy: "ok",
-      operation: { kind: "vote", account: expected, index: 703, vote: "aye" },
+      operation: { kind: "vote", account: expected, index, vote: "aye" },
       referendum: null,
     })
   }
@@ -72,81 +73,52 @@ test("keeps ambiguous events unresolved and distinguishes inner and outer errors
 })
 
 test("submission recovery reads the emitted poll at inclusion for its complete proposal terms", async () => {
-  const call =
-    "0x3f030c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e0100"
+  const { track, origin, enactment, call } = retention
   const { hash, length } = callIdentity(call)
   const poll: ReferendumCandidate = {
-    index: 703,
-    track: 11,
-    origin: "0x3e09",
-    enactment: { kind: "after", blocks: 100 },
+    index,
+    track,
+    origin,
+    enactment,
     call: { kind: "inline", bytes: call },
   }
   const expected = {
     kind: "submit",
     callHash: hash,
     length,
-    track: 11,
-    origin: poll.origin,
-    enactment: poll.enactment,
+    track,
+    origin,
+    enactment,
   } as const
-  const submitted = event("FellowshipReferenda", "Submitted", {
-    index: 703,
-    track: 11,
-    proposal: { type: "Inline", value: fromHex(call) },
-  })
+  const submission = (proposal: unknown) =>
+    event("FellowshipReferenda", "Submitted", { index, track, proposal })
+  const submitted = submission({ type: "Inline", value: fromHex(call) })
   const storage = async () => ({
     preimage: unexpected,
-    referendum: async (index: number) => {
-      expect(index).toBe(703)
+    referendum: async (requested: number) => {
+      expect(requested).toBe(index)
       return poll
     },
   })
-  const events = [submitted, proxy, outer]
-  expect(
-    await fellowshipReceipt(events, expected, storage, signal),
-  ).toMatchObject({ operation: expected, referendum: 703 })
-  const other = event("FellowshipReferenda", "Submitted", {
-    index: 703,
-    track: 11,
-    proposal: { type: "Inline", value: fromHex("0x0103") },
+  const receipt = (events: RuntimeEvent[], read = storage) =>
+    fellowshipReceipt(events, expected, read, signal)
+  expect(await receipt([submitted, proxy, outer])).toMatchObject({
+    operation: expected,
+    referendum: index,
   })
+  const other = submission({ type: "Inline", value: fromHex("0x0103") })
   expect(
-    (
-      await fellowshipReceipt(
-        [other, proxy, outer],
-        expected,
-        unexpected,
-        signal,
-      )
-    ).operation,
+    (await receipt([other, proxy, outer], unexpected)).operation,
   ).toBeNull()
-  events[0] = event("FellowshipReferenda", "Submitted", {
-    index: 703,
-    track: 11,
-    proposal: { type: "Lookup", value: { hash, len: length } },
-  })
+  const lookup = submission({ type: "Lookup", value: { hash, len: length } })
+  const events = [lookup, proxy, outer]
   poll.call = { kind: "lookup", hash, length }
-  expect(
-    (await fellowshipReceipt(events, expected, storage, signal)).operation,
-  ).toEqual(expected)
+  expect((await receipt(events)).operation).toEqual(expected)
   poll.enactment = { kind: "after", blocks: 42 }
+  expect((await receipt(events)).operation).not.toEqual(expected)
+  expect((await receipt([submitted, outer], unexpected)).proxy).toBeNull()
   expect(
-    (await fellowshipReceipt(events, expected, storage, signal)).operation,
-  ).not.toEqual(expected)
-  expect(
-    (await fellowshipReceipt([submitted, outer], expected, unexpected, signal))
-      .proxy,
-  ).toBeNull()
-  expect(
-    (
-      await fellowshipReceipt(
-        [...events, submitted],
-        expected,
-        unexpected,
-        signal,
-      )
-    ).referendum,
+    (await receipt([...events, submitted], unexpected)).referendum,
   ).toBeNull()
 })
 

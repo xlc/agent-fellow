@@ -42,7 +42,11 @@ import {
   monitorReplayFixture,
   otherGenesis,
 } from "../fixtures/monitor-replay.ts"
-import { proposal as ownerProposal, pauseConfig } from "../fixtures/pause.ts"
+import {
+  inlineView,
+  proposal as ownerProposal,
+  pauseConfig,
+} from "../fixtures/pause.ts"
 import { loopback } from "../fixtures/service-rpc.ts"
 
 const fixture = monitorReplayFixture()
@@ -645,21 +649,7 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
   const { claim } = readyClaim
   let fresh = true
   const view: GovernanceView = {
-    genesis: otherGenesis,
-    blockHash: otherGenesis,
-    async *pages() {
-      yield {
-        kind: "ongoing",
-        rows: [
-          {
-            ...proposal,
-            index: 7,
-            call: { kind: "inline", bytes: proposal.call },
-          },
-        ],
-      }
-      yield { kind: "complete", blockHash: otherGenesis }
-    },
+    ...inlineView(proposal, otherGenesis, 7),
     async poll(index, terms, account) {
       expect([index, terms, account]).toEqual([7, proposal, member])
       return {
@@ -668,9 +658,6 @@ test("the dispatcher pins the matching poll before voting and withholds stale pr
         needsDecisionDeposit: true,
         vote: null,
       }
-    },
-    async preimage() {
-      throw new Error("Unexpected preimage read")
     },
   }
   const target: VerifiedTarget = {
@@ -751,36 +738,7 @@ test("dry run exports each current unsigned step without using signing or broadc
   const lines: string[] = []
   let fresh = true
   let invalidatePreparation = true
-  let poll = false
-  const view: GovernanceView = {
-    genesis: otherGenesis,
-    blockHash: otherGenesis,
-    async *pages() {
-      if (poll)
-        yield {
-          kind: "ongoing",
-          rows: [
-            {
-              ...proposal,
-              index: 7,
-              call: { kind: "inline", bytes: proposal.call },
-            },
-          ],
-        }
-      yield { kind: "complete", blockHash: otherGenesis }
-    },
-    async poll() {
-      return {
-        kind: "ongoing",
-        votable: true,
-        needsDecisionDeposit: false,
-        vote: null,
-      }
-    },
-    async preimage() {
-      throw new Error("Unexpected preimage read")
-    },
-  }
+  const view = inlineView(proposal, otherGenesis, null)
   const target: VerifiedTarget = {
     genesis: otherGenesis,
     get signing(): never {
@@ -856,7 +814,7 @@ test("dry run exports each current unsigned step without using signing or broadc
   })
   await next()
   expect(lines).toHaveLength(1)
-  poll = true
+  view.index = 7
   await next()
   expect(core.native.query("SELECT id FROM attempts").all()).toEqual([])
 

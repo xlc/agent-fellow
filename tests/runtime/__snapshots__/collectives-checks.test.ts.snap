@@ -1,67 +1,93 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`collective rank counts and both index directions agree for FellowshipCollective: unindexed member and absent cumulative rank counts 1`] = `
+exports[`referendum alarms address their own instance and ID across rescheduling: signed nudge 1`] = `
+[
+  {
+    "details": {
+      "count": 1,
+      "referenda": [
+        {
+          "index": 7,
+          "pallet": "FellowshipReferenda",
+        },
+      ],
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+]
+`;
+
+exports[`referendum alarms address their own instance and ID across rescheduling: wrong instance and index 1`] = `
+[
+  {
+    "details": {
+      "count": 2,
+      "referenda": [
+        {
+          "index": 7,
+          "pallet": "FellowshipReferenda",
+        },
+        {
+          "index": 7,
+          "pallet": "AmbassadorReferenda",
+        },
+      ],
+      "truncated": false,
+    },
+    "kind": "evaluated",
+    "message": "Expected 0, received 2",
+    "status": "error",
+  },
+]
+`;
+
+exports[`rank counts and both index directions stay local to each collective: unindexed members and absent cumulative rank counts 1`] = `
 [
   {
     "kind": "evaluated",
     "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
     "status": "error",
   },
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 0, incompleteMembers: 1, missingIndex: 0, invalidIndex: 0 }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
 ]
 `;
 
-exports[`collective rank counts and both index directions agree for FellowshipCollective: incorrect count and index above member rank 1`] = `
+exports[`rank counts and both index directions stay local to each collective: incorrect counts and index above member rank 1`] = `
 [
   {
     "kind": "evaluated",
     "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
     "status": "error",
   },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for AmbassadorCollective: unindexed member and absent cumulative rank counts 1`] = `
-[
   {
     "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 1, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }",
     "status": "error",
   },
 ]
 `;
 
-exports[`collective rank counts and both index directions agree for AmbassadorCollective: incorrect count and index above member rank 1`] = `
+exports[`core evidence requires a member in the same instance and uses the relay clock: evidence in the wrong instance 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
-    "status": "error",
+    "status": "ok",
   },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for SecretaryCollective: unindexed member and absent cumulative rank counts 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 2, incorrectIndexCounts: 1, incompleteMembers: 2, missingIndex: 0, invalidIndex: 0 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`collective rank counts and both index directions agree for SecretaryCollective: incorrect count and index above member rank 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { incorrectRankCounts: 0, incorrectIndexCounts: 0, incompleteMembers: 0, missingIndex: 0, invalidIndex: 0 }, received { incorrectRankCounts: 1, incorrectIndexCounts: 2, incompleteMembers: 1, missingIndex: 1, invalidIndex: 2 }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in FellowshipCore: evidence without a member 1`] = `
-[
   {
     "kind": "evaluated",
     "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
@@ -70,38 +96,67 @@ exports[`core members reconcile evidence and block clocks in FellowshipCore: evi
 ]
 `;
 
-exports[`core members reconcile evidence and block clocks in FellowshipCore: promotion after the current block 1`] = `
+exports[`core evidence requires a member in the same instance and uses the relay clock: promotion after the current block 1`] = `
 [
   {
     "kind": "evaluated",
     "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
     "status": "error",
   },
-]
-`;
-
-exports[`core members reconcile evidence and block clocks in AmbassadorCore: evidence without a member 1`] = `
-[
   {
     "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 1, memberHistoryWithinBlock: true }",
-    "status": "error",
+    "status": "ok",
   },
 ]
 `;
 
-exports[`core members reconcile evidence and block clocks in AmbassadorCore: promotion after the current block 1`] = `
+exports[`salary claimants and payout budgets are scoped to their own cycles: another instance's cycle cannot cover a claimant 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { evidenceWithoutMembers: 0, memberHistoryWithinBlock: true }, received { evidenceWithoutMembers: 0, memberHistoryWithinBlock: false }",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
     "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
   },
 ]
 `;
 
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: registered claimant without cycle 1`] = `
+exports[`salary claimants and payout budgets are scoped to their own cycles: unregistered payouts above the remaining budget 1`] = `
 [
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`salary claimants and payout budgets are scoped to their own cycles: future and missing cycles 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
   {
     "kind": "evaluated",
     "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
@@ -110,58 +165,12 @@ exports[`salary checks claimant cycles and the payout budget in FellowshipSalary
 ]
 `;
 
-exports[`salary checks claimant cycles and the payout budget in FellowshipSalary: unregistered payouts above the remaining budget 1`] = `
+exports[`votes require the matching referendum even when the other collective uses the same ID: missing Ambassador poll 1`] = `
 [
   {
     "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
+    "status": "ok",
   },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: registered claimant without cycle 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in AmbassadorSalary: unregistered payouts above the remaining budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: registered claimant without cycle 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: false, payoutsWithinBudget: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`salary checks claimant cycles and the payout budget in SecretarySalary: unregistered payouts above the remaining budget 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { claimantsWithinCycle: true, payoutsWithinBudget: true }, received { claimantsWithinCycle: true, payoutsWithinBudget: false }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`votes in FellowshipCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
-[
   {
     "kind": "evaluated",
     "message": "Expected 0, received 1",
@@ -170,9 +179,40 @@ exports[`votes in FellowshipCollective resolve to the correct referendum instanc
 ]
 `;
 
-exports[`votes in AmbassadorCollective resolve to the correct referendum instance: referendum only exists in another instance 1`] = `
+exports[`votes require the matching referendum even when the other collective uses the same ID: missing Fellowship poll 1`] = `
 [
   {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`Collectives candidate and proxy deposits share the payer's native reserves until release: combined deposits exceed reserves 1`] = `
+[
+  {
+    "details": {
+      "accounts": [
+        {
+          "account": "12KM5KYi2fBdRoijHVrpPx71buoU5bG8Yq7rVpEG7nrUG6f",
+          "announcement": "0",
+          "collator": "76",
+          "held": "0",
+          "multisig": "0",
+          "proxy": "25",
+          "required": "101",
+          "reserved": "100",
+        },
+      ],
+      "count": 1,
+      "jointOnly": 1,
+      "truncated": false,
+    },
     "kind": "evaluated",
     "message": "Expected 0, received 1",
     "status": "error",

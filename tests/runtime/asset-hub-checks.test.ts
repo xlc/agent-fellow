@@ -52,9 +52,12 @@ import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StorageChange } from "../../src/chain/source.ts"
 import { convictionVotingLockId } from "../fixtures/asset-hub.ts"
 import {
+  assetDetails,
   fixture,
+  location,
   ok,
   poolReason,
+  proxyGrant,
   remove,
   sessionReason,
 } from "./polkadot-fixture.ts"
@@ -173,171 +176,126 @@ test("Asset Hub freezer totals equal the maximum and clear with their records", 
   }
 })
 
-test.each([
-  {
-    pallet: "Nfts",
-    collection: "Collection",
-    item: "Item",
-    index: "CollectionAccount",
-    check: nftOwnership,
-  },
-  {
-    pallet: "Uniques",
-    collection: "Class",
-    item: "Asset",
-    index: "ClassAccount",
-    check: uniquesOwnership,
-  },
-] as const)(
-  "NFT ownership follows collection, item, and index changes in $pallet",
-  async (layout) => {
-    using f = await fixture(assetHubGenesis, { ownership: layout.check })
-    const first = f.address(1)
-    const second = f.address(2)
-    const row = (entry: string, value: Uint8Array | null, ...args: unknown[]) =>
-      f.row(f.key(layout.pallet, entry, ...args), value)
-    const collection = (items: number) =>
-      row(
-        layout.collection,
-        layout.pallet === "Nfts"
-          ? query.Nfts.Collection.value.enc({
-              owner: first,
-              owner_deposit: 0n,
-              items,
-              item_configs: 0,
-              item_metadatas: 0,
-              attributes: 0,
-            })
-          : query.Uniques.Class.value.enc({
-              owner: first,
-              issuer: first,
-              admin: first,
-              freezer: first,
-              total_deposit: 0n,
-              free_holding: false,
-              items,
-              item_metadatas: 0,
-              attributes: 0,
-              is_frozen: false,
-            }),
-        1,
-      )
-    const item = (owner: string) =>
-      row(
-        layout.item,
-        layout.pallet === "Nfts"
-          ? query.Nfts.Item.value.enc({
-              owner,
-              approvals: [],
-              deposit: { account: first, amount: 0n },
-            })
-          : query.Uniques.Asset.value.enc({
-              owner,
-              approved: undefined,
-              is_frozen: false,
-              deposit: 0n,
-            }),
-        1,
-        3,
-      )
-    const itemIndex = (owner: string, present: boolean) =>
-      row("Account", present ? new Uint8Array() : null, owner, 1, 3)
-    const collectionIndex = (owner: string, present: boolean) =>
-      row(layout.index, present ? new Uint8Array() : null, owner, 1)
-    const nftDetails =
-      layout.pallet === "Nfts"
-        ? [
-            row(
-              "CollectionMetadataOf",
-              query.Nfts.CollectionMetadataOf.value.enc({
-                deposit: 0n,
-                data: new Uint8Array(),
-              }),
-              1,
-            ),
-            row(
-              "CollectionConfigOf",
-              query.Nfts.CollectionConfigOf.value.enc({
-                settings: 0n,
-                max_supply: undefined,
-                mint_settings: {
-                  mint_type: { type: "Issuer", value: undefined },
-                  price: undefined,
-                  start_block: undefined,
-                  end_block: undefined,
-                  default_item_settings: 0n,
-                },
-              }),
-              1,
-            ),
-          ]
-        : []
-    expect(f.run([f.ready, item(first), ...nftDetails])).toMatchSnapshot(
-      "item without a collection or ownership index",
-    )
-    expect(
-      f.run([
-        collection(0),
-        collectionIndex(second, true),
-        itemIndex(second, true),
-      ]),
-    ).toMatchSnapshot("wrong counters and owners")
-    f.expectOk([
-      collection(1),
-      collectionIndex(second, false),
-      collectionIndex(first, true),
-      item(second),
-    ])
-    f.expectOk([
-      row(layout.item, null, 1, 3),
-      itemIndex(second, false),
+test("Nfts and Uniques track independent ownership for identical collection and item IDs", async () => {
+  using f = await fixture(assetHubGenesis, { nftOwnership, uniquesOwnership })
+  const write = f.rows(query)
+  const owner = f.address(1)
+  const buyer = f.address(2)
+  const collection = (items: number) =>
+    write("Nfts", "Collection", [1], {
+      owner,
+      owner_deposit: 0n,
+      items,
+      item_configs: 0,
+      item_metadatas: 0,
+      attributes: 0,
+    })
+  const uniqueClass = (items: number) =>
+    write("Uniques", "Class", [1], {
+      owner,
+      issuer: owner,
+      admin: owner,
+      freezer: owner,
+      total_deposit: 0n,
+      free_holding: false,
+      items,
+      item_metadatas: 0,
+      attributes: 0,
+      is_frozen: false,
+    })
+  const item = (holder: string) =>
+    write("Nfts", "Item", [1, 3], {
+      owner: holder,
+      approvals: [],
+      deposit: { account: owner, amount: 0n },
+    })
+  const unique = write("Uniques", "Asset", [1, 3], {
+    owner,
+    approved: undefined,
+    is_frozen: false,
+    deposit: 0n,
+  })
+  const nftIndex = write("Nfts", "Account", [buyer, 1, 3], null)
+  const uniqueIndex = write("Uniques", "Account", [owner, 1, 3], null)
+  const wrongOwner = write("Nfts", "CollectionAccount", [buyer, 1], null)
+  expect(
+    f.run([
+      f.ready,
+      item(owner),
+      unique,
+      write("Nfts", "CollectionMetadataOf", [1], {
+        deposit: 0n,
+        data: new Uint8Array(),
+      }),
+      write("Nfts", "CollectionConfigOf", [1], {
+        settings: 0n,
+        max_supply: undefined,
+        mint_settings: {
+          mint_type: { type: "Issuer", value: undefined },
+          price: undefined,
+          start_block: undefined,
+          end_block: undefined,
+          default_item_settings: 0n,
+        },
+      }),
+    ]),
+  ).toMatchSnapshot("items and metadata without collections or indexes")
+  expect(
+    f.run([
       collection(0),
-    ])
-  },
-)
+      wrongOwner,
+      nftIndex,
+      uniqueClass(1),
+      uniqueIndex,
+      write("Uniques", "ClassAccount", [owner, 1], null),
+    ]),
+  ).toMatchSnapshot("only Nfts has stale counters and owners")
+  f.expectOk([
+    collection(1),
+    remove(wrongOwner),
+    write("Nfts", "CollectionAccount", [owner, 1], null),
+    item(buyer),
+  ])
+  f.expectOk([remove(item(buyer)), remove(nftIndex), collection(0)])
+  f.expectOk([remove(unique), remove(uniqueIndex), uniqueClass(0)])
+})
 
 test("asset precompile indexes retain bidirectional matches below the allocator", async () => {
   using f = await fixture(assetHubGenesis, { assetPrecompileIndexes })
-  const { AssetsPrecompiles } = query
-  const asset = (parents: number) => ({
-    parents,
-    interior: { type: "Here", value: undefined } as const,
-  })
-  const forward = (index: number, parents: number | null) =>
-    f.row(
-      f.key("AssetsPrecompiles", "AssetIndexToForeignAssetId", index),
-      parents === null
-        ? null
-        : AssetsPrecompiles.AssetIndexToForeignAssetId.value.enc(
-            asset(parents),
-          ),
+  const write = f.rows(query)
+  const forward = (index: number, parents: number) =>
+    write(
+      "AssetsPrecompiles",
+      "AssetIndexToForeignAssetId",
+      [index],
+      location(parents),
     )
-  const reverse = (parents: number, index: number | null) =>
-    f.row(
-      f.key("AssetsPrecompiles", "ForeignAssetIdToAssetIndex", asset(parents)),
-      index === null
-        ? null
-        : AssetsPrecompiles.ForeignAssetIdToAssetIndex.value.enc(index),
+  const reverse = (parents: number, index: number) =>
+    write(
+      "AssetsPrecompiles",
+      "ForeignAssetIdToAssetIndex",
+      [location(parents)],
+      index,
     )
-  const next = (index: number | null) =>
-    f.row(
-      f.key("AssetsPrecompiles", "NextAssetIndex"),
-      index === null ? null : AssetsPrecompiles.NextAssetIndex.value.enc(index),
-    )
+  const next = (index: number) =>
+    write("AssetsPrecompiles", "NextAssetIndex", [], index)
+  const stale = reverse(1, 0)
+  const first = [forward(0, 0), reverse(0, 0)] as const
+  const second = [forward(4, 1), reverse(1, 4)]
   f.expectOk([f.ready])
-  expect(f.run([forward(0, 0), reverse(1, 0)])).toMatchSnapshot(
+  expect(f.run([first[0], stale])).toMatchSnapshot(
     "mismatched indexes with a missing allocator",
   )
-  f.expectOk([reverse(1, null), reverse(0, 0), next(1)])
-  f.expectOk([forward(4, 1), reverse(1, 4), next(5)])
+  f.expectOk([remove(stale), first[1], next(1)])
+  f.expectOk([...second, next(5)])
   const { projections } = f.runner.sdk.counters
   expect(f.run([next(4)])[0]).toMatchObject({
     kind: "evaluated",
     status: "error",
   })
   expect(f.runner.sdk.counters.projections).toBe(projections)
-  f.expectOk([forward(4, null), reverse(1, null), next(1)])
-  f.expectOk([forward(0, null), reverse(0, null), next(null)])
+  f.expectOk([...second.map(remove), next(1)])
+  f.expectOk([...first.map(remove), remove(next(1))])
 })
 
 test("vesting joins schedules to locks at the relay clock across an upgrade", async () => {
@@ -599,28 +557,13 @@ test("conviction votes reference the track of retained ongoing referenda", async
     })
   f.expectOk([f.ready, casting(5, 7, 8, 9), poll(7, 5), killed(8)])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([poll(7, 6)])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        accounts: [
-          { account, votingClass: 5, referenda: [{ index: 7, track: 6 }] },
-        ],
-      },
-    },
-  ])
+  expect(f.run([poll(7, 6)])).toMatchSnapshot(
+    "retained referendum changed track",
+  )
   f.expectOk([killed(7)])
-  expect(f.run([poll(9, 1), casting(5, 7, 8, 9)])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        accounts: [
-          { account, votingClass: 5, referenda: [{ index: 9, track: 1 }] },
-        ],
-      },
-    },
-  ])
+  expect(f.run([poll(9, 1), casting(5, 7, 8, 9)])).toMatchSnapshot(
+    "new referendum on another track",
+  )
   f.expectOk([casting(5, 7, 8)])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
@@ -666,10 +609,7 @@ test("Asset Hub bounty checks reconcile payouts, parents, approvals and allocati
     })
   const childCount = (count: number, parent = 1) =>
     write("ChildBounties", "ParentChildBounties", [parent], count)
-  const here = {
-    parents: 0,
-    interior: { type: "Here", value: undefined },
-  } as const
+  const here = location(0)
   const multi = write("MultiAssetBounties", "Bounties", [1], {
     asset_kind: { type: "V5", value: { location: here, asset_id: here } },
     status: { type: "CuratorUnassigned", value: undefined },
@@ -1012,24 +952,13 @@ test("native reserves cover holds and disjoint deposits charged to the same paye
   const payer = f.address(1)
   const delegate = f.address(2)
   const multisigAccount = f.address(3)
-  const reserved = (owner: number, value: bigint) =>
-    f.account(owner, [1, 0, 0, { reserved: value }])
   const hold = (amount: bigint) =>
     write("Balances", "Holds", [payer], [{ id: sessionReason, amount }])
   const proxy = write(
     "Proxy",
     "Proxies",
     [payer],
-    [
-      [
-        {
-          delegate,
-          proxy_type: { type: "NonTransfer", value: undefined },
-          delay: 0,
-        },
-      ],
-      25n,
-    ],
+    [[proxyGrant(delegate, "NonTransfer")], 25n],
   )
   const announcement = write(
     "Proxy",
@@ -1051,50 +980,23 @@ test("native reserves cover holds and disjoint deposits charged to the same paye
 
   f.expectOk([
     f.ready,
-    reserved(1, 100n),
-    reserved(2, 7n),
+    f.reserved(1, 100n),
+    f.reserved(2, 7n),
     announcement,
     proxy,
     hold(60n),
   ])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([multisig])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        jointOnly: 1,
-        accounts: [
-          {
-            account: payer,
-            required: "105",
-            reserved: "100",
-            held: "60",
-            proxy: "25",
-            announcement: "0",
-            multisig: "20",
-          },
-        ],
-      },
-    },
-  ])
-  f.expectOk([reserved(1, 106n)])
-  expect(f.run([remove(reserved(2, 7n))])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        jointOnly: 0,
-        accounts: [{ account: delegate, required: "7", reserved: "0" }],
-      },
-    },
-  ])
-  expect(f.run([remove(announcement), hold(62n)])).toMatchObject([
-    {
-      status: "error",
-      details: { accounts: [{ account: payer, required: "107" }] },
-    },
-  ])
+  expect(f.run([multisig])).toMatchSnapshot(
+    "combined holds and deposits exceed the payer's reserves",
+  )
+  f.expectOk([f.reserved(1, 106n)])
+  expect(f.run([remove(f.reserved(2, 7n))])).toMatchSnapshot(
+    "missing announcement payer",
+  )
+  expect(f.run([remove(announcement), hold(62n)])).toMatchSnapshot(
+    "increased hold after announcement release",
+  )
   f.expectOk([remove(multisig)])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
@@ -1203,10 +1105,7 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
     parents: 1,
     interior: { type: "X1", value: { type: "Parachain", value: 2034 } },
   }
-  const unapproved: Location = {
-    parents: 1,
-    interior: { type: "Here", value: undefined },
-  }
+  const unapproved = location(1)
   // SCALE bytes for the internal asset location are 0 parents, then X2(Assets, GeneralIndex(1)).
   const reserve = AccountId(0).dec(
     Blake2256(
@@ -1319,9 +1218,18 @@ test("PSM reconciles approved pairs with the correct reserve route and decimal s
 
 test("the asset bound skips destruction and defers during a migration", async () => {
   using f = await fixture(assetHubGenesis, { assetSufficientAccounts })
-  const initial = f.run([f.ready, f.asset(1, 2, 3), f.asset(2, 0, 1, true)])
+  const write = f.rows(query)
+  const asset = (accounts: number) =>
+    write("Assets", "Asset", [1], assetDetails(f.address(1), accounts, 3))
+  const destroying = write(
+    "Assets",
+    "Asset",
+    [2],
+    assetDetails(f.address(2), 0, 1, true),
+  )
+  const initial = f.run([f.ready, asset(2), destroying])
   expect(initial[0]).toMatchSnapshot("asset counters exceed the bound")
-  expect(f.run([f.asset(1, 3, 3)])[0]).toMatchObject({ status: "ok" })
+  f.expectOk([asset(3)])
   const upgraded = f.withCodeHash(relayGenesis)
   f.expectOk([], upgraded)
   const cursor = f.cursor()

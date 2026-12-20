@@ -3,7 +3,13 @@ import { Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import { assetHub, collectives } from "../../.papi/descriptors/dist/index.js"
 import collectivesChecks from "../../checks/collectives/index.ts"
-import * as membersAndSalary from "../../checks/collectives/members-and-salary.ts"
+import {
+  ambassadorCoreMembers,
+  ambassadorSalaryCycle,
+  fellowshipCoreMembers,
+  fellowshipSalaryCycle,
+  secretarySalaryCycle,
+} from "../../checks/collectives/members-and-salary.ts"
 import {
   ambassadorRanks,
   ambassadorVoteReferences,
@@ -27,7 +33,7 @@ import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
-import { fixture, remove } from "./polkadot-fixture.ts"
+import { fixture, proxyGrant, remove } from "./polkadot-fixture.ts"
 
 const { query, tx } = await getTypedCodecs(collectives)
 
@@ -96,26 +102,10 @@ test("referendum alarms address their own instance and ID across rescheduling", 
     f.run([
       agenda(10, scheduled(fellowship, 7, signed), scheduled(ambassador, 7)),
     ]),
-  ).toMatchObject([
-    {
-      status: "error",
-      details: { count: 1, referenda: [{ pallet: fellowship, index: 7 }] },
-    },
-  ])
+  ).toMatchSnapshot("signed nudge")
   expect(
     f.run([agenda(10, scheduled(ambassador, 7), scheduled(ambassador, 8))]),
-  ).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 2,
-        referenda: [
-          { pallet: fellowship, index: 7 },
-          { pallet: ambassador, index: 7 },
-        ],
-      },
-    },
-  ])
+  ).toMatchSnapshot("wrong instance and index")
   f.expectOk([
     agenda(10, undefined, scheduled(ambassador, 7)),
     indexed(fellowship, 11, 0),
@@ -181,204 +171,196 @@ test("Collectives Scheduler fingerprints the reviewed stale lookups and notices 
   f.expectOk([remove(first), remove(second)])
 })
 
-test.each([
-  ["FellowshipCollective", fellowshipRanks],
-  ["AmbassadorCollective", ambassadorRanks],
-  ["SecretaryCollective", secretaryRanks],
-] as const)(
-  "collective rank counts and both index directions agree for %s",
-  async (pallet, ranked) => {
-    using f = await fixture(collectivesGenesis, { ranked })
-    const first = f.address(1)
-    const second = f.address(2)
-    const row = (entry: string, value: Uint8Array | null, ...args: unknown[]) =>
-      f.row(f.key(pallet, entry, ...args), value)
-    const member = (account: string, rank: number) =>
-      row("Members", query[pallet].Members.value.enc(rank), account)
-    const count = (rank: number, value: number | null) =>
-      row(
-        "MemberCount",
-        value === null ? null : query[pallet].MemberCount.value.enc(value),
-        rank,
-      )
-    const index = (rank: number, slot: number, account: string) => [
-      row("IdToIndex", query[pallet].IdToIndex.value.enc(slot), rank, account),
-      row("IndexToId", query[pallet].IndexToId.value.enc(account), rank, slot),
-    ]
-    f.expectOk([f.ready])
-    expect(
-      f.run([
-        member(first, 2),
-        member(second, 0),
-        count(0, 2),
-        ...index(0, 1, first),
-      ]),
-    ).toMatchSnapshot("unindexed member and absent cumulative rank counts")
-    f.expectOk([
-      count(1, 1),
-      count(2, 1),
-      ...index(0, 0, second),
-      ...index(1, 0, first),
-      ...index(2, 0, first),
-    ])
-    expect(f.run([count(0, 1), ...index(1, 1, second)])).toMatchSnapshot(
-      "incorrect count and index above member rank",
-    )
-    const removed = index(1, 1, second).map((row) => ({
-      ...row,
-      value: null,
-    }))
-    f.expectOk([count(0, 2), ...removed])
-    const reduced = index(2, 0, first).map(remove)
-    f.expectOk([member(first, 1), count(2, 0), ...reduced])
-    f.expectOk([count(2, null)])
-  },
-)
+test("rank counts and both index directions stay local to each collective", async () => {
+  using f = await fixture(collectivesGenesis, {
+    fellowshipRanks,
+    ambassadorRanks,
+    secretaryRanks,
+  })
+  const write = f.rows(query)
+  const pallet = "FellowshipCollective"
+  const first = f.address(1)
+  const second = f.address(2)
+  const member = (account: string, rank: number) =>
+    write(pallet, "Members", [account], rank)
+  const count = (rank: number, value: number) =>
+    write(pallet, "MemberCount", [rank], value)
+  const index = (rank: number, slot: number, account: string) => [
+    write(pallet, "IdToIndex", [rank, account], slot),
+    write(pallet, "IndexToId", [rank, slot], account),
+  ]
+  const unindexed = write("AmbassadorCollective", "Members", [first], 0)
+  const stale = write("SecretaryCollective", "MemberCount", [0], 1)
+  expect(
+    f.run([
+      f.ready,
+      member(first, 2),
+      member(second, 0),
+      count(0, 2),
+      ...index(0, 1, first),
+      unindexed,
+    ]),
+  ).toMatchSnapshot("unindexed members and absent cumulative rank counts")
+  f.expectOk([
+    remove(unindexed),
+    count(1, 1),
+    count(2, 1),
+    ...index(0, 0, second),
+    ...index(1, 0, first),
+    ...index(2, 0, first),
+  ])
+  const excess = index(1, 1, second)
+  expect(f.run([count(0, 1), ...excess, stale])).toMatchSnapshot(
+    "incorrect counts and index above member rank",
+  )
+  f.expectOk([count(0, 2), ...excess.map(remove), remove(stale)])
+  f.expectOk([member(first, 1), count(2, 0), ...index(2, 0, first).map(remove)])
+  f.expectOk([remove(count(2, 0))])
+})
 
-test.each([
-  ["FellowshipCore", membersAndSalary.fellowshipCoreMembers],
-  ["AmbassadorCore", membersAndSalary.ambassadorCoreMembers],
-] as const)(
-  "core members reconcile evidence and block clocks in %s",
-  async (pallet, check) => {
-    using f = await fixture(collectivesGenesis, { check })
-    const write = f.rows(query)
-    const id = f.address(1)
-    const localHeight = write("System", "Number", [], 500)
-    const height = (number: number) =>
-      write("ParachainSystem", "LastRelayChainBlockNumber", [], number)
-    const validation = write("ParachainSystem", "ValidationData", [], {
+test("core evidence requires a member in the same instance and uses the relay clock", async () => {
+  using f = await fixture(collectivesGenesis, {
+    fellowshipCoreMembers,
+    ambassadorCoreMembers,
+  })
+  const write = f.rows(query)
+  const id = f.address(1)
+  const member = (last_proof: number, last_promotion: number) =>
+    write("FellowshipCore", "Member", [id], {
+      last_proof,
+      last_promotion,
+      is_active: true,
+    })
+  const evidence = write(
+    "AmbassadorCore",
+    "MemberEvidence",
+    [id],
+    [{ type: "Retention", value: undefined }, new Uint8Array()],
+  )
+  expect(
+    f.run([
+      f.ready,
+      write("System", "Number", [], 500),
+      write("ParachainSystem", "LastRelayChainBlockNumber", [], 10),
+      evidence,
+      member(9, 10),
+    ]),
+  ).toMatchSnapshot("evidence in the wrong instance")
+  const ambassador = write("AmbassadorCore", "Member", [id], {
+    last_proof: 10,
+    last_promotion: 9,
+    is_active: true,
+  })
+  f.expectOk([ambassador])
+  expect(f.run([member(9, 11)])).toMatchSnapshot(
+    "promotion after the current block",
+  )
+  const { projections } = f.runner.sdk.counters
+  f.expectOk([
+    write("ParachainSystem", "ValidationData", [], {
       parent_head: new Uint8Array(),
       relay_parent_number: 11,
       relay_parent_storage_root: relayGenesis,
       max_pov_size: 0,
-    })
-    const member = (last_proof: number, last_promotion: number) =>
-      f.row(
-        f.key(pallet, "Member", id),
-        query[pallet].Member.value.enc({
-          last_proof,
-          last_promotion,
-          is_active: true,
-        }),
-      )
-    const evidence = f.row(
-      f.key(pallet, "MemberEvidence", id),
-      query[pallet].MemberEvidence.value.enc([
-        { type: "Retention", value: undefined },
-        new Uint8Array(),
-      ]),
-    )
-    expect(f.run([f.ready, height(10), localHeight, evidence])).toMatchSnapshot(
-      "evidence without a member",
-    )
-    expect(f.run([member(9, 11)])).toMatchSnapshot(
-      "promotion after the current block",
-    )
-    const { projections } = f.runner.sdk.counters
-    f.expectOk([validation])
-    expect(f.runner.sdk.counters.projections).toBe(projections)
-    expect(f.run([member(12, 10)])[0]).toMatchObject({
-      kind: "evaluated",
-      status: "error",
-    })
-    f.expectOk([remove(member(0, 0)), remove(evidence)])
-  },
-)
+    }),
+  ])
+  expect(f.runner.sdk.counters.projections).toBe(projections)
+  expect(f.run([member(12, 10)])[0]).toMatchObject({
+    kind: "evaluated",
+    status: "error",
+  })
+  f.expectOk([remove(member(12, 10)), remove(ambassador), remove(evidence)])
+})
 
-test.each([
-  ["FellowshipSalary", membersAndSalary.fellowshipSalaryCycle],
-  ["AmbassadorSalary", membersAndSalary.ambassadorSalaryCycle],
-  ["SecretarySalary", membersAndSalary.secretarySalaryCycle],
-] as const)(
-  "salary checks claimant cycles and the payout budget in %s",
-  async (pallet, check) => {
-    using f = await fixture(collectivesGenesis, { check })
-    const write = f.rows(query)
-    const registration = new StorageCodecs().u32Constant(
+test("salary claimants and payout budgets are scoped to their own cycles", async () => {
+  using f = await fixture(collectivesGenesis, {
+    fellowshipSalaryCycle,
+    ambassadorSalaryCycle,
+    secretarySalaryCycle,
+  })
+  const write = f.rows(query)
+  const pallet = "FellowshipSalary"
+  const start = 100
+  const payout =
+    start +
+    new StorageCodecs().u32Constant(
       f.runtime.installed,
       pallet,
       "RegistrationPeriod",
     )
-    const height = (number: number) => write("System", "Number", [], number)
-    const claimant = (last_active: number) =>
-      f.row(
-        f.key(pallet, "Claimant", f.address(1)),
-        query[pallet].Claimant.value.enc({
-          last_active,
-          status: { type: "Nothing", value: undefined },
-        }),
-      )
-    const cycle = (
-      total_registrations: bigint,
-      total_unregistered_paid: bigint,
-    ) =>
-      f.row(
-        f.key(pallet, "Status"),
-        query[pallet].Status.value.enc({
-          cycle_index: 1,
-          cycle_start: 100,
-          budget: 9n,
-          total_registrations,
-          total_unregistered_paid,
-        }),
-      )
-    const payout = 100 + registration
-    f.expectOk([f.ready])
-    expect(f.run([claimant(1)])).toMatchSnapshot(
-      "registered claimant without cycle",
-    )
-    f.expectOk([height(payout - 1), cycle(5n, 5n)])
-    const { projections } = f.runner.sdk.counters
-    const overBudget = f.run([height(payout)])
-    expect(overBudget).toMatchSnapshot(
-      "unregistered payouts above the remaining budget",
-    )
-    expect(f.runner.sdk.counters.projections).toBe(projections)
-    f.expectOk([cycle(5n, 4n)])
-    expect(f.run([cycle(10n, 1n)])).toEqual(overBudget)
-    f.expectOk([cycle(10n, 0n)])
-    expect(f.run([claimant(2)])[0]).toMatchObject({
-      kind: "evaluated",
-      status: "error",
+  const height = (number: number) => write("System", "Number", [], number)
+  const claimant = (
+    instance: typeof pallet | "AmbassadorSalary" | "SecretarySalary",
+    last_active: number,
+  ) =>
+    write(instance, "Claimant", [f.address(1)], {
+      last_active,
+      status: { type: "Nothing", value: undefined },
     })
-    f.expectOk([remove(claimant(2))])
-  },
-)
+  const cycle = (
+    total_registrations: bigint,
+    total_unregistered_paid: bigint,
+  ) =>
+    write(pallet, "Status", [], {
+      cycle_index: 1,
+      cycle_start: start,
+      budget: 9n,
+      total_registrations,
+      total_unregistered_paid,
+    })
+  const ambassador = claimant("AmbassadorSalary", 1)
+  const secretary = claimant("SecretarySalary", 1)
+  expect(
+    f.run([
+      f.ready,
+      height(payout - 1),
+      cycle(5n, 5n),
+      claimant(pallet, 1),
+      ambassador,
+    ]),
+  ).toMatchSnapshot("another instance's cycle cannot cover a claimant")
+  f.expectOk([remove(ambassador)])
+  const { projections } = f.runner.sdk.counters
+  const overBudget = f.run([height(payout)])
+  expect(overBudget).toMatchSnapshot(
+    "unregistered payouts above the remaining budget",
+  )
+  expect(f.runner.sdk.counters.projections).toBe(projections)
+  f.expectOk([cycle(5n, 4n)])
+  expect(f.run([cycle(10n, 1n)])).toEqual(overBudget)
+  f.expectOk([cycle(10n, 0n)])
+  expect(f.run([claimant(pallet, 2), secretary])).toMatchSnapshot(
+    "future and missing cycles",
+  )
+  f.expectOk([remove(claimant(pallet, 2)), remove(secretary)])
+})
 
-test.each([
-  [
-    "FellowshipCollective",
-    "FellowshipReferenda",
-    "AmbassadorReferenda",
+test("votes require the matching referendum even when the other collective uses the same ID", async () => {
+  using f = await fixture(collectivesGenesis, {
     fellowshipVoteReferences,
-  ],
-  [
-    "AmbassadorCollective",
-    "AmbassadorReferenda",
-    "FellowshipReferenda",
     ambassadorVoteReferences,
-  ],
-] as const)(
-  "votes in %s resolve to the correct referendum instance",
-  async (collective, referenda, other, check) => {
-    using f = await fixture(collectivesGenesis, { check })
-    const poll = (pallet: typeof referenda) =>
-      f.row(
-        f.key(pallet, "ReferendumInfoFor", 2),
-        query[pallet].ReferendumInfoFor.value.enc({ type: "Killed", value: 5 }),
-      )
-    const vote = f.row(
-      f.key(collective, "Voting", 2, f.address(1)),
-      query[collective].Voting.value.enc({ type: "Aye", value: 4 }),
-    )
-    expect(f.run([f.ready, poll(other), vote])).toMatchSnapshot(
-      "referendum only exists in another instance",
-    )
-    f.expectOk([poll(referenda)])
-    f.expectOk([remove(poll(referenda)), remove(vote)])
-  },
-)
+  })
+  const write = f.rows(query)
+  const poll = (pallet: "FellowshipReferenda" | "AmbassadorReferenda") =>
+    write(pallet, "ReferendumInfoFor", [2], { type: "Killed", value: 5 })
+  const vote = (pallet: "FellowshipCollective" | "AmbassadorCollective") =>
+    write(pallet, "Voting", [2, f.address(1)], { type: "Aye", value: 4 })
+  const fellowship = poll("FellowshipReferenda")
+  const ambassador = poll("AmbassadorReferenda")
+  expect(
+    f.run([
+      f.ready,
+      vote("FellowshipCollective"),
+      vote("AmbassadorCollective"),
+      fellowship,
+    ]),
+  ).toMatchSnapshot("missing Ambassador poll")
+  expect(f.run([remove(fellowship), ambassador])).toMatchSnapshot(
+    "missing Fellowship poll",
+  )
+  f.expectOk([fellowship])
+  f.expectOk([remove(ambassador), remove(vote("AmbassadorCollective"))])
+})
 
 test("issuance evaluates on Collectives using the upgrade marker without a migration cursor", async () => {
   // Issuance dependencies and their SCALE types from finalized Collectives block 10,307,885.
@@ -475,43 +457,23 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
   })
   const write = f.rows(query)
   const who = f.address(1)
-  const reserved = (amount: bigint) =>
-    f.account(1, [1, 0, 0, { reserved: amount }])
   const candidates = (deposit: bigint) =>
     write("CollatorSelection", "CandidateList", [], [{ who, deposit }])
   const proxy = write(
     "Proxy",
     "Proxies",
     [who],
-    [
-      [
-        {
-          delegate: f.address(2),
-          proxy_type: { type: "Any", value: undefined },
-          delay: 0,
-        },
-      ],
-      25n,
-    ],
+    [[proxyGrant(f.address(2), "Any")], 25n],
   )
-  f.expectOk([f.ready, reserved(100n), proxy, candidates(75n)])
+  f.expectOk([f.ready, f.reserved(1, 100n), proxy, candidates(75n)])
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([candidates(76n)])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        jointOnly: 1,
-        accounts: [
-          { account: who, required: "101", collator: "76", proxy: "25" },
-        ],
-      },
-    },
-  ])
-  f.expectOk([reserved(25n), remove(candidates(76n))])
+  expect(f.run([candidates(76n)])).toMatchSnapshot(
+    "combined deposits exceed reserves",
+  )
+  f.expectOk([f.reserved(1, 25n), remove(candidates(76n))])
   expect(f.run([remove(proxy), candidates(26n)])).toMatchObject([
     { status: "error", details: { jointOnly: 0 } },
   ])
-  f.expectOk([reserved(26n)])
+  f.expectOk([f.reserved(1, 26n)])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

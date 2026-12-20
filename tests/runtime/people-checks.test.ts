@@ -8,7 +8,13 @@ import {
   peopleGenesis,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
-import { fixture, ok, remove } from "./polkadot-fixture.ts"
+import {
+  fixture,
+  location,
+  ok,
+  remove,
+  wrappedReason,
+} from "./polkadot-fixture.ts"
 
 const { query } = await getTypedCodecs(people)
 
@@ -21,48 +27,27 @@ test("People asset holds distinguish nested reason variants", async () => {
     assetHolderAmounts,
     assetHolderReasons,
   })
-  const key = f.key(
-    "AssetsHolder",
-    "Holds",
-    { parents: 0, interior: { type: "Here", value: undefined } },
-    f.address(1),
-  )
-  const wrapped = {
-    type: "Coinage",
-    value: { type: "Wrapped", value: undefined },
-  } as const
+  const write = f.rows(query)
   const load = {
     type: "Coinage",
     value: { type: "LoadDeposit", value: undefined },
   } as const
-  f.expectOk([
-    f.ready,
-    f.row(
-      key,
-      query.AssetsHolder.Holds.value.enc([
-        { id: wrapped, amount: 1n },
-        { id: load, amount: 2n },
-      ]),
-    ),
-  ])
-  expect(
-    f.run([
-      f.row(
-        key,
-        query.AssetsHolder.Holds.value.enc([
-          { id: wrapped, amount: 1n },
-          { id: wrapped, amount: 0n },
-        ]),
-      ),
-    ]),
-  ).toEqual(
-    Array(2).fill({
-      kind: "evaluated",
-      status: "error",
-      message: "Expected 0n, received 1n",
-    }),
+  const holds = (id: typeof wrappedReason | typeof load, amount: bigint) =>
+    write(
+      "AssetsHolder",
+      "Holds",
+      [location(0), f.address(1)],
+      [
+        { id: wrappedReason, amount: 1n },
+        { id, amount },
+      ],
+    )
+  const valid = holds(load, 2n)
+  f.expectOk([f.ready, valid])
+  expect(f.run([holds(wrappedReason, 0n)])).toMatchSnapshot(
+    "duplicate reason and zero amount",
   )
-  f.expectOk([f.row(key, null)])
+  f.expectOk([remove(valid)])
 })
 
 test("identity checks reconcile sub-accounts and username owners through changes", async () => {
@@ -162,11 +147,9 @@ test("identity registrations keep judgements ordered and reserve their deposits 
       },
     })
   const sub = write("Identity", "SubsOf", [owner], [subDeposit, [child]])
-  const reserved = (id: number, amount: bigint) =>
-    f.account(id, [1, 0, 0, { reserved: amount }])
   const total = registrationDeposit + subDeposit + fee
   const withoutFee = total - fee
-  f.expectOk([f.ready, registration(fee), sub, reserved(1, total)])
+  f.expectOk([f.ready, registration(fee), sub, f.reserved(1, total)])
   const scans = f.runner.sdk.counters.prefixScans
   const [first, second] = registrars
   for (const order of [
@@ -177,7 +160,7 @@ test("identity registrations keep judgements ordered and reserve their deposits 
       `registrar order ${order.join(", ")}`,
     )
   expect(
-    f.run([registration(fee), reserved(1, withoutFee), reserved(2, total)]),
+    f.run([registration(fee), f.reserved(1, withoutFee), f.reserved(2, total)]),
   ).toMatchObject([
     {
       status: "error",
@@ -199,29 +182,13 @@ test("identity registrations keep judgements ordered and reserve their deposits 
   ])
   const confirmed = registration(null)
   f.expectOk([confirmed])
-  expect(f.run([reserved(1, 0n)])).toMatchObject([
+  expect(f.run([f.reserved(1, 0n)])).toMatchObject([
     { status: "error", details: { count: 1 } },
     ok,
   ])
-  expect(f.run([remove(confirmed), remove(reserved(1, 0n))])).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        accounts: [
-          {
-            account: owner,
-            identity: "0",
-            fees: "0",
-            subs: String(subDeposit),
-            required: String(subDeposit),
-            reserved: "0",
-          },
-        ],
-      },
-    },
-    ok,
-  ])
+  expect(f.run([remove(confirmed), remove(f.reserved(1, 0n))])).toMatchSnapshot(
+    "sub-account deposit remains after registration removal",
+  )
   f.expectOk([remove(sub)])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })
@@ -231,13 +198,9 @@ test("People checks reconcile Coinage assets, counted keys and uploaded chunk pa
   const write = f.rows(query)
 
   const ring = { type: "R2e9", value: undefined } as const
-  const asset = (parents: number) => ({
-    parents,
-    interior: { type: "Here", value: undefined } as const,
-  })
   const definition = (id: number, parents: number) =>
     write("Coinage", "Instances", [id], {
-      asset_id: asset(parents),
+      asset_id: location(parents),
       asset_unit: 1n,
       mode: { type: "Sufficient", value: undefined },
       current_load_deposit: undefined,
@@ -245,7 +208,7 @@ test("People checks reconcile Coinage assets, counted keys and uploaded chunk pa
       creator: undefined,
     })
   const link = (id: number, parents: number) =>
-    write("Coinage", "AssetToInstance", [asset(parents), id], null)
+    write("Coinage", "AssetToInstance", [location(parents), id], null)
   const keyRow = write("People", "Keys", [peopleGenesis], 2n)
   const count = (number: number) =>
     write("People", "CounterForKeys", [], number)

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
-import { createClient } from "@polkadot-api/substrate-client"
 import { toHex } from "../../src/chain/rpc.ts"
 import {
   extrinsicEvents,
   finalizedBlocks,
 } from "../../src/governance/history.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
+import { rpcFixture } from "./fixtures.ts"
 
 test("a pruned body preserves verified ancestry and a history view stays at its opening finality", async () => {
   const node = new RpcFixture()
@@ -24,43 +24,33 @@ test("a pruned body preserves verified ancestry and a history view stays at its 
     ["chain_getBlock", null],
     ["chain_getBlockHash", node.base.hash],
   ])
-  const client = createClient((receive) => ({
-    send({ id, method }) {
-      if (id === undefined) return
-      if (!replies.has(method)) throw new Error(method)
-      queueMicrotask(() =>
-        receive({ jsonrpc: "2.0", id, result: replies.get(method) }),
-      )
-    },
-    disconnect() {},
-  }))
-  try {
-    const signal = AbortSignal.timeout(1000)
-    const history = await finalizedBlocks(client, signal)
-    expect(await history.hashAt(2, signal)).toBeNull()
-    expect(await history.hashAt(1, signal)).toBe(tip.hash)
-    expect(await history.hashAt(0, signal)).toBe(node.base.hash)
-    expect(await history.block(tip.hash, signal)).toEqual({
-      block: { hash: tip.hash, number: 1 },
-      parentHash: node.base.hash,
-      extrinsics: null,
-    })
-    replies.set("chain_getBlock", { block: { header, extrinsics: ["0x0400"] } })
-    expect((await history.block(tip.hash, signal))?.extrinsics).toEqual([
-      "0x0400",
-    ])
-    replies.set("chain_getBlock", {
-      block: { header: { ...header, number: "0x2" }, extrinsics: [] },
-    })
-    await expect(
-      history.block(tip.hash, signal),
-    ).rejects.toThrowErrorMatchingSnapshot()
-    replies.set("chain_getBlock", null)
-    replies.set("chain_getHeader", null)
-    expect(await history.block(tip.hash, signal)).toBeNull()
-  } finally {
-    client.destroy()
-  }
+  using rpc = rpcFixture((method) => {
+    if (!replies.has(method)) throw new Error(method)
+    return replies.get(method)
+  })
+  const signal = AbortSignal.timeout(1000)
+  const history = await finalizedBlocks(rpc.client, signal)
+  expect(await history.hashAt(2, signal)).toBeNull()
+  expect(await history.hashAt(1, signal)).toBe(tip.hash)
+  expect(await history.hashAt(0, signal)).toBe(node.base.hash)
+  expect(await history.block(tip.hash, signal)).toEqual({
+    block: { hash: tip.hash, number: 1 },
+    parentHash: node.base.hash,
+    extrinsics: null,
+  })
+  replies.set("chain_getBlock", { block: { header, extrinsics: ["0x0400"] } })
+  expect((await history.block(tip.hash, signal))?.extrinsics).toEqual([
+    "0x0400",
+  ])
+  replies.set("chain_getBlock", {
+    block: { header: { ...header, number: "0x2" }, extrinsics: [] },
+  })
+  await expect(
+    history.block(tip.hash, signal),
+  ).rejects.toThrowErrorMatchingSnapshot()
+  replies.set("chain_getBlock", null)
+  replies.set("chain_getHeader", null)
+  expect(await history.block(tip.hash, signal)).toBeNull()
 })
 
 test("padded module errors preserve the following proxy outcome and still reject trailing bytes", async () => {
@@ -76,48 +66,21 @@ test("padded module errors preserve the following proxy outcome and still reject
   )
   const node = new RpcFixture()
   const { hash, parentHash } = node.block(2, node.base)
-  const client = createClient((receive) => ({
-    send({ id, method, params }) {
-      if (id === undefined) return
-      if (method === "state_getMetadata") expect(params).toEqual([parentHash])
-      else {
-        expect(method).toBe("state_getStorage")
-        expect(params?.[1]).toBe(hash)
-      }
-      const result = method === "state_getMetadata" ? metadata : raw
-      queueMicrotask(() => receive({ jsonrpc: "2.0", id, result }))
-    },
-    disconnect() {},
-  }))
-  try {
-    const body = { block: { number: 1, hash }, parentHash, extrinsics: null }
-    const read = () =>
-      extrinsicEvents(client, body, 2, AbortSignal.timeout(1000))
-    expect((await read()).events).toEqual([
-      {
-        type: "Utility",
-        value: {
-          type: "BatchInterrupted",
-          value: {
-            index: 2,
-            error: {
-              type: "Module",
-              value: { index: 60, error: "0x06000000" },
-            },
-          },
-        },
-      },
-      {
-        type: "Proxy",
-        value: {
-          type: "ProxyExecuted",
-          value: { result: { success: true, value: undefined } },
-        },
-      },
-    ])
-    raw += "00"
-    await expect(read()).rejects.toThrowErrorMatchingSnapshot()
-  } finally {
-    client.destroy()
-  }
+  using rpc = rpcFixture((method, params) => {
+    if (method === "state_getMetadata") {
+      expect(params).toEqual([parentHash])
+      return metadata
+    }
+    expect(method).toBe("state_getStorage")
+    expect(params[1]).toBe(hash)
+    return raw
+  })
+  const body = { block: { number: 1, hash }, parentHash, extrinsics: null }
+  const read = () =>
+    extrinsicEvents(rpc.client, body, 2, AbortSignal.timeout(1000))
+  expect((await read()).events).toMatchSnapshot(
+    "batch interruption and proxy result",
+  )
+  raw += "00"
+  await expect(read()).rejects.toThrowErrorMatchingSnapshot()
 })

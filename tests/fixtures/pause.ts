@@ -1,4 +1,6 @@
 import type { ConfigInput } from "../../src/config.ts"
+import type { GovernanceView } from "../../src/governance/proposals.ts"
+import type { ApprovedProposal } from "../../src/governance/referenda.ts"
 import type { Hex } from "../../src/types.ts"
 import { issuance, otherGenesis, genesis as source } from "./monitor-replay.ts"
 
@@ -24,6 +26,7 @@ export function pauseConfig(
     track: 0,
   },
   targetGenesis: Hex = otherGenesis,
+  propose = true,
 ): ConfigInput {
   return {
     chains: [
@@ -46,11 +49,48 @@ export function pauseConfig(
             kind: "pause",
             targetGenesis,
             proposal,
-            propose: true,
+            propose,
             vote: "aye",
           },
         ],
       },
     ],
   }
+}
+
+export function inlineView(
+  proposal: ApprovedProposal,
+  blockHash: Hex,
+  index: number | null,
+) {
+  return {
+    genesis: proposal.genesis,
+    blockHash,
+    index,
+    async *pages() {
+      if (this.index !== null)
+        yield {
+          kind: "ongoing",
+          rows: [
+            {
+              ...proposal,
+              index: this.index,
+              call: { kind: "inline", bytes: proposal.call },
+            },
+          ],
+        } as const
+      yield { kind: "complete", blockHash } as const
+    },
+    async poll() {
+      return {
+        kind: "ongoing",
+        vote: null,
+        votable: true,
+        needsDecisionDeposit: false,
+      }
+    },
+    async preimage() {
+      throw new Error("Unexpected preimage read for an inline proposal")
+    },
+  } satisfies GovernanceView & { index: number | null }
 }

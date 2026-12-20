@@ -25,7 +25,7 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
-import { fixture, remove } from "./polkadot-fixture.ts"
+import { fixture, proxyGrant, remove } from "./polkadot-fixture.ts"
 
 const { query } = await getTypedCodecs(relay)
 
@@ -121,45 +121,18 @@ test("relay reserve backing retains a registrar deposit until its pending refund
       .key(para),
     deposit,
   )
-  const reserved = (amount: bigint) =>
-    f.account(1, [1, 0, 0, { reserved: amount }])
   const proxy = write(
     "Proxy",
     "Proxies",
     [account],
-    [
-      [
-        {
-          delegate: f.address(2),
-          proxy_type: { type: "Any", value: undefined },
-          delay: 0,
-        },
-      ],
-      40n,
-    ],
+    [[proxyGrant(f.address(2), "Any")], 40n],
   )
-
-  f.expectOk([f.ready, reserved(70n), proxy, active], runtime)
+  f.expectOk([f.ready, f.reserved(1, 70n), proxy, active], runtime)
   f.expectOk([remove(active), pending], runtime)
-  expect(f.run([reserved(60n)], runtime)).toMatchObject([
-    {
-      status: "error",
-      details: {
-        count: 1,
-        jointOnly: 1,
-        accounts: [
-          {
-            account,
-            required: "70",
-            reserved: "60",
-            registration: "0",
-            pendingRefund: "30",
-          },
-        ],
-      },
-    },
-  ])
-  f.expectOk([remove(pending), reserved(40n)], runtime)
+  expect(f.run([f.reserved(1, 60n)], runtime)).toMatchSnapshot(
+    "pending refund and proxy share a payer",
+  )
+  f.expectOk([remove(pending), f.reserved(1, 40n)], runtime)
 })
 
 test("relay authority and BABE checks report invalid state and clear on replacement data", async () => {

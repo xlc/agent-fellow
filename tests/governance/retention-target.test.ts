@@ -19,23 +19,28 @@ import { readyPauseClaims } from "../../src/core/pause-plans.ts"
 import { MonitorReadiness } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
-import type { GovernanceView } from "../../src/governance/proposals.ts"
 import { callIdentity } from "../../src/governance/referenda.ts"
 import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
+import { inlineView, pauseConfig } from "../fixtures/pause.ts"
+import { retention } from "./fixtures.ts"
 
 // Call bytes from finalized Collectives extrinsics 10290584-2, 10255374-2, and 10303329-2.
+const rankOne = {
+  track: retention.track,
+  rank: 1,
+  index: retention.index,
+  member: "0x0c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e",
+  origin: retention.origin,
+  originName: "RetainAt1Dan",
+} as const
+const rankThreeMember =
+  "0xf65f3cade8f68e8f34c6266b0d37e58a754059ca96816e964f98e17c79505073"
 const cases = [
   {
     mode: "submit",
-    track: 11,
-    rank: 1,
-    index: 703,
-    block: "0x124cf95ba231b8ccdfc3f00f14ab18fa7ebfb18b0f4ca2247c290c1819bd0749",
-    member:
-      "0x0c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e",
+    ...rankOne,
+    block: retention.block,
     owner: "0xccd87fa65729f7bdaa8305581a7a499aa24c118e83f5714152c0e22617c6fc63",
-    origin: "0x3e09",
-    originName: "RetainAt1Dan",
     submitted:
       "0x3d003e0901903f030c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e01000164000000",
     deposit: "0x3d01bf020000",
@@ -46,9 +51,8 @@ const cases = [
     rank: 3,
     index: 696,
     block: "0xf61a4d5cbf7bfc36626b13e47bf040f6e05053e07fe09711b7b87e31c73e6fb2",
-    member:
-      "0xf65f3cade8f68e8f34c6266b0d37e58a754059ca96816e964f98e17c79505073",
-    owner: "0xf65f3cade8f68e8f34c6266b0d37e58a754059ca96816e964f98e17c79505073",
+    member: rankThreeMember,
+    owner: rankThreeMember,
     origin: "0x3e0b",
     originName: "RetainAt3Dan",
     submitted:
@@ -59,15 +63,9 @@ const cases = [
   },
   {
     mode: "vote",
-    track: 11,
-    rank: 1,
-    index: 703,
+    ...rankOne,
     block: "0xc11aadc1d43023cf362334b1318f66b21ea4b64e2c537c0a896c97669e3926c1",
-    member:
-      "0x0c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e",
     owner: "0xe287c7494655d636a846f5c3347ad2cb3c462a8d46e0832be70fcc0ab54ee62d",
-    origin: "0x3e09",
-    originName: "RetainAt1Dan",
     proxy:
       "0x2a0000e287c7494655d636a846f5c3347ad2cb3c462a8d46e0832be70fcc0ab54ee62d003c04bf02000001",
   },
@@ -92,93 +90,31 @@ test.each(cases)(
       genesis: collectivesGenesis,
       track: sample.track,
       origin: sample.origin,
-      enactment: { kind: "after", blocks: 100 },
+      enactment: retention.enactment,
       call: encode("FellowshipCore", "approve", {
         who: address(sample.member),
         at_rank: sample.rank,
       }),
     } as const
-    const view: GovernanceView = {
-      genesis: collectivesGenesis,
-      blockHash: sample.block,
-      async *pages() {
-        if (sample.mode === "vote")
-          yield {
-            kind: "ongoing",
-            rows: [
-              {
-                ...proposal,
-                index: sample.index,
-                call: { kind: "inline", bytes: proposal.call },
-              },
-            ],
-          }
-        yield { kind: "complete", blockHash: sample.block }
-      },
-      async poll() {
-        return {
-          kind: "ongoing",
-          vote: null,
-          votable: true,
-          needsDecisionDeposit: false,
-        }
-      },
-      async preimage() {
-        throw new Error("The fixture uses inline calls")
-      },
-    }
+    const view = inlineView(
+      proposal,
+      sample.block,
+      sample.mode === "vote" ? sample.index : null,
+    )
     const fixture = monitorReplayFixture()
     const result = { ...fixture.result, observedAt: Date.now() }
-    const config = validateConfig(
+    const input = pauseConfig(
       {
-        dryRun: false,
-        chains: [
-          {
-            genesis: result.genesis,
-            label: "Source",
-            rpc: "ws://fixture",
-            monitor: {
-              invariants: [
-                {
-                  module: "fixture.ts",
-                  checks: [{ id: result.checkId, category: "accounting" }],
-                },
-              ],
-            },
-          },
-          {
-            genesis: collectivesGenesis,
-            label: "Fixture target",
-            rpc: "ws://fixture",
-            governance: {
-              track: sample.track,
-              allowProposal: true,
-              allowVote: true,
-              proxyFor: sample.owner,
-              signer: { secretEnv: "FIXTURE_ONLY" },
-            },
-          },
-        ],
-        rules: [
-          {
-            id: "fixture",
-            sourceGenesis: result.genesis,
-            checkId: result.checkId,
-            status: "error",
-            actions: [
-              {
-                kind: "pause",
-                targetGenesis: collectivesGenesis,
-                proposal: { id: "fixture" },
-                propose: sample.mode === "submit",
-                vote: "aye",
-              },
-            ],
-          },
-        ],
+        track: sample.track,
+        allowProposal: true,
+        allowVote: true,
+        proxyFor: sample.owner,
+        signer: { secretEnv: "FIXTURE_ONLY" },
       },
-      ".",
+      collectivesGenesis,
+      sample.mode === "submit",
     )
+    const config = validateConfig({ ...input, dryRun: false }, ".")
     using core = openCoreDatabase(":memory:")
     const session = new MonitorReadiness(result.genesis, 5000, 5000)
     const sent: Hex[] = []
@@ -223,7 +159,10 @@ test.each(cases)(
               value: { type: sample.originName },
             },
             proposal: { type: "Inline", value: fromHex(proposal.call) },
-            enactment_moment: { type: "After", value: 100 },
+            enactment_moment: {
+              type: "After",
+              value: proposal.enactment.blocks,
+            },
           })
           const deposit = encode(
             "FellowshipReferenda",

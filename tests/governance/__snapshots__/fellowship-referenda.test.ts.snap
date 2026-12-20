@@ -2,6 +2,52 @@
 
 exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 1`] = `"Stored preimage differs from its hash or length"`;
 
+exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses: lookup and inline pages 1`] = `
+[
+  {
+    "kind": "ongoing",
+    "rows": [
+      {
+        "call": {
+          "hash": "0xa99616ae8b525f29b8c9ce2b28966ecbded3bd5e72a34efb30b92265b146799f",
+          "kind": "lookup",
+          "length": 36,
+        },
+        "enactment": {
+          "blocks": 100,
+          "kind": "after",
+        },
+        "index": 0,
+        "origin": "0x3e16",
+        "track": 32,
+      },
+    ],
+  },
+  {
+    "kind": "ongoing",
+    "rows": [
+      {
+        "call": {
+          "bytes": "0x3f030c9b3e6a2fd9858cb1b14ebd3187f4418b40d7a1696e9562fd5db42e1343931e0100",
+          "kind": "inline",
+        },
+        "enactment": {
+          "blocks": 100,
+          "kind": "after",
+        },
+        "index": 128,
+        "origin": "0x3e09",
+        "track": 11,
+      },
+    ],
+  },
+  {
+    "blockHash": "0x124cf95ba231b8ccdfc3f00f14ab18fa7ebfb18b0f4ca2247c290c1819bd0749",
+    "kind": "complete",
+  },
+]
+`;
+
 exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 2`] = `"Storage value page did not match the requested block and keys"`;
 
 exports[`complete pinned pages decode the deployed inline and lookup terms and reject partial responses 3`] = `"Invalid SCALE storage value"`;
@@ -9,3 +55,50 @@ exports[`complete pinned pages decode the deployed inline and lookup terms and r
 exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 1`] = `"Unverified Fellowship voting track"`;
 
 exports[`the selected poll checks its terms, deposit, member rank and recorded vote at one hash 2`] = `"Selected referendum is absent"`;
+
+exports[`a delegate has an exclusive immediate type only with one zero-delay grant from the selected owner: no grants 1`] = `
+{
+  "exclusiveImmediateType": null,
+  "grants": [],
+}
+`;
+
+exports[`a delegate has an exclusive immediate type only with one zero-delay grant from the selected owner: exclusive immediate grant 1`] = `
+{
+  "exclusiveImmediateType": "Fellowship",
+  "grants": [
+    {
+      "delay": 0,
+      "type": "Fellowship",
+    },
+  ],
+}
+`;
+
+exports[`a delegate has an exclusive immediate type only with one zero-delay grant from the selected owner: delayed grant 1`] = `
+{
+  "exclusiveImmediateType": null,
+  "grants": [
+    {
+      "delay": 1,
+      "type": "Fellowship",
+    },
+  ],
+}
+`;
+
+exports[`a delegate has an exclusive immediate type only with one zero-delay grant from the selected owner: multiple grants 1`] = `
+{
+  "exclusiveImmediateType": null,
+  "grants": [
+    {
+      "delay": 0,
+      "type": "Fellowship",
+    },
+    {
+      "delay": 0,
+      "type": "Any",
+    },
+  ],
+}
+`;

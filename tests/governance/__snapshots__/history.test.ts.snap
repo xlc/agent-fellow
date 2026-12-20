@@ -2,4 +2,37 @@
 
 exports[`a pruned body preserves verified ancestry and a history view stays at its opening finality 1`] = `"Pinned header did not match its block hash"`;
 
+exports[`padded module errors preserve the following proxy outcome and still reject trailing bytes: batch interruption and proxy result 1`] = `
+[
+  {
+    "type": "Utility",
+    "value": {
+      "type": "BatchInterrupted",
+      "value": {
+        "error": {
+          "type": "Module",
+          "value": {
+            "error": "0x06000000",
+            "index": 60,
+          },
+        },
+        "index": 2,
+      },
+    },
+  },
+  {
+    "type": "Proxy",
+    "value": {
+      "type": "ProxyExecuted",
+      "value": {
+        "result": {
+          "success": true,
+          "value": undefined,
+        },
+      },
+    },
+  },
+]
+`;
+
 exports[`padded module errors preserve the following proxy outcome and still reject trailing bytes 1`] = `"Invalid SCALE storage value"`;

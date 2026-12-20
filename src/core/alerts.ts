@@ -17,6 +17,14 @@ import type { ObservationCorrection } from "./observations.ts"
 
 type Action = typeof actions.$inferSelect
 
+// An inconclusive lookup leaves the original send possibly visible.
+export function mayBeVisible({
+  status,
+  nextAttemptAt,
+}: Pick<Action, "status" | "nextAttemptAt">) {
+  return status === "done" || (status === "unknown" && nextAttemptAt === null)
+}
+
 function nextAlert(
   core: DatabaseConnection,
   scope: readonly string[],
@@ -189,23 +197,14 @@ export function enqueueAlerts(
 export function orphanCorrection(
   core: DatabaseConnection,
   delivery: NotificationDelivery,
+  original: Pick<Observation, "orphaned" | "sequence">,
 ): ObservationCorrection | null {
-  if (delivery.notice.kind !== "alert" || !delivery.checkId) return null
-  const original = core.db
-    .select({
-      orphaned: observations.orphaned,
-      sequence: observations.sequence,
-    })
-    .from(observations)
-    .where(
-      and(
-        eq(observations.genesis, delivery.genesis),
-        eq(observations.id, delivery.notice.resultId),
-      ),
-    )
-    .get()
-  if (!original) throw new Error("Missing alert evidence")
-  if (!original.orphaned) return null
+  if (
+    !original.orphaned ||
+    delivery.notice.kind !== "alert" ||
+    !delivery.checkId
+  )
+    return null
   const frame = core.db
     .select({ payload: observations.payload })
     .from(observations)

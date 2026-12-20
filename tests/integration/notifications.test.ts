@@ -661,23 +661,26 @@ test.each(["permanent", "unknown"] as const)(
   },
 )
 
-test("a confirmed unsent attempt uses the durable backoff and the same delivery ID", () => {
+test("reconciliation preserves the send budget, provider delay and delivery ID", () => {
   const core = openCoreDatabase(":memory:")
   const config = alertConfig()
   try {
     handleResult(core, config, monitorReplayFixture().result, 100)
     const first = claimNotification(core, 100)?.request
     if (!first) throw new Error("Missing alert")
+    finishNotification(core, first.attemptId, { status: "unknown" }, retry, 100)
+    const lookup = claimNotification(core, 100)?.request
+    if (lookup?.operation !== "reconcile") throw new Error("Missing lookup")
     finishNotification(
       core,
-      first.attemptId,
+      lookup.attemptId,
       { status: "retryable", retryAfterMs: 600 },
       retry,
       101,
     )
     expect(claimNotification(core, 700)).toBeNull()
     const next = claimNotification(core, 701)?.request
-    if (!next) throw new Error("Missing retry")
+    if (next?.operation !== "send") throw new Error("Missing retry")
     expect(next.deliveryId).toBe(first.deliveryId)
     expect(next.attemptId).not.toBe(first.attemptId)
     finishNotification(

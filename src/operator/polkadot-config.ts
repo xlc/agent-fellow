@@ -8,7 +8,6 @@ import {
 import {
   type ConfigInput,
   ConfigurationError,
-  defineConfig,
   type InvariantGroupInput,
 } from "../config.ts"
 
@@ -66,22 +65,6 @@ export type DeploymentOptions = {
   chat?: DeploymentChat
 }
 
-const migrationChecks: InvariantGroupInput["checks"] = [
-  { id: "migration-health", category: "migration-health" },
-  {
-    id: "migration-progress",
-    category: "migration-health",
-    migrationProgressMs: 600_000,
-  },
-]
-
-const extraChecks: Partial<
-  Record<Network["id"], InvariantGroupInput["checks"]>
-> = {
-  relay: [{ id: "hrmp-open-requests" }],
-  collectives: [{ id: "scheduler-integrity" }],
-}
-
 const knownIssues: NonNullable<ConfigInput["knownIssues"]> = [
   {
     // docs/known-issues/collectives-stale-scheduler-lookups.md
@@ -120,44 +103,52 @@ function resolveRpc(
   return rpc
 }
 
-function monitoredChecks(network: Network): InvariantGroupInput["checks"] {
-  return [
-    ...(network.id === "asset-hub" ? migrationChecks : []),
+function monitoredChecks({ id, toleranceDot }: Network) {
+  const checks: InvariantGroupInput["checks"] = [
     { id: "account-existence-references" },
     { id: "account-consumer-references" },
     {
       id: "total-issuance",
       category: "accounting",
-      settings: { toleranceDot: network.toleranceDot },
+      settings: { toleranceDot },
     },
-    ...(extraChecks[network.id] ?? []),
   ]
+  if (id === "asset-hub")
+    checks.unshift(
+      { id: "migration-health", category: "migration-health" },
+      {
+        id: "migration-progress",
+        category: "migration-health",
+        migrationProgressMs: 600_000,
+      },
+    )
+  if (id === "relay") checks.push({ id: "hrmp-open-requests" })
+  if (id === "collectives") checks.push({ id: "scheduler-integrity" })
+  return checks
 }
 
 export function polkadotMonitoringConfig({
   endpoints,
   chat,
 }: DeploymentOptions = {}): ConfigInput {
-  const chains = polkadotNetworks.map((network) => ({
-    genesis: network.genesis,
-    label: network.label,
-    rpc: resolveRpc(network, endpoints),
-    monitor: {
-      invariants: [
-        {
-          module: `./checks/${network.id}/index.ts`,
-          checks: monitoredChecks(network),
-        },
-      ],
-    },
+  const monitors = polkadotNetworks.map((network) => ({
+    network,
+    checks: monitoredChecks(network),
   }))
   const config: ConfigInput = {
     dryRun: true,
     dataDirectory: "/var/lib/agent-fellow",
-    chains,
+    chains: monitors.map(({ network, checks }) => ({
+      genesis: network.genesis,
+      label: network.label,
+      rpc: resolveRpc(network, endpoints),
+      monitor: {
+        invariants: [{ module: `./checks/${network.id}/index.ts`, checks }],
+      },
+    })),
     knownIssues: knownIssues.map((issue) => ({ ...issue })),
   }
-  if (!chat) return defineConfig(config)
+  if (!chat) return config
 
   config.chatProviders = [
     chat.kind === "matrix"
@@ -172,8 +163,8 @@ export function polkadotMonitoringConfig({
   config.notifications = [
     { id: "ops", providerId: "ops", destination: chat.destination },
   ]
-  config.rules = polkadotNetworks.flatMap((network) =>
-    monitoredChecks(network).map(({ id }) => ({
+  config.rules = monitors.flatMap(({ network, checks }) =>
+    checks.map(({ id }) => ({
       id: `${network.id}-${id}`,
       sourceGenesis: network.genesis,
       checkId: id,
@@ -184,5 +175,5 @@ export function polkadotMonitoringConfig({
       actions: [{ kind: "notify", notificationId: "ops" }],
     })),
   )
-  return defineConfig(config)
+  return config
 }

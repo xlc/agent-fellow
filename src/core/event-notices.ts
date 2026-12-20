@@ -9,7 +9,7 @@ import {
   notificationDeliverySchema,
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
-import { queueDelivery } from "./alerts.ts"
+import { mayBeVisible, queueDelivery } from "./alerts.ts"
 import type { ObservationEvent } from "./observations.ts"
 
 type Route = Pick<Notification, "id" | "providerId" | "destination">
@@ -101,10 +101,7 @@ export function syncEventDelivery(
   const history = eventDeliveries(core, event)
   const initial = history.find(({ kind }) => kind === "notify")
   if (!initial) return
-  const last = history.find(
-    ({ status, nextAttemptAt }) =>
-      status === "done" || (status === "unknown" && nextAttemptAt === null),
-  )
+  const last = history.find(mayBeVisible)
   const pending = history.find(({ status }) => status === "pending")
   const uncertain = history.some(
     ({ status, nextAttemptAt }) =>

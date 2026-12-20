@@ -162,11 +162,32 @@ test("transfer coverage exposes a gap and requires paired restore even when disa
       height: first.number,
       reason: "unavailable",
     })
+    const active = repo.readCheckpoint().active
+    if (!active) throw new Error("Missing fixture checkpoint")
+    for (const scanEvents of [false, true]) {
+      repo.commitTransition({
+        expected: repo.readCheckpoint(),
+        best: active.best,
+        finalized: active.finalized,
+        anchor: active.best.block,
+        path: [],
+        changes: [],
+        results: [],
+        scanEvents,
+      })
+    }
+    expect(repo.events.dueGap(100)?.height).toBe(first.number)
+    expect((await status())?.transferCoverage).toMatchObject({
+      start: tip.number,
+      through: tip.number,
+      oldestGap: null,
+    })
     repo.recordEventScan(repo.readCheckpoint(), {
       ...missingScan,
       error: null,
       retryAt: null,
     })
+    expect(repo.events.dueGap(100)).toBeUndefined()
     expect((await status())?.transferCoverage).toMatchObject({
       through: tip.number,
       oldestGap: null,

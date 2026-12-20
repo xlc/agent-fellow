@@ -141,6 +141,53 @@ function fixtureCommands(
   })
 }
 
+test("only an opted-in owner in the allowed conversation can request the published update", async () => {
+  using core = openCoreDatabase(":memory:")
+  const config = fixtureConfig({
+    ...slack,
+    commands: { ...slack.commands, allowUpdate: true },
+  })
+  const provider = config.chatProviders[0]
+  if (!provider || !hasCommands(provider))
+    throw new Error("Missing command provider")
+  const requests: unknown[] = []
+  const execute = createCommandHandler(core, config, {
+    signal: new AbortController().signal,
+    agentStatus: () => "Running",
+    idleChecks: new Map(),
+    async requestUpdate(request) {
+      requests.push(request)
+      return "Update requested"
+    },
+  })
+  const owner = {
+    eventId: "update-1",
+    ownerUserId: "U10",
+    destination: "slack:C10",
+    command: parseChatCommand("update"),
+  }
+  const ignore = () => {}
+  expect(parseChatCommand("update other")).toBeUndefined()
+  expect(
+    execute(provider, { ...owner, ownerUserId: "U11" }, ignore),
+  ).toBeUndefined()
+  expect(
+    execute(provider, { ...owner, destination: "slack:C11" }, ignore),
+  ).toBeUndefined()
+  expect(execute(slack, owner, ignore)).toBe(
+    "Chat updates are disabled for this service or provider.",
+  )
+  expect(await execute(provider, owner, ignore)).toBe("Update requested")
+  expect(requests).toEqual([
+    {
+      providerId: "ops",
+      eventId: "update-1",
+      ownerUserId: "U10",
+      destination: "slack:C10",
+    },
+  ])
+})
+
 test("a known finding survives restart and fork, ends on a surviving pass, and leaves evidence visible", () => {
   const dir = mkdtempSync(join(tmpdir(), "fellow-chat-"))
   const path = join(dir, "agent.sqlite")

@@ -70,6 +70,7 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     botTokenEnv: environmentKey,
     commands: z
       .strictObject({
+        allowUpdate: z.boolean().optional(),
         signingSecretEnv: environmentKey,
         teamId: z.string().regex(/^T[A-Z0-9]+$/),
         channelIds: z.array(z.string().regex(slackChannelId)).min(1),
@@ -83,6 +84,7 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     botTokenEnv: environmentKey,
     commands: z
       .strictObject({
+        allowUpdate: z.boolean().optional(),
         signingSecretEnv: environmentKey,
         channelIds: z
           .array(
@@ -105,6 +107,7 @@ const chatProviderSchema = z.discriminatedUnion("kind", [
     stateDirectory: pathText.optional(),
     commands: z
       .strictObject({
+        allowUpdate: z.boolean().optional(),
         channelIds: z
           .array(
             z

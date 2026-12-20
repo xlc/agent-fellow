@@ -15,6 +15,7 @@ import { chatView } from "../core/chat-views.ts"
 import type { IdleChecks } from "../core/scheduled-checks.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { createLogger } from "../logger.ts"
+import type { UpdateIdentity } from "../update/protocol.ts"
 
 const log = createLogger()
 
@@ -27,6 +28,20 @@ export function hasCommands(
   provider: ChatProvider,
 ): provider is CommandProvider {
   return provider.kind !== "script" && !!provider.commands
+}
+
+export function isCommandOwner(
+  provider: ChatProvider,
+  ownerUserId: string,
+  destination: string,
+) {
+  return (
+    hasCommands(provider) &&
+    provider.commands.ownerUserIds.includes(ownerUserId) &&
+    provider.commands.channelIds.some(
+      (channel) => destination === `${provider.kind}:${channel}`,
+    )
+  )
 }
 
 export type CommandEvent = {
@@ -50,7 +65,7 @@ export type CommandHandler = (
   provider: CommandProvider,
   event: CommandEvent,
   push: (text: string) => void,
-) => string | undefined
+) => string | undefined | Promise<string | undefined>
 
 export function createCommandHandler(
   core: DatabaseConnection,
@@ -59,11 +74,13 @@ export function createCommandHandler(
     signal,
     agentStatus,
     idleChecks,
+    requestUpdate,
     minuteMs = 60_000,
   }: {
     signal: AbortSignal
     agentStatus: () => string
     idleChecks: Pick<IdleChecks, "get">
+    requestUpdate?: (identity: UpdateIdentity) => Promise<string | undefined>
     minuteMs?: number
   },
 ): CommandHandler {
@@ -79,21 +96,24 @@ export function createCommandHandler(
     },
     { once: true },
   )
-  return ({ id: providerId, kind, commands }, event, push) => {
+  return (provider, event, push) => {
+    const { id: providerId, commands } = provider
     const { command, destination, ownerUserId, eventId } = event
     if (signal.aborted || !eventId || eventId.length > 512) return
-    if (
-      !commands.ownerUserIds.includes(ownerUserId) ||
-      !commands.channelIds.some(
-        (channel) => destination === `${kind}:${channel}`,
-      )
-    )
-      return
-    if (!command || command.kind === "help") return chatHelp
+    if (!isCommandOwner(provider, ownerUserId, destination)) return
+    const canUpdate = config.dryRun && commands.allowUpdate && requestUpdate
+    if (!command || command.kind === "help")
+      return canUpdate
+        ? `${chatHelp}\nupdate — install the current published release`
+        : chatHelp
     const identity = { providerId, eventId, ownerUserId, destination }
     switch (command.kind) {
       case "status":
         return agentStatus()
+      case "update":
+        return canUpdate
+          ? canUpdate(identity)
+          : "Chat updates are disabled for this service or provider."
       case "ack":
       case "unack":
       case "ack-alert":
@@ -162,7 +182,7 @@ export function webhookCommands(
 ) {
   const pending = new Set<Promise<unknown>>()
   return {
-    handle(...args: Parameters<typeof commandEvent>) {
+    async handle(...args: Parameters<typeof commandEvent>) {
       const event = commandEvent(...args)
       if (!event) return
       const push = (text: string) => {
@@ -172,7 +192,7 @@ export function webhookCommands(
         pending.add(reply)
         void reply.then(() => pending.delete(reply))
       }
-      const text = execute(provider, event, push)
+      const text = await execute(provider, event, push)
       if (text) push(text)
     },
     async drain() {

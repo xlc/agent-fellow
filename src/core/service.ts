@@ -15,6 +15,8 @@ import { createCommandHandler, hasCommands } from "../notifications/commands.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
 import type { Hex } from "../types.ts"
+import { UpdateClient } from "../update/client.ts"
+import { buildVersion } from "../update/version.ts"
 import { type MonitorActivity, renderAgentStatus } from "./agent-status.ts"
 import {
   GovernanceDispatcher,
@@ -106,11 +108,28 @@ export async function startService(
   }
   const monitors = new Map<Hex, MonitorActivity>()
   const idleChecks: IdleChecks = new Map()
+  const socket = process.env.AGENT_FELLOW_UPDATE_SOCKET
+  const updates =
+    socket && config.dryRun
+      ? new UpdateClient(
+          socket,
+          process.env.AGENT_FELLOW_UPDATE_ATTEMPT || undefined,
+          running,
+        )
+      : undefined
+  const versionLine = `Version · ${buildVersion}`
+  const status = (heading: readonly string[]) =>
+    renderAgentStatus(core, config, monitors, blockedMonitors, heading)
   const executeCommand = createCommandHandler(core, config, {
     signal: running,
     idleChecks,
     agentStatus: () =>
-      renderAgentStatus(core, config, monitors, blockedMonitors),
+      status([
+        "Agent Fellow status",
+        versionLine,
+        ...(updates?.status ? [updates.status] : []),
+      ]),
+    requestUpdate: updates && ((identity) => updates.request(identity)),
   })
   const matrix = new Map<string, MatrixCommands>()
   for (const provider of config.chatProviders) {
@@ -207,6 +226,15 @@ export async function startService(
       )
     }
   }
+  if (updates)
+    tasks.push(
+      updates.run(
+        config,
+        () => status([versionLine]),
+        (providerId, destination, text) =>
+          notifications.sendText(providerId, destination, text, running),
+      ),
+    )
   try {
     await Promise.all(tasks)
   } catch (error) {

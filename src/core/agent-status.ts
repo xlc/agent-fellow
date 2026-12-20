@@ -19,6 +19,7 @@ export function renderAgentStatus(
   config: Config,
   monitors: ReadonlyMap<Hex, MonitorActivity>,
   blockedMonitors: ReadonlySet<Hex>,
+  heading: readonly string[] = ["Agent Fellow status"],
 ) {
   const open = core.native
     .query<{ count: number }, []>(
@@ -26,7 +27,7 @@ export function renderAgentStatus(
     )
     .get()
   const lines = [
-    "Agent Fellow status",
+    ...heading,
     `Governance mode · ${config.dryRun ? "Dry run" : "Live"}`,
     `Open incidents · ${numbers.format(open?.count ?? 0)}`,
   ]

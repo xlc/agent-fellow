@@ -77,12 +77,22 @@ export class NotificationDispatcher {
       ({ id }) => id === notificationId,
     )
     if (!route) return false
-    const result = await this.#deliver(
+    const result = await this.sendText(
       route.providerId,
-      { destination: route.destination, text },
+      route.destination,
+      text,
       signal,
     )
     return result.status === "delivered"
+  }
+
+  sendText(
+    providerId: string,
+    destination: string,
+    text: string,
+    signal: AbortSignal,
+  ) {
+    return this.#deliver(providerId, { destination, text }, signal)
   }
 
   async run(signal: AbortSignal) {

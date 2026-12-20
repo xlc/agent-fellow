@@ -90,7 +90,19 @@ export class MatrixCommands {
                 message.event,
                 (update) => this.#session?.child.send(reply(update)),
               )
-              if (text) source.send(reply(text))
+              if (typeof text === "string") source.send(reply(text))
+              else if (text) {
+                void text
+                  .then((value) => {
+                    if (
+                      value &&
+                      !signal.aborted &&
+                      this.#session?.child === source
+                    )
+                      source.send(reply(value))
+                  })
+                  .catch(() => log.warn("Matrix command processing failed"))
+              }
             } catch {
               log.warn("Matrix command processing failed")
             }

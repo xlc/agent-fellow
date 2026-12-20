@@ -73,7 +73,7 @@ export function telegramWebhook(
   chat.onSlashCommand("/fellow", (event) => {
     const raw = message.safeParse(event.raw)
     if (raw.success)
-      handle(
+      return handle(
         event.channel.id,
         event.user,
         `message:${event.channel.id}:${raw.data.message_id}`,
@@ -85,7 +85,7 @@ export function telegramWebhook(
     if (!raw.success || !raw.data.text || !telegramDestination(thread.id))
       return
     const text = raw.data.text.replace(/^\s*@\w+\s+/u, "")
-    handle(
+    return handle(
       thread.id,
       incoming.author,
       `message:${thread.id}:${raw.data.message_id}`,
@@ -95,7 +95,7 @@ export function telegramWebhook(
   chat.onAction(ackActionId, (event) => {
     const raw = callback.safeParse(event.raw)
     if (!raw.success || !event.value) return
-    handle(
+    return handle(
       event.threadId,
       event.user,
       `button:${raw.data.id}`,

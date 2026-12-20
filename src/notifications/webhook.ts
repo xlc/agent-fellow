@@ -70,7 +70,7 @@ export function slackWebhook(
   )
 
   chat.onSlashCommand("/fellow", (event) => {
-    handle(
+    return handle(
       event.channel.id,
       event.user,
       event.triggerId && `slash:${event.triggerId}`,
@@ -81,7 +81,7 @@ export function slackWebhook(
     const raw = mention.safeParse(message.raw)
     if (!raw.success) return
     const text = raw.data.text.replace(/^\s*<@[UW][A-Z0-9]+>\s+/u, "")
-    handle(
+    return handle(
       thread.channelId,
       message.author,
       message.id && `mention:${thread.channelId}:${message.id}`,
@@ -90,7 +90,7 @@ export function slackWebhook(
   })
   chat.onAction(ackActionId, (event) => {
     if (!event.thread || !event.value) return
-    handle(
+    return handle(
       event.thread.channelId,
       event.user,
       event.triggerId && `button:${event.triggerId}`,

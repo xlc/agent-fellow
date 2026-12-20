@@ -326,6 +326,7 @@ Start with `/fellow help` on Slack or Telegram, or `!fellow help` on Matrix. You
 | `incidents` | Lists open incidents with the last evaluated finding for each. A later deferred or unsupported result can leave an incident open. |
 | `issues` and `status <issue-id>` | List known issues and their acknowledgment or suppression settings, then inspect the latest result for one issue. |
 | `watch 5` and `unwatch` | Send status now and once a minute for five minutes, or stop your watch here. The default is 10 minutes and the range is 1–60. A new watch replaces yours in this conversation. Watches end on service restart. |
+| `update` | Install the current published image on a [managed Compose deployment](#update-from-chat). The result goes to the original conversation. |
 | `run 1 <check-id>` | Bring forward an idle executable marked `scheduled` in `checks 1`. Use `check 1 <check-id>` to see its result. The schedule resumes from the new start time. An active or disconnected check cannot be queued. Monitor invariants run automatically on best heads. |
 | `ack <issue-id>` and `unack <issue-id>` | Silence matching notifications until a surviving pass, or clear the acknowledgment for future findings. This applies across routes. Configured fingerprint suppression stays in effect. |
 | `ack-alert <delivery-id>` | Acknowledge a matching known issue using an alert delivered to this provider and destination. |
@@ -413,6 +414,35 @@ systemctl stop agent-fellow.service
 ```
 
 Validate the installed unit with `systemd-analyze verify /etc/systemd/system/agent-fellow.service`. After a restart, check that the monitor advances from its saved checkpoint.
+
+### Update from chat
+
+The Compose updater is opt-in. Use a Linux host with a local Docker daemon, Compose, Buildx, Bun 1.4.4, and a GitHub CLI login that can verify attestations for `xlc/agent-fellow`. Use an attested published image and a deployment with `dryRun: true`. Keep the updater checkout, Compose files and GitHub CLI credentials writable only by trusted host operators. The updater socket is mounted only into Agent Fellow. Treat code executed in that container, including configured scripts, as trusted for this installation.
+
+In the chat provider configuration, set `commands.allowUpdate: true` alongside the existing owner and conversation allowlists. Put Compose customizations such as webhook ports in `compose.override.yaml`. The updater records the running project's name, Agent Fellow data volume, image digest, and config bind mount if present.
+
+From the running Compose deployment directory, install the updater's dependencies and initialize it. The supplied systemd unit runs as root and uses `/opt/agent-fellow` for the project and `/usr/local/bin/bun` for Bun. Run initialization and managed operator commands as the updater account so they can read the same deployment files and GitHub CLI credentials.
+
+```sh
+bun install --production --frozen-lockfile
+bun --no-env-file scripts/update-host.ts init
+sudo install -m 0644 deploy/agent-fellow-updater.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent-fellow-updater.service
+bun run operator start
+```
+
+Use `bun run operator start --external` for an installation that uses existing RPC endpoints. Managed operator commands include `.agent-fellow-update/compose.json`, which pins the image and reuses the existing Agent Fellow volume. Retain that file and the host updater's job database between starts.
+
+Send `/fellow update` on Slack or Telegram or `!fellow update` on Matrix. The command acknowledges the job and posts the running version and chain status when the replacement starts. Slack posts the result as a channel message. Matrix uses the configured device, and Telegram preserves the originating topic. Chain sessions can still be synchronizing at startup. Check `/fellow status` or `!fellow status` for the current state.
+
+The updater verifies and pulls the digest before replacing just `agent-fellow`. It reuses the running data volume directly. Empty SQLite caches initialize on startup. If startup fails, inspect the job and the container logs. To select a working release, edit the `agent-fellow` image in `.agent-fellow-update/compose.json` to its verified digest, then use the managed start command. If you need to rebuild the SQLite caches, stop the service and clear the core and monitor databases together. Keep the Matrix device directory and owner settings. [Design and failure handling](implementation/chat-self-update.md)
+
+```sh
+bun --no-env-file scripts/update-host.ts status
+journalctl -u agent-fellow-updater.service -n 100
+bun run operator logs
+```
 
 ### Check service and monitor health
 

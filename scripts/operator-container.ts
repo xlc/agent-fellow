@@ -4,11 +4,16 @@ import { startService } from "../src/core/service.ts"
 import { runCli } from "../src/main.ts"
 import { checkOperatorStartup } from "../src/operator/preflight.ts"
 import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
+import { buildVersion } from "../src/update/version.ts"
 
 const configPath = "/opt/agent-fellow/config.ts"
 
 async function run(args: string[]) {
   const [command, ...options] = args
+  if (command === "version" && options.length === 0) {
+    console.log(buildVersion)
+    return 0
+  }
   if (command === "start" && options.length === 0) {
     return runCli(["--config", configPath], async (context) => {
       await checkOperatorStartup(context.config, context.signal, "local")
@@ -51,8 +56,8 @@ async function run(args: string[]) {
     }
     console.log(
       options.includes("--json")
-        ? JSON.stringify(status, null, 2)
-        : formatOperatorStatus(status),
+        ? JSON.stringify({ version: buildVersion, ...status }, null, 2)
+        : `Version · ${buildVersion}\n${formatOperatorStatus(status)}`,
     )
     if (wait && needsResults(status)) {
       console.error(
@@ -79,7 +84,7 @@ async function run(args: string[]) {
     return 0
   }
   throw new Error(
-    "Use start, check [--local], status [--json] [--wait], or test-chat <route>.",
+    "Use start, check [--local], status [--json] [--wait], version, or test-chat <route>.",
   )
 }
 

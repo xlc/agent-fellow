@@ -13,6 +13,7 @@ import {
   type DeploymentOptions,
   polkadotNetworks,
 } from "../src/operator/polkadot-config.ts"
+import { composeArguments, managedOverride } from "../src/update/compose.ts"
 
 type Mode = "bundled" | "external"
 type Ask = (question: string) => Promise<string>
@@ -24,7 +25,6 @@ type Container = {
 }
 
 const environmentKey = /^[A-Z_][A-Z0-9_]*$/i
-const compose = ["compose", "-f", "compose.yaml"]
 const operatorExec = [
   "exec",
   "-T",
@@ -37,6 +37,7 @@ const operatorRun = ["run", "--rm", "--no-deps", "-T"]
 
 const commandUsage = `Usage: agent-fellow <command> [--external]
   setup              Configure and start the Compose deployment
+  start              Start the configured Compose deployment
   status [--json]    Show container state and monitor results
   test-chat <route>  Send one test message to a configured chat route
   logs               Follow the service logs
@@ -153,7 +154,8 @@ async function withConfig(
   path: string,
   command: (base: string[]) => Promise<number>,
 ) {
-  if (!existsSync(path)) return command(compose)
+  const compose = composeArguments()
+  if (existsSync(managedOverride) || !existsSync(path)) return command(compose)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
   try {
     const override = join(directory, "compose.json")
@@ -344,7 +346,7 @@ async function startDeployment(
   }
   console.log("Waiting for startup checks and monitor results.")
   const code = await docker(
-    [...compose, ...operatorExec, "status", "--wait"],
+    [...composeArguments(), ...operatorExec, "status", "--wait"],
     env,
   )
   console.log(
@@ -384,6 +386,7 @@ async function run() {
       ? "external"
       : "bundled"
   const env = process.env
+  const compose = composeArguments()
   if (command === "setup") {
     if (
       values.external &&
@@ -397,6 +400,18 @@ async function run() {
     return selected ? startDeployment(path, selected, env) : 0
   }
   if (command === "status") return showStatus(compose, env, !!values.json)
+  if (command === "start")
+    return withConfig(path, (base) =>
+      docker(
+        [
+          ...base,
+          "up",
+          "-d",
+          ...(mode === "external" ? ["--no-deps", "agent-fellow"] : []),
+        ],
+        env,
+      ),
+    )
   if (command === "test-chat" && route)
     return withConfig(path, (base) =>
       docker(

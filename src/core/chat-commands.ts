@@ -71,6 +71,7 @@ export type ChatCommand =
   | ChatQuery
   | Acknowledgment
   | { kind: "status" }
+  | { kind: "update" }
   | { kind: "help" }
   | { kind: "unwatch" }
   | { kind: "watch"; minutes: number }
@@ -125,7 +126,12 @@ export function parseChatCommand(text: string): ChatCommand | undefined {
   }
   if (!target) {
     if (!verb) return { kind: "help" }
-    if (verb === "help" || verb === "status" || verb === "unwatch")
+    if (
+      verb === "help" ||
+      verb === "status" ||
+      verb === "unwatch" ||
+      verb === "update"
+    )
       return { kind: verb }
     return
   }

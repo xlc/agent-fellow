@@ -683,7 +683,7 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
     finishNotification(
       core,
       next.attemptId,
-      { status: "retryable" },
+      { status: "retryable", retryAfterMs: 60_000 },
       retry,
       702,
     )
@@ -691,6 +691,19 @@ test("a confirmed unsent attempt uses the durable backoff and the same delivery 
       status: "failed",
       nextAttemptAt: null,
     })
+    // A new observation must respect the provider's wait even after retries run out.
+    const { result } = monitorReplayFixture()
+    const observe = (observedAt: number) => {
+      handleResult(
+        core,
+        config,
+        { ...result, id: String(observedAt), sequence: observedAt, observedAt },
+        observedAt,
+      )
+      return claimNotification(core, observedAt)?.request
+    }
+    expect(observe(60_701)).toBeUndefined()
+    expect(observe(60_702)?.notice).toMatchObject({ resultId: "60702" })
   } finally {
     core.close()
   }

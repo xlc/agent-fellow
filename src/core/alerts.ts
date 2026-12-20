@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm"
-import { type Config, matchingActions } from "../config.ts"
+import { type Config, matchingActions, type Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
@@ -20,9 +20,9 @@ type Action = typeof actions.$inferSelect
 function nextAlert(
   core: DatabaseConnection,
   scope: readonly string[],
-  providerId: string,
-  cutoff: number | null,
-  repeat: boolean,
+  route: Notification,
+  observedAt: number | null,
+  repeatMs: number | undefined,
   knownEvidence: string,
 ): "initial" | "reminder" | null {
   const upperBound = JSON.stringify(scope)
@@ -34,13 +34,13 @@ function nextAlert(
       {
         delivered: 0 | 1 | null
         busy: 0 | 1 | null
-        lastFinishedAt: number | null
+        eligibleAt: number | null
       },
-      [string, string, string, string]
+      [string, string, string, string, number]
     >(
       `SELECT max(CASE WHEN o.orphaned=0 THEN a.status='done' END) AS delivered,
         max(a.status IN ('pending', 'running') OR a.next_attempt_at IS NOT NULL) AS busy,
-        max(t.finished_at) AS lastFinishedAt
+        max(t.finished_at + max(?5, coalesce(json_extract(t.receipt,'$.retryAfterMs'),0))) AS eligibleAt
       FROM actions a
       JOIN observations o ON o.genesis=a.genesis AND o.id=a.evidence
       LEFT JOIN attempts t ON t.action_id=a.id
@@ -52,12 +52,18 @@ function nextAlert(
             AND known.value=json_extract(o.payload,'$.outcome.fingerprint')
         )`,
     )
-    .get(`${upperBound.slice(0, -1)},`, upperBound, knownEvidence, providerId)
+    .get(
+      `${upperBound.slice(0, -1)},`,
+      upperBound,
+      knownEvidence,
+      route.providerId,
+      repeatMs ?? route.retry.maxDelayMs,
+    )
   if (history?.delivered == null) return "initial"
-  if (history.busy || cutoff === null || history.lastFinishedAt === null)
+  if (history.busy || observedAt === null || history.eligibleAt === null)
     return null
-  if (history.lastFinishedAt > cutoff) return null
-  if (repeat) return "reminder"
+  if (observedAt < history.eligibleAt) return null
+  if (repeatMs !== undefined) return "reminder"
   return history.delivered ? null : "initial"
 }
 
@@ -142,16 +148,12 @@ export function enqueueAlerts(
       notification.destination,
       status,
     ]
-    const interval =
-      action.repeat.kind === "interval"
-        ? action.repeat.intervalMs
-        : notification.retry.maxDelayMs
     const alert = nextAlert(
       core,
       scope,
-      notification.providerId,
-      canRemind ? frame.observedAt - interval : null,
-      action.repeat.kind === "interval",
+      notification,
+      canRemind ? frame.observedAt : null,
+      action.repeat.kind === "interval" ? action.repeat.intervalMs : undefined,
       knownEvidence,
     )
     if (!alert) continue

@@ -15,6 +15,8 @@ export type UpdateJob = {
   reference: string | null
   imageId: string | null
   revision: string | null
+  project: string | null
+  volume: string | null
   deadline: number | null
 }
 
@@ -29,7 +31,7 @@ const summaries: Record<Phase, string> = {
 const summary = (phase: Phase, id: string) =>
   `${summaries[phase]} · ${id.slice(0, 8)}`
 const selectActive = sql`
-  SELECT id,phase,queuedAt,reference,imageId,revision,deadline FROM jobs
+  SELECT id,phase,queuedAt,reference,imageId,revision,project,volume,deadline FROM jobs
   WHERE phase IN ('queued','installing','starting')
 `
 
@@ -49,6 +51,8 @@ export function openUpdateJournal(path: string) {
       reference TEXT,
       imageId TEXT,
       revision TEXT,
+      project TEXT,
+      volume TEXT,
       deadline INTEGER,
       result TEXT,
       delivery TEXT,
@@ -119,9 +123,14 @@ export function openUpdateJournal(path: string) {
         { behavior: "immediate" },
       )
     },
-    install(id: string, candidate: Candidate) {
+    install(
+      id: string,
+      candidate: Candidate,
+      { project, volume }: { project: string; volume: string },
+    ) {
       db.run(sql`UPDATE jobs SET phase='installing', reference=${candidate.reference},
-        imageId=${candidate.imageId}, revision=${candidate.revision} WHERE id=${id} AND phase='queued'`)
+        imageId=${candidate.imageId}, revision=${candidate.revision}, project=${project}, volume=${volume}
+        WHERE id=${id} AND phase='queued'`)
     },
     starting(id: string, deadline: number) {
       db.run(

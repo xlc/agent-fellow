@@ -146,13 +146,17 @@ const containerSchema = z.object({
   ),
 })
 
-function usesDataVolume(
+function matchesDeployment(
   container: z.output<typeof containerSchema>,
-  name: string,
+  project: string,
+  volume: string,
 ) {
-  return container.Mounts.some(
-    ({ Destination, Type, Name }) =>
-      Destination === dataMount && Type === "volume" && Name === name,
+  return (
+    container.Config.Labels["com.docker.compose.project"] === project &&
+    container.Mounts.some(
+      ({ Destination, Type, Name }) =>
+        Destination === dataMount && Type === "volume" && Name === volume,
+    )
   )
 }
 
@@ -241,13 +245,20 @@ async function prepareCandidate(host: HostCommands): Promise<Candidate> {
 async function replaceContainer(
   host: HostCommands,
   deploymentPath: string,
-  { id, reference, imageId }: UpdateJob,
+  { id, reference, imageId, project, volume }: UpdateJob,
   signal: AbortSignal,
 ) {
-  if (!reference || !imageId)
-    throw new Error("Missing the recorded update image")
+  if (!reference || !imageId || !project || !volume)
+    throw new Error("Missing the recorded update target")
 
   const deployment = readDeployment(deploymentPath)
+  if (
+    deployment.name !== project ||
+    deployment.volumes["agent-data"].name !== volume
+  )
+    throw new Error(
+      "The managed project or volume changed after the update was prepared",
+    )
   const service = deployment.services[serviceName]
   service.image = reference
   service.labels[attemptLabel] = id
@@ -270,7 +281,7 @@ async function replaceContainer(
     if (
       current.Image !== imageId ||
       current.Config.Image !== reference ||
-      !usesDataVolume(current, deployment.volumes["agent-data"].name)
+      !matchesDeployment(current, project, volume)
     )
       throw new Error("Replacement is using an unexpected image or volume")
   } catch (error) {
@@ -396,14 +407,12 @@ export async function runUpdater(cwd: string, signal: AbortSignal) {
               throw new Error(
                 "Agent Fellow changed while the release was being prepared",
               )
-            if (
-              !usesDataVolume(
-                stillRunning,
-                readDeployment(deploymentPath).volumes["agent-data"].name,
-              )
-            )
+            const deployment = readDeployment(deploymentPath)
+            const project = deployment.name
+            const volume = deployment.volumes["agent-data"].name
+            if (!matchesDeployment(stillRunning, project, volume))
               throw new Error(
-                "The managed volume differs from the running Agent Fellow volume",
+                "The managed project or volume differs from the running Agent Fellow service",
               )
             if (candidate.imageId === current.Image)
               journal.complete(
@@ -413,7 +422,7 @@ export async function runUpdater(cwd: string, signal: AbortSignal) {
                 Date.now(),
               )
             else {
-              journal.install(job.id, candidate)
+              journal.install(job.id, candidate, { project, volume })
               continue
             }
           } else if (job.phase === "installing") {

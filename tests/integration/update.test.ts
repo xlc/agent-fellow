@@ -164,11 +164,13 @@ test("update results keep their route across restart and ambiguous sends are not
       { ...identity, eventId: "other", destination: "telegram:-100456" },
       2,
     )
-    first.install(job, {
+    const release = {
       reference: "image",
       imageId: "image-id",
       revision: "revision",
-    })
+    }
+    const deployment = { project: "project", volume: "agent-data" }
+    first.install(job, release, deployment)
     first.starting(job, 20)
     first.close()
 
@@ -217,11 +219,7 @@ test("update results keep their route across restart and ambiguous sends are not
       expect(restarted.active()).toBeNull()
       restarted.enqueue({ ...identity, eventId: "late" }, 5002)
       const late = restarted.active()?.id ?? ""
-      restarted.install(late, {
-        reference: "image",
-        imageId: "image-id",
-        revision: "revision",
-      })
+      restarted.install(late, release, deployment)
       restarted.starting(late, 5003)
       expect(
         restarted.poll(
@@ -368,6 +366,39 @@ test("host updater pins a different image, resumes startup after interruption an
     expect(
       JSON.parse(readFileSync(join(directory, "running.json"), "utf8")).status,
     ).toBe("exited")
+
+    resumed.kill()
+    expect(await resumed.exited).toBe(0)
+    const journal = openUpdateJournal(
+      join(directory, updateDirectory, "updates.sqlite"),
+    )
+    try {
+      journal.enqueue(
+        { ...identity, eventId: "interrupted-install" },
+        Date.now(),
+      )
+      const job = journal.active()
+      if (!job) throw new Error("Missing interrupted update")
+      journal.install(
+        job.id,
+        {
+          reference: `ghcr.io/xlc/agent-fellow@${original.digest}`,
+          imageId: original.id,
+          revision: original.revision,
+        },
+        { project: "test-project", volume: "test-agent-volume" },
+      )
+    } finally {
+      journal.close()
+    }
+    write(managedOverride, {
+      ...pin,
+      name: "other-project",
+      volumes: { "agent-data": { external: true, name: "other-volume" } },
+    })
+    hosts.push(start("serve"))
+    await waitFor(() => existsSync(unix))
+    await waitForStatus("Update failed")
     const calls: string[][] = readFileSync(
       join(directory, "calls.jsonl"),
       "utf8",

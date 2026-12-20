@@ -105,16 +105,35 @@ function storagePaths<T>(load: (pallet: string, item: string) => unknown): T {
   return properties((pallet) => properties((item) => load(pallet, item))) as T
 }
 
-export async function storageFor<D extends ChainDefinition>(descriptor: D) {
-  type Storage = D["descriptors"]["pallets"]["__storage"]
+async function loadReference(descriptor: ChainDefinition) {
   const metadata = await descriptor.getMetadata()
   const baseline = { metadata, metadataHash: toHex(Blake2256(metadata)) }
-  const references = new StorageCodecs()
+  const codecs = new StorageCodecs()
+  return (pallet: string, item: string) => codecs.get(baseline, pallet, item)
+}
+
+// Check modules load concurrently. Share only the generated reference, never the installed runtime.
+const references = new WeakMap<
+  ChainDefinition,
+  ReturnType<typeof loadReference>
+>()
+
+export async function storageFor<D extends ChainDefinition>(descriptor: D) {
+  type Storage = D["descriptors"]["pallets"]["__storage"]
+  let pending = references.get(descriptor)
+  if (!pending) {
+    pending = loadReference(descriptor).catch((error) => {
+      references.delete(descriptor)
+      throw error
+    })
+    references.set(descriptor, pending)
+  }
+  const referenceFor = await pending
   function entry(
     pallet: string,
     item: string,
   ): StorageEntry<unknown[], unknown> {
-    const reference = references.get(baseline, pallet, item)
+    const reference = referenceFor(pallet, item)
     function bind(actual: StorageCodec) {
       if (actual.layout !== reference.layout)
         throw new ChainError(

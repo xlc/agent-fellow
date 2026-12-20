@@ -26,6 +26,7 @@ import {
   type RuntimeContext,
 } from "../../src/invariants/definition.ts"
 import { expect as invariantExpect } from "../../src/invariants/expect.ts"
+import { storageFor } from "../../src/invariants/papi-storage.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
@@ -140,6 +141,30 @@ test("a shared group evaluates independent assertions on Asset Hub and relay sta
       runner.dispose()
     }
   }
+})
+
+test("concurrent check modules share a generated reference and retry a failed load", async () => {
+  let loads = 0
+  const descriptor = {
+    ...assetHub,
+    async getMetadata() {
+      if (++loads === 1) throw new Error("Reference unavailable")
+      return assetHub.getMetadata()
+    },
+  }
+  await expect(
+    storageFor(descriptor),
+  ).rejects.toThrowErrorMatchingInlineSnapshot(`"Reference unavailable"`)
+  const [first, second] = await Promise.all([
+    storageFor(descriptor),
+    storageFor(descriptor),
+  ])
+  const current = runtime(assetHubGenesis, await assetHub.getMetadata())
+  const codecs = new StorageCodecs()
+  expect(loads).toBe(2)
+  expect(first.entries.System.Account.resolve(current, codecs)).toBe(
+    second.entries.System.Account.resolve(current, codecs),
+  )
 })
 
 test("typed entries keep the reference representation and reject incompatible storage layouts", async () => {

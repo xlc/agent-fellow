@@ -6,6 +6,7 @@ import type { TelegramProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
 import {
   type CommandHandler,
+  type CommandProvider,
   credential,
   runWebhook,
   webhookCommands,
@@ -44,11 +45,10 @@ class TelegramCommandState extends MemoryStateAdapter {
 }
 
 export function telegramWebhook(
-  provider: TelegramProvider,
-  commands: NonNullable<TelegramProvider["commands"]>,
+  provider: CommandProvider<TelegramProvider>,
   execute: CommandHandler,
 ) {
-  const id = provider.id
+  const { id, commands } = provider
   const adapter = new TelegramWebhookAdapter({
     botToken: credential(provider.botTokenEnv, id),
     secretToken: credential(commands.signingSecretEnv, id),
@@ -65,7 +65,7 @@ export function telegramWebhook(
     logger,
   })
   const { handle, drain } = webhookCommands(
-    id,
+    provider,
     execute,
     ({ destination }, text) =>
       adapter.postChannelMessage(destination, { raw: text }),

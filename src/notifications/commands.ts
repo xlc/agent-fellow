@@ -18,6 +18,17 @@ import { createLogger } from "../logger.ts"
 
 const log = createLogger()
 
+type BuiltInProvider = Exclude<ChatProvider, ScriptProvider>
+export type CommandProvider<P extends BuiltInProvider = BuiltInProvider> = P & {
+  commands: NonNullable<P["commands"]>
+}
+
+export function hasCommands(
+  provider: ChatProvider,
+): provider is CommandProvider {
+  return provider.kind !== "script" && !!provider.commands
+}
+
 export type CommandEvent = {
   destination: string
   ownerUserId: string
@@ -36,11 +47,12 @@ export function commandEvent(
 }
 
 export type CommandHandler = (
+  provider: CommandProvider,
   event: CommandEvent,
   push: (text: string) => void,
 ) => string | undefined
 
-export function bindChatCommands(
+export function createCommandHandler(
   core: DatabaseConnection,
   config: Config,
   {
@@ -54,102 +66,83 @@ export function bindChatCommands(
     idleChecks: Pick<IdleChecks, "get">
     minuteMs?: number
   },
-) {
-  return (
-    {
-      id: providerId,
-      kind,
-    }: Pick<Exclude<ChatProvider, ScriptProvider>, "id" | "kind">,
-    {
-      channelIds,
-      ownerUserIds,
-    }: {
-      channelIds: readonly string[]
-      ownerUserIds: readonly string[]
+): CommandHandler {
+  const watches = new Map<string, ReturnType<typeof setInterval>>()
+  function stopWatch(key: string) {
+    clearInterval(watches.get(key))
+    watches.delete(key)
+  }
+  signal.addEventListener(
+    "abort",
+    () => {
+      for (const key of watches.keys()) stopWatch(key)
     },
-  ): CommandHandler => {
-    const allowedDestinations = new Set(
-      channelIds.map((channel) => `${kind}:${channel}`),
-    )
-    const owners = new Set(ownerUserIds)
-    const watches = new Map<string, ReturnType<typeof setInterval>>()
-    signal.addEventListener(
-      "abort",
-      () => {
-        for (const timer of watches.values()) clearInterval(timer)
-        watches.clear()
-      },
-      { once: true },
-    )
-    return (event, push) => {
-      if (
-        signal.aborted ||
-        !allowedDestinations.has(event.destination) ||
-        !owners.has(event.ownerUserId)
+    { once: true },
+  )
+  return ({ id: providerId, kind, commands }, event, push) => {
+    const { command, destination, ownerUserId, eventId } = event
+    if (signal.aborted || !eventId || eventId.length > 512) return
+    if (
+      !commands.ownerUserIds.includes(ownerUserId) ||
+      !commands.channelIds.some(
+        (channel) => destination === `${kind}:${channel}`,
       )
-        return
-      if (!event.eventId || event.eventId.length > 512) return
-      const { command, destination, ownerUserId } = event
-      if (!command || command.kind === "help") return chatHelp
-      const identity = { ...event, providerId }
-      switch (command.kind) {
-        case "status":
-          return agentStatus()
-        case "ack":
-        case "unack":
-        case "ack-alert":
-        case "ack-message":
-          return applyAcknowledgment(core, config, identity, command)
-        case "run": {
-          const chain = config.chains[command.chain - 1]
-          const check = chain?.checks.find(
-            (check) => check.id === command.checkId,
-          )
-          const wake = check && idleChecks.get(check)
-          const reply = !check
-            ? "Unknown scheduled check. Use status and checks <chain> to find scheduled checks."
-            : wake
-              ? `Requested ${check.id} now. Use check ${command.chain} ${check.id} for results.`
-              : `${check.id} is running or its chain session is unavailable.`
-          if (!recordCommand(core, identity, reply)) return
-          wake?.()
-          return reply
-        }
-        case "watch":
-        case "unwatch":
-          break
-        default:
-          return chatView(core, config, command)
+    )
+      return
+    if (!command || command.kind === "help") return chatHelp
+    const identity = { providerId, eventId, ownerUserId, destination }
+    switch (command.kind) {
+      case "status":
+        return agentStatus()
+      case "ack":
+      case "unack":
+      case "ack-alert":
+      case "ack-message":
+        return applyAcknowledgment(core, config, identity, command)
+      case "run": {
+        const chain = config.chains[command.chain - 1]
+        const check = chain?.checks.find(
+          (check) => check.id === command.checkId,
+        )
+        const wake = check && idleChecks.get(check)
+        const reply = !check
+          ? "Unknown scheduled check. Use status and checks <chain> to find scheduled checks."
+          : wake
+            ? `Requested ${check.id} now. Use check ${command.chain} ${check.id} for results.`
+            : `${check.id} is running or its chain session is unavailable.`
+        if (!recordCommand(core, identity, reply)) return
+        wake?.()
+        return reply
       }
-
-      const key = JSON.stringify([destination, ownerUserId])
-      const previous = watches.get(key)
-      const reply =
-        command.kind === "watch"
-          ? `Status every minute for ${command.minutes} min. Use unwatch to stop.\n${agentStatus()}`
-          : previous
-            ? "Stopped your status updates here."
-            : "No active watch here."
-      if (!recordCommand(core, identity, reply)) return
-      clearInterval(previous)
-      watches.delete(key)
-      if (command.kind === "watch") {
-        let remaining = command.minutes
-        const timer = setInterval(() => {
-          if (--remaining === 0) {
-            clearInterval(timer)
-            watches.delete(key)
-          }
-          try {
-            push(`${agentStatus()}${remaining ? "" : "\nWatch ended."}`)
-          } catch {
-            log.warn({ provider: providerId }, "Chat watch update failed")
-          }
-        }, minuteMs)
-        watches.set(key, timer)
-      }
-      return reply
+      case "watch":
+      case "unwatch":
+        break
+      default:
+        return chatView(core, config, command)
     }
+
+    const key = JSON.stringify([providerId, destination, ownerUserId])
+    const reply =
+      command.kind === "watch"
+        ? `Status every minute for ${command.minutes} min. Use unwatch to stop.\n${agentStatus()}`
+        : watches.has(key)
+          ? "Stopped your status updates here."
+          : "No active watch here."
+    if (!recordCommand(core, identity, reply)) return
+    stopWatch(key)
+    if (command.kind === "watch") {
+      let remaining = command.minutes
+      const timer = setInterval(() => {
+        if (--remaining === 0) stopWatch(key)
+        try {
+          push(`${agentStatus()}${remaining ? "" : "\nWatch ended."}`)
+        } catch {
+          log.warn({ provider: providerId }, "Chat watch update failed")
+        }
+      }, minuteMs)
+      watches.set(key, timer)
+    }
+    return reply
   }
 }
 
@@ -163,7 +156,7 @@ export function credential(key: string, providerId: string) {
 }
 
 export function webhookCommands(
-  providerId: string,
+  provider: CommandProvider,
   execute: CommandHandler,
   sendReply: (event: CommandEvent, text: string) => Promise<unknown>,
 ) {
@@ -174,12 +167,12 @@ export function webhookCommands(
       if (!event) return
       const push = (text: string) => {
         const reply = sendReply(event, text).catch(() =>
-          log.warn({ provider: providerId }, "Chat command reply failed"),
+          log.warn({ provider: provider.id }, "Chat command reply failed"),
         )
         pending.add(reply)
         void reply.then(() => pending.delete(reply))
       }
-      const text = execute(event, push)
+      const text = execute(provider, event, push)
       if (text) push(text)
     },
     async drain() {

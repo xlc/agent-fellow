@@ -3,9 +3,10 @@ import { z } from "zod"
 import type { Config, SlackProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
 import {
-  type bindChatCommands,
   type CommandHandler,
+  type CommandProvider,
   credential,
+  hasCommands,
   runWebhook,
   webhookCommands,
 } from "./commands.ts"
@@ -45,17 +46,16 @@ async function acceptsTeam(request: Request, teamId: string) {
 }
 
 export function slackWebhook(
-  provider: SlackProvider,
-  commands: NonNullable<SlackProvider["commands"]>,
+  provider: CommandProvider<SlackProvider>,
   execute: CommandHandler,
 ) {
-  const { id } = provider
+  const { id, commands } = provider
   const { adapter, chat } = createSlackCommandChat(
     credential(provider.botTokenEnv, id),
     credential(commands.signingSecretEnv, id),
   )
   const { handle, drain } = webhookCommands(
-    id,
+    provider,
     execute,
     async ({ destination, ownerUserId }, text) => {
       const channel = slackChannel(destination)
@@ -119,20 +119,18 @@ export function slackWebhook(
 
 export async function runChatWebhook(
   config: Config,
-  bindCommands: ReturnType<typeof bindChatCommands>,
+  execute: CommandHandler,
   signal: AbortSignal,
 ) {
   if (!config.chatWebhook || signal.aborted) return
   const routes = new Map<string, ReturnType<typeof slackWebhook>>()
   try {
     for (const provider of config.chatProviders) {
-      if (provider.kind !== "slack" && provider.kind !== "telegram") continue
-      if (!provider.commands) continue
-      const execute = bindCommands(provider, provider.commands)
+      if (!hasCommands(provider) || provider.kind === "matrix") continue
       const route =
         provider.kind === "slack"
-          ? slackWebhook(provider, provider.commands, execute)
-          : telegramWebhook(provider, provider.commands, execute)
+          ? slackWebhook(provider, execute)
+          : telegramWebhook(provider, execute)
       routes.set(`/chat/${provider.id}`, route)
     }
     if (!routes.size) return

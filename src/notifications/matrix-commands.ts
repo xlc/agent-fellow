@@ -7,7 +7,11 @@ import {
   matrixStateDirectory,
 } from "../config.ts"
 import { createLogger } from "../logger.ts"
-import { type CommandHandler, credential } from "./commands.ts"
+import {
+  type CommandHandler,
+  type CommandProvider,
+  credential,
+} from "./commands.ts"
 import { matrixRoom } from "./destinations.ts"
 import {
   type MatrixRequest,
@@ -36,14 +40,13 @@ export class MatrixCommands {
 
   constructor(
     private readonly config: Config,
-    private readonly provider: MatrixProvider,
-    private readonly commands: NonNullable<MatrixProvider["commands"]>,
+    private readonly provider: CommandProvider<MatrixProvider>,
     private readonly execute: CommandHandler,
   ) {}
 
   async run(signal: AbortSignal) {
     const { id, baseUrl, accessTokenEnv } = this.provider
-    const { channelIds } = this.commands
+    const { channelIds } = this.provider.commands
     const log = createLogger().child({ provider: id })
     const env = {
       MATRIX_BASE_URL: baseUrl,
@@ -76,19 +79,18 @@ export class MatrixCommands {
             const room = matrixRoom(message.event.destination)
             if (!room) return
             try {
-              const text = this.execute(message.event, (text) => {
-                this.#session?.child.send({
-                  kind: "reply",
-                  room,
-                  text,
-                } satisfies MatrixRequest)
+              const reply = (text: string): MatrixRequest => ({
+                kind: "reply",
+                room,
+                text,
               })
-              if (text)
-                source.send({
-                  kind: "reply",
-                  room,
-                  text,
-                } satisfies MatrixRequest)
+              // Future watch updates follow the active worker across reconnects.
+              const text = this.execute(
+                this.provider,
+                message.event,
+                (update) => this.#session?.child.send(reply(update)),
+              )
+              if (text) source.send(reply(text))
             } catch {
               log.warn("Matrix command processing failed")
             }

@@ -39,7 +39,10 @@ import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import { createLogger } from "../../src/logger.ts"
 import { deliverBotMessage } from "../../src/notifications/chat.ts"
-import { bindChatCommands } from "../../src/notifications/commands.ts"
+import {
+  createCommandHandler,
+  hasCommands,
+} from "../../src/notifications/commands.ts"
 import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
 import { ackActionId } from "../../src/notifications/message.ts"
 import { telegramWebhook } from "../../src/notifications/telegram.ts"
@@ -62,7 +65,7 @@ const issue = {
 } as const
 const slack = {
   id: "ops",
-  kind: "slack",
+  kind: "slack" as const,
   botTokenEnv: "TEST_CHAT_BOT_TOKEN",
   commands: {
     signingSecretEnv: "TEST_CHAT_SIGNING_SECRET",
@@ -70,12 +73,27 @@ const slack = {
     ownerUserIds: ["U10"],
     channelIds: ["C10"],
   },
-} as const
+}
 const violation = {
   kind: "evaluated",
   status: "error",
   message: "Issuance changed",
 } as const
+
+function chatEnvironment(values: Record<string, string>) {
+  const previous = Object.keys(values).map(
+    (key) => [key, process.env[key]] as const,
+  )
+  Object.assign(process.env, values)
+  return {
+    [Symbol.dispose]() {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    },
+  }
+}
 
 function fixtureConfig(provider: unknown = slack, destination = "slack:C10") {
   return validateConfig(
@@ -115,7 +133,7 @@ function fixtureCommands(
   config: ReturnType<typeof fixtureConfig>,
   monitors: ReadonlyMap<Hex, MonitorActivity> = new Map(),
 ) {
-  return bindChatCommands(core, config, {
+  return createCommandHandler(core, config, {
     signal: new AbortController().signal,
     minuteMs: 25,
     idleChecks: new Map(),
@@ -190,9 +208,9 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     expect(countAlerts()).toBe(0)
     expect(core.db.select().from(observations).all()).toHaveLength(5)
     expect(isAcknowledged(core, issue)).toBe(true)
-    const run = fixtureCommands(core, config)(slack, slack.commands)
+    const run = fixtureCommands(core, config)
     const view = (text: string) =>
-      run({ ...owner, command: parseChatCommand(text) }, () => {})
+      run(slack, { ...owner, command: parseChatCommand(text) }, () => {})
     expect(
       [
         "incidents",
@@ -282,13 +300,14 @@ test("run advances an idle check once through the existing chain session", async
   if (!chain) throw new Error("Missing test chain")
   const stop = new AbortController()
   const idleChecks: IdleChecks = new Map()
-  const execute = bindChatCommands(core, config, {
+  const execute = createCommandHandler(core, config, {
     signal: stop.signal,
     idleChecks,
     agentStatus: () => "",
-  })(slack, slack.commands)
+  })
   const run = (eventId: string, ownerUserId = "U10") =>
     execute(
+      slack,
       {
         eventId,
         ownerUserId,
@@ -339,19 +358,23 @@ test("a watch follows fresh status until expiry or cancellation without replayin
   const stop = new AbortController()
   const updates: string[] = []
   let status = "starting"
-  const execute = bindChatCommands(core, fixtureConfig(), {
+  const execute = createCommandHandler(core, fixtureConfig(), {
     signal: stop.signal,
     idleChecks: new Map(),
     agentStatus: () => status,
     minuteMs: 10,
-  })(slack, { ...slack.commands, channelIds: ["C10", "C11"] })
+  })
+  const provider = {
+    ...slack,
+    commands: { ...slack.commands, channelIds: ["C10", "C11"] },
+  }
   const send = (
     text: string,
     eventId: string,
-    channel = "C10",
-    ownerUserId = "U10",
+    { channel = "C10", ownerUserId = "U10", providerId = provider.id } = {},
   ) =>
     execute(
+      { ...provider, id: providerId },
       {
         destination: `slack:${channel}`,
         ownerUserId,
@@ -361,11 +384,13 @@ test("a watch follows fresh status until expiry or cancellation without replayin
       (text) => updates.push(text),
     )
   try {
-    expect(send("watch 1", "bad", "C10", "U11")).toBeUndefined()
+    expect(send("watch 1", "bad", { ownerUserId: "U11" })).toBeUndefined()
     expect(send("watch 61", "invalid")).toBe(send("help", "help"))
     expect(send("watch 1", "first")).toMatchSnapshot("start")
     status = "ready"
-    expect(send("unwatch", "other", "C11")).toMatchSnapshot("other channel")
+    const inactive = send("unwatch", "other", { channel: "C11" })
+    expect(inactive).toMatchSnapshot("other channel")
+    expect(send("unwatch", "other", { providerId: "other" })).toBe(inactive)
     await sleep(40)
     expect(updates[0]).toMatchSnapshot("expiry")
     send("watch", "second")
@@ -390,74 +415,69 @@ test("configured suppression keeps a specific finding quiet and preserves alert 
   }
   const knownIssues = [{ ...issue, fingerprint }]
   for (const previous of ["none", "pending", "unknown", "delivered"]) {
-    const core = openCoreDatabase(":memory:")
-    try {
-      const config = fixtureConfig()
-      if (previous !== "none")
-        handleResult(core, config, reviewed, reviewed.observedAt)
-      if (previous === "delivered" || previous === "unknown") {
-        const sent = claimNotification(core, reviewed.observedAt)?.request
-        if (!sent) throw new Error("Missing prior unsuppressed send")
-        finishNotification(
-          core,
-          sent.attemptId,
-          previous === "unknown"
-            ? { status: "unknown" }
-            : { status: "delivered" },
-          undefined,
-          reviewed.observedAt,
-        )
-      }
-      config.knownIssues = knownIssues
+    using core = openCoreDatabase(":memory:")
+    const config = fixtureConfig()
+    if (previous !== "none")
       handleResult(core, config, reviewed, reviewed.observedAt)
-      expect(handleResult(core, config, reviewed, reviewed.observedAt)).toBe(
-        false,
-      )
-      expect(core.db.select().from(observations).all()).toHaveLength(1)
-
-      const claim = () =>
-        claimNotification(core, reviewed.observedAt, { knownIssues })?.request
-      if (previous === "unknown") {
-        const lookup = claim()
-        if (!lookup)
-          throw new Error("Missing reconciliation for uncertain send")
-        expect(lookup.operation).toBe("reconcile")
-        finishNotification(
-          core,
-          lookup.attemptId,
-          { status: "retryable" },
-          config.notifications[0]?.retry,
-          0,
-        )
-      }
-      expect(claim()).toBeUndefined()
-
-      const changed: ResultFrame = {
-        ...reviewed,
-        id: "different-finding",
-        block: correction.block,
-        sequence: correction.sequence,
-        outcome: {
-          ...violation,
-          fingerprint: findingFingerprint([[2, "shortfall"]]),
-        },
-      }
-      handleResult(core, config, changed, reviewed.observedAt)
-      handleResult(
+    if (previous === "delivered" || previous === "unknown") {
+      const sent = claimNotification(core, reviewed.observedAt)?.request
+      if (!sent) throw new Error("Missing prior unsuppressed send")
+      finishNotification(
         core,
-        config,
-        { ...correction, sequence: changed.sequence + 1 },
+        sent.attemptId,
+        previous === "unknown"
+          ? { status: "unknown" }
+          : { status: "delivered" },
+        undefined,
         reviewed.observedAt,
       )
-      if (previous === "delivered")
-        expect(claim()?.notice.kind).toBe("correction")
-      expect(claim()?.notice).toMatchObject({
-        kind: "alert",
-        resultId: changed.id,
-      })
-    } finally {
-      core.close()
     }
+    config.knownIssues = knownIssues
+    handleResult(core, config, reviewed, reviewed.observedAt)
+    expect(handleResult(core, config, reviewed, reviewed.observedAt)).toBe(
+      false,
+    )
+    expect(core.db.select().from(observations).all()).toHaveLength(1)
+
+    const claim = () =>
+      claimNotification(core, reviewed.observedAt, { knownIssues })?.request
+    if (previous === "unknown") {
+      const lookup = claim()
+      if (!lookup) throw new Error("Missing reconciliation for uncertain send")
+      expect(lookup.operation).toBe("reconcile")
+      finishNotification(
+        core,
+        lookup.attemptId,
+        { status: "retryable" },
+        config.notifications[0]?.retry,
+        0,
+      )
+    }
+    expect(claim()).toBeUndefined()
+
+    const changed: ResultFrame = {
+      ...reviewed,
+      id: "different-finding",
+      block: correction.block,
+      sequence: correction.sequence,
+      outcome: {
+        ...violation,
+        fingerprint: findingFingerprint([[2, "shortfall"]]),
+      },
+    }
+    handleResult(core, config, changed, reviewed.observedAt)
+    handleResult(
+      core,
+      config,
+      { ...correction, sequence: changed.sequence + 1 },
+      reviewed.observedAt,
+    )
+    if (previous === "delivered")
+      expect(claim()?.notice.kind).toBe("correction")
+    expect(claim()?.notice).toMatchObject({
+      kind: "alert",
+      resultId: changed.id,
+    })
   }
 })
 
@@ -526,7 +546,7 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     destination,
   )
   const provider = config.chatProviders[0]
-  if (provider?.kind !== "telegram" || !provider.commands)
+  if (provider?.kind !== "telegram" || !hasCommands(provider))
     throw new Error("Missing Telegram commands")
   const chat = { id: -123, type: "supergroup", is_forum: true }
   const bot = {
@@ -579,16 +599,9 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     TEST_CHAT_BOT_TOKEN: "123:fixture_bot",
     TEST_CHAT_SIGNING_SECRET: secret,
   }
-  const prior = Object.fromEntries(
-    Object.keys(env).map((name) => [name, process.env[name]]),
-  )
-  for (const [name, value] of Object.entries(env)) process.env[name] = value
-  const core = openCoreDatabase(":memory:")
-  const webhook = telegramWebhook(
-    provider,
-    provider.commands,
-    fixtureCommands(core, config)(provider, provider.commands),
-  )
+  using _environment = chatEnvironment(env)
+  using core = openCoreDatabase(":memory:")
+  const webhook = telegramWebhook(provider, fixtureCommands(core, config))
   const deliver = (update: unknown, token = secret) =>
     webhook.fetch(
       new Request("http://localhost/chat/ops", {
@@ -721,17 +734,12 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
   } finally {
     release.resolve()
     await webhook.close()
-    for (const [name, value] of Object.entries(prior)) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    }
     await api.stop(true)
-    core.close()
   }
 })
 
 test("Matrix reactions acknowledge only alerts delivered to that room by that provider", () => {
-  const core = openCoreDatabase(":memory:")
+  using core = openCoreDatabase(":memory:")
   const destination = "matrix:!alerts:fixture.invalid"
   const owner = {
     providerId: "ops",
@@ -747,65 +755,60 @@ test("Matrix reactions acknowledge only alerts delivered to that room by that pr
     },
     destination,
   )
-  try {
-    handleResult(core, config, { ...result, outcome: violation }, 1)
-    const send = claimNotification(core, 1)?.request
-    if (!send) throw new Error("Missing alert")
-    finishNotification(
+  handleResult(core, config, { ...result, outcome: violation }, 1)
+  const send = claimNotification(core, 1)?.request
+  if (!send) throw new Error("Missing alert")
+  finishNotification(
+    core,
+    send.attemptId,
+    {
+      status: "delivered",
+      receipt: { messageId: "$alert" },
+    },
+    undefined,
+    2,
+  )
+  expect(
+    applyAcknowledgment(
       core,
-      send.attemptId,
+      config,
+      { ...owner, eventId: "$reaction-1" },
       {
-        status: "delivered",
-        receipt: { messageId: "$alert" },
+        kind: "ack-message",
+        messageId: "$conversation",
       },
-      undefined,
-      2,
-    )
+    ),
+  ).toBeUndefined()
+  const reaction = { kind: "ack-message", messageId: "$alert" } as const
+  for (const identity of [
+    {
+      ...owner,
+      destination: "matrix:!other:fixture.invalid",
+      eventId: "$other-room",
+    },
+    { ...owner, providerId: "other", eventId: "$other-provider" },
+  ]) {
     expect(
-      applyAcknowledgment(
-        core,
-        config,
-        { ...owner, eventId: "$reaction-1" },
-        {
-          kind: "ack-message",
-          messageId: "$conversation",
-        },
-      ),
+      applyAcknowledgment(core, config, identity, reaction),
     ).toBeUndefined()
-    const reaction = { kind: "ack-message", messageId: "$alert" } as const
-    for (const identity of [
-      {
-        ...owner,
-        destination: "matrix:!other:fixture.invalid",
-        eventId: "$other-room",
-      },
-      { ...owner, providerId: "other", eventId: "$other-provider" },
-    ]) {
-      expect(
-        applyAcknowledgment(core, config, identity, reaction),
-      ).toBeUndefined()
-    }
-    expect(core.db.select().from(chatCommands).all()).toHaveLength(0)
-    expect(isAcknowledged(core, issue)).toBe(false)
-    const identity = { ...owner, eventId: "$reaction-2" }
-    expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
-      "Acknowledgment recorded",
-    )
-    expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
-      "Acknowledgment recorded",
-    )
-    expect(core.db.select().from(chatCommands).all()).toHaveLength(1)
-    expect(isAcknowledged(core, issue)).toBe(true)
-  } finally {
-    core.close()
   }
+  expect(core.db.select().from(chatCommands).all()).toHaveLength(0)
+  expect(isAcknowledged(core, issue)).toBe(false)
+  const identity = { ...owner, eventId: "$reaction-2" }
+  expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
+    "Acknowledgment recorded",
+  )
+  expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
+    "Acknowledgment recorded",
+  )
+  expect(core.db.select().from(chatCommands).all()).toHaveLength(1)
+  expect(isAcknowledged(core, issue)).toBe(true)
 })
 
 test("Matrix reconnects after a stalled identity request and stops on rejected credentials", async () => {
   const secretEnv = "TEST_MATRIX_REJECTED_TOKEN"
-  const original = process.env[secretEnv]
-  process.env[secretEnv] = "fixture-token"
-  const core = openCoreDatabase(":memory:")
+  using _environment = chatEnvironment({ [secretEnv]: "fixture-token" })
+  using core = openCoreDatabase(":memory:")
   let requests = 0
   const api = Bun.serve({
     hostname: "127.0.0.1",
@@ -843,13 +846,12 @@ test("Matrix reconnects after a stalled identity request and stops on rejected c
     destination,
   )
   const provider = config.chatProviders[0]
-  if (provider?.kind !== "matrix" || !provider.commands)
+  if (provider?.kind !== "matrix" || !hasCommands(provider))
     throw new Error("Missing Matrix commands")
   const commands = new MatrixCommands(
     config,
     provider,
-    provider.commands,
-    fixtureCommands(core, config)(provider, provider.commands),
+    fixtureCommands(core, config),
   )
   const stop = new AbortController()
   const run = commands.run(stop.signal)
@@ -869,20 +871,17 @@ test("Matrix reconnects after a stalled identity request and stops on rejected c
     stop.abort()
     await run
     await api.stop(true)
-    core.close()
-    if (original === undefined) delete process.env[secretEnv]
-    else process.env[secretEnv] = original
   }
 }, 12_000)
 
 test("Slack SDK accepts signed slash, mention and button events for owners in the configured conversation", async () => {
-  const core = openCoreDatabase(":memory:")
+  using core = openCoreDatabase(":memory:")
   const config = fixtureConfig()
   const [chain] = config.chains
   if (!chain) throw new Error("Missing fixture chain")
   config.chains.push({ ...chain, genesis: otherGenesis, label: "Second chain" })
   const provider = config.chatProviders[0]
-  if (provider?.kind !== "slack" || !provider.commands)
+  if (provider?.kind !== "slack" || !hasCommands(provider))
     throw new Error("Missing Slack provider")
   const secret = "fixture-signing-secret"
   const replies: Array<{
@@ -916,10 +915,7 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     TEST_CHAT_BOT_TOKEN: "fixture-token",
     TEST_CHAT_SIGNING_SECRET: secret,
   }
-  const prior = Object.fromEntries(
-    Object.keys(env).map((name) => [name, process.env[name]]),
-  )
-  for (const [name, value] of Object.entries(env)) process.env[name] = value
+  using _environment = chatEnvironment(env)
   const monitor = new MonitorReadiness(result.genesis, 100, 100, () => 0)
   monitor.observe({
     kind: "health",
@@ -938,8 +934,7 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
   ])
   const webhook = slackWebhook(
     provider,
-    provider.commands,
-    fixtureCommands(core, config, monitors)(provider, provider.commands),
+    fixtureCommands(core, config, monitors),
   )
   function signed(body: string, contentType: string, key = secret, retry = 0) {
     const timestamp = String(Math.floor(Date.now() / 1000))
@@ -1087,11 +1082,6 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     expect(statusReplies[0]?.text).toMatchSnapshot("agent status")
   } finally {
     await webhook.close()
-    for (const [name, value] of Object.entries(prior)) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    }
     await api.stop(true)
-    core.close()
   }
 })

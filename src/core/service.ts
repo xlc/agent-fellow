@@ -11,7 +11,7 @@ import { readMonitorPosition } from "../db/state-repository.ts"
 import { canResumeMonitor } from "../db/state-types.ts"
 import { createLogger, observeCoreLogs } from "../logger.ts"
 import type { StartService } from "../main.ts"
-import { bindChatCommands } from "../notifications/commands.ts"
+import { createCommandHandler, hasCommands } from "../notifications/commands.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
 import type { Hex } from "../types.ts"
@@ -106,7 +106,7 @@ export async function startService(
   }
   const monitors = new Map<Hex, MonitorActivity>()
   const idleChecks: IdleChecks = new Map()
-  const bindCommands = bindChatCommands(core, config, {
+  const executeCommand = createCommandHandler(core, config, {
     signal: running,
     idleChecks,
     agentStatus: () =>
@@ -114,15 +114,10 @@ export async function startService(
   })
   const matrix = new Map<string, MatrixCommands>()
   for (const provider of config.chatProviders) {
-    if (provider.kind === "matrix" && provider.commands)
+    if (provider.kind === "matrix" && hasCommands(provider))
       matrix.set(
         provider.id,
-        new MatrixCommands(
-          config,
-          provider,
-          provider.commands,
-          bindCommands(provider, provider.commands),
-        ),
+        new MatrixCommands(config, provider, executeCommand),
       )
   }
   const notifications = new NotificationDispatcher(
@@ -151,7 +146,7 @@ export async function startService(
   const tasks = [
     notifications.run(running),
     governance.run(running),
-    runChatWebhook(config, bindCommands, running),
+    runChatWebhook(config, executeCommand, running),
     ...Array.from(matrix.values(), (session) => session.run(running)),
   ]
   if (forwarding) tasks.push(forwarding.run(running))

@@ -1,5 +1,5 @@
 import { and, eq, gte, isNotNull, isNull } from "drizzle-orm"
-import type { Config } from "../config.ts"
+import type { Config, KnownIssue } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { latestCheckResult, recentCheckResults } from "../db/core-repository.ts"
 import { incidents, observations } from "../db/core-schema.ts"
@@ -30,29 +30,32 @@ function list<T>(
   return [title, ...lines].join("\n")
 }
 
-function summary({ outcome, block, observedAt }: ObservationResult) {
+function resultLabel({ outcome, block }: ObservationResult) {
   const status = outcome.kind === "evaluated" ? outcome.status : outcome.kind
-  const time = new Date(observedAt).toJSON()
-  return `${status} at #${block.number} · ${time ?? "time unavailable"}`
+  return `${status} at #${block.number}`
+}
+
+function summary(result: ObservationResult) {
+  const time = new Date(result.observedAt).toJSON()
+  return `${resultLabel(result)} · ${time ?? "time unavailable"}`
+}
+
+function acknowledgment(core: DatabaseConnection, issue: KnownIssue) {
+  return isAcknowledged(core, issue) ? "acknowledged" : "unacknowledged"
 }
 
 function issueStatus(core: DatabaseConnection, config: Config, id: string) {
   const issue = config.knownIssues.find((issue) => issue.id === id)
   if (!issue) return "Unknown issue."
   const frame = latestCheckResult(core, issue)
-  let observation = "No verified check result available."
-  if (frame) {
-    const { outcome, block, revision } = frame
-    const status = outcome.kind === "evaluated" ? outcome.status : outcome.kind
-    observation = `Latest check result ${status} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
-  }
+  const observation = frame
+    ? `Latest check result ${resultLabel(frame)} ${frame.block.hash} (revision ${frame.revision}, result ${frame.id}).`
+    : "No verified check result available."
   const status = issue.fingerprint
     ? frame && findKnownIssue(config.knownIssues, frame)?.id === issue.id
       ? "suppressed"
       : "awaiting a matching result"
-    : isAcknowledged(core, issue)
-      ? "acknowledged"
-      : "unacknowledged"
+    : acknowledgment(core, issue)
   return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}) is ${status}. ${observation}`
 }
 
@@ -74,9 +77,7 @@ export function chatView(
     return list("Known issues", command.kind, command.page, issues, (issue) => {
       const state = issue.fingerprint
         ? "configured suppression"
-        : isAcknowledged(core, issue)
-          ? "acknowledged"
-          : "unacknowledged"
+        : acknowledgment(core, issue)
       return `${issue.id} · ${chainName(issue.genesis)} · ${issue.checkId} · ${state}`
     })
   }

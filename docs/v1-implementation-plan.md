@@ -2,7 +2,7 @@
 
 ## Scope and order
 
-Keep the starter on a synchronized node while qualifying the [heavier watch sets](operations.md#deployment-verification). Use the intended deployment's nodes for detector calibration.
+Use synchronized full nodes for the five-chain deployment while qualifying the [heavier watch sets](operations.md#deployment-verification). Measure sustained resource use with all five chains enabled. Use the intended deployment's nodes for detector calibration.
 
 Governance work and governance-related invariant candidates are deferred pending the upstream releases and [deployment verification](operations.md#fellowship-pause-support). Keep signing disabled.
 

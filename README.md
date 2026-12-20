@@ -6,17 +6,14 @@ The [check catalog](docs/writing-invariants.md#polkadot-checks) covers Polkadot 
 
 ## Quickstart
 
-With Docker and Compose 2.30 or newer, copy the starter config from a fresh checkout and start Asset Hub monitoring.
+Save [compose.yaml](compose.yaml) on a host with Docker and Compose 2.30 or newer. Run this from the directory containing that file.
 
 ```sh
-cp -n config.compose.example.ts config.ts
 docker compose up -d
 docker compose ps -a
 ```
 
-Compose uses the checked-in `compose.override.yaml` to start the bundled Polkadot relay and Asset Hub nodes. The monitor waits for both nodes to become healthy. The starter runs account consumer reference, issuance, and migration checks on Asset Hub with governance signing disabled. Asset Hub's initial warp-state import can require substantial memory. [Deployment observations](docs/operations.md#deployment-verification) · [Run full nodes separately](docs/operations.md#running-the-full-nodes)
-
-With Bun installed, `bun run operator setup` guides you through bundled or existing nodes and optional chat delivery. After setup, `bun run operator status` reports container state and committed monitor results. [Setup and status commands](docs/operations.md#operator-quickstart)
+Compose starts Polkadot Relay, Asset Hub, People, Coretime, and Collectives. Agent Fellow starts after all five nodes are healthy and monitors each chain with governance signing disabled. The first node sync needs substantial RAM and disk. [Deployment instructions](docs/operations.md#run-the-service) · [Published image](https://github.com/users/xlc/packages/container/package/agent-fellow)
 
 ## Documentation
 
@@ -41,7 +38,7 @@ bun run check
 bun run test
 ```
 
-Run `bun run format` to apply Biome fixes. Keep the root `config.ts`, `.env.agent-fellow`, and `data/` local. The checked-in examples show how to configure a Compose deployment or a multi-chain monitor. [Compose starter](config.compose.example.ts) · [Multi-chain example](config.example.ts) · [Ignore rules](.gitignore)
+Run `bun run format` to apply Biome fixes. Keep the root `config.ts`, `.env.agent-fellow`, and `data/` local. [Compose configuration](config.compose.example.ts) · [Custom rules example](config.example.ts) · [Ignore rules](.gitignore)
 
 ### Monitoring dry run
 

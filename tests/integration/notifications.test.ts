@@ -33,7 +33,7 @@ import {
   reconcileRequest,
 } from "../../src/notifications/protocol.ts"
 import { testChatRoute } from "../../src/operator/chat-test.ts"
-import { assetHubStarter } from "../../src/operator/starter.ts"
+import { polkadotMonitoringConfig } from "../../src/operator/polkadot-config.ts"
 import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const genesis = `0x${"ab".repeat(32)}` as const
@@ -1099,7 +1099,7 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
     process.env[tokenEnv] = "fixture"
     const config = validateConfig(
       {
-        ...assetHubStarter({
+        ...polkadotMonitoringConfig({
           chat: { kind: "matrix", baseUrl: `${base}/`, tokenEnv, destination },
         }),
         dataDirectory: root,

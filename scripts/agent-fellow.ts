@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { link, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { parseArgs } from "node:util"
@@ -7,7 +8,11 @@ import {
   matrixBaseUrl,
   validateChatDestination,
 } from "../src/notifications/destinations.ts"
-import type { StarterChat, StarterOptions } from "../src/operator/starter.ts"
+import {
+  type DeploymentChat,
+  type DeploymentOptions,
+  polkadotNetworks,
+} from "../src/operator/polkadot-config.ts"
 
 type Mode = "bundled" | "external"
 type Ask = (question: string) => Promise<string>
@@ -19,6 +24,7 @@ type Container = {
 }
 
 const environmentKey = /^[A-Z_][A-Z0-9_]*$/i
+const compose = ["compose", "-f", "compose.yaml"]
 const operatorExec = [
   "exec",
   "-T",
@@ -36,8 +42,8 @@ const commandUsage = `Usage: agent-fellow <command> [--external]
   logs               Follow the service logs
   stop               Stop the stack and keep its volumes
 
-Run from the agent-fellow checkout or operator bundle. The default mode uses
-bundled nodes. Use --external with a hand-written config for an existing node.`
+Run alongside compose.yaml. The default starts all five nodes and the monitor.
+Use --external to configure existing RPC endpoints.`
 
 async function docker(args: string[], env: NodeJS.ProcessEnv, quiet = false) {
   try {
@@ -143,20 +149,50 @@ async function doctor(env: NodeJS.ProcessEnv) {
     )
 }
 
-function compose(mode: Mode) {
-  const args = ["compose", "-f", "compose.yaml"]
-  if (mode === "bundled") args.push("-f", "compose.override.yaml")
-  return args
+async function withConfig(
+  path: string,
+  command: (base: string[]) => Promise<number>,
+) {
+  if (!existsSync(path)) return command(compose)
+  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
+  try {
+    const override = join(directory, "compose.json")
+    await writeFile(
+      override,
+      JSON.stringify({
+        services: {
+          "agent-fellow": {
+            volumes: [
+              {
+                type: "bind",
+                source: path.replaceAll("$", () => "$$"),
+                target: "/opt/agent-fellow/config.ts",
+                read_only: true,
+                bind: { create_host_path: false },
+              },
+            ],
+          },
+        },
+      }),
+    )
+    return await command([...compose, "-f", override])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }
 
-async function saveConfig(path: string, mode: Mode, options: StarterOptions) {
+async function saveConfig(
+  path: string,
+  mode: Mode,
+  options: DeploymentOptions,
+) {
   // Publish the whole file atomically and fail if another writer created it first.
   const temporary = await mkdtemp(join(dirname(path), ".agent-fellow-"))
   try {
     const config = join(temporary, "config.ts")
     await writeFile(
       config,
-      `// agent-fellow deployment: ${mode}\nimport { assetHubStarter } from "./src/operator/starter.ts"\n\nexport default assetHubStarter(${JSON.stringify(options, null, 2)})\n`,
+      `// agent-fellow deployment: ${mode}\nimport { polkadotMonitoringConfig } from "./src/operator/polkadot-config.ts"\n\nexport default polkadotMonitoringConfig(${JSON.stringify(options, null, 2)})\n`,
       { mode: 0o644 },
     )
     await link(config, path)
@@ -165,9 +201,9 @@ async function saveConfig(path: string, mode: Mode, options: StarterOptions) {
   }
 }
 
-async function rpcOptions(ask: Ask, credentialFile: string) {
+async function rpcOptions(ask: Ask, label: string, credentialFile: string) {
   const endpoint = await ask(
-    "Asset Hub WebSocket RPC URL or credential variable name: ",
+    `${label} WebSocket RPC URL or credential variable name: `,
   )
   if (environmentKey.test(endpoint)) {
     console.log(`Set ${endpoint} in ${credentialFile} before starting.`)
@@ -185,10 +221,17 @@ async function rpcOptions(ask: Ask, credentialFile: string) {
   return { rpc: endpoint }
 }
 
+async function rpcEndpoints(ask: Ask, credentialFile: string) {
+  const endpoints: NonNullable<DeploymentOptions["endpoints"]> = {}
+  for (const { id, label } of polkadotNetworks)
+    endpoints[id] = await rpcOptions(ask, label, credentialFile)
+  return endpoints
+}
+
 async function chatOptions(
   ask: Ask,
   credentialFile: string,
-): Promise<StarterChat | undefined> {
+): Promise<DeploymentChat | undefined> {
   const kind = (
     await ask("Chat delivery: none, slack, telegram, or matrix? [none] ")
   ).toLowerCase()
@@ -222,7 +265,7 @@ async function chatOptions(
 async function guidedConfig(path: string, mode: Mode, existing: boolean) {
   if (!process.stdin.isTTY)
     throw new Error(
-      "Run setup in a terminal. For unattended starts, prepare config.ts and run Docker Compose directly.",
+      "Run setup in a terminal. For unattended starts, run docker compose up -d.",
     )
   const prompt = createInterface({
     input: process.stdin,
@@ -237,28 +280,77 @@ async function guidedConfig(path: string, mode: Mode, existing: boolean) {
   try {
     if (!existing && mode === "bundled") {
       const node = (
-        await ask("Asset Hub node: bundled or existing RPC? [bundled] ")
+        await ask(
+          "Polkadot RPC endpoints: bundled nodes or existing RPCs? [bundled] ",
+        )
       ).toLowerCase()
       if (node === "existing") mode = "external"
       else if (node && node !== "bundled")
-        throw new Error("Choose bundled or existing for the Asset Hub node.")
+        throw new Error("Choose bundled or existing RPCs.")
     }
-    const options: StarterOptions | null = existing
+    const options: DeploymentOptions | null = existing
       ? null
       : {
-          ...(mode === "external" ? await rpcOptions(ask, credentialFile) : {}),
+          endpoints:
+            mode === "external"
+              ? await rpcEndpoints(ask, credentialFile)
+              : undefined,
           chat: await chatOptions(ask, credentialFile),
         }
-    console.log(
-      `${existing ? "Reuse" : "Create"} ${path} for ${mode === "bundled" ? "the bundled Asset Hub and relay nodes" : "an existing Asset Hub node"}.`,
-    )
-    const confirmed = (await ask("Start the deployment? [Y/n] ")).toLowerCase()
+    const target =
+      mode === "bundled"
+        ? "Agent Fellow and the five Polkadot nodes"
+        : "Agent Fellow with existing RPC endpoints"
+    const confirmed = (await ask(`Start ${target}? [Y/n] `)).toLowerCase()
     if (confirmed && confirmed !== "y" && confirmed !== "yes") return
-    if (options) await saveConfig(path, mode, options)
+    if (options?.endpoints || options?.chat)
+      await saveConfig(path, mode, options)
     return mode
   } finally {
     prompt.close()
   }
+}
+
+async function startDeployment(
+  path: string,
+  mode: Mode,
+  env: NodeJS.ProcessEnv,
+) {
+  const bundled = mode === "bundled"
+  const setup = await withConfig(path, async (base) => {
+    if (
+      (await docker(
+        [
+          ...base,
+          ...operatorRun,
+          "agent-fellow",
+          "check",
+          ...(bundled ? ["--local"] : []),
+        ],
+        env,
+      )) !== 0
+    )
+      return 1
+    if (bundled)
+      console.log("Waiting for all five Polkadot nodes to synchronize.")
+    return docker(
+      [...base, "up", "-d", ...(bundled ? [] : ["--no-deps", "agent-fellow"])],
+      env,
+    )
+  })
+  if (setup !== 0) {
+    console.error("Check container state with docker compose ps -a.")
+    return setup
+  }
+  console.log("Waiting for startup checks and monitor results.")
+  const code = await docker(
+    [...compose, ...operatorExec, "status", "--wait"],
+    env,
+  )
+  console.log(
+    `Status: docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status\nLogs: docker compose logs -f agent-fellow\nStop: docker compose stop${bundled ? "" : " agent-fellow"}`,
+  )
+  return code
 }
 
 async function run() {
@@ -275,10 +367,8 @@ async function run() {
     console.log(commandUsage)
     return 0
   }
-  if (!existsSync("compose.yaml") || !existsSync("deploy/Dockerfile"))
-    throw new Error(
-      "Run this command from the agent-fellow checkout or operator bundle.",
-    )
+  if (!existsSync("compose.yaml"))
+    throw new Error("Run this command from the directory with compose.yaml.")
   if (
     extra ||
     (command === "test-chat" ? !route : !!route) ||
@@ -293,62 +383,34 @@ async function run() {
     saved.startsWith("// agent-fellow deployment: external\n")
       ? "external"
       : "bundled"
-  const env = { ...process.env, AGENT_FELLOW_CONFIG: path }
+  const env = process.env
   if (command === "setup") {
     if (
       values.external &&
       saved.startsWith("// agent-fellow deployment: bundled\n")
     )
       throw new Error(
-        "This config uses a bundled node. Set AGENT_FELLOW_CONFIG to a new path to set up an existing RPC endpoint.",
+        "This config uses bundled nodes. Set AGENT_FELLOW_CONFIG to a new path to set up existing RPC endpoints.",
       )
     await doctor(env)
     const selected = await guidedConfig(path, mode, existing)
-    if (!selected) return 0
-    const base = compose(selected)
-    const start = ["docker", ...base].join(" ")
-    if (
-      (await docker(
-        [
-          ...base,
-          ...operatorRun,
-          "--build",
-          "agent-fellow",
-          "check",
-          ...(selected === "bundled" ? ["--local"] : []),
-        ],
-        env,
-      )) !== 0
-    )
-      return 1
-    if (selected === "bundled")
-      console.log(
-        "Waiting for the Asset Hub and relay nodes to synchronize. Rerun setup to resume checking.",
-      )
-    if ((await docker([...base, "up", "-d"], env)) !== 0) {
-      console.error(`Check container state with ${start} ps -a.`)
-      return 1
-    }
-    console.log("Waiting for startup checks and the first monitor result.")
-    const code = await docker(
-      [...base, ...operatorExec, "status", "--wait"],
-      env,
-    )
-    console.log(
-      `Status: ${start} exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status\nLogs: ${start} logs -f agent-fellow\nStop: ${start} stop`,
-    )
-    return code
+    return selected ? startDeployment(path, selected, env) : 0
   }
-  const base = compose(mode)
-  if (command === "status") return showStatus(base, env, !!values.json)
+  if (command === "status") return showStatus(compose, env, !!values.json)
   if (command === "test-chat" && route)
-    return docker(
-      [...base, ...operatorRun, "agent-fellow", "test-chat", route],
-      env,
+    return withConfig(path, (base) =>
+      docker(
+        [...base, ...operatorRun, "agent-fellow", "test-chat", route],
+        env,
+      ),
     )
   if (command === "logs")
-    return docker([...base, "logs", "-f", "agent-fellow"], env)
-  if (command === "stop") return docker([...base, "stop"], env)
+    return docker([...compose, "logs", "-f", "agent-fellow"], env)
+  if (command === "stop")
+    return docker(
+      [...compose, "stop", ...(mode === "external" ? ["agent-fellow"] : [])],
+      env,
+    )
   throw new Error(commandUsage)
 }
 

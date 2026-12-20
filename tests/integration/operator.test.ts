@@ -3,6 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
+import {
+  polkadotChains,
+  relayGenesis,
+} from "../../src/chain/polkadot-genesis.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import {
@@ -11,8 +15,11 @@ import {
   recordObservation,
 } from "../../src/db/core-repository.ts"
 import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
+import {
+  polkadotMonitoringConfig,
+  polkadotNetworks,
+} from "../../src/operator/polkadot-config.ts"
 import { checkOperatorStartup } from "../../src/operator/preflight.ts"
-import { assetHubStarter } from "../../src/operator/starter.ts"
 import {
   formatOperatorStatus,
   operatorStatus,
@@ -228,20 +235,32 @@ export default {
   }
 }, 12000)
 
-test("the Compose starter enables local monitoring and configures optional chat without signing", () => {
-  const bundled = validateConfig(assetHubStarter(), root)
-  expect(bundled.chains).toHaveLength(1)
-  expect(bundled.chains[0]?.rpc).toBe("ws://asset-hub-polkadot:9944")
-  expect(bundled.notifications).toEqual([])
-  expect(bundled.chains[0]?.monitor?.invariants).toContainEqual(
-    expect.objectContaining({ id: "account-consumer-references" }),
+test("the Compose config monitors every Polkadot chain and configures optional chat without signing", () => {
+  const bundled = validateConfig(polkadotMonitoringConfig(), root)
+  expect(bundled.chains.map(({ genesis }) => genesis).sort()).toEqual(
+    [...polkadotChains].sort(),
   )
+  expect(bundled.chains.map(({ rpc }) => rpc)).toMatchInlineSnapshot(`
+    [
+      "ws://asset-hub-polkadot:9944",
+      "ws://collectives-polkadot:9944",
+      "ws://polkadot:9944",
+      "ws://people-polkadot:9944",
+      "ws://coretime-polkadot:9944",
+    ]
+  `)
+  expect(
+    bundled.chains.flatMap(({ monitor }) => monitor?.invariants ?? []),
+  ).toHaveLength(19)
+  expect(bundled.notifications).toEqual([])
   expect(bundled.dryRun).toBe(true)
 
+  const endpoints = Object.fromEntries(
+    polkadotNetworks.map(({ id }) => [id, { rpc: `wss://${id}.example.test` }]),
+  )
   const external = validateConfig(
-    assetHubStarter({
-      rpc: "wss://asset-hub.example.test",
-      issuanceToleranceDot: "600.5",
+    polkadotMonitoringConfig({
+      endpoints,
       chat: {
         kind: "slack",
         destination: "slack:C123",
@@ -250,19 +269,17 @@ test("the Compose starter enables local monitoring and configures optional chat 
     }),
     root,
   )
-  expect(external.chains[0]?.rpc).toBe("wss://asset-hub.example.test")
-  expect(
-    external.chains[0]?.monitor?.invariants.find(
-      (check) => check.id === "total-issuance",
-    )?.settings,
-  ).toEqual({ toleranceDot: "600.5" })
+  expect(external.chains.map(({ rpc }) => rpc)).toEqual(
+    Object.values(endpoints).map(({ rpc }) => rpc),
+  )
   expect(external.chatProviders).toEqual([
     { id: "ops", kind: "slack", botTokenEnv: "TEST_SLACK_TOKEN" },
   ])
   expect(external.notifications[0]?.destination).toBe("slack:C123")
   expect(external.rules).toContainEqual(
     expect.objectContaining({
-      checkId: "account-consumer-references",
+      sourceGenesis: relayGenesis,
+      checkId: "hrmp-open-requests",
       status: "error",
       actions: [
         expect.objectContaining({ kind: "notify", notificationId: "ops" }),
@@ -271,11 +288,15 @@ test("the Compose starter enables local monitoring and configures optional chat 
   )
 
   expect(() =>
-    validateConfig(
-      assetHubStarter({ rpcEnv: "AGENT_FELLOW_UNSET_FIXTURE_RPC" }),
-      root,
-    ),
-  ).toThrow("chains.0.rpc")
+    polkadotMonitoringConfig({
+      endpoints: {
+        ...endpoints,
+        "asset-hub": { rpcEnv: "AGENT_FELLOW_UNSET_FIXTURE_RPC" },
+      },
+    }),
+  ).toThrowErrorMatchingInlineSnapshot(
+    `"Set AGENT_FELLOW_UNSET_FIXTURE_RPC for Asset Hub."`,
+  )
 })
 
 test.each([
@@ -361,7 +382,7 @@ test("local startup checks report missing chat credentials before opening RPC", 
   try {
     const config = validateConfig(
       {
-        ...assetHubStarter({
+        ...polkadotMonitoringConfig({
           chat: {
             kind: "slack",
             destination: "slack:C123",
@@ -389,7 +410,7 @@ test("local startup checks the default Matrix state directory", async () => {
     process.env[tokenEnv] = "fixture"
     const config = validateConfig(
       {
-        ...assetHubStarter({
+        ...polkadotMonitoringConfig({
           chat: {
             kind: "matrix",
             destination: "matrix:!ops:example.test",
@@ -494,9 +515,9 @@ test.each([true, false])(
           "--no-env-file",
           "-e",
           `import { validateConfig } from "./src/config.ts"
-       import { assetHubStarter } from "./src/operator/starter.ts"
+       import { polkadotMonitoringConfig } from "./src/operator/polkadot-config.ts"
        import { testChatRoute } from "./src/operator/chat-test.ts"
-       const config = validateConfig(assetHubStarter({
+       const config = validateConfig(polkadotMonitoringConfig({
          chat: { kind: "slack", destination: "slack:C123", tokenEnv: "OPERATOR_FIXTURE_TOKEN" }
        }), ".")
        await testChatRoute(config, "ops")`,

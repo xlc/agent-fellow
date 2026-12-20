@@ -22,13 +22,13 @@ import {
 } from "../src/db/core-repository.ts"
 import { readMonitorPosition } from "../src/db/state-repository.ts"
 import type { MonitorPosition } from "../src/db/state-types.ts"
-import { assetHubStarter } from "../src/operator/starter.ts"
+import { polkadotMonitoringConfig } from "../src/operator/polkadot-config.ts"
 
 const [, , rpc, mode, count = "30"] = process.argv
 const reserve = "native-reserve-obligations-covered"
 const delegation = "delegated-staking-hold-coverage"
 const workloads = new Map([
-  ["starter", []],
+  ["baseline", []],
   ["reserve", [reserve]],
   ["delegation", [delegation]],
   ["both", [reserve, delegation]],
@@ -37,7 +37,7 @@ const checks = workloads.get(mode ?? "")
 const blocks = Number(count)
 if (!rpc || !checks || !Number.isSafeInteger(blocks) || blocks < 1)
   throw new Error(
-    "Usage: bun scripts/measure-monitor.ts <asset-hub-ws> <starter|reserve|delegation|both> [blocks]",
+    "Usage: bun scripts/measure-monitor.ts <asset-hub-ws> <baseline|reserve|delegation|both> [blocks]",
   )
 
 function sample(values: number[]) {
@@ -50,14 +50,20 @@ function sample(values: number[]) {
   }
 }
 
-const input = assetHubStarter({ rpc })
-const group = input.chains[0]?.monitor?.invariants?.[0]
-assert(group)
-for (const id of checks) group.checks.push({ id })
+const input = polkadotMonitoringConfig()
+const assetHub = input.chains.find((chain) => chain.genesis === genesis)
+const group = assetHub?.monitor?.invariants?.[0]
+assert(assetHub && group)
+assetHub.rpc = rpc
+// Preserve the watch set used in the December 15 capacity trial.
+group.checks = [
+  ...group.checks.filter(({ id }) => id !== "account-existence-references"),
+  ...checks.map((id) => ({ id })),
+]
 
 function workload(directory: string) {
   const config = validateConfig(
-    { ...input, dataDirectory: directory },
+    { ...input, chains: [assetHub], knownIssues: [], dataDirectory: directory },
     join(import.meta.dir, ".."),
   )
   const chain = config.chains[0]

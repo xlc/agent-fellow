@@ -17,6 +17,7 @@ COPY src ./src
 COPY checks ./checks
 COPY scripts ./scripts
 COPY drizzle ./drizzle
+COPY config.compose.example.ts ./config.ts
 USER bun
 ENTRYPOINT ["bun", "--no-env-file", "src/main.ts"]
 CMD ["--config", "/opt/agent-fellow/config.ts"]

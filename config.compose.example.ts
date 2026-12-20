@@ -1,3 +1,16 @@
-import { assetHubStarter } from "./src/operator/starter.ts"
+import {
+  polkadotMonitoringConfig,
+  polkadotNetworks,
+} from "./src/operator/polkadot-config.ts"
 
-export default assetHubStarter()
+const externalRpc = polkadotNetworks.some(
+  ({ rpcEnv }) => process.env[rpcEnv] !== undefined,
+)
+
+export default polkadotMonitoringConfig({
+  endpoints: externalRpc
+    ? Object.fromEntries(
+        polkadotNetworks.map(({ id, rpcEnv }) => [id, { rpcEnv }]),
+      )
+    : undefined,
+})

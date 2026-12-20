@@ -1,6 +1,7 @@
 *
 !package.json
 !bun.lock
+!config.compose.example.ts
 !.papi
 !.papi/polkadot-api.json
 !.papi/metadata

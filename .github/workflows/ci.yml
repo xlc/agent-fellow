@@ -64,8 +64,7 @@ jobs:
       - name: Check the published image with Compose
         env:
           AGENT_FELLOW_IMAGE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
-          AGENT_FELLOW_CONFIG: ${{ github.workspace }}/config.compose.example.ts
-        run: docker compose -f deploy/compose.pull.yaml run --rm agent-fellow check --local
+        run: docker compose run --rm --no-deps -T agent-fellow check --local
       - name: Update latest from the current default branch
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

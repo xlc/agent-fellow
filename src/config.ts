@@ -344,7 +344,8 @@ export async function loadConfig(
   try {
     const module = await import(pathToFileURL(file).href)
     value = module.default
-  } catch {
+  } catch (error) {
+    if (error instanceof ConfigurationError) throw error
     throw new ConfigurationError("Could not load the configuration module")
   }
   return validateConfig(value, dirname(file), forceDryRun)

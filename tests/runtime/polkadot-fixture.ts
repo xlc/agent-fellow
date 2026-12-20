@@ -196,12 +196,7 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
           previous,
         },
       )
-      previous = new Map(
-        results.observations.map(({ id, observation }) => [
-          id,
-          observation.state,
-        ]),
-      )
+      previous = results.observations
       return results.results.map(({ outcome }) => outcome)
     },
   }

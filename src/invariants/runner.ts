@@ -1,9 +1,5 @@
 import { ChainError, type StorageChange } from "../chain/source.ts"
-import {
-  type MigrationObservation,
-  runtimeIdentity,
-  type StagedResult,
-} from "../db/state-types.ts"
+import { runtimeIdentity, type StagedResult } from "../db/state-types.ts"
 import type { StateStore } from "../monitor/state-store.ts"
 import { WatchCoverage } from "../monitor/watch-coverage.ts"
 import type { TracedValue, Value } from "../reactive/computed.ts"
@@ -56,15 +52,18 @@ class CheckInstance {
     plan: InvariantPlan,
     runtime: Value<RuntimeContext>,
     sample: Sample,
-    observations: MigrationObservation[],
+    observations: Map<string, JsonValue>,
   ): Unavailable | undefined {
     this.selector?.scope.dispose()
     this.selector = undefined
+    const { id } = this.loaded.reference
+    const previous = sample.previous.get(id)
+    // Preserve the last sample for configured checks that defer or fail before recording one.
+    if (previous !== undefined) observations.set(id, previous)
     if (!("select" in plan)) {
       this.dropBranch()
       return plan
     }
-    const { id } = this.loaded.reference
     const control = this.sdk.control(plan.controls)
     this.selector = control.computed(`select ${id}`, () => {
       // Declaration already consulted this runtime to choose the raw controls and data.
@@ -74,16 +73,13 @@ class CheckInstance {
         runtime,
         settings: this.settings,
         storage: control.storage,
-        previous: sample.previous.get(id) ?? null,
+        previous: previous ?? null,
       })
     })
     try {
       const { observation, ...decision } = this.selector.get()
       if (observation !== undefined)
-        observations.push({
-          id,
-          observation: { state: jsonValueSchema.parse(observation) },
-        })
+        observations.set(id, jsonValueSchema.parse(observation))
       if (decision.kind !== "run") {
         this.dropBranch()
         const outcome = checkOutcomeSchema.parse(decision)
@@ -156,7 +152,7 @@ export class InvariantRunner {
     )
     const runtime = this.#runtime
     const unavailable = new Map<string, Unavailable>()
-    const observations: MigrationObservation[] = []
+    const observations = new Map<string, JsonValue>()
     const settled = this.sdk.settle(
       coverage,
       () => {

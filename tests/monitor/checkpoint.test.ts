@@ -310,9 +310,7 @@ test.each(["direct", "net"] as const)(
       reopen(sumCheck("0xaa", 1_000n, "resampled"))
       await start()
       expect(requests).toEqual([])
-      expect(repo.readObservations()).toEqual([
-        { id: "sum", observation: { state: "resampled" } },
-      ])
+      expect(repo.readObservations()).toEqual(new Map([["sum", "resampled"]]))
       expect(repo.findRollback(tip.hash)?.observations).toEqual([
         { id: "sum", observation: { state: "0xaa" } },
       ])
@@ -853,7 +851,7 @@ test("a verified generation rebuild retains an unresolved observation through un
   try {
     await activate(sum)
     const sample = repo.readObservations()
-    expect(sample).toEqual([{ id: "sum", observation: { state: "0xaa" } }])
+    expect(sample).toEqual(new Map([["sum", "0xaa"]]))
     node.announce(tip)
     node.select(tip)
     await waitForHead(source, "best", tip.hash, signal)

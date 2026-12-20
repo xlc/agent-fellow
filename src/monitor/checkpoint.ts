@@ -17,7 +17,6 @@ import type {
 import {
   type ActiveState,
   type HeadContext,
-  type MigrationObservation,
   type MonitorCheckpoint,
   type ObservationChange,
   type Rollback,
@@ -232,11 +231,7 @@ async function preparePinnedGeneration(
     : []
   const previous =
     prior && (await ancestry.contains(prior.best.block))
-      ? new Map(
-          repo
-            .readObservations()
-            .map(({ id, observation }) => [id, observation.state]),
-        )
+      ? repo.readObservations()
       : new Map<string, JsonValue>()
   const previousWatch = prior?.best.watch ?? emptyWatch
   const prepared = await registry.prepareAt(repo.genesis, pin, previousWatch)
@@ -280,7 +275,7 @@ async function preparePinnedGeneration(
     )
     return () => {
       run.check()
-      const { results, observations } = current.settle(
+      const { results, observations: next } = current.settle(
         prepared,
         { blockHash: best.hash, covered: prepared.watch },
         [],
@@ -291,7 +286,6 @@ async function preparePinnedGeneration(
           previous,
         },
       )
-      const next = settledObservations(registry, previous, observations)
       // A sample on the surviving branch at or below finality also belongs to its baseline.
       const baseline =
         prior && prior.best.block.number <= finalized.number
@@ -335,22 +329,6 @@ function applyObservations(
     if (observation === null) state.delete(id)
     else state.set(id, observation.state)
   }
-}
-/** A check can defer or fail before recording a new sample. Preserve its last evidence. */
-function settledObservations(
-  registry: InvariantRegistry,
-  previous: ReadonlyMap<string, JsonValue>,
-  observations: readonly MigrationObservation[],
-) {
-  const next = new Map<string, JsonValue>()
-  for (const {
-    reference: { id },
-  } of registry.checks) {
-    const state = previous.get(id)
-    if (state !== undefined) next.set(id, state)
-  }
-  applyObservations(next, observations)
-  return next
 }
 
 function observationDiff(
@@ -571,11 +549,7 @@ export class MonitorTransitions {
       active,
       ancestry,
     )
-    const durable = new Map(
-      repo
-        .readObservations()
-        .map(({ id, observation }) => [id, observation.state]),
-    )
+    const durable = repo.readObservations()
     const previous = reverse.length ? new Map(durable) : durable
     const incoming =
       anchor.block.hash === best.hash && best.number > active.finalized.number
@@ -636,7 +610,11 @@ export class MonitorTransitions {
         const direct =
           best.parentHash === anchor.block.hash &&
           best.number === anchor.block.number + 1
-        const { delta, results, observations } = current.settle(
+        const {
+          delta,
+          results,
+          observations: next,
+        } = current.settle(
           prepared,
           { blockHash: best.hash, covered: head.watch },
           changes,
@@ -651,7 +629,6 @@ export class MonitorTransitions {
           accounts && direct && accounts.layout === anchor.balanceLayout
             ? balanceChanges(accounts, delta)
             : undefined
-        const next = settledObservations(registry, previous, observations)
         const observationUndo = observationDiff(next, previous)
         const path: StagedRollback[] = []
         if (anchor.block.hash !== best.hash) {

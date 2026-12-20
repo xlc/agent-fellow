@@ -589,7 +589,7 @@ test("activation and transition failures preserve the prior durable state, inclu
   let repo = fixture.reopen()
   expect(repo.readCheckpoint()).toEqual(initial)
   expect(snapshot(repo)).toEqual([row("0xaa", [1])])
-  expect(repo.readObservations()).toEqual([])
+  expect(repo.readObservations()).toEqual(new Map())
   expect(pending(repo)).toEqual([])
 
   const committed = repo.commitTransition({
@@ -654,7 +654,9 @@ test("activation and transition failures preserve the prior durable state, inclu
   expect(repo.cleanupInactiveGeneration(1)).toBe(0)
   expect(repo.readCheckpoint()).toEqual(committed)
   expect(snapshot(repo)).toEqual([row("0xaa", [2])])
-  expect(repo.readObservations()).toEqual([observation(null)])
+  expect(repo.readObservations()).toEqual(
+    new Map([["issuance-migration", { started: null }]]),
+  )
   expect(repo.findRollback(successor.hash)).toBeUndefined()
   expect([...(repo.findRollback(best.hash)?.undo ?? [])]).toEqual([
     row("0xaa", [1]),
@@ -978,7 +980,9 @@ test("a replacement generation retracts acknowledged and pending results while k
     syncEvent: { reason: "fork-rebuild", from: base, to: right },
   })
   repo = fixture.reopen()
-  expect(repo.readObservations()).toEqual([observation(null)])
+  expect(repo.readObservations()).toEqual(
+    new Map([["issuance-migration", { started: null }]]),
+  )
   while (repo.cleanup(1, 0)) {
     /* Drain retired generation and diagnostics. */
   }
@@ -1046,8 +1050,7 @@ test("reopens a migration progress window and restores its baseline on a fork", 
     results: [],
   })
   const repo = fixture.reopen()
-  const read = () =>
-    migrationStateSchema.parse(repo.readObservations()[0]?.observation.state)
+  const read = () => migrationStateSchema.parse(repo.readObservations().get(id))
   const progress = observeMigration(
     { ...phase, progress: "moved" },
     left,

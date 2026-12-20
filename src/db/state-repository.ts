@@ -44,7 +44,6 @@ import {
   type ActiveState,
   type Evaluation,
   type GenerationActivation,
-  type MigrationObservation,
   type MonitorCheckpoint,
   type MonitorPosition,
   type ObservationChange,
@@ -302,12 +301,11 @@ export class StateRepository {
     }
   }
 
-  readObservations(): MigrationObservation[] {
-    return this.db
-      .select()
-      .from(migrationObservations)
-      .all()
-      .map(({ id, state }) => ({ id, observation: state }))
+  readObservations() {
+    const rows = this.db.select().from(migrationObservations).all()
+    return new Map(
+      rows.map(({ id, state: observation }) => [id, observation.state]),
+    )
   }
 
   *iterateRetractableResults(afterHeight = -1) {

@@ -261,6 +261,7 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
     new InvariantRegistry([sum, independent]),
   )
   let previous = runner.registry.prepare(context, empty).watch
+  let observations = new Map<string, JsonValue>()
   function run(
     changes: Parameters<InvariantRunner["settle"]>[2],
     runtime = context,
@@ -274,11 +275,12 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
         blockNumber: 1,
         observedAt: 100,
         continuous: true,
-        previous: new Map(),
+        previous: observations,
       },
     )
     expect(result.results[1]?.outcome).toMatchObject({ status: "ok" })
     previous = prepared.watch
+    observations = result.observations
     return result
   }
   try {
@@ -311,9 +313,9 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       { childTrie: null, key: idKey(2), value: Uint8Array.of(2, 2) },
     ])
     expect(deferred.results[0]?.outcome).toMatchObject({ kind: "deferred" })
-    expect(deferred.observations).toEqual([
-      { id: "sum", observation: { state: { phase: "moving" } } },
-    ])
+    expect(deferred.observations).toEqual(
+      new Map([["sum", { phase: "moving" }]]),
+    )
     expect(contributions).toBe(3)
     expect(run([change(control.key, 3)]).results[0]?.outcome.kind).toBe(
       "execution-error",
@@ -323,6 +325,7 @@ test("selectors switch before decoding, retain stable branches, and isolate fail
       installed: { ...context.installed, specName: "other" },
     })
     expect(unknown.results[0]?.outcome.kind).toBe("unsupported")
+    expect(unknown.observations).toEqual(deferred.observations)
     expect(previous.mainTriePrefixes).toEqual(["0xaa"])
     const stable = run([
       change(control.key, null),
@@ -456,14 +459,23 @@ test("an invalid migration observation stays local to its check", () => {
         blockNumber: 1,
         observedAt: 100,
         continuous: false,
-        previous: new Map(),
+        previous: new Map<string, JsonValue>([
+          ["broken", { height: 42 }],
+          ["good", null],
+          ["removed", 1],
+        ]),
       },
     )
     expect(results.map((r) => r.outcome.kind)).toEqual([
       "execution-error",
       "unsupported",
     ])
-    expect(observations).toEqual([])
+    expect(observations).toEqual(
+      new Map<string, JsonValue>([
+        ["broken", { height: 42 }],
+        ["good", null],
+      ]),
+    )
   } finally {
     runner.dispose()
   }

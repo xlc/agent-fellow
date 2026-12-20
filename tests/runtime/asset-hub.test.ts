@@ -143,9 +143,7 @@ async function checkAssetHubMigration(
         continuous: blocksSinceLast === 1,
       },
     )
-    previous = new Map(
-      output.observations.map((item) => [item.id, item.observation.state]),
-    )
+    previous = output.observations
     for (const result of output.results) {
       handleResult(core, config, {
         ...result,

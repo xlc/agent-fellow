@@ -4,6 +4,7 @@ import type { DatabaseConnection } from "../db/connection.ts"
 import { latestEvent } from "../db/core-repository.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
 import {
+  type EventNotice,
   type NotificationRequest,
   type NotificationResult,
   notificationDeliverySchema,
@@ -72,6 +73,16 @@ export function nextNotificationDue(
     .innerJoin(observations, notificationEvidence)
     .where(dispatchableNotifications(scope))
     .get()?.due
+}
+
+function deliveryEvent(
+  core: DatabaseConnection,
+  genesis: Hex,
+  notice: EventNotice,
+) {
+  const event = latestEvent(core, { genesis, ...notice })
+  if (!event) throw new Error("Missing event delivery evidence")
+  return event
 }
 
 /** Claim one due action and freeze the external request before leaving SQLite. */
@@ -143,12 +154,11 @@ export function claimNotification(
         const delivery = notificationDeliverySchema.parse(action.intent)
         if (delivery.notice.kind === "event") {
           // Event receipts already reconciled the pending action. Sample the branch for its label.
-          const event = latestEvent(core, {
-            genesis: delivery.genesis,
-            ...delivery.notice,
-          })
-          if (!event) throw new Error("Missing transfer delivery evidence")
-          delivery.notice.branch = event.branch
+          delivery.notice.branch = deliveryEvent(
+            core,
+            delivery.genesis,
+            delivery.notice,
+          ).branch
         } else if (delivery.notice.kind === "alert") {
           const correction = orphanCorrection(core, delivery)
           if (correction)
@@ -254,14 +264,12 @@ export function finishNotification(
         if (correction)
           queueAlertCorrection(core, action, request, result, correction, now)
       }
-      if (request.notice.kind === "event") {
-        const event = latestEvent(core, {
-          genesis: request.genesis,
-          ...request.notice,
-        })
-        if (!event) throw new Error("Missing transfer delivery evidence")
-        syncEventDelivery(core, event, now)
-      }
+      if (request.notice.kind === "event")
+        syncEventDelivery(
+          core,
+          deliveryEvent(core, request.genesis, request.notice),
+          now,
+        )
       return true
     })
     .immediate()

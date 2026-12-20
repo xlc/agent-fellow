@@ -128,11 +128,11 @@ test("a durable event can advance receipt ordering without changing accounting r
   expect(received).toEqual(event)
   session.observe(received)
   expect(eligible(session)).toBe(true)
-  expect(session.canSendEventNotices()).toBe(true)
+  expect(session.status().kind).toBe("ready")
   session.observe(syncing)
   session.observe(received)
   expect(eligible(session)).toBe(false)
-  expect(session.canSendEventNotices()).toBe(false)
+  expect(session.status().kind).toBe("synchronizing")
 })
 
 test("core frames require init first and bind ACKs and shutdown to its genesis", async () => {
@@ -370,7 +370,6 @@ test("heartbeats preserve session liveness but cannot renew any result or anothe
   expect(eligible(readiness, result, observedAt + freshnessMs + 1)).toBe(false)
   expect(eligible(readiness, result, observedAt + freshnessMs)).toBe(true)
   elapsed = 190
-  expect(readiness.canSendEventNotices()).toBe(false)
   expect(readiness.status()).toEqual({ kind: "offline" })
   readiness.observe(heartbeat)
   readiness.observe(ready)
@@ -477,14 +476,12 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   session.observe({ ...evaluation, phase: "started" })
   expect(session.status()).toEqual({ kind: "evaluating" })
   expect(eligible(session)).toBe(true)
-  expect(session.canSendEventNotices()).toBe(false)
   now = 8
   session.observe(heartbeat)
   expect(eligible(session)).toBe(true)
   session.observe({ ...evaluation, phase: "finished" })
   expect(session.status()).toEqual({ kind: "synchronizing" })
   expect(eligible(session)).toBe(false)
-  expect(session.canSendEventNotices()).toBe(false)
   session.observe(ready)
   expect(eligible(session)).toBe(true)
   expect(session.status()).toEqual(readyStatus)
@@ -498,11 +495,11 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   expect(session.remainingMs()).toBe(10)
   session.observe(ready)
   expect(eligible(session)).toBe(true)
-  expect(session.canSendEventNotices()).toBe(true)
+  expect(session.status()).toEqual(readyStatus)
   session.observe({ ...evaluation, phase: "started" })
   expect(() =>
     session.observe({ ...evaluation, phase: "started" }),
   ).toThrowErrorMatchingSnapshot()
   expect(session.remainingMs()).toBe(0)
-  expect(session.canSendEventNotices()).toBe(false)
+  expect(session.status()).toEqual({ kind: "offline" })
 })

@@ -284,14 +284,6 @@ export class MonitorReadiness {
     return Math.max(0, (this.runDeadline ?? this.heartbeatDeadline) - now)
   }
 
-  canSendEventNotices() {
-    return (
-      this.ready !== undefined &&
-      this.runDeadline === undefined &&
-      this.remainingMs() > 0
-    )
-  }
-
   status() {
     if (!this.remainingMs()) return { kind: "offline" } as const
     if (this.runDeadline !== undefined) return { kind: "evaluating" } as const

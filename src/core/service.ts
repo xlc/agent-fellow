@@ -128,7 +128,7 @@ export async function startService(
     [...blockedMonitors],
     (genesis) => {
       const activity = monitors.get(genesis)
-      return activity !== "restarting" && !!activity?.canSendEventNotices()
+      return activity !== "restarting" && activity?.status().kind === "ready"
     },
   )
   const knownIssues = new KnownIssueReporter(config)

@@ -291,15 +291,16 @@ export async function operatorStatus(
   const asOf = now ?? Date.now()
   function summarize(db?: Database) {
     const latest = db?.query<
-      CheckResult & { fingerprint: Hex | null },
+      CheckResult & { fingerprint: Hex | null; scriptState: string | null },
       [string, string, string, string]
     >(
       `SELECT id, block_number AS blockNumber, block_hash AS blockHash, sequence, observed_at AS observedAt,
+              script_state AS scriptState,
               json_extract(payload, '$.outcome.kind') AS outcome,
               json_extract(payload, '$.outcome.status') AS status,
               json_extract(payload, '$.outcome.fingerprint') AS fingerprint
        FROM observations WHERE genesis=?1 AND check_id=?2 AND revision=?3 AND orphaned=0
-         AND ((?4='monitor' AND script_state IS NULL) OR (?4='script' AND script_state IN ('provisional','settled')))
+         AND ((?4='monitor' AND script_state IS NULL) OR (?4='script' AND script_state IN ('provisional','settled','recheck')))
          AND json_extract(payload, '$.kind')='result'
        ORDER BY sequence DESC LIMIT 1`,
     )
@@ -326,8 +327,9 @@ export async function operatorStatus(
           const row = latest?.get(chain.genesis, id, revision, source)
           let result: CheckResult | null = null
           let suppressedBy: string | null = null
-          if (row) {
-            const { fingerprint, ...summary } = row
+          // Select the newest evidence before checking its branch verification state.
+          if (row && row.scriptState !== "recheck") {
+            const { fingerprint, scriptState: _scriptState, ...summary } = row
             result = summary
             const issue = findKnownIssue(config.knownIssues, {
               genesis: chain.genesis,

@@ -11,6 +11,7 @@ import {
 import { bytes, toHex } from "../../src/chain/rpc.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
+import { recordScriptResult } from "../../src/core/script-observations.ts"
 import {
   openCoreDatabase,
   recordFrame,
@@ -139,6 +140,68 @@ test("operator status shows configured suppression for the latest surviving resu
       result: storedResult,
       orphaned: true,
     })
+  } finally {
+    core.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("operator status waits for the latest executable result during a branch recheck", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "fellow-operator-recheck-"))
+  const node = new RpcFixture()
+  const genesis = node.base.hash
+  const checkId = "script-check"
+  const config = validateConfig(
+    {
+      dataDirectory: directory,
+      chains: [
+        {
+          genesis,
+          label: "Fixture",
+          rpc: "ws://fixture",
+          checks: [
+            {
+              id: checkId,
+              intervalMs: 1000,
+              command: { runtime: "bun", entry: "fixture.ts" },
+            },
+          ],
+        },
+      ],
+    },
+    directory,
+  )
+  const core = openCoreDatabase(join(directory, "agent.sqlite"))
+  try {
+    const now = Date.now()
+    const state = (id: string, value: string) =>
+      core.native.run("UPDATE observations SET script_state=? WHERE id=?", [
+        value,
+        id,
+      ])
+    const record = (status: "ok" | "error") =>
+      recordScriptResult(
+        core,
+        genesis,
+        checkId,
+        "1",
+        node.base,
+        { kind: "evaluated", status, message: status },
+        now,
+      )
+    const lastVerified = record("ok")
+    state(lastVerified, "settled")
+    const pending = record("error")
+    state(pending, "recheck")
+
+    const recheck = await operatorStatus(config, genesis, now)
+    expect(recheck.chains[0]?.checks[0]?.result).toBeNull()
+    expect(operatorResultsPending(recheck)).toBe(true)
+
+    state(pending, "settled")
+    const ready = await operatorStatus(config, genesis, now)
+    expect(ready.chains[0]?.checks[0]?.result?.id).toBe(pending)
+    expect(operatorResultsPending(ready)).toBe(false)
   } finally {
     core.close()
     await rm(directory, { recursive: true, force: true })

@@ -949,10 +949,23 @@ test("Asset Hub staking checks resolve bonds, native holds, registry counters an
       hold(stash, 12n),
     ]),
   ).toEqual(okResults)
-  expect(
-    f.run([remove(bond), remove(ledger(stash, 12n)), remove(payee(stash))])[1],
-  ).toMatchSnapshot("removing a bond orphans its unchanged hold")
+  const removedBond = f.run([
+    remove(bond),
+    remove(ledger(stash, 12n)),
+    remove(payee(stash)),
+  ])[1]
+  expect(removedBond).toMatchSnapshot(
+    "removing a bond orphans its unchanged hold",
+  )
   expect(f.run([bond, ledger(stash, 12n), payee(stash)])).toEqual(okResults)
+  // Moving a hold can orphan it even when the number of holds stays constant.
+  expect(
+    f.run([
+      legacyLock(12n),
+      remove(hold(stash, 12n)),
+      hold(controller, 12n),
+    ])[1],
+  ).toEqual(removedBond)
 })
 
 test("Delegated Staking reconciles each agent's assigned delegations", async () => {

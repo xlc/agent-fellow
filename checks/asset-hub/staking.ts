@@ -73,18 +73,15 @@ export const stakingBonds = defineProfiledCheck(
             return ledger.total !== held
           },
         )
+        const hasHold = (_: unknown, [account]: [string]) =>
+          (stakingHolds.get(account)[0] ?? 0n) > 0n
         const virtualHolds = virtualStakers.count(
           "virtual stakers with a native staking hold",
-          (_, [account]) => (stakingHolds.get(account)[0] ?? 0n) > 0n,
+          hasHold,
         )
-        const orphanedHolds = computed(
-          "native staking holds without a bond",
-          () => {
-            let count = 0
-            for (const account of stakingHolds.keys())
-              if (!controllers.has([account])) count++
-            return count
-          },
+        const bondedHolds = controllers.count(
+          "bonded stashes with a native staking hold",
+          hasHold,
         )
         return computed("staking bond integrity", () =>
           expect({
@@ -93,7 +90,7 @@ export const stakingBonds = defineProfiledCheck(
             orphanedPayees: orphanPayees.get(),
             mismatchedBacking: mismatchedBacking.get(),
             virtualHolds: virtualHolds.get(),
-            orphanedHolds: orphanedHolds.get(),
+            orphanedHolds: stakingHolds.size - bondedHolds.get(),
           }).toEqual({
             missingReferences: 0,
             orphanedLedgers: 0,

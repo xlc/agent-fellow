@@ -361,10 +361,14 @@ test("operator status retains container details through startup and unreadable m
       join(directory, "docker"),
       `#!/bin/sh
 case "$*" in
-  *"ps --all --format json")
-    printf '%s\\n' '{"Service":"asset-hub-polkadot","State":"running","Health":"starting","Command":"fixture argument"}'
-    printf '{"Service":"agent-fellow","State":"%s"}\\n' "$STATE" ;;
-  *"operator-container.ts status --json") printf '%s' "$SUMMARY" ;;
+  *"ps --all "*)
+    printf '%s\\n' '{"ID":"chat-test","Service":"agent-fellow","State":"running","OneOff":"True"}'
+    if [ "$STATE" != missing ]; then
+      printf '%s\\n' '{"ID":"node","Service":"asset-hub-polkadot","State":"running","Health":"starting","OneOff":"False"}'
+      printf '{"ID":"monitor","Service":"agent-fellow","State":"%s","OneOff":"False"}\\n' "$STATE"
+    fi ;;
+  "exec monitor bun --no-env-file scripts/operator-container.ts status --json")
+    printf '%s' "$SUMMARY" ;;
   *) exit 1 ;;
 esac
 `,
@@ -393,6 +397,11 @@ esac
       return { code: child.exitCode, ...JSON.parse(child.stdout.toString()) }
     }
     const report = JSON.stringify({ chains: [] })
+    expect(status("missing", report)).toEqual({
+      code: 0,
+      containers: [],
+      monitor: null,
+    })
     expect(status("created", report)).toMatchSnapshot("waiting for container")
     const running = status("running", report)
     expect(running).toMatchSnapshot("monitor available")

@@ -18,22 +18,22 @@ import { composeArguments, managedOverride } from "../src/update/compose.ts"
 type Mode = "bundled" | "external"
 type Ask = (question: string) => Promise<string>
 type Container = {
+  ID: string
   Service: string
   State: string
   Health?: string
   ExitCode?: number
+  OneOff: string
 }
 
 const environmentKey = /^[A-Z_][A-Z0-9_]*$/i
-const operatorExec = [
-  "exec",
-  "-T",
-  "agent-fellow",
+const operatorCommand = [
   "bun",
   "--no-env-file",
   "scripts/operator-container.ts",
 ]
 const operatorRun = ["run", "--rm", "--no-deps", "-T"]
+const containerFormat = `{"ID":{{json .ID}},"Service":{{json .Service}},"State":{{json .State}},"Health":{{json .Health}},"ExitCode":{{json .ExitCode}},"OneOff":{{json (.Label "com.docker.compose.oneoff")}}}`
 
 const commandUsage = `Usage: agent-fellow <command> [--external]
   setup              Configure and start the Compose deployment
@@ -75,29 +75,27 @@ async function showStatus(
   json: boolean,
 ) {
   const output = await dockerOutput(
-    [...base, "ps", "--all", "--format", "json"],
+    [...base, "ps", "--all", "--no-trunc", "--format", containerFormat],
     env,
   )
   if (output === null) return 1
-  // Compose releases use either one JSON array or one object per line.
-  const records: Container[] = output.startsWith("[")
-    ? JSON.parse(output)
-    : output
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
+  const records = output
+    .split("\n")
+    .filter(Boolean)
+    .map((line): Container => JSON.parse(line))
+    .filter(({ OneOff }) => OneOff.toLowerCase() !== "true")
   const containers = records.map(({ Service, State, Health, ExitCode }) => ({
     Service,
     State,
     Health,
     ExitCode,
   }))
-  const running = containers.some(
+  const running = records.find(
     ({ Service, State }) => Service === "agent-fellow" && State === "running",
   )
-  const status = [...base, ...operatorExec, "status"]
+  const status = running && ["exec", running.ID, ...operatorCommand, "status"]
   if (json) {
-    const monitor = running
+    const monitor = status
       ? await dockerOutput([...status, "--json"], env)
           .then((summary) => {
             const parsed: { chains?: unknown } | null = summary
@@ -108,7 +106,7 @@ async function showStatus(
           .catch(() => null)
       : null
     console.log(JSON.stringify({ containers, monitor }, null, 2))
-    if (running && monitor === null) {
+    if (status && monitor === null) {
       console.error("Could not read monitor status.")
       return 1
     }
@@ -118,7 +116,7 @@ async function showStatus(
     const details = Health || (State === "exited" ? `exit ${ExitCode}` : "")
     console.log(`${Service}: ${State}${details ? ` (${details})` : ""}`)
   }
-  if (running) return docker(status, env)
+  if (status) return docker(status, env)
   console.log(
     containers.length
       ? "The monitor container is waiting or stopped."
@@ -346,7 +344,15 @@ async function startDeployment(
   }
   console.log("Waiting for startup checks and monitor results.")
   const code = await docker(
-    [...composeArguments(), ...operatorExec, "status", "--wait"],
+    [
+      ...composeArguments(),
+      "exec",
+      "-T",
+      "agent-fellow",
+      ...operatorCommand,
+      "status",
+      "--wait",
+    ],
     env,
   )
   console.log(

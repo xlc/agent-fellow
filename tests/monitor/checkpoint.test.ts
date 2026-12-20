@@ -22,16 +22,16 @@ import type {
 import { ChainError } from "../../src/chain/source.ts"
 import { monitorConfig, validateConfig } from "../../src/config.ts"
 import type { MonitorFrame } from "../../src/core/protocol.ts"
-import { openStateRepository } from "../../src/db/state-repository.ts"
+import {
+  openStateRepository,
+  type StateRepository,
+} from "../../src/db/state-repository.ts"
 import {
   invariantId,
   type LoadedInvariant,
 } from "../../src/invariants/definition.ts"
 import { expect as invariantExpect } from "../../src/invariants/expect.ts"
-import {
-  MonitorTransitions,
-  prepareGeneration,
-} from "../../src/monitor/checkpoint.ts"
+import { MonitorTransitions } from "../../src/monitor/checkpoint.ts"
 import { EventScanner } from "../../src/monitor/event-scanner.ts"
 import type { HeadRun } from "../../src/monitor/head-buffer.ts"
 import { followSelectedHeads } from "../../src/monitor/main.ts"
@@ -111,6 +111,35 @@ function configuration(node: RpcFixture) {
   const [chain] = cfg.chains
   if (!chain) throw new Error("Missing test configuration")
   return monitorConfig(cfg, chain)
+}
+
+function testWriter(
+  repo: StateRepository,
+  source: StateSource,
+  node: RpcFixture,
+  check = sum,
+) {
+  return new MonitorTransitions(
+    repo,
+    source,
+    new InvariantRegistry([check]),
+    configuration(node),
+  )
+}
+
+async function prepareStartup(
+  writer: MonitorTransitions,
+  head: HeadRun["head"],
+  pin: HeadRun["pin"],
+) {
+  const commit = await writer.prepare({
+    head,
+    recovery: "startup",
+    pin,
+    check: () => pin.signal.throwIfAborted(),
+  })
+  if (!commit) throw new Error("Unexpected lagging head")
+  return commit
 }
 
 test("scans a skipped transfer, preserves a finalized gap and reuses a returning event before finality", async () => {
@@ -229,22 +258,12 @@ test.each(["direct", "net"] as const)(
     const dir = await mkdtemp(join(tmpdir(), "fellow-warm-"))
     const path = join(dir, "monitor.sqlite")
     let repo = openStateRepository(path, node.base.hash)
-    let writer = new MonitorTransitions(
-      repo,
-      source,
-      new InvariantRegistry([sum]),
-      configuration(node),
-    )
+    let writer = testWriter(repo, source, node)
     function reopen(check: LoadedInvariant) {
       writer.dispose()
       repo.close()
       repo = openStateRepository(path, node.base.hash)
-      writer = new MonitorTransitions(
-        repo,
-        source,
-        new InvariantRegistry([check]),
-        configuration(node),
-      )
+      writer = testWriter(repo, source, node, check)
     }
     const requests: WatchPlan[] = []
     const feed = spyOn(source, "writesAt")
@@ -252,22 +271,16 @@ test.each(["direct", "net"] as const)(
       const head = source.getBestObservation()
       requests.length = 0
       return source.withBlock(head.block.hash, signal, async (pin) => {
-        const commit = await writer.prepare({
-          head,
-          recovery: "startup",
-          check: () => pin.signal.throwIfAborted(),
-          pin: {
-            ...pin,
-            async *snapshot(watch) {
-              requests.push(watch)
-              for await (const event of pin.snapshot(watch)) {
-                if (incomplete && event.kind === "complete") return
-                yield event
-              }
-            },
+        const commit = await prepareStartup(writer, head, {
+          ...pin,
+          async *snapshot(watch) {
+            requests.push(watch)
+            for await (const event of pin.snapshot(watch)) {
+              if (incomplete && event.kind === "complete") return
+              yield event
+            }
           },
         })
-        if (!commit) throw new Error("Unexpected lagging head")
         return commit()
       })
     }
@@ -394,12 +407,7 @@ test.each(["direct", "net"] as const)(
         signal,
       )
       try {
-        const restarted = new MonitorTransitions(
-          repo,
-          peer,
-          new InvariantRegistry([sum]),
-          configuration(node),
-        )
+        const restarted = testWriter(repo, peer, node)
         await peer.withBlock(node.base.hash, signal, async (pin) => {
           expect(
             await restarted.prepare({
@@ -699,24 +707,14 @@ test("cold activation commits only the best result, with reverse state and migra
     f.select(tip)
     await waitForHead(source, "best", tip.hash, signal)
     const head = source.getBestObservation()
+    const worker = testWriter(repo, source, f)
     const prepare = async (abandon: boolean) =>
       source.withBlock(head.block.hash, signal, async (pin) => {
-        const activate = await prepareGeneration(
-          repo,
-          source,
-          {
-            head,
-            recovery: "startup",
-            pin,
-            check: () => pin.signal.throwIfAborted(),
-          },
-          new InvariantRegistry([sum]),
-          1,
-        )
+        const activate = await prepareStartup(worker, head, pin)
         expect(repo.readCheckpoint().active).toBe(null)
         if (abandon) return
-        const { checkpoint, runner } = activate()
-        runner.dispose()
+        const checkpoint = activate()
+        worker.dispose()
         expect(checkpoint.active?.finalized.hash).toBe(f.base.hash)
         expect(checkpoint.active?.best.block.hash).toBe(tip.hash)
       })
@@ -747,12 +745,6 @@ test("cold activation commits only the best result, with reverse state and migra
         outcome: { details: { total: "13" } },
       },
     ])
-    const worker = new MonitorTransitions(
-      repo,
-      source,
-      new InvariantRegistry([sum]),
-      configuration(f),
-    )
     try {
       const later = f.block(4, tip, { "0xaa0003": "0x55" })
       f.announce(later)
@@ -823,7 +815,8 @@ test("cold activation commits only the best result, with reverse state and migra
 
 test("a verified generation rebuild retains an unresolved observation through unsupported decoding and rollback", async () => {
   const node = new RpcFixture()
-  const tip = node.block(2, node.base)
+  const middle = node.block(2, node.base)
+  const tip = node.block(3, middle)
   const signal = AbortSignal.timeout(3000)
   const source = await openStateSource(
     { provider: node.provider, expectedGenesisHash: node.base.hash },
@@ -831,31 +824,30 @@ test("a verified generation rebuild retains an unresolved observation through un
   )
   const repo = openStateRepository(":memory:", node.base.hash)
   async function activate(check: LoadedInvariant) {
+    const worker = testWriter(repo, source, node, check)
     const head = source.getBestObservation()
-    await source.withBlock(head.block.hash, signal, async (pin) => {
-      const commit = await prepareGeneration(
-        repo,
-        source,
-        {
-          head,
-          pin,
-          recovery: "startup",
-          check: () => pin.signal.throwIfAborted(),
-        },
-        new InvariantRegistry([check]),
-        2,
-      )
-      commit().runner.dispose()
+    return source.withBlock(head.block.hash, signal, async (pin) => {
+      const commit = await prepareStartup(worker, head, pin)
+      const checkpoint = commit()
+      worker.dispose()
+      return checkpoint.active?.generation
     })
   }
   try {
-    await activate(sum)
+    node.announce(middle)
+    node.select(middle)
+    await waitForHead(source, "best", middle.hash, signal)
+    const first = await activate(sum)
     const sample = repo.readObservations()
     expect(sample).toEqual(new Map([["sum", "0xaa"]]))
     node.announce(tip)
     node.select(tip)
     await waitForHead(source, "best", tip.hash, signal)
-    await activate({
+    node.finalize(middle)
+    await waitForHead(source, "finalized", middle.hash, signal)
+    // Restart without the link to the previous finalized boundary.
+    const missing = spyOn(repo, "findRollback").mockReturnValueOnce(undefined)
+    const rebuilt = await activate({
       ...sum,
       definition: {
         ...sum.definition,
@@ -865,6 +857,8 @@ test("a verified generation rebuild retains an unresolved observation through un
         }),
       },
     })
+    missing.mockRestore()
+    expect(rebuilt).not.toBe(first)
     expect(repo.readObservations()).toEqual(sample)
     expect(repo.findRollback(tip.hash)?.observations).toEqual([])
   } finally {
@@ -1156,6 +1150,7 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
       signal,
     )
     const repo = openStateRepository(":memory:", node.base.hash)
+    const worker = testWriter(repo, source, node)
     const abandon = spyOn(repo, "abandonGeneration")
     try {
       node.announce(middle)
@@ -1163,33 +1158,21 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
       node.select(tip)
       await waitForHead(source, "best", tip.hash, signal)
       await source.withBlock(tip.hash, signal, async (pin) => {
-        const commit = await prepareGeneration(
-          repo,
-          source,
+        const commit = await prepareStartup(
+          worker,
+          source.getBestObservation(),
           {
-            head: source.getBestObservation(),
-            recovery: "startup",
-            check: () => pin.signal.throwIfAborted(),
-            pin: {
-              ...pin,
-              async *snapshot(watch) {
-                for await (const part of pin.snapshot(watch)) {
-                  if (part.kind === "complete") {
-                    node.finalize(nextFinal)
-                    await waitForHead(
-                      source,
-                      "finalized",
-                      nextFinal.hash,
-                      signal,
-                    )
-                  }
-                  yield part
+            ...pin,
+            async *snapshot(watch) {
+              for await (const part of pin.snapshot(watch)) {
+                if (part.kind === "complete") {
+                  node.finalize(nextFinal)
+                  await waitForHead(source, "finalized", nextFinal.hash, signal)
                 }
-              },
+                yield part
+              }
             },
           },
-          new InvariantRegistry([sum]),
-          1,
         )
         if (boundary === "target") {
           const descendant = node.block(4, tip)
@@ -1208,7 +1191,7 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
           expect(repo.readCheckpoint().active).toBeNull()
           return
         }
-        const { checkpoint, runner } = commit()
+        const checkpoint = commit()
         try {
           expect(checkpoint.active?.best.block.hash).toBe(tip.hash)
           const anchor = checkpoint.active?.finalized
@@ -1224,7 +1207,7 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
             ])
           }
         } finally {
-          runner.dispose()
+          worker.dispose()
         }
       })
       // Releasing the pin must not discard a successful activation or repeat a failed cleanup.
@@ -1264,21 +1247,11 @@ test.each([true, false])(
         await waitForHead(source, "finalized", latest.hash, signal)
         const headers = spyOn(source, "headerAt")
         const snapshot = spyOn(pin, "snapshot")
-        const activation = prepareGeneration(
-          repo,
-          source,
-          {
-            head,
-            pin,
-            recovery: "startup",
-            check: () => pin.signal.throwIfAborted(),
-          },
-          new InvariantRegistry([sum]),
-          1,
-        )
+        const worker = testWriter(repo, source, node)
+        const activation = prepareStartup(worker, head, pin)
         if (sameBranch) {
-          const { checkpoint, runner } = (await activation)()
-          runner.dispose()
+          const checkpoint = (await activation)()
+          worker.dispose()
           expect(checkpoint.active?.finalized.hash).toBe(tip.hash)
         } else {
           await expect(activation).rejects.toMatchObject({ kind: "incomplete" })

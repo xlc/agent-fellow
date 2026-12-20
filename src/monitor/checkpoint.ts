@@ -29,7 +29,6 @@ import type {
   InvariantRegistry,
   PreparedInvariants,
 } from "../runtime/registry.ts"
-import type { BalancePolicy } from "../statistics/outliers.ts"
 import type { JsonValue } from "../types.ts"
 import type { HeadRun } from "./head-buffer.ts"
 import { monitorLimits } from "./limits.ts"
@@ -170,156 +169,6 @@ async function prepareCommit<T>(
       throw error
     }
   }
-}
-
-/** Stage a complete pinned generation and reverse path. SQLite activation is the publication boundary. */
-export async function prepareGeneration(
-  repo: StateRepository,
-  source: StateSource,
-  run: HeadRun,
-  registry: InvariantRegistry,
-  batchSize: number,
-  scanEvents = false,
-  outlierSettings?: BalancePolicy | null,
-) {
-  const finalized = source.getFinalizedHead()
-  const prepare = (base: PinnedBlock) =>
-    preparePinnedGeneration(
-      repo,
-      source,
-      run,
-      registry,
-      batchSize,
-      base,
-      finalized,
-      scanEvents,
-      outlierSettings,
-    )
-  // Pin the earlier block as the rollback baseline before the snapshot starts.
-  return finalized.number >= run.pin.block.number
-    ? prepare(run.pin)
-    : source.withBlock(finalized.hash, run.pin.signal, prepare)
-}
-
-async function preparePinnedGeneration(
-  repo: StateRepository,
-  source: StateSource,
-  run: HeadRun,
-  registry: InvariantRegistry,
-  batchSize: number,
-  base: PinnedBlock,
-  initialFinality: BlockRef,
-  scanEvents: boolean,
-  outlierSettings?: BalancePolicy | null,
-) {
-  const expected = repo.readCheckpoint()
-  const { pin } = run
-  const best = pin.block
-  const ancestry = new TargetAncestry(best, source, pin.signal)
-  await ancestry.verifyFinality(initialFinality)
-  const prior = expected.active
-  if (
-    prior &&
-    (base.block.number < prior.finalized.number ||
-      !(await ancestry.contains(prior.finalized)))
-  )
-    throw new ChainError(
-      "incomplete",
-      "Snapshot conflicts with durable finality",
-    )
-  const orphans = prior
-    ? await orphanedResults(repo, prior.finalized.number, ancestry)
-    : []
-  const previous =
-    prior && (await ancestry.contains(prior.best.block))
-      ? repo.readObservations()
-      : new Map<string, JsonValue>()
-  const previousWatch = prior?.best.watch ?? emptyWatch
-  const prepared = await registry.prepareAt(repo.genesis, pin, previousWatch)
-  const generation = await downloadGeneration(
-    repo,
-    pin,
-    prepared.watch,
-    batchSize,
-  )
-  let runner: InvariantRunner | undefined
-  function discard() {
-    runner?.dispose()
-    repo.abandonGeneration(generation)
-  }
-  return prepareCommit(run, discard, async () => {
-    const raw = new StateStore(repo.iterateState(generation))
-    const current = new InvariantRunner(raw, registry)
-    runner = current
-    const head = context(best, prepared)
-    const metadata = descriptors(prepared)
-    let edge: Omit<StagedRollback, "observations"> | undefined
-    const latest = source.getFinalizedHead()
-    const finalized = latest.number >= best.number ? best : base.block
-    if (best.hash !== finalized.hash) {
-      const prior = await registry.prepareAt(repo.genesis, base, previousWatch)
-      const undo = await prepareStorage(base, head, prior.watch, raw)
-      metadata.push(...descriptors(prior))
-      edge = {
-        from: context(base.block, prior),
-        to: best,
-        undo,
-        kind: isDirectChild(best, base.block) ? "direct" : "net",
-      }
-    }
-    const check = await confirmFinality(source, run, ancestry, initialFinality)
-    const eventBranches = await classifyFindings(
-      repo,
-      ancestry,
-      prior?.finalized.number ?? -1,
-      finalized.number,
-    )
-    return () => {
-      run.check()
-      const { results, observations: next } = current.settle(
-        prepared,
-        { blockHash: best.hash, covered: prepared.watch },
-        [],
-        {
-          observedAt: run.head.observedAt,
-          blockNumber: best.number,
-          continuous: false,
-          previous,
-        },
-      )
-      // A sample on the surviving branch at or below finality also belongs to its baseline.
-      const baseline =
-        prior && prior.best.block.number <= finalized.number
-          ? previous
-          : new Map<string, JsonValue>()
-      const activationPath = edge
-        ? [{ ...edge, observations: observationDiff(next, baseline) }]
-        : []
-      check()
-      const checkpoint = repo.activateGeneration({
-        expected,
-        generation,
-        best: head,
-        finalized,
-        changes: [],
-        path: activationPath,
-        orphans,
-        eventBranches,
-        scanEvents,
-        outlierSettings,
-        syncEvent: prior
-          ? { reason: "rebuild", from: prior.best.block, to: best }
-          : undefined,
-        metadata,
-        results,
-        observations: Array.from(next, ([id, state]) => ({
-          id,
-          observation: { state },
-        })),
-      })
-      return { checkpoint, runner: current }
-    }
-  })
 }
 
 function applyObservations(
@@ -498,7 +347,7 @@ export class MonitorTransitions {
   }
 
   async prepare(run: HeadRun): Promise<(() => MonitorCheckpoint) | undefined> {
-    const { repo, source, registry } = this
+    const { repo } = this
     const expected = repo.readCheckpoint()
     if (expected.active) {
       if (
@@ -519,20 +368,146 @@ export class MonitorTransitions {
       }
     }
     this.dispose()
-    const activate = await prepareGeneration(
-      repo,
-      source,
-      run,
-      registry,
-      monitorLimits.snapshotBatchSize,
-      this.config.largeTransferMinimum !== undefined,
-      this.config.balanceOutliers ?? null,
-    )
-    return () => {
-      const { runner, checkpoint } = activate()
-      this.#runner = runner
-      return checkpoint
+    const finalized = this.source.getFinalizedHead()
+    const prepare = (base: PinnedBlock) =>
+      this.prepareGeneration(run, expected, base, finalized)
+    // Pin the earlier block as the rollback baseline before the snapshot starts.
+    return finalized.number >= run.pin.block.number
+      ? prepare(run.pin)
+      : this.source.withBlock(finalized.hash, run.pin.signal, prepare)
+  }
+
+  private detectorSettings() {
+    return {
+      scanEvents: this.config.largeTransferMinimum !== undefined,
+      outlierSettings: this.config.balanceOutliers ?? null,
     }
+  }
+
+  /** Stage a full rebuild. Publish the new runner only after SQLite activation. */
+  private async prepareGeneration(
+    run: HeadRun,
+    expected: MonitorCheckpoint,
+    base: PinnedBlock,
+    initialFinality: BlockRef,
+  ) {
+    const { repo, source, registry } = this
+    const { pin } = run
+    const best = pin.block
+    const ancestry = new TargetAncestry(best, source, pin.signal)
+    await ancestry.verifyFinality(initialFinality)
+    const prior = expected.active
+    if (
+      prior &&
+      (base.block.number < prior.finalized.number ||
+        !(await ancestry.contains(prior.finalized)))
+    )
+      throw new ChainError(
+        "incomplete",
+        "Snapshot conflicts with durable finality",
+      )
+    const orphans = prior
+      ? await orphanedResults(repo, prior.finalized.number, ancestry)
+      : []
+    const previous =
+      prior && (await ancestry.contains(prior.best.block))
+        ? repo.readObservations()
+        : new Map<string, JsonValue>()
+    const previousWatch = prior?.best.watch ?? emptyWatch
+    const prepared = await registry.prepareAt(repo.genesis, pin, previousWatch)
+    const generation = await downloadGeneration(
+      repo,
+      pin,
+      prepared.watch,
+      monitorLimits.snapshotBatchSize,
+    )
+    let runner: InvariantRunner | undefined
+    function discard() {
+      runner?.dispose()
+      repo.abandonGeneration(generation)
+    }
+    return prepareCommit(run, discard, async () => {
+      const raw = new StateStore(repo.iterateState(generation))
+      const current = new InvariantRunner(raw, registry)
+      runner = current
+      const head = context(best, prepared)
+      const metadata = descriptors(prepared)
+      let edge: Omit<StagedRollback, "observations"> | undefined
+      const latest = source.getFinalizedHead()
+      const finalized = latest.number >= best.number ? best : base.block
+      if (best.hash !== finalized.hash) {
+        const baseline = await registry.prepareAt(
+          repo.genesis,
+          base,
+          previousWatch,
+        )
+        const undo = await prepareStorage(base, head, baseline.watch, raw)
+        metadata.push(...descriptors(baseline))
+        edge = {
+          from: context(base.block, baseline),
+          to: best,
+          undo,
+          kind: isDirectChild(best, base.block) ? "direct" : "net",
+        }
+      }
+      const check = await confirmFinality(
+        source,
+        run,
+        ancestry,
+        initialFinality,
+      )
+      const eventBranches = await classifyFindings(
+        repo,
+        ancestry,
+        prior?.finalized.number ?? -1,
+        finalized.number,
+      )
+      return () => {
+        run.check()
+        const { results, observations: next } = current.settle(
+          prepared,
+          { blockHash: best.hash, covered: prepared.watch },
+          [],
+          {
+            observedAt: run.head.observedAt,
+            blockNumber: best.number,
+            continuous: false,
+            previous,
+          },
+        )
+        // A sample on the surviving branch at or below finality also belongs to its baseline.
+        const baseline =
+          prior && prior.best.block.number <= finalized.number
+            ? previous
+            : new Map<string, JsonValue>()
+        const activationPath = edge
+          ? [{ ...edge, observations: observationDiff(next, baseline) }]
+          : []
+        check()
+        const checkpoint = repo.activateGeneration({
+          expected,
+          generation,
+          best: head,
+          finalized,
+          changes: [],
+          path: activationPath,
+          orphans,
+          eventBranches,
+          ...this.detectorSettings(),
+          syncEvent: prior
+            ? { reason: "rebuild", from: prior.best.block, to: best }
+            : undefined,
+          metadata,
+          results,
+          observations: Array.from(next, ([id, state]) => ({
+            id,
+            observation: { state },
+          })),
+        })
+        this.#runner = current
+        return checkpoint
+      }
+    })
   }
 
   private async prepareWarm(
@@ -675,8 +650,7 @@ export class MonitorTransitions {
           results,
           orphans,
           eventBranches,
-          scanEvents: this.config.largeTransferMinimum !== undefined,
-          outlierSettings: this.config.balanceOutliers ?? null,
+          ...this.detectorSettings(),
           balanceChanges: balances,
           syncEvent: skipped
             ? {

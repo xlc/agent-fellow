@@ -406,20 +406,33 @@ test.each(["direct", "net"] as const)(
         { provider: lagging.provider, expectedGenesisHash: repo.genesis },
         signal,
       )
-      try {
-        const restarted = testWriter(repo, peer, node)
-        await peer.withBlock(node.base.hash, signal, async (pin) => {
-          expect(
-            await restarted.prepare({
-              head: peer.getBestObservation(),
-              recovery: "startup",
-              check: () => pin.signal.throwIfAborted(),
-              pin,
-            }),
-          ).toBeUndefined()
+      const restarted = testWriter(repo, peer, node)
+      const resume = (recovery: HeadRun["recovery"]) => {
+        const head = peer.getBestObservation()
+        return peer.withBlock(head.block.hash, signal, async (pin) => {
+          const snapshot = spyOn(pin, "snapshot")
+          const commit = await restarted.prepare({
+            head,
+            recovery,
+            check: () => pin.signal.throwIfAborted(),
+            pin,
+          })
+          const checkpoint = commit?.()
+          expect(snapshot).not.toHaveBeenCalled()
+          return checkpoint
         })
+      }
+      try {
+        expect(await resume("startup")).toBeUndefined()
         expect(repo.readCheckpoint().active?.finalized.hash).toBe(sibling.hash)
+        lagging.blocks.set(sibling.hash, sibling)
+        lagging.announce(sibling)
+        lagging.select(sibling)
+        await waitForHead(peer, "best", sibling.hash, signal)
+        expect((await resume(null))?.active?.best.block.hash).toBe(sibling.hash)
+        expect(lastOutcome()).toMatchObject({ details: { total: "2" } })
       } finally {
+        restarted.dispose()
         peer.close()
       }
     } finally {

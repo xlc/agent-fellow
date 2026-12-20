@@ -552,7 +552,11 @@ export class MonitorTransitions {
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       let updates: StorageUpdates | undefined
-      if (run.recovery === "startup" && best.hash === active.best.block.hash) {
+      // A lagging peer can reach the durable head on a normal best-block event.
+      if (
+        (run.recovery === "startup" || run.recovery === null) &&
+        best.hash === active.best.block.hash
+      ) {
         updates = "checkpoint"
       } else if (run.recovery === null) {
         updates = {

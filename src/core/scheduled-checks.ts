@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { openHeadSource } from "../chain/client.ts"
-import type { Config } from "../config.ts"
+import { type ChainConfig, type Config, chainSourceOptions } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { ObservationResult } from "./observations.ts"
 import {
@@ -10,25 +10,18 @@ import {
 } from "./script-observations.ts"
 import { runCheck } from "./scripts.ts"
 
-type Chain = Config["chains"][number]
-
 /** One interval per check, one shared read-only chain session, and one branch classifier. */
 export async function runScheduledChecks(
   core: DatabaseConnection,
   config: Config,
-  chain: Chain,
+  chain: ChainConfig,
   signal: AbortSignal,
   notify: () => void,
   ready: () => void,
   report?: (frame: ObservationResult) => void,
 ) {
   const source = await openHeadSource(
-    {
-      endpoint: chain.rpc,
-      expectedGenesisHash: chain.genesis,
-      requestTimeoutMs: chain.connectionTimeoutMs,
-      startupTimeoutMs: chain.connectionTimeoutMs,
-    },
+    chainSourceOptions(chain.genesis, chain),
     signal,
   )
   const stop = new AbortController()
@@ -71,7 +64,7 @@ export async function runScheduledChecks(
     }
     throw new Error("Executable chain subscription closed")
   }
-  async function schedule(check: Chain["checks"][number]) {
+  async function schedule(check: ChainConfig["checks"][number]) {
     for (;;) {
       running.throwIfAborted()
       const start = performance.now()

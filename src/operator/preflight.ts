@@ -7,6 +7,7 @@ import {
   type Command,
   type Config,
   ConfigurationError,
+  chainSourceOptions,
   matrixStateDirectory,
   monitorConfig,
   providerCredentialKeys,
@@ -93,12 +94,7 @@ export async function checkOperatorStartup(
   for (const { chain, invariants } of probes) {
     const registry = invariants && new InvariantRegistry(invariants)
     try {
-      const options = {
-        expectedGenesisHash: chain.genesis,
-        endpoint: chain.rpc,
-        requestTimeoutMs: chain.connectionTimeoutMs,
-        startupTimeoutMs: chain.connectionTimeoutMs,
-      }
+      const options = chainSourceOptions(chain.genesis, chain)
       const source = registry
         ? await openStateSource(
             {

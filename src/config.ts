@@ -303,6 +303,7 @@ const configSchema = z.strictObject({
 export type ConfigInput = z.input<typeof configSchema>
 export type InvariantGroupInput = z.input<typeof invariantGroupSchema>
 export type Config = Omit<z.output<typeof configSchema>, "sharedInvariants">
+export type ChainConfig = Config["chains"][number]
 export type Command = z.output<typeof commandSchema>
 export type Notification = Config["notifications"][number]
 export type ChatProvider = Config["chatProviders"][number]
@@ -315,7 +316,7 @@ export type KnownIssue = Config["knownIssues"][number]
 export class ConfigurationError extends Error {}
 
 export function isAccountingInvariant(
-  monitor: Config["chains"][number]["monitor"],
+  monitor: ChainConfig["monitor"],
   checkId: string,
 ) {
   return (
@@ -372,8 +373,8 @@ export function validateConfig(
     Hex,
     {
       checks: Set<string>
-      monitor: Config["chains"][number]["monitor"]
-      governance: Config["chains"][number]["governance"]
+      monitor: ChainConfig["monitor"]
+      governance: ChainConfig["governance"]
     }
   >()
   const coreEnv = new Set(["BUN_OPTIONS"])
@@ -673,9 +674,24 @@ export const monitorConfigSchema = z
 
 export type MonitorConfig = z.output<typeof monitorConfigSchema>
 
+export function chainSourceOptions(
+  genesis: Hex,
+  {
+    rpc,
+    connectionTimeoutMs,
+  }: Pick<ChainConfig, "rpc" | "connectionTimeoutMs">,
+) {
+  return {
+    expectedGenesisHash: genesis,
+    endpoint: rpc,
+    requestTimeoutMs: connectionTimeoutMs,
+    startupTimeoutMs: connectionTimeoutMs,
+  }
+}
+
 export function monitorConfig(
   config: Config,
-  chain: Config["chains"][number],
+  chain: ChainConfig,
 ): MonitorConfig {
   if (!chain.monitor)
     throw new ConfigurationError("Chain has no monitor configured")

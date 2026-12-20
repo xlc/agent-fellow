@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm"
 import { detectorId, eventEvidence } from "../chain/event-evidence.ts"
-import type { Config, Notification } from "../config.ts"
+import type { ChainConfig, Config, Notification } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { eventDeliveries } from "../db/core-repository.ts"
 import { actions } from "../db/core-schema.ts"
@@ -18,10 +18,7 @@ export type EventRoutes = {
   routes: Partial<Record<ReturnType<typeof detectorId>, Route>>
 }
 
-export function eventRoutes(
-  config: Config,
-  chain: Config["chains"][number],
-): EventRoutes {
+export function eventRoutes(config: Config, chain: ChainConfig): EventRoutes {
   const route = (id?: string) =>
     config.notifications.find((entry) => entry.id === id)
   const routes: EventRoutes["routes"] = {}

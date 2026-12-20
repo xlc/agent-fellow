@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util"
 import { eq } from "drizzle-orm"
 import { TargetAncestry } from "../chain/ancestry.ts"
 import { openStateSource } from "../chain/client.ts"
-import { type Config, monitorConfig } from "../config.ts"
+import { type Config, chainSourceOptions, monitorConfig } from "../config.ts"
 import { monitorPayload } from "../core/observations.ts"
 import { decodeMonitorReceipt } from "../core/protocol.ts"
 import { handleResult } from "../core/rules.ts"
@@ -100,12 +100,7 @@ async function rebuild(
     throw new Error("No recorded monitor finality. Restore a paired backup.")
   const registry = new InvariantRegistry(await loadInvariants(config))
   const source = await openStateSource(
-    {
-      expectedGenesisHash: genesis,
-      endpoint: config.rpc,
-      requestTimeoutMs: config.connectionTimeoutMs,
-      startupTimeoutMs: config.connectionTimeoutMs,
-    },
+    chainSourceOptions(genesis, config),
     signal,
   )
   try {

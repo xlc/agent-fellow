@@ -1,5 +1,6 @@
 import { openStateSource } from "../chain/client.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
+import { chainSourceOptions } from "../config.ts"
 import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import { MonitorTransitions } from "./checkpoint.ts"
@@ -165,12 +166,9 @@ const startMonitor: MonitorWork = async (session) => {
     )
   const source = await openStateSource(
     {
-      expectedGenesisHash: repo.genesis,
-      endpoint: config.rpc,
+      ...chainSourceOptions(repo.genesis, config),
       probeWatch: async (pin) =>
         (await registry.prepareAt(repo.genesis, pin, active?.best.watch)).watch,
-      requestTimeoutMs: config.connectionTimeoutMs,
-      startupTimeoutMs: config.connectionTimeoutMs,
       // Keep room for the selected queue alongside the node's normal fork and finality window.
       maxPinnedBlocks: 128 + monitorLimits.maxBufferedHeads,
       maxBufferedBlocks: monitorLimits.maxBufferedHeads + 1,

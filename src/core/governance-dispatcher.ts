@@ -4,7 +4,7 @@ import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
 import { abortable } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
-import type { Config } from "../config.ts"
+import type { ChainConfig, Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import {
   encodeUnsignedExtrinsic,
@@ -247,10 +247,7 @@ export class GovernanceDispatcher {
     }
   }
 
-  private async recoverOnly(
-    chain: Config["chains"][number],
-    signal: AbortSignal,
-  ) {
+  private async recoverOnly(chain: ChainConfig, signal: AbortSignal) {
     const client = createClient(getWsProvider(chain.rpc))
     try {
       await this.follow(

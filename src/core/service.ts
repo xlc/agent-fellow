@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { type Config, monitorConfig } from "../config.ts"
+import { type ChainConfig, monitorConfig } from "../config.ts"
 import {
   latestMonitorReceipt,
   openCoreDatabase,
@@ -35,7 +35,7 @@ import { runMonitorSession } from "./supervisor.ts"
 
 const entry = fileURLToPath(new URL("../monitor/main.ts", import.meta.url))
 async function supervise(
-  chain: Config["chains"][number],
+  chain: ChainConfig,
   role: "monitor" | "executable",
   signal: AbortSignal,
   session: (
@@ -81,7 +81,7 @@ export async function startService(
   onClose(core.close)
   const stop = new AbortController()
   const running = AbortSignal.any([signal, stop.signal])
-  const blockedMonitors = new Set<Config["chains"][number]["genesis"]>()
+  const blockedMonitors = new Set<Hex>()
   for (const chain of config.chains) {
     if (!chain.monitor) continue
     const receipt = latestMonitorReceipt(core, chain.genesis)

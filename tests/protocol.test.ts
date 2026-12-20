@@ -371,6 +371,7 @@ test("heartbeats preserve session liveness but cannot renew any result or anothe
   expect(eligible(readiness, result, observedAt + freshnessMs)).toBe(true)
   elapsed = 190
   expect(readiness.canSendEventNotices()).toBe(false)
+  expect(readiness.status()).toEqual({ kind: "offline" })
   readiness.observe(heartbeat)
   readiness.observe(ready)
   expect(eligible(readiness)).toBe(false)
@@ -465,18 +466,28 @@ test("a descendant run retains fresh evidence until liveness lapses, without ext
   let now = 0
   const session = new MonitorReadiness(genesis, 10, 50, () => now)
   const evaluation = { version, genesis, kind: "evaluation" } as const
+  const readyStatus = {
+    kind: "ready",
+    best: result.block.number,
+    finalized: result.block.number,
+  } as const
+  expect(session.status()).toEqual({ kind: "synchronizing" })
   session.observe(ready)
+  expect(session.status()).toEqual(readyStatus)
   session.observe({ ...evaluation, phase: "started" })
+  expect(session.status()).toEqual({ kind: "evaluating" })
   expect(eligible(session)).toBe(true)
   expect(session.canSendEventNotices()).toBe(false)
   now = 8
   session.observe(heartbeat)
   expect(eligible(session)).toBe(true)
   session.observe({ ...evaluation, phase: "finished" })
+  expect(session.status()).toEqual({ kind: "synchronizing" })
   expect(eligible(session)).toBe(false)
   expect(session.canSendEventNotices()).toBe(false)
   session.observe(ready)
   expect(eligible(session)).toBe(true)
+  expect(session.status()).toEqual(readyStatus)
   session.observe({ ...evaluation, phase: "started" })
   now = 30
   expect(eligible(session)).toBe(false)

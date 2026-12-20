@@ -2,9 +2,9 @@ import { once } from "node:events"
 import { z } from "zod"
 import type { Config, SlackProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
-import type { DatabaseConnection } from "../db/connection.ts"
 import {
-  commandHandler,
+  type bindChatCommands,
+  type CommandHandler,
   credential,
   runWebhook,
   webhookCommands,
@@ -45,10 +45,9 @@ async function acceptsTeam(request: Request, teamId: string) {
 }
 
 export function slackWebhook(
-  core: DatabaseConnection,
-  config: Config,
   provider: SlackProvider,
   commands: NonNullable<SlackProvider["commands"]>,
+  execute: CommandHandler,
 ) {
   const { id } = provider
   const { adapter, chat } = createSlackCommandChat(
@@ -57,7 +56,7 @@ export function slackWebhook(
   )
   const { handle, drain } = webhookCommands(
     id,
-    commandHandler(core, config, provider, commands),
+    execute,
     async ({ destination, ownerUserId }, text) => {
       const channel = slackChannel(destination)
       if (!channel) return
@@ -119,24 +118,22 @@ export function slackWebhook(
 }
 
 export async function runChatWebhook(
-  core: DatabaseConnection,
   config: Config,
+  bindCommands: ReturnType<typeof bindChatCommands>,
   signal: AbortSignal,
 ) {
   if (!config.chatWebhook || signal.aborted) return
   const routes = new Map<string, ReturnType<typeof slackWebhook>>()
   try {
     for (const provider of config.chatProviders) {
-      if (provider.kind === "slack" && provider.commands)
-        routes.set(
-          `/chat/${provider.id}`,
-          slackWebhook(core, config, provider, provider.commands),
-        )
-      if (provider.kind === "telegram" && provider.commands)
-        routes.set(
-          `/chat/${provider.id}`,
-          telegramWebhook(core, config, provider, provider.commands),
-        )
+      if (provider.kind !== "slack" && provider.kind !== "telegram") continue
+      if (!provider.commands) continue
+      const execute = bindCommands(provider, provider.commands)
+      const route =
+        provider.kind === "slack"
+          ? slackWebhook(provider, provider.commands, execute)
+          : telegramWebhook(provider, provider.commands, execute)
+      routes.set(`/chat/${provider.id}`, route)
     }
     if (!routes.size) return
     await Promise.all([...routes.values()].map((route) => route.initialize()))

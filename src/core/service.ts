@@ -11,9 +11,11 @@ import { readMonitorPosition } from "../db/state-repository.ts"
 import { canResumeMonitor } from "../db/state-types.ts"
 import { createLogger, observeCoreLogs } from "../logger.ts"
 import type { StartService } from "../main.ts"
+import { bindChatCommands } from "../notifications/commands.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
 import type { Hex } from "../types.ts"
+import { type MonitorActivity, renderAgentStatus } from "./agent-status.ts"
 import {
   GovernanceDispatcher,
   type GovernanceTarget,
@@ -21,7 +23,7 @@ import {
 import { hasConfiguredSuppression, KnownIssueReporter } from "./known-issues.ts"
 import { LogForwarder } from "./log-forwarding.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
-import type { MonitorReadiness, ResultFrame } from "./protocol.ts"
+import type { ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
 import { runScheduledChecks } from "./scheduled-checks.ts"
 import {
@@ -79,14 +81,6 @@ export async function startService(
   onClose(core.close)
   const stop = new AbortController()
   const running = AbortSignal.any([signal, stop.signal])
-  const matrix = new Map<string, MatrixCommands>()
-  for (const provider of config.chatProviders) {
-    if (provider.kind === "matrix" && provider.commands)
-      matrix.set(
-        provider.id,
-        new MatrixCommands(core, config, provider, provider.commands),
-      )
-  }
   const blockedMonitors = new Set<Config["chains"][number]["genesis"]>()
   for (const chain of config.chains) {
     if (!chain.monitor) continue
@@ -110,13 +104,32 @@ export async function startService(
     }
     blockedMonitors.add(chain.genesis)
   }
-  const liveMonitors = new Map<Hex, MonitorReadiness>()
+  const monitors = new Map<Hex, MonitorActivity>()
+  const bindCommands = bindChatCommands(core, config, () =>
+    renderAgentStatus(core, config, monitors, blockedMonitors),
+  )
+  const matrix = new Map<string, MatrixCommands>()
+  for (const provider of config.chatProviders) {
+    if (provider.kind === "matrix" && provider.commands)
+      matrix.set(
+        provider.id,
+        new MatrixCommands(
+          config,
+          provider,
+          provider.commands,
+          bindCommands(provider, provider.commands),
+        ),
+      )
+  }
   const notifications = new NotificationDispatcher(
     core,
     config,
     matrix,
     [...blockedMonitors],
-    (genesis) => liveMonitors.get(genesis)?.canSendEventNotices() ?? false,
+    (genesis) => {
+      const activity = monitors.get(genesis)
+      return activity !== "restarting" && !!activity?.canSendEventNotices()
+    },
   )
   const knownIssues = new KnownIssueReporter(config)
   const governance = new GovernanceDispatcher(core, config, targets)
@@ -134,7 +147,7 @@ export async function startService(
   const tasks = [
     notifications.run(running),
     governance.run(running),
-    runChatWebhook(core, config, running),
+    runChatWebhook(config, bindCommands, running),
     ...Array.from(matrix.values(), (session) => session.run(running)),
   ]
   if (forwarding) tasks.push(forwarding.run(running))
@@ -143,6 +156,7 @@ export async function startService(
       const projected = monitorConfig(config, chain)
       tasks.push(
         supervise(chain, "monitor", running, (ready) => {
+          monitors.delete(chain.genesis)
           const suppressed = new Map<string, ResultFrame>()
           return runMonitorSession(entry, chain.genesis, projected, running, {
             record(frame) {
@@ -158,13 +172,13 @@ export async function startService(
               ? (line) => forwarding?.record("monitor", line, chain.genesis)
               : undefined,
             status(frame, session) {
+              monitors.set(chain.genesis, session)
               if (frame.kind !== "health" || frame.state.kind !== "ready")
                 return
               const { block, sequence } = frame.state
               recordMonitorFinality(core, chain.genesis, frame.state)
               ready({ block, sequence })
               governance.ready(session, sequence)
-              liveMonitors.set(chain.genesis, session)
               notifications.notify()
               for (const result of suppressed.values()) {
                 if (
@@ -175,6 +189,8 @@ export async function startService(
               }
               suppressed.clear()
             },
+          }).finally(() => {
+            if (!running.aborted) monitors.set(chain.genesis, "restarting")
           })
         }),
       )

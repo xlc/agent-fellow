@@ -267,7 +267,7 @@ function sameBlock(first: BlockIdentity, second: BlockIdentity) {
 
 export class MonitorReadiness {
   private checkpoint: Checkpoint | undefined
-  private ready = false
+  private ready?: ReadyCheckpoint
   private heartbeatDeadline: number
   private runDeadline?: number
 
@@ -286,8 +286,21 @@ export class MonitorReadiness {
 
   canSendEventNotices() {
     return (
-      this.ready && this.runDeadline === undefined && this.remainingMs() > 0
+      this.ready !== undefined &&
+      this.runDeadline === undefined &&
+      this.remainingMs() > 0
     )
+  }
+
+  status() {
+    if (!this.remainingMs()) return { kind: "offline" } as const
+    if (this.runDeadline !== undefined) return { kind: "evaluating" } as const
+    if (!this.ready) return { kind: "synchronizing" } as const
+    return {
+      kind: "ready",
+      best: this.ready.block.number,
+      finalized: this.ready.finalized.number,
+    } as const
   }
 
   observe(frame: MonitorFrame) {
@@ -297,7 +310,7 @@ export class MonitorReadiness {
     }
     const now = this.monotonicNow()
     if (!this.remainingMs(now)) return
-    if (now >= this.heartbeatDeadline) this.ready = false
+    if (now >= this.heartbeatDeadline) this.ready = undefined
     switch (frame.kind) {
       case "heartbeat":
         this.heartbeatDeadline = now + this.heartbeatTimeoutMs
@@ -310,21 +323,21 @@ export class MonitorReadiness {
           this.close()
           throw new ProtocolError("unexpected-frame")
         }
-        if (!entering) this.ready = false
+        if (!entering) this.ready = undefined
         this.runDeadline = entering ? now + this.evaluationTimeoutMs : undefined
         this.heartbeatDeadline = now + this.heartbeatTimeoutMs
         return
       }
       case "health":
         if (frame.state.kind === "ready") {
-          this.updateCheckpoint(frame.state, true)
+          this.updateCheckpoint(frame.state)
         } else {
-          this.ready = false
+          this.ready = undefined
         }
         return
       case "result":
       case "correction":
-        this.updateCheckpoint(frame, false)
+        this.updateCheckpoint(frame)
         return
     }
   }
@@ -332,7 +345,7 @@ export class MonitorReadiness {
   close() {
     this.runDeadline = undefined
     this.heartbeatDeadline = 0
-    this.ready = false
+    this.ready = undefined
   }
 
   allowsAccountingViolation(
@@ -364,14 +377,17 @@ export class MonitorReadiness {
     return age >= 0 && age <= freshnessMs
   }
 
-  private updateCheckpoint(next: Checkpoint, ready: boolean) {
+  private updateCheckpoint(
+    next: Exclude<DurableFrame, EventFrame> | ReadyCheckpoint,
+  ) {
+    const ready = next.kind === "ready" ? next : undefined
     const previous = this.checkpoint
     if (previous && next.sequence <= previous.sequence) {
       if (
         next.sequence === previous.sequence &&
         sameBlock(next.block, previous.block)
       ) {
-        if (ready) this.ready = true
+        if (ready) this.ready = ready
         return
       }
       if (!ready && next.sequence < previous.sequence) return

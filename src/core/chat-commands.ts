@@ -72,11 +72,15 @@ export function issueForResult(
   if (observation.sequence > passSequence) return { issue, passSequence }
 }
 
-export type ChatCommand =
-  | { kind: "status"; issueId?: string }
+type Acknowledgment =
   | { kind: "ack"; issueId: string }
   | { kind: "ack-alert"; deliveryId: string }
   | { kind: "ack-message"; messageId: string }
+
+export type ChatCommand =
+  | { kind: "status" }
+  | { kind: "issue-status"; issueId: string }
+  | Acknowledgment
 
 export function parseChatCommand(text: string): ChatCommand | undefined {
   if (text.length > 150) return
@@ -84,8 +88,8 @@ export function parseChatCommand(text: string): ChatCommand | undefined {
   if (extra) return
   if (verb === "status" && target === undefined) return { kind: "status" }
   if (target === undefined || !idSchema.safeParse(target).success) return
-  if (verb === "status" || verb === "ack")
-    return { kind: verb, issueId: target }
+  if (verb === "status") return { kind: "issue-status", issueId: target }
+  if (verb === "ack") return { kind: verb, issueId: target }
   if (verb === "ack-alert") return { kind: verb, deliveryId: target }
 }
 
@@ -104,7 +108,7 @@ type CommandIdentity = {
 function alertEvidence(
   core: DatabaseConnection,
   identity: CommandIdentity,
-  command: Extract<ChatCommand, { kind: "ack-alert" | "ack-message" }>,
+  command: Exclude<Acknowledgment, { kind: "ack" }>,
 ) {
   const scope = and(
     eq(actions.kind, "notify"),
@@ -137,7 +141,7 @@ function resolveAcknowledgment(
   core: DatabaseConnection,
   config: Config,
   identity: CommandIdentity,
-  command: Exclude<ChatCommand, { kind: "status" }>,
+  command: Acknowledgment,
 ) {
   if (command.kind !== "ack") {
     const alert = alertEvidence(core, identity, command)
@@ -157,9 +161,9 @@ export function executeChatCommand(
   core: DatabaseConnection,
   config: Config,
   identity: CommandIdentity,
-  command: ChatCommand,
+  command: Exclude<ChatCommand, { kind: "status" }>,
 ) {
-  if (command.kind === "status")
+  if (command.kind === "issue-status")
     return issueStatus(core, config, command.issueId)
   return core.native
     .transaction(() => {
@@ -211,13 +215,7 @@ export function executeChatCommand(
     .immediate()
 }
 
-function issueStatus(core: DatabaseConnection, config: Config, id?: string) {
-  if (!id) {
-    if (!config.knownIssues.length) return "No known issues are configured."
-    const ids = config.knownIssues.slice(0, 10).map(({ id }) => id)
-    const remaining = config.knownIssues.length - ids.length
-    return `Known issues: ${ids.join(", ")}${remaining ? ` and ${remaining} more` : ""}`
-  }
+function issueStatus(core: DatabaseConnection, config: Config, id: string) {
   const issue = config.knownIssues.find((issue) => issue.id === id)
   if (!issue) return "Unknown issue."
   const frame = latestCheckResult(core, issue, visibleToChat)

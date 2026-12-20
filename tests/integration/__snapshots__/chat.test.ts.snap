@@ -1,0 +1,22 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`Telegram commands and inline acknowledgment share the scoped owner contract: agent status 1`] = `
+"Agent Fellow status
+Governance mode · Dry run
+Open incidents · 1
+Known issues · issuance-gap
+
+Chains
+• Fixture — Waiting for monitor"
+`;
+
+exports[`Slack SDK accepts signed slash, mention and button events for owners in the configured conversation: agent status 1`] = `
+"Agent Fellow status
+Governance mode · Dry run
+Open incidents · 1
+Known issues · issuance-gap
+
+Chains
+• Fixture — Ready · Best #12,345 · Finalized #12,340
+• Second chain — Restarting"
+`;

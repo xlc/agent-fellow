@@ -6,9 +6,8 @@ import {
   type MatrixProvider,
   matrixStateDirectory,
 } from "../config.ts"
-import type { DatabaseConnection } from "../db/connection.ts"
 import { createLogger } from "../logger.ts"
-import { commandHandler, credential } from "./commands.ts"
+import { type CommandHandler, credential } from "./commands.ts"
 import { matrixRoom } from "./destinations.ts"
 import {
   type MatrixRequest,
@@ -36,22 +35,16 @@ export class MatrixCommands {
   #unavailable = false
 
   constructor(
-    private readonly core: DatabaseConnection,
     private readonly config: Config,
     private readonly provider: MatrixProvider,
     private readonly commands: NonNullable<MatrixProvider["commands"]>,
+    private readonly execute: CommandHandler,
   ) {}
 
   async run(signal: AbortSignal) {
     const { id, baseUrl, accessTokenEnv } = this.provider
     const { channelIds } = this.commands
     const log = createLogger().child({ provider: id })
-    const execute = commandHandler(
-      this.core,
-      this.config,
-      this.provider,
-      this.commands,
-    )
     const env = {
       MATRIX_BASE_URL: baseUrl,
       MATRIX_ACCESS_TOKEN: credential(accessTokenEnv, id),
@@ -83,7 +76,7 @@ export class MatrixCommands {
             const room = matrixRoom(message.event.destination)
             if (!room) return
             try {
-              const text = execute(message.event)
+              const text = this.execute(message.event)
               if (text)
                 source.send({
                   kind: "reply",

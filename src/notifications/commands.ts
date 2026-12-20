@@ -28,40 +28,47 @@ export function commandEvent(
   return { destination, ownerUserId: author.userId, eventId, command }
 }
 
-export function commandHandler(
+export type CommandHandler = (event: CommandEvent) => string | undefined
+
+export function bindChatCommands(
   core: DatabaseConnection,
   config: Config,
-  {
-    id: providerId,
-    kind,
-  }: Pick<Exclude<ChatProvider, ScriptProvider>, "id" | "kind">,
-  {
-    channelIds,
-    ownerUserIds,
-  }: {
-    channelIds: readonly string[]
-    ownerUserIds: readonly string[]
-  },
+  agentStatus: () => string,
 ) {
-  const allowedDestinations = new Set(
-    channelIds.map((channel) => `${kind}:${channel}`),
-  )
-  const owners = new Set(ownerUserIds)
-  return (event: CommandEvent): string | undefined => {
-    if (
-      !allowedDestinations.has(event.destination) ||
-      !owners.has(event.ownerUserId)
+  return (
+    {
+      id: providerId,
+      kind,
+    }: Pick<Exclude<ChatProvider, ScriptProvider>, "id" | "kind">,
+    {
+      channelIds,
+      ownerUserIds,
+    }: {
+      channelIds: readonly string[]
+      ownerUserIds: readonly string[]
+    },
+  ): CommandHandler => {
+    const allowedDestinations = new Set(
+      channelIds.map((channel) => `${kind}:${channel}`),
     )
-      return
-    if (!event.eventId || event.eventId.length > 512) return
-    return event.command
-      ? executeChatCommand(
-          core,
-          config,
-          { ...event, providerId },
-          event.command,
-        )
-      : "Use status [issue-id] or ack <issue-id>."
+    const owners = new Set(ownerUserIds)
+    return (event) => {
+      if (
+        !allowedDestinations.has(event.destination) ||
+        !owners.has(event.ownerUserId)
+      )
+        return
+      if (!event.eventId || event.eventId.length > 512) return
+      if (event.command?.kind === "status") return agentStatus()
+      return event.command
+        ? executeChatCommand(
+            core,
+            config,
+            { ...event, providerId },
+            event.command,
+          )
+        : "Use status [issue-id] or ack <issue-id>."
+    }
   }
 }
 
@@ -76,7 +83,7 @@ export function credential(key: string, providerId: string) {
 
 export function webhookCommands(
   providerId: string,
-  execute: ReturnType<typeof commandHandler>,
+  execute: CommandHandler,
   sendReply: (event: CommandEvent, text: string) => Promise<unknown>,
 ) {
   const pending = new Set<Promise<unknown>>()

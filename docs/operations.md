@@ -306,9 +306,9 @@ The core prints an informational `Known issue persists` line on the first fresh 
 
 `bun run operator status` displays the issue ID beside the latest surviving result when its evidence matches a configured suppression. JSON output exposes the ID in `suppressedBy` for each check.
 
-### Acknowledge known issues in chat
+### Check agent status and acknowledge known issues in chat
 
-Add issues without a `fingerprint` to `knownIssues` and enable the built-in provider's `commands`. Use provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. [Configuration schema](../src/config.ts)
+Enable the built-in provider's `commands` and configure the allowed channels and owners using provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. Add issues without a `fingerprint` to `knownIssues` to allow acknowledgment. [Configuration schema](../src/config.ts)
 
 | Provider | Command prefix | Acknowledge a matching alert | Reply |
 | --- | --- | --- | --- |
@@ -316,7 +316,7 @@ Add issues without a `fingerprint` to `knownIssues` and enable the built-in prov
 | Telegram | `/fellow` | **Acknowledge known issue** button | In the chat or topic |
 | Matrix | `!fellow` | ✅ reaction on the alert | Encrypted in the room |
 
-Append `status` to list issues, `status <issue-id>` to see its acknowledgment and latest result, or `ack <issue-id>` to acknowledge it. Use `ack-alert <delivery-id>` to acknowledge a particular alert. You can also begin a message with a mention of the bot followed by the command text. The core commits the acknowledgment before responding.
+Append `status` to see the governance mode, open incident count, up to ten configured known-issue IDs, and the state of each chain monitor. Ready monitors show their best and finalized block heights. Use `status <issue-id>` to see an issue's acknowledgment and latest result, `ack <issue-id>` to acknowledge it, or `ack-alert <delivery-id>` to acknowledge a particular alert. You can also begin a message with a mention of the bot followed by the command text. The core commits the acknowledgment before responding.
 
 For Slack and Telegram, set `chatWebhook: { port: 8080 }` and route public HTTPS requests for `/chat/<providerId>` to the listener. It defaults to `127.0.0.1`. With Compose and a host reverse proxy, bind it to `0.0.0.0` inside the container and publish the port on host loopback.
 

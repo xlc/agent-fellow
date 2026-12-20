@@ -14,11 +14,15 @@ import {
   finishNotification,
 } from "../../src/core/actions.ts"
 import {
+  type MonitorActivity,
+  renderAgentStatus,
+} from "../../src/core/agent-status.ts"
+import {
   executeChatCommand,
   isAcknowledged,
 } from "../../src/core/chat-commands.ts"
 import { KnownIssueReporter } from "../../src/core/known-issues.ts"
-import type { ResultFrame } from "../../src/core/protocol.ts"
+import { MonitorReadiness, type ResultFrame } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import {
@@ -30,11 +34,16 @@ import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import { createLogger } from "../../src/logger.ts"
 import { deliverBotMessage } from "../../src/notifications/chat.ts"
+import { bindChatCommands } from "../../src/notifications/commands.ts"
 import { MatrixCommands } from "../../src/notifications/matrix-commands.ts"
 import { ackActionId } from "../../src/notifications/message.ts"
 import { telegramWebhook } from "../../src/notifications/telegram.ts"
 import { slackWebhook } from "../../src/notifications/webhook.ts"
-import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
+import type { Hex } from "../../src/types.ts"
+import {
+  monitorReplayFixture,
+  otherGenesis,
+} from "../fixtures/monitor-replay.ts"
 
 const { result, correction } = monitorReplayFixture()
 const issue = {
@@ -91,6 +100,16 @@ function fixtureConfig(provider: unknown = slack, destination = "slack:C10") {
       ],
     },
     ".",
+  )
+}
+
+function fixtureCommands(
+  core: ReturnType<typeof openCoreDatabase>,
+  config: ReturnType<typeof fixtureConfig>,
+  monitors: ReadonlyMap<Hex, MonitorActivity> = new Map(),
+) {
+  return bindChatCommands(core, config, () =>
+    renderAgentStatus(core, config, monitors, new Set()),
   )
 }
 
@@ -163,7 +182,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     expect(isAcknowledged(core, issue)).toBe(true)
     expect(
       executeChatCommand(core, config, owner, {
-        kind: "status",
+        kind: "issue-status",
         issueId: issue.id,
       }),
     ).toContain("result replacement")
@@ -413,7 +432,11 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
   )
   for (const [name, value] of Object.entries(env)) process.env[name] = value
   const core = openCoreDatabase(":memory:")
-  const webhook = telegramWebhook(core, config, provider, provider.commands)
+  const webhook = telegramWebhook(
+    provider,
+    provider.commands,
+    fixtureCommands(core, config)(provider, provider.commands),
+  )
   const deliver = (update: unknown, token = secret) =>
     webhook.fetch(
       new Request("http://localhost/chat/ops", {
@@ -456,6 +479,14 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64)
     expect((await deliver(slash, "wrong-secret")).status).toBe(401)
     expect((await deliver(slash)).ok).toBe(true)
+    expect(
+      (
+        await deliver({
+          update_id: 14,
+          message: { ...slash.message, message_id: 9, text: "/fellow status" },
+        })
+      ).ok,
+    ).toBe(true)
     expect(
       (
         await deliver({
@@ -510,6 +541,12 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     expect(
       posts.filter((post) => post.text.includes("Latest check result")),
     ).toHaveLength(2)
+    const statusReplies = posts.filter((post) =>
+      post.text.startsWith("Agent Fellow status"),
+    )
+    expect(statusReplies).toHaveLength(1)
+    expect(statusReplies[0]?.message_thread_id).toBe(41)
+    expect(statusReplies[0]?.text).toMatchSnapshot("agent status")
     expect(posts.find((post) => post.message_thread_id === 42)?.text).toContain(
       "no longer identifies",
     )
@@ -645,7 +682,12 @@ test("Matrix reconnects after a stalled identity request and stops on rejected c
   const provider = config.chatProviders[0]
   if (provider?.kind !== "matrix" || !provider.commands)
     throw new Error("Missing Matrix commands")
-  const commands = new MatrixCommands(core, config, provider, provider.commands)
+  const commands = new MatrixCommands(
+    config,
+    provider,
+    provider.commands,
+    fixtureCommands(core, config)(provider, provider.commands),
+  )
   const stop = new AbortController()
   const run = commands.run(stop.signal)
   try {
@@ -673,11 +715,18 @@ test("Matrix reconnects after a stalled identity request and stops on rejected c
 test("Slack SDK accepts signed slash, mention and button events for owners in the configured conversation", async () => {
   const core = openCoreDatabase(":memory:")
   const config = fixtureConfig()
+  const [chain] = config.chains
+  if (!chain) throw new Error("Missing fixture chain")
+  config.chains.push({ ...chain, genesis: otherGenesis, label: "Second chain" })
   const provider = config.chatProviders[0]
   if (provider?.kind !== "slack" || !provider.commands)
     throw new Error("Missing Slack provider")
   const secret = "fixture-signing-secret"
-  const replies: string[] = []
+  const replies: Array<{
+    channel: string | null
+    user: string | null
+    text: string
+  }> = []
   const api = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -689,9 +738,11 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
         return Response.json({ ok: true, user: { id: "U10", name: "owner" } })
       if (path.endsWith("/chat.postEphemeral")) {
         const body = new URLSearchParams(await request.text())
-        expect(body.get("channel")).toBe("C10")
-        expect(body.get("user")).toBe("U10")
-        replies.push(body.get("text") ?? "")
+        replies.push({
+          channel: body.get("channel"),
+          user: body.get("user"),
+          text: body.get("text") ?? "",
+        })
         return Response.json({ ok: true, message_ts: "5.0" })
       }
       return Response.json({ ok: false, error: "unexpected_method" })
@@ -706,7 +757,27 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     Object.keys(env).map((name) => [name, process.env[name]]),
   )
   for (const [name, value] of Object.entries(env)) process.env[name] = value
-  const webhook = slackWebhook(core, config, provider, provider.commands)
+  const monitor = new MonitorReadiness(result.genesis, 100, 100, () => 0)
+  monitor.observe({
+    kind: "health",
+    genesis: result.genesis,
+    version: result.version,
+    state: {
+      kind: "ready",
+      sequence: result.sequence,
+      block: { ...result.block, number: 12_345 },
+      finalized: { ...correction.block, number: 12_340 },
+    },
+  })
+  const monitors = new Map<Hex, MonitorActivity>([
+    [result.genesis, monitor],
+    [otherGenesis, "restarting"],
+  ])
+  const webhook = slackWebhook(
+    provider,
+    provider.commands,
+    fixtureCommands(core, config, monitors)(provider, provider.commands),
+  )
   function signed(body: string, contentType: string, key = secret, retry = 0) {
     const timestamp = String(Math.floor(Date.now() / 1000))
     const signature = createHmac("sha256", key)
@@ -778,11 +849,15 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     await webhook.initialize()
     expect((await slash({}, "invalid-signing-secret")).status).toBe(401)
     expect((await slash({ team_id: "T11" })).status).toBe(403)
-    expect((await slash({ user_id: "U11" })).ok).toBe(true)
-    expect((await slash({ channel_id: "C11" })).ok).toBe(true)
+    expect((await slash({ user_id: "U11", text: "status" })).ok).toBe(true)
+    expect((await slash({ channel_id: "C11", text: "status" })).ok).toBe(true)
     expect(commands()).toHaveLength(0)
 
     handleResult(core, config, { ...result, outcome: violation })
+    expect(
+      (await slash({ text: "status", trigger_id: "agent-status" })).ok,
+    ).toBe(true)
+    expect(commands()).toHaveLength(0)
     deliveryId = core.db.select().from(actions).get()?.id ?? ""
     expect((await button("click")).ok).toBe(true)
     expect(commands().map(({ eventId }) => eventId)).toEqual(["button:click"])
@@ -819,17 +894,25 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     expect(stale()?.issueScope).toBeNull()
     expect(commands()).toHaveLength(4)
     const until = AbortSignal.timeout(2000)
-    while (replies.length < 7) {
+    while (replies.length < 8) {
       until.throwIfAborted()
       await Bun.sleep(10)
     }
-    expect(replies).toEqual(
+    expect(
+      replies.every(({ channel, user }) => channel === "C10" && user === "U10"),
+    ).toBe(true)
+    expect(replies.map(({ text }) => text)).toEqual(
       expect.arrayContaining([
         expect.stringContaining("Acknowledgment recorded"),
         expect.stringContaining("no longer identifies"),
         expect.stringContaining("Latest check result ok"),
       ]),
     )
+    const statusReplies = replies.filter(({ text }) =>
+      text.startsWith("Agent Fellow status"),
+    )
+    expect(statusReplies).toHaveLength(1)
+    expect(statusReplies[0]?.text).toMatchSnapshot("agent status")
   } finally {
     await webhook.close()
     for (const [name, value] of Object.entries(prior)) {

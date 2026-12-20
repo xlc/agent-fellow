@@ -2,11 +2,10 @@ import { MemoryStateAdapter } from "@chat-adapter/state-memory"
 import { TelegramAdapter } from "@chat-adapter/telegram"
 import { Chat, ConsoleLogger } from "chat"
 import { z } from "zod"
-import type { Config, TelegramProvider } from "../config.ts"
+import type { TelegramProvider } from "../config.ts"
 import { parseAlertAction, parseChatCommand } from "../core/chat-commands.ts"
-import type { DatabaseConnection } from "../db/connection.ts"
 import {
-  commandHandler,
+  type CommandHandler,
   credential,
   runWebhook,
   webhookCommands,
@@ -45,10 +44,9 @@ class TelegramCommandState extends MemoryStateAdapter {
 }
 
 export function telegramWebhook(
-  core: DatabaseConnection,
-  config: Config,
   provider: TelegramProvider,
   commands: NonNullable<TelegramProvider["commands"]>,
+  execute: CommandHandler,
 ) {
   const id = provider.id
   const adapter = new TelegramWebhookAdapter({
@@ -68,7 +66,7 @@ export function telegramWebhook(
   })
   const { handle, drain } = webhookCommands(
     id,
-    commandHandler(core, config, provider, commands),
+    execute,
     ({ destination }, text) =>
       adapter.postChannelMessage(destination, { raw: text }),
   )

@@ -170,6 +170,13 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
     expect(readRelease(directory, base)?.request).toEqual(request)
     expect(await run(revision, false)).toEqual(confirmation)
     expect(readRelease(directory, base)?.request).toBeUndefined()
+
+    const active = readRelease(directory, base)
+    if (!active) throw new Error("Missing activated release")
+    await rm(join(directory, active.directory), { recursive: true })
+    expect(readRelease(directory, base)).toBeUndefined()
+    await writeFile(join(directory, "active.json"), "{")
+    expect(readRelease(directory, base)).toBeUndefined()
   } finally {
     if (previousPath === undefined) delete process.env.PATH
     else process.env.PATH = previousPath

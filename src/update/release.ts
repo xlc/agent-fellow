@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { z } from "zod"
@@ -6,6 +12,7 @@ import { containerConfigPath } from "./compose.ts"
 import { revisionPattern } from "./version.ts"
 
 export const releaseDirectory = "/var/lib/agent-fellow/.release"
+export const operatorModule = "src/operator/container.ts"
 const image = "ghcr.io/xlc/agent-fellow"
 const digestPattern = /^sha256:[0-9a-f]{64}$/
 export const releaseName = /^app-[A-Za-z0-9]{6}$/
@@ -28,11 +35,20 @@ type ReleaseState = z.output<typeof releaseState>
 
 export function readRelease(directory: string, base: string) {
   try {
-    const state = releaseState.parse(
+    const parsed = releaseState.safeParse(
       JSON.parse(readFileSync(join(directory, "active.json"), "utf8")),
     )
-    if (state.base === base) return state
+    if (!parsed.success || parsed.data.base !== base) return
+    const state = parsed.data
+    const application = join(directory, state.directory)
+    if (
+      readFileSync(join(application, "BUILD_REVISION"), "utf8").trim() ===
+        state.revision &&
+      statSync(join(application, operatorModule)).isFile()
+    )
+      return state
   } catch (error) {
+    if (error instanceof SyntaxError) return
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
 }
@@ -150,7 +166,7 @@ export async function prepareRelease(
     )
       throw new Error("The extracted release has an unexpected revision")
     // Require the same launcher interface before switching the active release.
-    if (!existsSync(join(staged, "src/operator/container.ts")))
+    if (!existsSync(join(staged, operatorModule)))
       throw new Error("This release requires a Compose image upgrade")
     await output(
       [

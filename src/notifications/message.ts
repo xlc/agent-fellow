@@ -1,4 +1,3 @@
-import type { NativeTransfer } from "../chain/event-evidence.ts"
 import type { EventNotice, NotificationDelivery } from "./protocol.ts"
 
 export const ackActionId = "a"
@@ -21,80 +20,73 @@ function dot(plancks: string) {
   return `${fraction ? `${whole}.${fraction}` : whole} DOT`
 }
 
-const baseUnits = (amount: string) => `${amount} base units`
-
-function transferDetails(
-  transfer: NativeTransfer,
-  source: EventNotice["source"],
-  threshold: string,
-  formatAmount: (amount: string) => string,
-) {
-  return [
-    `${formatAmount(transfer.amount)} (${threshold})`,
-    `From ${singleLine(transfer.from, 64)} to ${singleLine(transfer.to, 64)}`,
-    `Observed block ${blockLabel(source)}`,
-    `Event ${transfer.index}${transfer.phase.type === "ApplyExtrinsic" ? `, extrinsic ${transfer.phase.value}` : ""}`,
-  ]
-}
+const baseUnits = (amount: string | bigint) => `${amount} base units`
 
 function eventDetails(notice: EventNotice) {
   const { source, change } = notice
+  const observed = `Observed block ${blockLabel(source)}`
   if ("transfer" in notice) {
+    const { amount, from, to, index, phase } = notice.transfer
     return {
       title:
         change === "initial" ? "Large DOT transfer" : `DOT transfer ${change}`,
-      lines: transferDetails(
-        notice.transfer,
-        source,
-        `minimum ${dot(notice.minimum)}`,
-        dot,
-      ),
-    }
-  }
-  const { outlier } = notice
-  if (outlier.kind === "balance-decrease") {
-    const title = "Native balance decrease"
-    const amount = BigInt(outlier.before) - BigInt(outlier.after)
-    return {
-      title: change === "initial" ? title : `${title} ${change}`,
       lines: [
-        `Account ${singleLine(outlier.account, 256)}`,
-        `Free plus reserved changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
-        `Decrease ${baseUnits(amount.toString())} (minimum ${baseUnits(outlier.minimum)})`,
-        `Observed block ${blockLabel(source)}`,
+        `${dot(amount)} (minimum ${dot(notice.minimum)})`,
+        `From ${singleLine(from, 64)} to ${singleLine(to, 64)}`,
+        observed,
+        phase.type === "ApplyExtrinsic"
+          ? `Event ${index}, extrinsic ${phase.value}`
+          : `Event ${index}`,
       ],
     }
   }
-  const burst = outlier.kind === "balance-burst"
-  const name = burst
-    ? "Native balance activity burst"
-    : "Native balance change outlier"
-  const lines = burst
-    ? [
+  const { outlier } = notice
+  const suffix = change === "initial" ? "" : ` ${change}`
+  if (outlier.kind === "balance-decrease") {
+    const amount = BigInt(outlier.before) - BigInt(outlier.after)
+    return {
+      title: `Native balance decrease${suffix}`,
+      lines: [
+        `Account ${singleLine(outlier.account, 256)}`,
+        `Free plus reserved changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
+        `Decrease ${baseUnits(amount)} (minimum ${baseUnits(outlier.minimum)})`,
+        observed,
+      ],
+    }
+  }
+  const baseline = `Baseline #${outlier.baseline.start}–#${outlier.baseline.end.number}`
+  if (outlier.kind === "balance-burst") {
+    return {
+      title: `Native balance activity burst${suffix}`,
+      lines: [
         `Blocks #${outlier.scoringStart}–#${source.number}`,
         `Account balance changes ${outlier.count.value} (cutoff ${outlier.count.cutoff})`,
         `Total decreases ${baseUnits(outlier.decreases.value)} (cutoff ${baseUnits(outlier.decreases.cutoff)})`,
-        `Observed block ${blockLabel(source)}`,
-      ]
-    : [
-        `Account ${singleLine(outlier.account, 256)}`,
-        `Balance changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
-        `Magnitude cutoff ${baseUnits(outlier.size.cutoff)}`,
-        `Observed block ${blockLabel(source)}`,
-      ]
-  lines.push(
-    `Baseline #${outlier.baseline.start}–#${outlier.baseline.end.number}`,
-  )
-  return { title: change === "initial" ? name : `${name} ${change}`, lines }
+        observed,
+        baseline,
+      ],
+    }
+  }
+  return {
+    title: `Native balance change outlier${suffix}`,
+    lines: [
+      `Account ${singleLine(outlier.account, 256)}`,
+      `Balance changed from ${outlier.before} to ${baseUnits(outlier.after)}`,
+      `Magnitude cutoff ${baseUnits(outlier.size.cutoff)}`,
+      observed,
+      baseline,
+    ],
+  }
 }
 
 export function renderNotification(delivery: NotificationDelivery) {
   const { notice } = delivery
+  const chain = `${singleLine(delivery.label, 96)} ${delivery.genesis}`
   if (notice.kind === "event") {
     const details = eventDetails(notice)
     const lines = [
       details.title,
-      `${singleLine(delivery.label, 96)} ${delivery.genesis}`,
+      chain,
       ...details.lines,
       `Branch ${notice.branch === "selected" ? "provisional" : notice.branch}`,
       `Delivery ${delivery.deliveryId}`,
@@ -109,7 +101,7 @@ export function renderNotification(delivery: NotificationDelivery) {
       : `Invariant ${notice.status}${notice.isRepeated ? " reminder" : ""}`
   const lines = [
     title,
-    `${singleLine(delivery.label, 96)} ${delivery.genesis}`,
+    chain,
     `Check ${delivery.checkId} (revision ${delivery.revision})`,
     `Observed block ${blockLabel(notice.block)}`,
     `Result ${notice.resultId}`,

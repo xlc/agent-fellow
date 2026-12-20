@@ -1,0 +1,12 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`transfer notices follow confirmed provider state through replay, uncertain sends and reinstatement 1`] = `
+"Large DOT transfer
+Asset Hub 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f
+1.25 DOT (minimum 1 DOT)
+From Alice to Bob
+Observed block #42 0xabababababababababababababababababababababababababababababababab
+Event 1, extrinsic 2
+Branch provisional
+Delivery transfer-1"
+`;

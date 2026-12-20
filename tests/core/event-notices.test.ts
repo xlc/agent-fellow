@@ -174,6 +174,9 @@ test("transfer notices follow confirmed provider state through replay, uncertain
     change: "initial",
     branch: "selected",
   })
+  expect(
+    renderNotification({ ...first, deliveryId: "transfer-1" }),
+  ).toMatchSnapshot()
   handleResult(
     core,
     settings("review", undefined, "moved"),

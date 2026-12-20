@@ -25,6 +25,7 @@ import {
 import { checkOperatorStartup } from "../../src/operator/preflight.ts"
 import {
   formatOperatorStatus,
+  operatorResultsPending,
   operatorStatus,
 } from "../../src/operator/status.ts"
 import { RpcFixture } from "../chain/rpc-fixture.ts"
@@ -500,21 +501,20 @@ test("operator startup probes System.Account for a balance-only monitor", async 
   )
   const server = loopback(node)
   const directory = await mkdtemp(join(tmpdir(), "fellow-balance-probe-"))
-  try {
-    const config = validateConfig(
+  const raw = {
+    dataDirectory: directory,
+    chains: [
       {
-        dataDirectory: directory,
-        chains: [
-          {
-            genesis: relayGenesis,
-            label: "Relay",
-            rpc: `ws://127.0.0.1:${server.port}`,
-            monitor: { balanceOutliers: { minimumDecrease: "20" } },
-          },
-        ],
+        genesis: relayGenesis,
+        label: "Relay",
+        rpc: `ws://127.0.0.1:${server.port}`,
+        monitor: { balanceOutliers: { minimumDecrease: "20" } },
       },
-      directory,
-    )
+    ],
+  }
+  const config = validateConfig(raw, directory)
+  let child: ReturnType<typeof launchCli> | undefined
+  try {
     await checkOperatorStartup(config, AbortSignal.timeout(3000))
     const page = node.requests.find(
       ({ method }) => method === "state_getKeysPaged",
@@ -525,6 +525,22 @@ test("operator startup probes System.Account for a balance-only monitor", async 
       null,
       node.base.hash,
     ])
+    const initial = await operatorStatus(config)
+    expect(initial.chains[0]?.checks).toEqual([])
+    expect(operatorResultsPending(initial)).toBe(true)
+
+    const path = join(directory, "config.ts")
+    const log = Bun.file(join(directory, "service.log"))
+    await writeFile(path, `export default ${JSON.stringify(raw)}`)
+    const service = launchCli(path, log)
+    child = service
+    await waitForCli(() => service, log)(
+      "the balance monitor checkpoint",
+      async () => !operatorResultsPending(await operatorStatus(config)),
+    )
+    expect(
+      (await operatorStatus(config)).chains[0]?.checkpoint?.best?.hash,
+    ).toBe(node.base.hash)
     node.unsupportedMethod = "state_queryStorageAt"
     await expect(
       checkOperatorStartup(config, AbortSignal.timeout(3000)),
@@ -532,6 +548,8 @@ test("operator startup probes System.Account for a balance-only monitor", async 
       `"Chain Relay failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node."`,
     )
   } finally {
+    child?.kill()
+    await child?.exited
     server.stop(true)
     await rm(directory, { recursive: true, force: true })
   }

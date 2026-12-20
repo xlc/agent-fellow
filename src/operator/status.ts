@@ -388,6 +388,21 @@ export async function operatorStatus(
   )
 }
 
+export function operatorResultsPending(
+  status: Awaited<ReturnType<typeof operatorStatus>>,
+) {
+  return status.chains.some(
+    ({ checks, checkpoint, monitorEnabled }) =>
+      (monitorEnabled && (!checkpoint?.best || !status.coreAvailable)) ||
+      checks.some(
+        ({ result, stale, checkpointState }) =>
+          !result ||
+          stale ||
+          (checkpointState !== null && checkpointState !== "aligned"),
+      ),
+  )
+}
+
 const checkpointLabels = {
   unavailable: "checkpoint or core database unavailable",
   "awaiting-core": "awaiting core receipt",

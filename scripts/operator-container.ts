@@ -3,7 +3,11 @@ import { loadConfig } from "../src/config.ts"
 import { startService } from "../src/core/service.ts"
 import { runCli } from "../src/main.ts"
 import { checkOperatorStartup } from "../src/operator/preflight.ts"
-import { formatOperatorStatus, operatorStatus } from "../src/operator/status.ts"
+import {
+  formatOperatorStatus,
+  operatorResultsPending,
+  operatorStatus,
+} from "../src/operator/status.ts"
 import { buildVersion } from "../src/update/version.ts"
 
 const configPath = "/opt/agent-fellow/config.ts"
@@ -40,17 +44,12 @@ async function run(args: string[]) {
     const config = await loadConfig(configPath)
     const wait = options.includes("--wait")
     const deadline = performance.now() + 120_000
-    const needsResults = (status: Awaited<ReturnType<typeof operatorStatus>>) =>
-      status.chains.some(({ checks }) =>
-        checks.some(
-          ({ result, stale, checkpointState }) =>
-            !result ||
-            stale ||
-            (checkpointState !== null && checkpointState !== "aligned"),
-        ),
-      )
     let status = await operatorStatus(config)
-    while (wait && needsResults(status) && performance.now() < deadline) {
+    while (
+      wait &&
+      operatorResultsPending(status) &&
+      performance.now() < deadline
+    ) {
       await sleep(2_000)
       status = await operatorStatus(config)
     }
@@ -59,9 +58,9 @@ async function run(args: string[]) {
         ? JSON.stringify({ version: buildVersion, ...status }, null, 2)
         : `Version · ${buildVersion}\n${formatOperatorStatus(status)}`,
     )
-    if (wait && needsResults(status)) {
+    if (wait && operatorResultsPending(status)) {
       console.error(
-        "Current check results are still pending. Check status again or follow the service logs.",
+        "Monitor checkpoints or current check results are still pending. Check status again or follow the service logs.",
       )
       return 2
     }

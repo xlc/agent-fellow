@@ -8,9 +8,8 @@ import {
   operatorResultsPending,
   operatorStatus,
 } from "../src/operator/status.ts"
+import { containerConfigPath } from "../src/update/compose.ts"
 import { buildVersion } from "../src/update/version.ts"
-
-const configPath = "/opt/agent-fellow/config.ts"
 
 async function run(args: string[]) {
   const [command, ...options] = args
@@ -19,7 +18,7 @@ async function run(args: string[]) {
     return 0
   }
   if (command === "start" && options.length === 0) {
-    return runCli(["--config", configPath], async (context) => {
+    return runCli(["--config", containerConfigPath], async (context) => {
       await checkOperatorStartup(context.config, context.signal, "local")
       console.error("Configuration checks passed. Starting chain workers.")
       await startService(context)
@@ -30,7 +29,7 @@ async function run(args: string[]) {
     (options.length === 0 || (options.length === 1 && options[0] === "--local"))
   ) {
     await checkOperatorStartup(
-      await loadConfig(configPath),
+      await loadConfig(containerConfigPath),
       new AbortController().signal,
       options[0] ? "local" : "rpc",
     )
@@ -41,7 +40,7 @@ async function run(args: string[]) {
     command === "status" &&
     options.every((option) => option === "--json" || option === "--wait")
   ) {
-    const config = await loadConfig(configPath)
+    const config = await loadConfig(containerConfigPath)
     const wait = options.includes("--wait")
     const deadline = performance.now() + 120_000
     let status = await operatorStatus(config)
@@ -75,7 +74,7 @@ async function run(args: string[]) {
       process.exit(1)
     }, 30_000)
     try {
-      await testChatRoute(await loadConfig(configPath), options[0])
+      await testChatRoute(await loadConfig(containerConfigPath), options[0])
     } finally {
       clearTimeout(timeout)
     }

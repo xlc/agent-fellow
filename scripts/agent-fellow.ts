@@ -13,7 +13,13 @@ import {
   type DeploymentOptions,
   polkadotNetworks,
 } from "../src/operator/polkadot-config.ts"
-import { composeArguments, managedOverride } from "../src/update/compose.ts"
+import {
+  bindMount,
+  composeArguments,
+  containerConfigPath,
+  managedOverride,
+  serviceName,
+} from "../src/update/compose.ts"
 
 type Mode = "bundled" | "external"
 type Ask = (question: string) => Promise<string>
@@ -46,22 +52,21 @@ const commandUsage = `Usage: agent-fellow <command> [--external]
 Run alongside compose.yaml. The default starts all five nodes and the monitor.
 Use --external to configure existing RPC endpoints.`
 
-async function docker(args: string[], env: NodeJS.ProcessEnv, quiet = false) {
+async function docker(args: string[], quiet = false) {
+  const stdio = quiet ? "ignore" : "inherit"
   try {
     return await Bun.spawn(["docker", ...args], {
-      env,
-      stdin: quiet ? "ignore" : "inherit",
-      stdout: quiet ? "ignore" : "inherit",
-      stderr: quiet ? "ignore" : "inherit",
+      stdin: stdio,
+      stdout: stdio,
+      stderr: stdio,
     }).exited
   } catch {
     return 1
   }
 }
 
-async function dockerOutput(args: string[], env: NodeJS.ProcessEnv) {
+async function dockerOutput(args: string[]) {
   const child = Bun.spawn(["docker", ...args], {
-    env,
     stdout: "pipe",
     stderr: "inherit",
   })
@@ -69,15 +74,15 @@ async function dockerOutput(args: string[], env: NodeJS.ProcessEnv) {
   return code === 0 ? text.trim() : null
 }
 
-async function showStatus(
-  base: string[],
-  env: NodeJS.ProcessEnv,
-  json: boolean,
-) {
-  const output = await dockerOutput(
-    [...base, "ps", "--all", "--no-trunc", "--format", containerFormat],
-    env,
-  )
+async function showStatus(compose: string[], json: boolean) {
+  const output = await dockerOutput([
+    ...compose,
+    "ps",
+    "--all",
+    "--no-trunc",
+    "--format",
+    containerFormat,
+  ])
   if (output === null) return 1
   const records = output
     .split("\n")
@@ -91,12 +96,12 @@ async function showStatus(
     ExitCode,
   }))
   const running = records.find(
-    ({ Service, State }) => Service === "agent-fellow" && State === "running",
+    ({ Service, State }) => Service === serviceName && State === "running",
   )
   const status = running && ["exec", running.ID, ...operatorCommand, "status"]
   if (json) {
     const monitor = status
-      ? await dockerOutput([...status, "--json"], env)
+      ? await dockerOutput([...status, "--json"])
           .then((summary) => {
             const parsed: { chains?: unknown } | null = summary
               ? JSON.parse(summary)
@@ -116,7 +121,7 @@ async function showStatus(
     const details = Health || (State === "exited" ? `exit ${ExitCode}` : "")
     console.log(`${Service}: ${State}${details ? ` (${details})` : ""}`)
   }
-  if (status) return docker(status, env)
+  if (status) return docker(status)
   console.log(
     containers.length
       ? "The monitor container is waiting or stopped."
@@ -125,11 +130,10 @@ async function showStatus(
   return 0
 }
 
-async function doctor(env: NodeJS.ProcessEnv) {
-  const version = await dockerOutput(
-    ["compose", "version", "--short"],
-    env,
-  ).catch(() => null)
+async function doctor() {
+  const version = await dockerOutput(["compose", "version", "--short"]).catch(
+    () => null,
+  )
   const [, major, minor] = /^v?(\d+)\.(\d+)/.exec(version ?? "") ?? []
   if (
     !major ||
@@ -140,19 +144,17 @@ async function doctor(env: NodeJS.ProcessEnv) {
     throw new Error(
       "Install Docker with Compose 2.30 or newer, then rerun setup.",
     )
-  if (
-    (await docker(["info", "--format", "{{.ServerVersion}}"], env, true)) !== 0
-  )
+  if ((await docker(["info", "--format", "{{.ServerVersion}}"], true)) !== 0)
     throw new Error(
       "Start Docker and verify your user can reach its daemon, then rerun setup.",
     )
 }
 
 async function withConfig(
+  compose: string[],
   path: string,
   command: (base: string[]) => Promise<number>,
 ) {
-  const compose = composeArguments()
   if (existsSync(managedOverride) || !existsSync(path)) return command(compose)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
   try {
@@ -161,16 +163,8 @@ async function withConfig(
       override,
       JSON.stringify({
         services: {
-          "agent-fellow": {
-            volumes: [
-              {
-                type: "bind",
-                source: path.replaceAll("$", () => "$$"),
-                target: "/opt/agent-fellow/config.ts",
-                read_only: true,
-                bind: { create_host_path: false },
-              },
-            ],
+          [serviceName]: {
+            volumes: [bindMount(path, containerConfigPath)],
           },
         },
       }),
@@ -311,50 +305,43 @@ async function guidedConfig(path: string, mode: Mode, existing: boolean) {
   }
 }
 
-async function startDeployment(
-  path: string,
-  mode: Mode,
-  env: NodeJS.ProcessEnv,
-) {
+function upArguments(mode: Mode) {
+  return mode === "external"
+    ? ["up", "-d", "--no-deps", serviceName]
+    : ["up", "-d"]
+}
+
+async function startDeployment(compose: string[], path: string, mode: Mode) {
   const bundled = mode === "bundled"
-  const setup = await withConfig(path, async (base) => {
+  const setup = await withConfig(compose, path, async (base) => {
     if (
-      (await docker(
-        [
-          ...base,
-          ...operatorRun,
-          "agent-fellow",
-          "check",
-          ...(bundled ? ["--local"] : []),
-        ],
-        env,
-      )) !== 0
+      (await docker([
+        ...base,
+        ...operatorRun,
+        serviceName,
+        "check",
+        ...(bundled ? ["--local"] : []),
+      ])) !== 0
     )
       return 1
     if (bundled)
       console.log("Waiting for all five Polkadot nodes to synchronize.")
-    return docker(
-      [...base, "up", "-d", ...(bundled ? [] : ["--no-deps", "agent-fellow"])],
-      env,
-    )
+    return docker([...base, ...upArguments(mode)])
   })
   if (setup !== 0) {
     console.error("Check container state with docker compose ps -a.")
     return setup
   }
   console.log("Waiting for startup checks and monitor results.")
-  const code = await docker(
-    [
-      ...composeArguments(),
-      "exec",
-      "-T",
-      "agent-fellow",
-      ...operatorCommand,
-      "status",
-      "--wait",
-    ],
-    env,
-  )
+  const code = await docker([
+    ...compose,
+    "exec",
+    "-T",
+    serviceName,
+    ...operatorCommand,
+    "status",
+    "--wait",
+  ])
   console.log(
     `Status: docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status\nLogs: docker compose logs -f agent-fellow\nStop: docker compose stop${bundled ? "" : " agent-fellow"}`,
   )
@@ -383,7 +370,14 @@ async function run() {
     (values.json && command !== "status")
   )
     throw new Error(commandUsage)
+  const compose = composeArguments()
+  if (command === "status") return showStatus(compose, !!values.json)
+  if (command === "logs") return docker([...compose, "logs", "-f", serviceName])
   const path = resolve(process.env.AGENT_FELLOW_CONFIG || "config.ts")
+  if (command === "test-chat" && route)
+    return withConfig(compose, path, (base) =>
+      docker([...base, ...operatorRun, serviceName, "test-chat", route]),
+    )
   const existing = existsSync(path)
   const saved = existing ? await readFile(path, "utf8") : ""
   const mode =
@@ -391,8 +385,6 @@ async function run() {
     saved.startsWith("// agent-fellow deployment: external\n")
       ? "external"
       : "bundled"
-  const env = process.env
-  const compose = composeArguments()
   if (command === "setup") {
     if (
       values.external &&
@@ -401,37 +393,20 @@ async function run() {
       throw new Error(
         "This config uses bundled nodes. Set AGENT_FELLOW_CONFIG to a new path to set up existing RPC endpoints.",
       )
-    await doctor(env)
+    await doctor()
     const selected = await guidedConfig(path, mode, existing)
-    return selected ? startDeployment(path, selected, env) : 0
+    return selected ? startDeployment(composeArguments(), path, selected) : 0
   }
-  if (command === "status") return showStatus(compose, env, !!values.json)
   if (command === "start")
-    return withConfig(path, (base) =>
-      docker(
-        [
-          ...base,
-          "up",
-          "-d",
-          ...(mode === "external" ? ["--no-deps", "agent-fellow"] : []),
-        ],
-        env,
-      ),
+    return withConfig(compose, path, (base) =>
+      docker([...base, ...upArguments(mode)]),
     )
-  if (command === "test-chat" && route)
-    return withConfig(path, (base) =>
-      docker(
-        [...base, ...operatorRun, "agent-fellow", "test-chat", route],
-        env,
-      ),
-    )
-  if (command === "logs")
-    return docker([...compose, "logs", "-f", "agent-fellow"], env)
   if (command === "stop")
-    return docker(
-      [...compose, "stop", ...(mode === "external" ? ["agent-fellow"] : [])],
-      env,
-    )
+    return docker([
+      ...compose,
+      "stop",
+      ...(mode === "external" ? [serviceName] : []),
+    ])
   throw new Error(commandUsage)
 }
 

@@ -170,7 +170,16 @@ test("update results keep their route across restart and ambiguous sends are not
       revision: "revision",
     }
     const deployment = { project: "project", volume: "agent-data" }
+    const boot = {
+      kind: "poll",
+      startup: {
+        revision: release.revision,
+        attempt: job,
+        status: "Running new build. Fixture synchronizing.",
+      },
+    } as const
     first.install(job, release, deployment)
+    expect(first.poll(boot, 3)).toBeUndefined()
     first.starting(job, 20)
     first.close()
 
@@ -185,14 +194,12 @@ test("update results keep their route across restart and ambiguous sends are not
           3,
         ),
       ).toBeUndefined()
-      const boot = {
-        kind: "poll",
-        startup: {
-          revision: "revision",
-          attempt: job,
-          status: "Running new build. Fixture synchronizing.",
-        },
-      } as const
+      expect(
+        restarted.poll(
+          { ...boot, startup: { ...boot.startup, attempt: "other" } },
+          3,
+        ),
+      ).toBeUndefined()
       const firstDelivery = restarted.poll(boot, 4)
       expect(firstDelivery).toMatchObject({
         job,

@@ -388,7 +388,7 @@ esac
           env: {
             ...process.env,
             PATH: `${directory}:${process.env.PATH}`,
-            AGENT_FELLOW_CONFIG: join(directory, "config.ts"),
+            AGENT_FELLOW_CONFIG: directory,
             STATE: state,
             SUMMARY: summary,
           },

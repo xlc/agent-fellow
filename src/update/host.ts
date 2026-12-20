@@ -15,8 +15,10 @@ import { dirname, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import {
+  bindMount,
   composeArguments,
   composeProjectName,
+  containerConfigPath,
   imageRepository,
   managedOverride,
   repository,
@@ -67,18 +69,6 @@ function writeJson(path: string, value: unknown) {
     fsyncSync(directory)
   } finally {
     closeSync(directory)
-  }
-}
-
-function bind(source: string, target: string) {
-  if (!source.startsWith("/"))
-    throw new Error("Expected an absolute Compose mount path")
-  return {
-    type: "bind",
-    source: source.replaceAll("$", () => "$$"),
-    target,
-    read_only: true,
-    bind: { create_host_path: false },
   }
 }
 
@@ -316,7 +306,7 @@ export async function initializeUpdater(cwd: string, signal: AbortSignal) {
     throw new Error("The updater requires the Compose Agent Fellow data volume")
   const configMount = container.Mounts.find(
     ({ Type, Destination }) =>
-      Type === "bind" && Destination === "/opt/agent-fellow/config.ts",
+      Type === "bind" && Destination === containerConfigPath,
   )
   const deployment = managedDeployment.parse({
     name: container.Config.Labels["com.docker.compose.project"],
@@ -330,9 +320,9 @@ export async function initializeUpdater(cwd: string, signal: AbortSignal) {
         },
         volumes: [
           { type: "volume", source: "agent-data", target: dataMount },
-          bind(join(cwd, socketDirectory), dirname(updateSocket)),
+          bindMount(join(cwd, socketDirectory), dirname(updateSocket)),
           ...(configMount
-            ? [bind(configMount.Source, configMount.Destination)]
+            ? [bindMount(configMount.Source, containerConfigPath)]
             : []),
         ],
       },

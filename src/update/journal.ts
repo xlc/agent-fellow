@@ -14,7 +14,6 @@ export type UpdateJob = {
   queuedAt: number
   reference: string | null
   imageId: string | null
-  revision: string | null
   project: string | null
   volume: string | null
   deadline: number | null
@@ -31,9 +30,20 @@ const summaries: Record<Phase, string> = {
 const summary = (phase: Phase, id: string) =>
   `${summaries[phase]} · ${id.slice(0, 8)}`
 const selectActive = sql`
-  SELECT id,phase,queuedAt,reference,imageId,revision,project,volume,deadline FROM jobs
+  SELECT id,phase,queuedAt,reference,imageId,project,volume,deadline FROM jobs
   WHERE phase IN ('queued','installing','starting')
 `
+
+function completeJob(
+  id: string,
+  phase: TerminalPhase,
+  detail: string,
+  now: number,
+) {
+  const text = `${summary(phase, id)}\n${detail}`
+  return sql`UPDATE jobs SET phase=${phase}, result=${text}, delivery='pending', due=${now}
+    WHERE id=${id}`
+}
 
 export function openUpdateJournal(path: string) {
   const native = new Database(path, { create: true, strict: true })
@@ -76,20 +86,12 @@ export function openUpdateJournal(path: string) {
     db.all<{ id: string; phase: Phase; delivery: string | null }>(sql`
       SELECT id,phase,delivery FROM jobs ORDER BY rowid DESC LIMIT 1
     `)[0]
-  const complete = (
-    id: string,
-    phase: TerminalPhase,
-    detail: string,
-    now: number,
-  ) => {
-    const text = `${summary(phase, id)}\n${detail}`
-    db.run(sql`UPDATE jobs SET phase=${phase}, result=${text}, delivery='pending', due=${now}
-      WHERE id=${id} AND phase IN ('queued','installing','starting')`)
-  }
-
   return {
     active,
-    complete,
+    complete(id: string, phase: TerminalPhase, detail: string, now: number) {
+      db.run(sql`${completeJob(id, phase, detail, now)}
+        AND phase IN ('queued','installing','starting')`)
+    },
     close: () => native.close(),
     status() {
       const last = latest()
@@ -140,15 +142,9 @@ export function openUpdateJournal(path: string) {
     poll({ startup }: Extract<UpdateRequest, { kind: "poll" }>, now: number) {
       return db.transaction(
         (tx) => {
-          const job = startup && tx.all<UpdateJob>(selectActive)[0]
-          if (
-            job?.phase === "starting" &&
-            job.deadline !== null &&
-            now < job.deadline &&
-            startup?.attempt === job.id &&
-            startup.revision === job.revision
-          )
-            complete(job.id, "updated", startup.status, now)
+          if (startup)
+            tx.run(sql`${completeJob(startup.attempt, "updated", startup.status, now)}
+              AND phase='starting' AND deadline>${now} AND revision=${startup.revision}`)
           tx.run(
             sql`UPDATE jobs SET delivery='unknown' WHERE delivery='sending' AND due<=${now}`,
           )

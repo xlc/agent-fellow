@@ -80,27 +80,41 @@ export function recordMonitorFinality(
     .run()
 }
 
-export function latestCheckResult(
+export function recentCheckResults(
   core: DatabaseConnection,
   { genesis, checkId }: Pick<ObservationResult, "genesis" | "checkId">,
   filter: SQL | undefined,
+  limit: number,
 ) {
-  const frame = core.db
-    .select({ payload: observations.payload })
+  const rows = core.db
+    .select({ payload: observations.payload, state: observations.scriptState })
     .from(observations)
     .where(
       and(
         eq(observations.genesis, genesis),
         eq(observations.checkId, checkId),
         eq(observations.orphaned, false),
+        sql`${observations.scriptState} IS NOT 'pending'`,
         sql`json_extract(${observations.payload},'$.kind')='result'`,
         filter,
       ),
     )
     .orderBy(desc(observations.sequence))
-    .limit(1)
-    .get()?.payload
-  return frame?.kind === "result" ? frame : undefined
+    .limit(limit)
+    .all()
+  // A branch recheck must not promote an older result to the current one.
+  if (rows[0]?.state === "recheck") return []
+  return rows.flatMap(({ payload, state }) =>
+    payload.kind === "result" && state !== "recheck" ? [payload] : [],
+  )
+}
+
+export function latestCheckResult(
+  core: DatabaseConnection,
+  scope: Pick<ObservationResult, "genesis" | "checkId">,
+  filter?: SQL,
+) {
+  return recentCheckResults(core, scope, filter, 1)[0]
 }
 
 function sameOccurrence(event: EventOccurrence) {

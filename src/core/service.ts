@@ -25,7 +25,7 @@ import { LogForwarder } from "./log-forwarding.ts"
 import { NotificationDispatcher } from "./notification-dispatcher.ts"
 import type { ResultFrame } from "./protocol.ts"
 import { handleResult } from "./rules.ts"
-import { runScheduledChecks } from "./scheduled-checks.ts"
+import { type IdleChecks, runScheduledChecks } from "./scheduled-checks.ts"
 import {
   hasScriptWork,
   invalidateScriptResults,
@@ -105,9 +105,13 @@ export async function startService(
     blockedMonitors.add(chain.genesis)
   }
   const monitors = new Map<Hex, MonitorActivity>()
-  const bindCommands = bindChatCommands(core, config, () =>
-    renderAgentStatus(core, config, monitors, blockedMonitors),
-  )
+  const idleChecks: IdleChecks = new Map()
+  const bindCommands = bindChatCommands(core, config, {
+    signal: running,
+    idleChecks,
+    agentStatus: () =>
+      renderAgentStatus(core, config, monitors, blockedMonitors),
+  })
   const matrix = new Map<string, MatrixCommands>()
   for (const provider of config.chatProviders) {
     if (provider.kind === "matrix" && provider.commands)
@@ -198,15 +202,12 @@ export async function startService(
     if (chain.checks.length || hasScriptWork(core, chain.genesis)) {
       tasks.push(
         supervise(chain, "executable", running, (ready) =>
-          runScheduledChecks(
-            core,
-            config,
-            chain,
-            running,
-            () => notifications.notify(),
+          runScheduledChecks(core, config, chain, running, {
+            idleChecks,
+            notify: () => notifications.notify(),
             ready,
-            (frame) => knownIssues.report(frame),
-          ),
+            report: (frame) => knownIssues.report(frame),
+          }),
         ),
       )
     }

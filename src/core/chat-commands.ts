@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import type { Config, KnownIssue } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { latestCheckResult } from "../db/core-repository.ts"
@@ -12,14 +12,15 @@ import { findingScope, type Hex, idSchema } from "../types.ts"
 import { latestPass } from "./incidents.ts"
 import { findKnownIssue } from "./known-issues.ts"
 
-const visibleToChat = sql`${observations.scriptState} IS NOT 'pending'`
+export const evaluatedForChat = sql`json_extract(${observations.payload},'$.outcome.kind')='evaluated'`
 
 export function isAcknowledged(core: DatabaseConnection, issue: KnownIssue) {
   const passSequence = core.db
     .select({ sequence: chatCommands.passSequence })
     .from(chatCommands)
     .where(eq(chatCommands.issueScope, findingScope(issue)))
-    .orderBy(desc(chatCommands.passSequence))
+    // A later unack clears earlier acknowledgments, even if a pass is orphaned.
+    .orderBy(sql`rowid DESC`)
     .limit(1)
     .get()?.sequence
   return passSequence != null && passSequence >= latestPass(core, issue)
@@ -46,38 +47,91 @@ export function issueForResult(
     return
   const issue = findKnownIssue(config.knownIssues, observation.payload)
   if (!issue || issue.fingerprint !== undefined) return
-  const current = latestCheckResult(
-    core,
-    issue,
-    and(
-      visibleToChat,
-      sql`json_extract(${observations.payload},'$.outcome.kind')='evaluated'`,
-    ),
-  )
+  const current = latestCheckResult(core, issue, evaluatedForChat)
   if (!current || findKnownIssue(config.knownIssues, current)?.id !== issue.id)
     return
   const passSequence = latestPass(core, issue)
   if (observation.sequence > passSequence) return { issue, passSequence }
 }
 
-type Acknowledgment =
-  | { kind: "ack"; issueId: string }
+type AlertAction =
   | { kind: "ack-alert"; deliveryId: string }
   | { kind: "ack-message"; messageId: string }
 
-export type ChatCommand =
-  | { kind: "status" }
+type Acknowledgment = { kind: "ack" | "unack"; issueId: string } | AlertAction
+
+export type ChatQuery =
   | { kind: "issue-status"; issueId: string }
+  | { kind: "incidents"; page: number }
+  | { kind: "issues"; page: number }
+  | { kind: "checks"; chain: number; page: number }
+  | { kind: "check"; chain: number; checkId: string }
+
+export type ChatCommand =
+  | ChatQuery
   | Acknowledgment
+  | { kind: "status" }
+  | { kind: "help" }
+  | { kind: "unwatch" }
+  | { kind: "watch"; minutes: number }
+  | { kind: "run"; chain: number; checkId: string }
+
+const defaultWatchMinutes = 10
+const maxWatchMinutes = 60
+
+export const chatHelp = [
+  "Agent Fellow commands",
+  "status — monitor health and chain numbers",
+  "checks <chain> [page] — latest results",
+  "check <chain> <check-id> — recent results and latest block",
+  "run <chain> <check-id> — bring a scheduled check forward",
+  "incidents [page] — open findings",
+  "issues [page] — configured known issues",
+  "status <issue-id> — acknowledgment and latest result",
+  "ack <issue-id> / unack <issue-id> — silence or restore matching alerts",
+  "ack-alert <delivery-id> — acknowledge a matching alert here",
+  `watch [minutes] — status every minute (1–${maxWatchMinutes}, default ${defaultWatchMinutes})`,
+  "unwatch — stop your updates here",
+].join("\n")
+
+function positiveNumber(value: string | undefined) {
+  if (value && /^[1-9]\d{0,8}$/.test(value)) return Number(value)
+}
 
 export function parseChatCommand(text: string): ChatCommand | undefined {
-  if (text.length > 150) return
-  const [verb, target, extra] = text.trim().split(/\s+/u, 3)
+  if (text.length > 160) return
+  const [verb, target, argument, extra] = text.trim().split(/\s+/u, 4)
   if (extra) return
-  if (verb === "status" && target === undefined) return { kind: "status" }
-  if (target === undefined || !idSchema.safeParse(target).success) return
+  if (verb === "checks" || verb === "check" || verb === "run") {
+    const chain = positiveNumber(target)
+    if (!chain) return
+    if (verb === "checks") {
+      const page = positiveNumber(argument ?? "1")
+      if (page) return { kind: verb, chain, page }
+    } else if (argument && idSchema.safeParse(argument).success)
+      return { kind: verb, chain, checkId: argument }
+    return
+  }
+  if (argument) return
+  if (verb === "incidents" || verb === "issues") {
+    const page = positiveNumber(target ?? "1")
+    if (page) return { kind: verb, page }
+    return
+  }
+  if (verb === "watch") {
+    const minutes = target ? positiveNumber(target) : defaultWatchMinutes
+    if (minutes && minutes <= maxWatchMinutes) return { kind: verb, minutes }
+    return
+  }
+  if (!target) {
+    if (!verb) return { kind: "help" }
+    if (verb === "help" || verb === "status" || verb === "unwatch")
+      return { kind: verb }
+    return
+  }
+  if (!idSchema.safeParse(target).success) return
   if (verb === "status") return { kind: "issue-status", issueId: target }
-  if (verb === "ack") return { kind: verb, issueId: target }
+  if (verb === "ack" || verb === "unack") return { kind: verb, issueId: target }
   if (verb === "ack-alert") return { kind: verb, deliveryId: target }
 }
 
@@ -96,7 +150,7 @@ type CommandIdentity = {
 function alertEvidence(
   core: DatabaseConnection,
   identity: CommandIdentity,
-  command: Exclude<Acknowledgment, { kind: "ack" }>,
+  command: AlertAction,
 ) {
   const scope = and(
     eq(actions.kind, "notify"),
@@ -131,7 +185,7 @@ function resolveAcknowledgment(
   identity: CommandIdentity,
   command: Acknowledgment,
 ) {
-  if (command.kind !== "ack") {
+  if (!("issueId" in command)) {
     const alert = alertEvidence(core, identity, command)
     if (alert)
       return issueForResult(core, config, alert.genesis, alert.resultId)
@@ -141,18 +195,45 @@ function resolveAcknowledgment(
   if (issue)
     return {
       issue,
-      passSequence: issue.fingerprint ? undefined : latestPass(core, issue),
+      passSequence:
+        issue.fingerprint || command.kind === "unack"
+          ? undefined
+          : latestPass(core, issue),
     }
 }
 
-export function executeChatCommand(
+export function recordCommand(
+  core: DatabaseConnection,
+  { providerId, eventId, ownerUserId }: CommandIdentity,
+  reply: string,
+  issue?: KnownIssue,
+  passSequence?: number,
+) {
+  return (
+    core.db
+      .insert(chatCommands)
+      .values({
+        providerId,
+        eventId,
+        ownerUserId,
+        issueScope:
+          issue && !issue.fingerprint ? findingScope(issue) : undefined,
+        passSequence,
+        reply,
+        handledAt: Date.now(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: chatCommands.eventId })
+      .get() !== undefined
+  )
+}
+
+export function applyAcknowledgment(
   core: DatabaseConnection,
   config: Config,
   identity: CommandIdentity,
-  command: Exclude<ChatCommand, { kind: "status" }>,
+  command: Acknowledgment,
 ) {
-  if (command.kind === "issue-status")
-    return issueStatus(core, config, command.issueId)
   return core.native
     .transaction(() => {
       const handled = core.db
@@ -176,49 +257,19 @@ export function executeChatCommand(
       const { issue, passSequence } = acknowledgment ?? {}
       // A Matrix reaction can be an ordinary reaction to a room message.
       if (!issue && command.kind === "ack-message") return
-      const reply = issue
-        ? issue.fingerprint
-          ? `${issue.id} uses configured suppression.`
-          : `Acknowledgment recorded for ${issue.id}.`
-        : command.kind !== "ack"
-          ? "This alert no longer identifies an open known issue."
-          : "Unknown issue."
-      core.db
-        .insert(chatCommands)
-        .values({
-          providerId: identity.providerId,
-          eventId: identity.eventId,
-          ownerUserId: identity.ownerUserId,
-          issueScope:
-            issue && passSequence !== undefined
-              ? findingScope(issue)
-              : undefined,
-          passSequence,
-          reply,
-          handledAt: Date.now(),
-        })
-        .run()
+      let reply: string
+      if (!issue)
+        reply =
+          "issueId" in command
+            ? "Unknown issue."
+            : "This alert no longer identifies an open known issue."
+      else if (issue.fingerprint)
+        reply = `${issue.id} uses configured suppression.`
+      else if (command.kind === "unack")
+        reply = `Acknowledgment cleared for ${issue.id}. Future findings follow the configured alert rules.`
+      else reply = `Acknowledgment recorded for ${issue.id}.`
+      recordCommand(core, identity, reply, issue, passSequence)
       return reply
     })
     .immediate()
-}
-
-function issueStatus(core: DatabaseConnection, config: Config, id: string) {
-  const issue = config.knownIssues.find((issue) => issue.id === id)
-  if (!issue) return "Unknown issue."
-  const frame = latestCheckResult(core, issue, visibleToChat)
-  let observation = "No check result recorded."
-  if (frame) {
-    const { outcome, block, revision } = frame
-    const status = outcome.kind === "evaluated" ? outcome.status : outcome.kind
-    observation = `Latest check result ${status} at #${block.number} ${block.hash} (revision ${revision}, result ${frame.id}).`
-  }
-  const status = issue.fingerprint
-    ? frame && findKnownIssue(config.knownIssues, frame)?.id === issue.id
-      ? "suppressed"
-      : "awaiting a matching result"
-    : isAcknowledged(core, issue)
-      ? "acknowledged"
-      : "unacknowledged"
-  return `${issue.id} (${issue.checkId}, revision ${issue.revision}, ${issue.status}) is ${status}. ${observation}`
 }

@@ -1,5 +1,6 @@
 import type { Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
+import { singleLine } from "../notifications/message.ts"
 import type { Hex } from "../types.ts"
 import type { MonitorReadiness } from "./protocol.ts"
 
@@ -37,7 +38,7 @@ export function renderAgentStatus(
       `Known issues · ${ids.join(", ")}${more ? ` and ${more} more` : ""}`,
     )
   }
-  lines.push("", "Chains")
+  lines.push("Use incidents, checks <chain> or help for details.", "", "Chains")
   let text = lines.join("\n")
 
   for (const [index, chain] of config.chains.entries()) {
@@ -62,10 +63,7 @@ export function renderAgentStatus(
         `${numbers.format(checks.length)} scheduled check${checks.length === 1 ? "" : "s"}`,
       )
 
-    const label = chain.label.replace(/\s+/gu, " ")
-    const displayLabel =
-      label.length <= 96 ? label : `${label.slice(0, 95).toWellFormed()}…`
-    const line = `\n• ${displayLabel} — ${fields.join(" · ")}`
+    const line = `\n${index + 1}. ${singleLine(chain.label, 96)} — ${fields.join(" · ")}`
     if (text.length + line.length > statusBudget) {
       const remaining = config.chains.length - index
       return `${text}\n… ${remaining} more chain${remaining === 1 ? "" : "s"}`

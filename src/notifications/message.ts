@@ -3,7 +3,7 @@ import type { EventNotice, NotificationDelivery } from "./protocol.ts"
 export const ackActionId = "a"
 export const ackLabel = "Acknowledge known issue"
 
-const singleLine = (s: string, limit: number) =>
+export const singleLine = (s: string, limit: number) =>
   s
     .slice(0, limit)
     .replaceAll("\0", "�")

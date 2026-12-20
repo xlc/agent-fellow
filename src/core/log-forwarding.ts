@@ -34,9 +34,30 @@ function readRecord(line: string) {
   }
 }
 
+export function chatTextFilter(config: Config) {
+  const keys = config.chatProviders.flatMap(providerCredentialKeys)
+  for (const chain of config.chains) {
+    const signer = chain.governance?.signer
+    if (signer) keys.push(signer.secretEnv)
+  }
+  const secrets = keys
+    .flatMap((key) => (process.env[key] ? [process.env[key]] : []))
+    .sort((first, second) => second.length - first.length)
+  return (message: string) => {
+    for (const secret of secrets)
+      message = message.replaceAll(secret, "[redacted]")
+    return message
+      .replace(/\b(?:https?|wss?):\/\/[^\s]+/giu, "[url]")
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+      .replaceAll("@", "＠")
+      .slice(0, 280)
+      .toWellFormed()
+  }
+}
+
 export class LogForwarder {
   readonly #queues
-  readonly #secrets: string[]
+  readonly #filter
 
   constructor(
     config: Config,
@@ -47,14 +68,7 @@ export class LogForwarder {
       lines: [] as string[],
       dropped: 0,
     }))
-    const keys = config.chatProviders.flatMap(providerCredentialKeys)
-    for (const chain of config.chains) {
-      const signer = chain.governance?.signer
-      if (signer) keys.push(signer.secretEnv)
-    }
-    this.#secrets = keys
-      .flatMap((key) => (process.env[key] ? [process.env[key]] : []))
-      .sort((first, second) => second.length - first.length)
+    this.#filter = chatTextFilter(config)
   }
 
   record(source: Source, line: string, chain?: Hex) {
@@ -63,15 +77,7 @@ export class LogForwarder {
     const name = names.get(entry.level)
     if (!name) return
     const genesis = chain ?? entry.genesis
-    let message = entry.msg
-    for (const secret of this.#secrets)
-      message = message.replaceAll(secret, "[redacted]")
-    message = message
-      .replace(/\b(?:https?|wss?):\/\/[^\s]+/giu, "[url]")
-      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
-      .replaceAll("@", "＠")
-      .slice(0, 280)
-      .toWellFormed()
+    const message = this.#filter(entry.msg)
     const formatted = `${new Date(entry.time).toISOString()} ${name} ${source}${genesis ? ` ${genesis}` : ""} ${message}`
     for (const queue of this.#queues) {
       const { route, lines } = queue

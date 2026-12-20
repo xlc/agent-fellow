@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { loadConfig, monitorConfig } from "../src/config.ts"
 import { claimNotification, finishNotification } from "../src/core/actions.ts"
 import {
-  executeChatCommand,
+  applyAcknowledgment,
   isAcknowledged,
 } from "../src/core/chat-commands.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../src/core/protocol.ts"
@@ -190,7 +190,7 @@ try {
     const acknowledgmentConfig = { ...config, knownIssues: [issue] }
     for (let i = 0; i < 25; i++) {
       measure(acknowledgment, () =>
-        executeChatCommand(
+        applyAcknowledgment(
           core,
           acknowledgmentConfig,
           {

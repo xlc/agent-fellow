@@ -18,12 +18,17 @@ import {
   renderAgentStatus,
 } from "../../src/core/agent-status.ts"
 import {
-  executeChatCommand,
+  applyAcknowledgment,
   isAcknowledged,
+  parseChatCommand,
 } from "../../src/core/chat-commands.ts"
 import { KnownIssueReporter } from "../../src/core/known-issues.ts"
 import { MonitorReadiness, type ResultFrame } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
+import {
+  type IdleChecks,
+  runScheduledChecks,
+} from "../../src/core/scheduled-checks.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import {
   actions,
@@ -40,10 +45,12 @@ import { ackActionId } from "../../src/notifications/message.ts"
 import { telegramWebhook } from "../../src/notifications/telegram.ts"
 import { slackWebhook } from "../../src/notifications/webhook.ts"
 import type { Hex } from "../../src/types.ts"
+import { RpcFixture } from "../chain/rpc-fixture.ts"
 import {
   monitorReplayFixture,
   otherGenesis,
 } from "../fixtures/monitor-replay.ts"
+import { loopback } from "../fixtures/service-rpc.ts"
 
 const { result, correction } = monitorReplayFixture()
 const issue = {
@@ -108,9 +115,12 @@ function fixtureCommands(
   config: ReturnType<typeof fixtureConfig>,
   monitors: ReadonlyMap<Hex, MonitorActivity> = new Map(),
 ) {
-  return bindChatCommands(core, config, () =>
-    renderAgentStatus(core, config, monitors, new Set()),
-  )
+  return bindChatCommands(core, config, {
+    signal: new AbortController().signal,
+    minuteMs: 25,
+    idleChecks: new Map(),
+    agentStatus: () => renderAgentStatus(core, config, monitors, new Set()),
+  })
 }
 
 test("a known finding survives restart and fork, ends on a surviving pass, and leaves evidence visible", () => {
@@ -164,7 +174,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
       evaluateIssuance(reported, accounted, accounted / 2n),
     )
   try {
-    const reply = executeChatCommand(core, config, owner, ack)
+    const reply = applyAcknowledgment(core, config, owner, ack)
     expect(reply).toContain("Acknowledgment recorded")
     core.close()
     core = openCoreDatabase(path)
@@ -180,12 +190,20 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
     expect(countAlerts()).toBe(0)
     expect(core.db.select().from(observations).all()).toHaveLength(5)
     expect(isAcknowledged(core, issue)).toBe(true)
+    const run = fixtureCommands(core, config)(slack, slack.commands)
+    const view = (text: string) =>
+      run({ ...owner, command: parseChatCommand(text) }, () => {})
     expect(
-      executeChatCommand(core, config, owner, {
-        kind: "issue-status",
-        issueId: issue.id,
-      }),
-    ).toContain("result replacement")
+      [
+        "incidents",
+        "issues",
+        `status ${issue.id}`,
+        "checks 1",
+        `check 1 ${issue.checkId}`,
+      ]
+        .map(view)
+        .join("\n\n"),
+    ).toMatchSnapshot("after fork")
 
     observe("other-revision", 6, violation, "3")
     const send = claimNotification(core, 42)?.request
@@ -219,7 +237,7 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
       status: "ok",
       message: "Healthy again",
     })
-    expect(executeChatCommand(core, config, owner, ack)).toBe(reply)
+    expect(applyAcknowledgment(core, config, owner, ack)).toBe(reply)
     expect(isAcknowledged(core, issue)).toBe(false)
     observe("recurrence", 12)
     expect(countAlerts()).toBe(3)
@@ -227,6 +245,140 @@ test("a known finding survives restart and fork, ends on a surviving pass, and l
   } finally {
     core.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("run advances an idle check once through the existing chain session", async () => {
+  using core = openCoreDatabase(":memory:")
+  const node = new RpcFixture()
+  const server = loopback(node)
+  const check = {
+    id: "sample",
+    intervalMs: 60_000,
+    command: {
+      runtime: "exec",
+      entry: process.execPath,
+      args: [
+        "--no-env-file",
+        "-e",
+        'await Bun.stdin.json(); console.log(JSON.stringify({status:"ok"}))',
+      ],
+    },
+  }
+  const config = validateConfig(
+    {
+      chains: [
+        {
+          genesis: node.base.hash,
+          label: "Fixture",
+          rpc: `ws://127.0.0.1:${server.port}`,
+          checks: [check],
+        },
+      ],
+    },
+    ".",
+  )
+  const chain = config.chains[0]
+  if (!chain) throw new Error("Missing test chain")
+  const stop = new AbortController()
+  const idleChecks: IdleChecks = new Map()
+  const execute = bindChatCommands(core, config, {
+    signal: stop.signal,
+    idleChecks,
+    agentStatus: () => "",
+  })(slack, slack.commands)
+  const run = (eventId: string, ownerUserId = "U10") =>
+    execute(
+      {
+        eventId,
+        ownerUserId,
+        destination: "slack:C10",
+        command: parseChatCommand(`run 1 ${check.id}`),
+      },
+      () => {},
+    )
+  const task = runScheduledChecks(core, config, chain, stop.signal, {
+    idleChecks,
+    notify() {},
+    ready() {},
+  })
+  async function waitForIdle() {
+    const deadline = AbortSignal.timeout(2000)
+    while (!idleChecks.size) {
+      deadline.throwIfAborted()
+      await sleep(5)
+    }
+  }
+  try {
+    await Promise.race([task, waitForIdle()])
+    expect(run("other", "U11")).toBeUndefined()
+    expect(run("now")).toMatchSnapshot("requested")
+    expect(run("busy")).toMatchSnapshot("already running")
+    await Promise.race([task, waitForIdle()])
+    expect(run("now")).toBeUndefined()
+    expect(run("busy")).toBeUndefined()
+    expect(idleChecks.size).toBe(1)
+    expect(node.connections.size).toBe(1)
+    expect(
+      core.db
+        .select()
+        .from(observations)
+        .all()
+        .map(({ payload }) => payload.kind === "result" && payload.outcome),
+    ).toMatchSnapshot("observations")
+  } finally {
+    stop.abort()
+    await Promise.allSettled([task])
+    await server.stop(true)
+  }
+  expect(idleChecks.size).toBe(0)
+})
+
+test("a watch follows fresh status until expiry or cancellation without replaying a start", async () => {
+  using core = openCoreDatabase(":memory:")
+  const stop = new AbortController()
+  const updates: string[] = []
+  let status = "starting"
+  const execute = bindChatCommands(core, fixtureConfig(), {
+    signal: stop.signal,
+    idleChecks: new Map(),
+    agentStatus: () => status,
+    minuteMs: 10,
+  })(slack, { ...slack.commands, channelIds: ["C10", "C11"] })
+  const send = (
+    text: string,
+    eventId: string,
+    channel = "C10",
+    ownerUserId = "U10",
+  ) =>
+    execute(
+      {
+        destination: `slack:${channel}`,
+        ownerUserId,
+        eventId,
+        command: parseChatCommand(text),
+      },
+      (text) => updates.push(text),
+    )
+  try {
+    expect(send("watch 1", "bad", "C10", "U11")).toBeUndefined()
+    expect(send("watch 61", "invalid")).toBe(send("help", "help"))
+    expect(send("watch 1", "first")).toMatchSnapshot("start")
+    status = "ready"
+    expect(send("unwatch", "other", "C11")).toMatchSnapshot("other channel")
+    await sleep(40)
+    expect(updates[0]).toMatchSnapshot("expiry")
+    send("watch", "second")
+    expect(send("unwatch", "stop")).toMatchSnapshot("cancel")
+    expect(send("watch", "second")).toBeUndefined()
+    await sleep(30)
+    expect(updates).toHaveLength(1)
+    send("watch", "third")
+    stop.abort()
+    await sleep(30)
+    expect(updates).toHaveLength(1)
+  } finally {
+    stop.abort()
   }
 })
 
@@ -531,6 +683,12 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     expect((await deliver(click(41))).ok).toBe(true)
     expect(isAcknowledged(core, issue)).toBe(true)
     expect(core.db.select().from(chatCommands).all()).toHaveLength(2)
+    const watch = {
+      update_id: 15,
+      message: { ...slash.message, message_id: 10, text: "/fellow watch 1" },
+    }
+    expect((await deliver(watch)).ok).toBe(true)
+    expect((await deliver(watch)).ok).toBe(true)
     stalled = true
     const response = await Promise.race([
       deliver(click(41)),
@@ -544,9 +702,14 @@ test("Telegram commands and inline acknowledgment share the scoped owner contrac
     const statusReplies = posts.filter((post) =>
       post.text.startsWith("Agent Fellow status"),
     )
-    expect(statusReplies).toHaveLength(1)
-    expect(statusReplies[0]?.message_thread_id).toBe(41)
-    expect(statusReplies[0]?.text).toMatchSnapshot("agent status")
+    expect(statusReplies).toHaveLength(2)
+    const [initial, update] = statusReplies
+    expect(initial?.message_thread_id).toBe(incoming.message_thread_id)
+    expect(initial?.text).toMatchSnapshot("agent status")
+    expect(update).toMatchObject({
+      message_thread_id: incoming.message_thread_id,
+      text: `${initial?.text}\nWatch ended.`,
+    })
     expect(posts.find((post) => post.message_thread_id === 42)?.text).toContain(
       "no longer identifies",
     )
@@ -599,7 +762,7 @@ test("Matrix reactions acknowledge only alerts delivered to that room by that pr
       2,
     )
     expect(
-      executeChatCommand(
+      applyAcknowledgment(
         core,
         config,
         { ...owner, eventId: "$reaction-1" },
@@ -619,16 +782,16 @@ test("Matrix reactions acknowledge only alerts delivered to that room by that pr
       { ...owner, providerId: "other", eventId: "$other-provider" },
     ]) {
       expect(
-        executeChatCommand(core, config, identity, reaction),
+        applyAcknowledgment(core, config, identity, reaction),
       ).toBeUndefined()
     }
     expect(core.db.select().from(chatCommands).all()).toHaveLength(0)
     expect(isAcknowledged(core, issue)).toBe(false)
     const identity = { ...owner, eventId: "$reaction-2" }
-    expect(executeChatCommand(core, config, identity, reaction)).toContain(
+    expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
       "Acknowledgment recorded",
     )
-    expect(executeChatCommand(core, config, identity, reaction)).toContain(
+    expect(applyAcknowledgment(core, config, identity, reaction)).toContain(
       "Acknowledgment recorded",
     )
     expect(core.db.select().from(chatCommands).all()).toHaveLength(1)
@@ -893,6 +1056,15 @@ test("Slack SDK accepts signed slash, mention and button events for owners in th
     expect((await button("stale-click")).ok).toBe(true)
     expect(stale()?.issueScope).toBeNull()
     expect(commands()).toHaveLength(4)
+    const clear = { text: `unack ${issue.id}`, trigger_id: "clear" }
+    expect((await slash({ ...clear, user_id: "U11" })).ok).toBe(true)
+    expect(isAcknowledged(core, issue)).toBe(true)
+    expect((await slash(clear)).ok).toBe(true)
+    expect((await slash()).ok).toBe(true)
+    expect(isAcknowledged(core, issue)).toBe(false)
+    expect((await slash({ trigger_id: "new-ack" })).ok).toBe(true)
+    expect((await slash(clear)).ok).toBe(true)
+    expect(isAcknowledged(core, issue)).toBe(true)
     const until = AbortSignal.timeout(2000)
     while (replies.length < 8) {
       until.throwIfAborted()

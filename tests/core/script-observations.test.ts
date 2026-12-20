@@ -9,6 +9,7 @@ import {
   finishNotification,
   nextNotificationDue,
 } from "../../src/core/actions.ts"
+import { issueForResult } from "../../src/core/chat-commands.ts"
 import {
   classifyScriptResults,
   invalidateScriptResults,
@@ -165,7 +166,7 @@ test("a completed executable survives restart and dispatch waits for branch clas
         .get(healthy),
     ).toMatchObject({ script_state: "settled" })
 
-    const record = (block: FixtureBlock, status: "error" | "ok") =>
+    const record = (block: FixtureBlock, status: "error" | "warning" | "ok") =>
       recordScriptResult(
         core,
         genesis,
@@ -203,6 +204,28 @@ test("a completed executable survives restart and dispatch waits for branch clas
     expect(observation(orphanedPass)).toMatchObject({ orphaned: 1 })
     expect(observation(continuedViolation)).toEqual(observation(violation))
     expect(claimNotification(core, Date.now())).toBeNull()
+
+    const known = {
+      ...config,
+      knownIssues: [
+        {
+          id: "external-error",
+          genesis,
+          checkId: "external",
+          revision: "1",
+          status: "error" as const,
+        },
+      ],
+    }
+    const actionable = () => issueForResult(core, known, genesis, violation)
+    expect(actionable()).toBeDefined()
+    record(surviving, "warning")
+    await classifyScriptResults(core, config, source, signal)
+    expect(actionable()).toBeUndefined()
+    // Rechecking the newer warning must not turn the older settled error into a current alert.
+    invalidateScriptResults(core, genesis)
+    expect(actionable()).toBeUndefined()
+    await classifyScriptResults(core, config, source, signal)
 
     const [rule] = config.rules
     if (!rule) throw new Error("Missing notification rule")

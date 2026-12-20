@@ -306,7 +306,7 @@ The core prints an informational `Known issue persists` line on the first fresh 
 
 `bun run operator status` displays the issue ID beside the latest surviving result when its evidence matches a configured suppression. JSON output exposes the ID in `suppressedBy` for each check.
 
-### Check agent status and acknowledge known issues in chat
+### Observe and control the agent in chat
 
 Enable the built-in provider's `commands` and configure the allowed channels and owners using provider-native IDs. Matrix uses full room and user IDs. Telegram uses numeric chat and user IDs as strings. For a Telegram forum topic, use `<chat-id>:<topic-id>` in `channelIds`. Add issues without a `fingerprint` to `knownIssues` to allow acknowledgment. [Configuration schema](../src/config.ts)
 
@@ -316,7 +316,34 @@ Enable the built-in provider's `commands` and configure the allowed channels and
 | Telegram | `/fellow` | **Acknowledge known issue** button | In the chat or topic |
 | Matrix | `!fellow` | ✅ reaction on the alert | Encrypted in the room |
 
-Append `status` to see the governance mode, open incident count, up to ten configured known-issue IDs, and the state of each chain monitor. Ready monitors show their best and finalized block heights. Use `status <issue-id>` to see an issue's acknowledgment and latest result, `ack <issue-id>` to acknowledge it, or `ack-alert <delivery-id>` to acknowledge a particular alert. You can also begin a message with a mention of the bot followed by the command text. The core commits the acknowledgment before responding.
+Start with `/fellow help` on Slack or Telegram, or `!fellow help` on Matrix. You can also mention the bot at the start of a message and follow the mention with a command. Only configured owners in allowed conversations can use commands. Choose rooms and topics where everyone may see the results for all configured chains.
+
+| Command after the prefix | What it does |
+| --- | --- |
+| `status` | Shows governance mode, open incident count, known issue IDs and numbered chains with monitor state and ready block heights. |
+| `checks 1` | Lists the latest recorded outcome, block and UTC observation time for checks on chain 1. Chain numbers follow the current configuration order. |
+| `check 1 total-issuance` | Shows up to five recent results with revisions, the latest block hash and result ID, and a matching issue ID if available. Monitor results include a short filtered message or reason when available. |
+| `incidents` | Lists open incidents with the last evaluated finding for each. A later deferred or unsupported result can leave an incident open. |
+| `issues` and `status <issue-id>` | List known issues and their acknowledgment or suppression settings, then inspect the latest result for one issue. |
+| `watch 5` and `unwatch` | Send status now and once a minute for five minutes, or stop your watch here. The default is 10 minutes and the range is 1–60. A new watch replaces yours in this conversation. Watches end on service restart. |
+| `run 1 <check-id>` | Bring forward an idle executable marked `scheduled` in `checks 1`. Use `check 1 <check-id>` to see its result. The schedule resumes from the new start time. An active or disconnected check cannot be queued. Monitor invariants run automatically on best heads. |
+| `ack <issue-id>` and `unack <issue-id>` | Silence matching notifications until a surviving pass, or clear the acknowledgment for future findings. This applies across routes. Configured fingerprint suppression stays in effect. |
+| `ack-alert <delivery-id>` | Acknowledge a matching known issue using an alert delivered to this provider and destination. |
+
+Lists show six entries per page. Follow the next-page command in the reply, such as `/fellow checks 1 2`. Recorded results exclude orphaned observations. During a branch recheck, the latest affected result is unavailable and its older alerts cannot be acknowledged by delivery ID or action. Use `status` to check current readiness before relying on an old result.
+
+Enabling commands lets owners request any scheduled check configured in this service. The scheduler uses the existing chain session, executable, arguments and environment. Chat cannot supply shell commands, change governance mode or request signing. The core records control events before acting so provider retries cannot repeat a run or restart a canceled watch. A restart can interrupt a requested run. Acknowledgments and their removal persist across restarts.
+
+For example, add these fields to a Slack provider and replace the example IDs with the workspace, channel and owner IDs.
+
+```ts
+commands: {
+  signingSecretEnv: "SLACK_SIGNING_SECRET",
+  teamId: "T0123456789",
+  channelIds: ["C0123456789"],
+  ownerUserIds: ["U0123456789"],
+},
+```
 
 For Slack and Telegram, set `chatWebhook: { port: 8080 }` and route public HTTPS requests for `/chat/<providerId>` to the listener. It defaults to `127.0.0.1`. With Compose and a host reverse proxy, bind it to `0.0.0.0` inside the container and publish the port on host loopback.
 

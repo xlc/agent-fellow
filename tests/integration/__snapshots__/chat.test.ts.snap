@@ -1,13 +1,67 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`a known finding survives restart and fork, ends on a surviving pass, and leaves evidence visible: after fork 1`] = `
+"Open incidents · last evaluated finding
+• 1. Fixture · issuance · error at #5 · 1970-01-01T00:00:01.500Z · issuance-gap
+
+Known issues
+• issuance-gap · 1. Fixture · issuance · acknowledged
+
+issuance-gap (issuance, revision 2, error) is acknowledged. Latest check result error at #5 0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc (revision 2, result replacement).
+
+1. Fixture · latest recorded checks
+• issuance · error at #5 · 1970-01-01T00:00:01.500Z
+
+1. Fixture · issuance · newest first
+• error at #5 · 1970-01-01T00:00:01.500Z · revision 2
+• deferred at #3 · 1970-01-01T00:00:01.500Z · revision 2
+• unsupported at #2 · 1970-01-01T00:00:01.500Z · revision 2
+Latest block 0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+Result replacement
+Expected at most 5000000000000n, received 10000000000000n
+Known issue · status issuance-gap"
+`;
+
+exports[`run advances an idle check once through the existing chain session: requested 1`] = `"Requested sample now. Use check 1 sample for results."`;
+
+exports[`run advances an idle check once through the existing chain session: already running 1`] = `"sample is running or its chain session is unavailable."`;
+
+exports[`run advances an idle check once through the existing chain session: observations 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`a watch follows fresh status until expiry or cancellation without replaying a start: start 1`] = `
+"Status every minute for 1 min. Use unwatch to stop.
+starting"
+`;
+
+exports[`a watch follows fresh status until expiry or cancellation without replaying a start: other channel 1`] = `"No active watch here."`;
+
+exports[`a watch follows fresh status until expiry or cancellation without replaying a start: expiry 1`] = `
+"ready
+Watch ended."
+`;
+
+exports[`a watch follows fresh status until expiry or cancellation without replaying a start: cancel 1`] = `"Stopped your status updates here."`;
+
 exports[`Telegram commands and inline acknowledgment share the scoped owner contract: agent status 1`] = `
 "Agent Fellow status
 Governance mode · Dry run
 Open incidents · 1
 Known issues · issuance-gap
+Use incidents, checks <chain> or help for details.
 
 Chains
-• Fixture — Waiting for monitor"
+1. Fixture — Waiting for monitor"
 `;
 
 exports[`Slack SDK accepts signed slash, mention and button events for owners in the configured conversation: agent status 1`] = `
@@ -15,8 +69,9 @@ exports[`Slack SDK accepts signed slash, mention and button events for owners in
 Governance mode · Dry run
 Open incidents · 1
 Known issues · issuance-gap
+Use incidents, checks <chain> or help for details.
 
 Chains
-• Fixture — Ready · Best #12,345 · Finalized #12,340
-• Second chain — Restarting"
+1. Fixture — Ready · Best #12,345 · Finalized #12,340
+2. Second chain — Restarting"
 `;

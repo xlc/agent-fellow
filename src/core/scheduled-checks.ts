@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises"
 import { openHeadSource } from "../chain/client.ts"
 import { rpcDeadline } from "../chain/rpc.ts"
 import { type ChainConfig, type Config, chainSourceOptions } from "../config.ts"
@@ -11,15 +10,25 @@ import {
 } from "./script-observations.ts"
 import { runCheck } from "./scripts.ts"
 
+export type IdleChecks = Map<ChainConfig["checks"][number], () => void>
+
 /** One interval per check, one shared read-only chain session, and one branch classifier. */
 export async function runScheduledChecks(
   core: DatabaseConnection,
   config: Config,
   chain: ChainConfig,
   signal: AbortSignal,
-  notify: () => void,
-  ready: () => void,
-  report?: (frame: ObservationResult) => void,
+  {
+    idleChecks,
+    notify,
+    ready,
+    report,
+  }: {
+    idleChecks: IdleChecks
+    notify: () => void
+    ready: () => void
+    report?: (frame: ObservationResult) => void
+  },
 ) {
   const source = await openHeadSource(
     chainSourceOptions(chain.genesis, chain),
@@ -91,10 +100,20 @@ export async function runScheduledChecks(
         )
         refresh()
       })
-      // Skip interval boundaries that elapsed during the run.
+      running.throwIfAborted()
+      // Skip missed intervals. Only the wait between runs can be shortened by chat.
       const elapsed = performance.now() - start
-      await sleep(check.intervalMs - (elapsed % check.intervalMs), undefined, {
-        signal: running,
+      const delay = check.intervalMs - (elapsed % check.intervalMs)
+      await new Promise<void>((resolve) => {
+        function wake() {
+          clearTimeout(timer)
+          running.removeEventListener("abort", wake)
+          idleChecks.delete(check)
+          resolve()
+        }
+        const timer = setTimeout(wake, delay)
+        idleChecks.set(check, wake)
+        running.addEventListener("abort", wake, { once: true })
       })
     }
   }

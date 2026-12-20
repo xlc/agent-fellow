@@ -76,7 +76,13 @@ export class MatrixCommands {
             const room = matrixRoom(message.event.destination)
             if (!room) return
             try {
-              const text = this.execute(message.event)
+              const text = this.execute(message.event, (text) => {
+                this.#session?.child.send({
+                  kind: "reply",
+                  room,
+                  text,
+                } satisfies MatrixRequest)
+              })
               if (text)
                 source.send({
                   kind: "reply",

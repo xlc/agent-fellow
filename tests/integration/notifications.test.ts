@@ -31,7 +31,7 @@ import {
 } from "../../src/notifications/protocol.ts"
 import { testChatRoute } from "../../src/operator/chat-test.ts"
 import { polkadotMonitoringConfig } from "../../src/operator/polkadot-config.ts"
-import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
+import { issuance, monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const genesis = `0x${"ab".repeat(32)}` as const
 const send = {
@@ -42,7 +42,7 @@ const send = {
   destination: "original-room",
   genesis,
   label: "Chain",
-  checkId: "issuance",
+  checkId: issuance,
   revision: "v1",
   incidentId: "incident",
   notice: {
@@ -281,53 +281,49 @@ console.log(JSON.stringify({ status: "delivered" }))`)
 test("receipt queues one alert per surviving incident, route, and severity by default", () => {
   const { result, correction } = monitorReplayFixture()
   const config = alertConfig()
-  const core = openCoreDatabase(":memory:")
-  try {
-    const first = { ...result, sequence: 1, id: "open" }
-    core.native.run(
-      "CREATE TEMP TRIGGER fail_alert BEFORE INSERT ON actions BEGIN SELECT RAISE(ABORT,'queue unavailable'); END",
-    )
-    expect(() => handleResult(core, config, first, 123)).toThrow(
-      "queue unavailable",
-    )
-    expect(core.db.select().from(observations).all()).toEqual([])
-    expect(core.db.select().from(incidents).all()).toEqual([])
-    core.native.run("DROP TRIGGER fail_alert")
-    expect(handleResult(core, config, first, 123)).toBe(true)
-    expect(handleResult(core, config, result, 133)).toBe(true)
-    expect(handleResult(core, config, first, 155)).toBe(false)
-    const read = () => core.db.select().from(actions).all()
-    expect(read()).toHaveLength(1)
-    expect(read()[0]).toMatchObject({
-      kind: "notify",
-      evidence: first.id,
-      status: "pending",
-      nextAttemptAt: 123,
-      intent: {
-        destination: "test-room",
-        notice: {
-          resultId: first.id,
-          block: first.block,
-          status: "error",
-          isRepeated: false,
-        },
+  using core = openCoreDatabase(":memory:")
+  const first = { ...result, sequence: 1, id: "open" }
+  core.native.run(
+    "CREATE TEMP TRIGGER fail_alert BEFORE INSERT ON actions BEGIN SELECT RAISE(ABORT,'queue unavailable'); END",
+  )
+  expect(() => handleResult(core, config, first, 123)).toThrow(
+    "queue unavailable",
+  )
+  expect(core.db.select().from(observations).all()).toEqual([])
+  expect(core.db.select().from(incidents).all()).toEqual([])
+  core.native.run("DROP TRIGGER fail_alert")
+  expect(handleResult(core, config, first, 123)).toBe(true)
+  expect(handleResult(core, config, result, 133)).toBe(true)
+  expect(handleResult(core, config, first, 155)).toBe(false)
+  const read = () => core.db.select().from(actions).all()
+  expect(read()).toHaveLength(1)
+  expect(read()[0]).toMatchObject({
+    kind: "notify",
+    evidence: first.id,
+    status: "pending",
+    nextAttemptAt: 123,
+    intent: {
+      destination: "test-room",
+      notice: {
+        resultId: first.id,
+        block: first.block,
+        status: "error",
+        isRepeated: false,
       },
-    })
-    handleResult(core, config, { ...correction, orphanedResultId: first.id })
-    handleResult(core, config, {
-      ...result,
-      id: "replacement",
-      sequence: 3,
-      block: correction.block,
-    })
-    expect(read().map((a) => [a.evidence, a.status])).toEqual([
-      [first.id, "pending"],
-      ["replacement", "pending"],
-    ])
-    expect(read()[1]?.incidentId).toBe(read()[0]?.incidentId)
-  } finally {
-    core.close()
-  }
+    },
+  })
+  handleResult(core, config, { ...correction, orphanedResultId: first.id })
+  handleResult(core, config, {
+    ...result,
+    id: "replacement",
+    sequence: 3,
+    block: correction.block,
+  })
+  expect(read().map((a) => [a.evidence, a.status])).toEqual([
+    [first.id, "pending"],
+    ["replacement", "pending"],
+  ])
+  expect(read()[1]?.incidentId).toBe(read()[0]?.incidentId)
 })
 
 test("reminders use severity-specific delivery history and identify themselves to the executable", async () => {
@@ -469,7 +465,7 @@ const retry = { attempts: 1, initialDelayMs: 100, maxDelayMs: 200 }
 test.each(["before claim", "during send", "after acceptance"] as const)(
   "fork %s preserves the original delivery and queues only necessary follow-ups",
   (timing) => {
-    const core = openCoreDatabase(":memory:")
+    using core = openCoreDatabase(":memory:")
     const { result, correction } = monitorReplayFixture()
     const config = alertConfig()
     const fork = () => {
@@ -486,125 +482,117 @@ test.each(["before claim", "during send", "after acceptance"] as const)(
         20,
       )
     }
-    try {
-      handleResult(core, config, result, 10)
-      if (timing === "before claim") {
-        // Leave the replacement out of the due queue until the original has been claimed.
-        handleResult(core, config, correction, 20)
-      }
-      const request = claimNotification(core, 20)?.request
-      if (!request) throw new Error("Missing due alert")
-      expect(request.notice).toMatchObject({
-        kind: "alert",
+    handleResult(core, config, result, 10)
+    if (timing === "before claim") {
+      // Leave the replacement out of the due queue until the original has been claimed.
+      handleResult(core, config, correction, 20)
+    }
+    const request = claimNotification(core, 20)?.request
+    if (!request) throw new Error("Missing due alert")
+    expect(request.notice).toMatchObject({
+      kind: "alert",
+      resultId: result.id,
+      block: result.block,
+      branch:
+        timing === "before claim"
+          ? { kind: "orphaned", replacement: correction.block }
+          : { kind: "provisional" },
+    })
+    if (timing === "during send") fork()
+    expect(
+      finishNotification(
+        core,
+        request.attemptId,
+        { status: "delivered", receipt: { messageId: "accepted-7" } },
+        retry,
+        21,
+      ),
+    ).toBe(true)
+    expect(
+      finishNotification(
+        core,
+        request.attemptId,
+        { status: "delivered" },
+        retry,
+        22,
+      ),
+    ).toBe(false)
+    if (timing === "after acceptance") fork()
+    const next = claimNotification(core, 25)?.request ?? null
+    if (timing === "before claim") expect(next).toBeNull()
+    else {
+      if (!next) throw new Error("Missing correction")
+      expect(next.destination).toBe(request.destination)
+      expect(next.notice).toEqual({
+        kind: "correction",
+        originalDeliveryId: request.deliveryId,
         resultId: result.id,
         block: result.block,
-        branch:
-          timing === "before claim"
-            ? { kind: "orphaned", replacement: correction.block }
-            : { kind: "provisional" },
+        originalReceipt: { messageId: "accepted-7" },
+        replacement: correction.block,
       })
-      if (timing === "during send") fork()
-      expect(
-        finishNotification(
-          core,
-          request.attemptId,
-          { status: "delivered", receipt: { messageId: "accepted-7" } },
-          retry,
-          21,
-        ),
-      ).toBe(true)
-      expect(
-        finishNotification(
-          core,
-          request.attemptId,
-          { status: "delivered" },
-          retry,
-          22,
-        ),
-      ).toBe(false)
-      if (timing === "after acceptance") fork()
-      const next = claimNotification(core, 25)?.request ?? null
-      if (timing === "before claim") expect(next).toBeNull()
-      else {
-        if (!next) throw new Error("Missing correction")
-        expect(next.destination).toBe(request.destination)
-        expect(next.notice).toEqual({
-          kind: "correction",
-          originalDeliveryId: request.deliveryId,
-          resultId: result.id,
-          block: result.block,
-          originalReceipt: { messageId: "accepted-7" },
-          replacement: correction.block,
-        })
-        expect(claimNotification(core, 25)?.request.notice).toMatchObject({
-          kind: "alert",
-          resultId: "replacement",
-        })
-        expect(claimNotification(core, 25)).toBeNull()
-      }
-    } finally {
-      core.close()
+      expect(claimNotification(core, 25)?.request.notice).toMatchObject({
+        kind: "alert",
+        resultId: "replacement",
+      })
+      expect(claimNotification(core, 25)).toBeNull()
     }
   },
 )
 
 test("an uncertain send gets one read-only lookup, even if the source forks or the route changes", () => {
-  const core = openCoreDatabase(":memory:")
+  using core = openCoreDatabase(":memory:")
   const { result, correction } = monitorReplayFixture()
   const config = alertConfig()
-  try {
-    handleResult(core, config, result, 100)
-    const send = claimNotification(core, 100)?.request
-    if (send?.operation !== "send") throw new Error("Missing send")
-    finishNotification(core, send.attemptId, { status: "unknown" }, retry, 101)
-    const route = config.notifications[0]
-    if (!route) throw new Error("Missing route")
-    route.destination = "new-room"
-    handleResult(core, config, correction, 102)
-    const lookup = claimNotification(core, 105)?.request
-    if (!lookup) throw new Error("Missing lookup")
-    expect(lookup).toEqual(reconcileRequest(send, lookup.attemptId))
-    expect(claimNotification(core, 105)).toBeNull()
-    finishNotification(
-      core,
-      lookup.attemptId,
-      { status: "delivered" },
-      retry,
-      106,
-    )
-    const correctionSend = claimNotification(core, 106)?.request
-    if (!correctionSend) throw new Error("Missing follow-up")
-    expect(correctionSend.destination).toBe(send.destination)
-    finishNotification(
-      core,
-      correctionSend.attemptId,
-      { status: "unknown" },
-      retry,
-      107,
-    )
-    const secondLookup = claimNotification(core, 107)?.request
-    if (!secondLookup) throw new Error("Missing follow-up lookup")
-    finishNotification(
-      core,
-      secondLookup.attemptId,
-      { status: "unknown" },
-      retry,
-      108,
-    )
-    expect(claimNotification(core, 5000)).toBeNull()
-    expect(
-      core.db
-        .select()
-        .from(actions)
-        .all()
-        .map((a) => [a.kind, a.status, a.nextAttemptAt]),
-    ).toEqual([
-      ["notify", "done", null],
-      ["correction", "unknown", null],
-    ])
-  } finally {
-    core.close()
-  }
+  handleResult(core, config, result, 100)
+  const send = claimNotification(core, 100)?.request
+  if (send?.operation !== "send") throw new Error("Missing send")
+  finishNotification(core, send.attemptId, { status: "unknown" }, retry, 101)
+  const route = config.notifications[0]
+  if (!route) throw new Error("Missing route")
+  route.destination = "new-room"
+  handleResult(core, config, correction, 102)
+  const lookup = claimNotification(core, 105)?.request
+  if (!lookup) throw new Error("Missing lookup")
+  expect(lookup).toEqual(reconcileRequest(send, lookup.attemptId))
+  expect(claimNotification(core, 105)).toBeNull()
+  finishNotification(
+    core,
+    lookup.attemptId,
+    { status: "delivered" },
+    retry,
+    106,
+  )
+  const correctionSend = claimNotification(core, 106)?.request
+  if (!correctionSend) throw new Error("Missing follow-up")
+  expect(correctionSend.destination).toBe(send.destination)
+  finishNotification(
+    core,
+    correctionSend.attemptId,
+    { status: "unknown" },
+    retry,
+    107,
+  )
+  const secondLookup = claimNotification(core, 107)?.request
+  if (!secondLookup) throw new Error("Missing follow-up lookup")
+  finishNotification(
+    core,
+    secondLookup.attemptId,
+    { status: "unknown" },
+    retry,
+    108,
+  )
+  expect(claimNotification(core, 5000)).toBeNull()
+  expect(
+    core.db
+      .select()
+      .from(actions)
+      .all()
+      .map((a) => [a.kind, a.status, a.nextAttemptAt]),
+  ).toEqual([
+    ["notify", "done", null],
+    ["correction", "unknown", null],
+  ])
 })
 
 test.each(["permanent", "unknown"] as const)(
@@ -662,54 +650,50 @@ test.each(["permanent", "unknown"] as const)(
 )
 
 test("reconciliation preserves the send budget, provider delay and delivery ID", () => {
-  const core = openCoreDatabase(":memory:")
+  using core = openCoreDatabase(":memory:")
   const config = alertConfig()
-  try {
-    handleResult(core, config, monitorReplayFixture().result, 100)
-    const first = claimNotification(core, 100)?.request
-    if (!first) throw new Error("Missing alert")
-    finishNotification(core, first.attemptId, { status: "unknown" }, retry, 100)
-    const lookup = claimNotification(core, 100)?.request
-    if (lookup?.operation !== "reconcile") throw new Error("Missing lookup")
-    finishNotification(
+  handleResult(core, config, monitorReplayFixture().result, 100)
+  const first = claimNotification(core, 100)?.request
+  if (!first) throw new Error("Missing alert")
+  finishNotification(core, first.attemptId, { status: "unknown" }, retry, 100)
+  const lookup = claimNotification(core, 100)?.request
+  if (lookup?.operation !== "reconcile") throw new Error("Missing lookup")
+  finishNotification(
+    core,
+    lookup.attemptId,
+    { status: "retryable", retryAfterMs: 600 },
+    retry,
+    101,
+  )
+  expect(claimNotification(core, 700)).toBeNull()
+  const next = claimNotification(core, 701)?.request
+  if (next?.operation !== "send") throw new Error("Missing retry")
+  expect(next.deliveryId).toBe(first.deliveryId)
+  expect(next.attemptId).not.toBe(first.attemptId)
+  finishNotification(
+    core,
+    next.attemptId,
+    { status: "retryable", retryAfterMs: 60_000 },
+    retry,
+    702,
+  )
+  expect(core.db.select().from(actions).get()).toMatchObject({
+    status: "failed",
+    nextAttemptAt: null,
+  })
+  // A new observation must respect the provider's wait even after retries run out.
+  const { result } = monitorReplayFixture()
+  const observe = (observedAt: number) => {
+    handleResult(
       core,
-      lookup.attemptId,
-      { status: "retryable", retryAfterMs: 600 },
-      retry,
-      101,
+      config,
+      { ...result, id: String(observedAt), sequence: observedAt, observedAt },
+      observedAt,
     )
-    expect(claimNotification(core, 700)).toBeNull()
-    const next = claimNotification(core, 701)?.request
-    if (next?.operation !== "send") throw new Error("Missing retry")
-    expect(next.deliveryId).toBe(first.deliveryId)
-    expect(next.attemptId).not.toBe(first.attemptId)
-    finishNotification(
-      core,
-      next.attemptId,
-      { status: "retryable", retryAfterMs: 60_000 },
-      retry,
-      702,
-    )
-    expect(core.db.select().from(actions).get()).toMatchObject({
-      status: "failed",
-      nextAttemptAt: null,
-    })
-    // A new observation must respect the provider's wait even after retries run out.
-    const { result } = monitorReplayFixture()
-    const observe = (observedAt: number) => {
-      handleResult(
-        core,
-        config,
-        { ...result, id: String(observedAt), sequence: observedAt, observedAt },
-        observedAt,
-      )
-      return claimNotification(core, observedAt)?.request
-    }
-    expect(observe(60_701)).toBeUndefined()
-    expect(observe(60_702)?.notice).toMatchObject({ resultId: "60702" })
-  } finally {
-    core.close()
+    return claimNotification(core, observedAt)?.request
   }
+  expect(observe(60_701)).toBeUndefined()
+  expect(observe(60_702)?.notice).toMatchObject({ resultId: "60702" })
 })
 
 test("upgrading an interrupted send preserves reconciliation and the original route for its correction", async () => {
@@ -816,29 +800,25 @@ test("upgrading an interrupted send preserves reconciliation and the original ro
 })
 
 test("a crash during a reconciliation leaves the send for review without another invocation", () => {
-  const core = openCoreDatabase(":memory:")
-  try {
-    handleResult(core, alertConfig(), monitorReplayFixture().result, 1)
-    const send = claimNotification(core, 1)?.request
-    if (!send) throw new Error("Missing send")
-    expect(recoverNotifications(core, 2)).toBe(1)
-    const reconcile = claimNotification(core, 2)?.request
-    expect(reconcile?.operation).toBe("reconcile")
-    expect(recoverNotifications(core, 3)).toBe(1)
-    expect(claimNotification(core, 4)).toBeNull()
-    expect(recoverNotifications(core, 5)).toBe(0)
-    expect(
-      core.db
-        .select({ status: attempts.status, receipt: attempts.receipt })
-        .from(attempts)
-        .all(),
-    ).toEqual([
-      { status: "unknown", receipt: null },
-      { status: "unknown", receipt: null },
-    ])
-  } finally {
-    core.close()
-  }
+  using core = openCoreDatabase(":memory:")
+  handleResult(core, alertConfig(), monitorReplayFixture().result, 1)
+  const send = claimNotification(core, 1)?.request
+  if (!send) throw new Error("Missing send")
+  expect(recoverNotifications(core, 2)).toBe(1)
+  const reconcile = claimNotification(core, 2)?.request
+  expect(reconcile?.operation).toBe("reconcile")
+  expect(recoverNotifications(core, 3)).toBe(1)
+  expect(claimNotification(core, 4)).toBeNull()
+  expect(recoverNotifications(core, 5)).toBe(0)
+  expect(
+    core.db
+      .select({ status: attempts.status, receipt: attempts.receipt })
+      .from(attempts)
+      .all(),
+  ).toEqual([
+    { status: "unknown", receipt: null },
+    { status: "unknown", receipt: null },
+  ])
 })
 
 test("worker wakes for a persisted retry deadline without a new block", async () => {
@@ -1135,43 +1115,39 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
 test.each([undefined, 100])(
   "route rebind gives a new provider independent alert history (interval %s)",
   (interval) => {
-    const core = openCoreDatabase(":memory:")
+    using core = openCoreDatabase(":memory:")
     const config = alertConfig(interval)
     const { result } = monitorReplayFixture()
     const [route] = config.notifications
     const [provider] = config.chatProviders
     if (!route || !provider) throw new Error("Missing route fixture")
-    try {
-      handleResult(core, config, result, result.observedAt)
-      const original = claimNotification(core, result.observedAt)
-      if (!original) throw new Error("Missing original delivery")
-      if (interval === undefined) {
-        finishNotification(
-          core,
-          original.request.attemptId,
-          { status: "delivered", receipt: { messageId: "original" } },
-          undefined,
-          result.observedAt,
-        )
-      }
-      config.chatProviders.push({ ...provider, id: "replacement" })
-      route.providerId = "replacement"
-      expect(handleResult(core, config, result, result.observedAt)).toBe(false)
-      handleResult(
+    handleResult(core, config, result, result.observedAt)
+    const original = claimNotification(core, result.observedAt)
+    if (!original) throw new Error("Missing original delivery")
+    if (interval === undefined) {
+      finishNotification(
         core,
-        config,
-        { ...result, sequence: result.sequence + 1, id: "new-evidence" },
+        original.request.attemptId,
+        { status: "delivered", receipt: { messageId: "original" } },
+        undefined,
         result.observedAt,
       )
-      expect(claimNotification(core, result.observedAt)).toMatchObject({
-        providerId: "replacement",
-        request: {
-          destination: original.request.destination,
-          notice: { resultId: "new-evidence", isRepeated: false },
-        },
-      })
-    } finally {
-      core.close()
     }
+    config.chatProviders.push({ ...provider, id: "replacement" })
+    route.providerId = "replacement"
+    expect(handleResult(core, config, result, result.observedAt)).toBe(false)
+    handleResult(
+      core,
+      config,
+      { ...result, sequence: result.sequence + 1, id: "new-evidence" },
+      result.observedAt,
+    )
+    expect(claimNotification(core, result.observedAt)).toMatchObject({
+      providerId: "replacement",
+      request: {
+        destination: original.request.destination,
+        notice: { resultId: "new-evidence", isRepeated: false },
+      },
+    })
   },
 )

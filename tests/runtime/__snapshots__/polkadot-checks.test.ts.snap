@@ -7,6 +7,10 @@ exports[`reference runtimes select the expected shared checks: statemint 1`] = `
   "assetSufficientAccounts": "evaluated",
   "auraAuthoritiesPresent": "evaluated",
   "auraSlotTimestamp": "evaluated",
+  "balanceFreezeReasons": "evaluated",
+  "balanceHoldReasons": "evaluated",
+  "balanceHoldsCovered": "evaluated",
+  "balanceRestrictionsCovered": "evaluated",
   "collatorCandidateDepositOrder": "evaluated",
   "collatorCandidateDepositsCovered": "evaluated",
   "collatorCandidateIds": "evaluated",
@@ -15,10 +19,46 @@ exports[`reference runtimes select the expected shared checks: statemint 1`] = `
   "invulnerableCollatorOrder": "evaluated",
   "migrationHealth": "evaluated",
   "parachainForwardBlockBounds": "unsupported",
+  "parachainSessionKeys": "evaluated",
   "preimageIntegrity": "evaluated",
   "queuedValidatorIds": "evaluated",
+  "totalIssuance": "execution-error",
+  "unincludedSegmentBandwidth": "evaluated",
   "whitelistPreimageRequests": "evaluated",
   "xcmVersionKeys": "evaluated",
+  "xcmpOutboundPages": "evaluated",
+  "xcmpQueueThresholds": "evaluated",
+}
+`;
+
+exports[`reference runtimes select the expected shared checks: unrecognized genesis 1`] = `
+{
+  "accountConsumerReferences": "evaluated",
+  "accountExistenceReferences": "evaluated",
+  "assetSufficientAccounts": "unsupported",
+  "auraAuthoritiesPresent": "unsupported",
+  "auraSlotTimestamp": "unsupported",
+  "balanceFreezeReasons": "unsupported",
+  "balanceHoldReasons": "unsupported",
+  "balanceHoldsCovered": "unsupported",
+  "balanceRestrictionsCovered": "unsupported",
+  "collatorCandidateDepositOrder": "unsupported",
+  "collatorCandidateDepositsCovered": "unsupported",
+  "collatorCandidateIds": "unsupported",
+  "disabledValidatorBounds": "unsupported",
+  "disabledValidatorOrder": "unsupported",
+  "invulnerableCollatorOrder": "unsupported",
+  "migrationHealth": "unsupported",
+  "parachainForwardBlockBounds": "unsupported",
+  "parachainSessionKeys": "unsupported",
+  "preimageIntegrity": "unsupported",
+  "queuedValidatorIds": "unsupported",
+  "totalIssuance": "unsupported",
+  "unincludedSegmentBandwidth": "unsupported",
+  "whitelistPreimageRequests": "unsupported",
+  "xcmVersionKeys": "unsupported",
+  "xcmpOutboundPages": "unsupported",
+  "xcmpQueueThresholds": "unsupported",
 }
 `;
 
@@ -29,6 +69,10 @@ exports[`reference runtimes select the expected shared checks: polkadot 1`] = `
   "assetSufficientAccounts": "unsupported",
   "auraAuthoritiesPresent": "unsupported",
   "auraSlotTimestamp": "unsupported",
+  "balanceFreezeReasons": "evaluated",
+  "balanceHoldReasons": "evaluated",
+  "balanceHoldsCovered": "evaluated",
+  "balanceRestrictionsCovered": "evaluated",
   "collatorCandidateDepositOrder": "unsupported",
   "collatorCandidateDepositsCovered": "unsupported",
   "collatorCandidateIds": "unsupported",
@@ -37,10 +81,15 @@ exports[`reference runtimes select the expected shared checks: polkadot 1`] = `
   "invulnerableCollatorOrder": "unsupported",
   "migrationHealth": "evaluated",
   "parachainForwardBlockBounds": "unsupported",
+  "parachainSessionKeys": "unsupported",
   "preimageIntegrity": "evaluated",
   "queuedValidatorIds": "unsupported",
+  "totalIssuance": "execution-error",
+  "unincludedSegmentBandwidth": "unsupported",
   "whitelistPreimageRequests": "evaluated",
   "xcmVersionKeys": "evaluated",
+  "xcmpOutboundPages": "unsupported",
+  "xcmpQueueThresholds": "unsupported",
 }
 `;
 
@@ -51,6 +100,9 @@ exports[`reference runtimes select the expected shared checks: coretime-polkadot
   "assetSufficientAccounts": "unsupported",
   "auraAuthoritiesPresent": "evaluated",
   "auraSlotTimestamp": "evaluated",
+  "balanceHoldReasons": "evaluated",
+  "balanceHoldsCovered": "evaluated",
+  "balanceRestrictionsCovered": "evaluated",
   "collatorCandidateDepositOrder": "evaluated",
   "collatorCandidateDepositsCovered": "evaluated",
   "collatorCandidateIds": "evaluated",
@@ -59,10 +111,15 @@ exports[`reference runtimes select the expected shared checks: coretime-polkadot
   "invulnerableCollatorOrder": "evaluated",
   "migrationHealth": "unsupported",
   "parachainForwardBlockBounds": "evaluated",
+  "parachainSessionKeys": "evaluated",
   "preimageIntegrity": "unsupported",
   "queuedValidatorIds": "evaluated",
+  "totalIssuance": "execution-error",
+  "unincludedSegmentBandwidth": "evaluated",
   "whitelistPreimageRequests": "unsupported",
   "xcmVersionKeys": "evaluated",
+  "xcmpOutboundPages": "evaluated",
+  "xcmpQueueThresholds": "evaluated",
 }
 `;
 
@@ -73,6 +130,9 @@ exports[`reference runtimes select the expected shared checks: people-polkadot 1
   "assetSufficientAccounts": "unsupported",
   "auraAuthoritiesPresent": "evaluated",
   "auraSlotTimestamp": "evaluated",
+  "balanceHoldReasons": "evaluated",
+  "balanceHoldsCovered": "evaluated",
+  "balanceRestrictionsCovered": "evaluated",
   "collatorCandidateDepositOrder": "evaluated",
   "collatorCandidateDepositsCovered": "evaluated",
   "collatorCandidateIds": "evaluated",
@@ -81,10 +141,15 @@ exports[`reference runtimes select the expected shared checks: people-polkadot 1
   "invulnerableCollatorOrder": "evaluated",
   "migrationHealth": "evaluated",
   "parachainForwardBlockBounds": "evaluated",
+  "parachainSessionKeys": "evaluated",
   "preimageIntegrity": "unsupported",
   "queuedValidatorIds": "evaluated",
+  "totalIssuance": "execution-error",
+  "unincludedSegmentBandwidth": "evaluated",
   "whitelistPreimageRequests": "unsupported",
   "xcmVersionKeys": "evaluated",
+  "xcmpOutboundPages": "evaluated",
+  "xcmpQueueThresholds": "evaluated",
 }
 `;
 
@@ -95,6 +160,9 @@ exports[`reference runtimes select the expected shared checks: collectives 1`] =
   "assetSufficientAccounts": "unsupported",
   "auraAuthoritiesPresent": "evaluated",
   "auraSlotTimestamp": "evaluated",
+  "balanceHoldReasons": "evaluated",
+  "balanceHoldsCovered": "evaluated",
+  "balanceRestrictionsCovered": "evaluated",
   "collatorCandidateDepositOrder": "evaluated",
   "collatorCandidateDepositsCovered": "evaluated",
   "collatorCandidateIds": "evaluated",
@@ -103,10 +171,15 @@ exports[`reference runtimes select the expected shared checks: collectives 1`] =
   "invulnerableCollatorOrder": "evaluated",
   "migrationHealth": "unsupported",
   "parachainForwardBlockBounds": "evaluated",
+  "parachainSessionKeys": "evaluated",
   "preimageIntegrity": "evaluated",
   "queuedValidatorIds": "evaluated",
+  "totalIssuance": "execution-error",
+  "unincludedSegmentBandwidth": "evaluated",
   "whitelistPreimageRequests": "unsupported",
   "xcmVersionKeys": "evaluated",
+  "xcmpOutboundPages": "evaluated",
+  "xcmpQueueThresholds": "evaluated",
 }
 `;
 
@@ -121,6 +194,72 @@ exports[`disabled validator indices stay ordered and within the active set: out 
     "kind": "evaluated",
     "message": "Expected undefined, received [ 2, 0 ]",
     "status": "error",
+  },
+]
+`;
+
+exports[`balance reasons and backing follow changes to restrictions and accounts on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: duplicate reasons without backing 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected [ 0, 0 ], received [ 0, 1 ]",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+]
+`;
+
+exports[`balance reasons and backing follow changes to restrictions and accounts on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: freeze exceeds frozen balance 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected [ 0, 0 ], received [ 0, 1 ]",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
+  },
+]
+`;
+
+exports[`balance reasons and backing follow changes to restrictions and accounts on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: duplicate reasons without backing 1`] = `
+[
+  {
+    "kind": "evaluated",
+    "message": "Expected 0n, received 1n",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "message": "Expected 0, received 1",
+    "status": "error",
+  },
+  {
+    "kind": "evaluated",
+    "status": "ok",
   },
 ]
 `;
@@ -275,7 +414,7 @@ exports[`treasury checks verify payout windows, allocated IDs and proposals in A
 ]
 `;
 
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: invalid counters, thresholds and recipient ranges 1`] = `
+exports[`parachain messaging tracks segment updates and exact page coverage: invalid counters, thresholds and recipient ranges 1`] = `
 [
   {
     "kind": "evaluated",
@@ -295,91 +434,7 @@ exports[`parachain messaging checks track segment updates and exact page coverag
 ]
 `;
 
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: matching page count with a gap and an out-of-range page 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: invalid counters, thresholds and recipient ranges 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2: matching page count with a gap and an out-of-range page 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: invalid counters, thresholds and recipient ranges 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4: matching page count with a gap and an out-of-range page 1`] = `
-{
-  "kind": "evaluated",
-  "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
-  "status": "error",
-}
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: invalid counters, thresholds and recipient ranges 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { umpMessages: 4, umpBytes: 11, hrmpMatches: true }, received { umpMessages: 4, umpBytes: 10, hrmpMatches: false }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: false, mismatchedCounts: 1, pagesOutsideRange: 3 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "message": "Expected { positiveResume: true, resumeBelowSuspend: true, suspendAtMostDrop: true }, received { positiveResume: true, resumeBelowSuspend: false, suspendAtMostDrop: true }",
-    "status": "error",
-  },
-]
-`;
-
-exports[`parachain messaging checks track segment updates and exact page coverage on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: matching page count with a gap and an out-of-range page 1`] = `
+exports[`parachain messaging tracks segment updates and exact page coverage: matching page count with a gap and an out-of-range page 1`] = `
 {
   "kind": "evaluated",
   "message": "Expected { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 0 }, received { uniqueRecipients: true, mismatchedCounts: 0, pagesOutsideRange: 1 }",
@@ -674,7 +729,7 @@ exports[`Aura slots and collator deposits agree with timestamp and balances: can
 }
 `;
 
-exports[`parachain Session defers mixed key layouts and then checks both key types on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: legacy bundle without owners 1`] = `
+exports[`parachain Session defers mixed key layouts and then checks both key types: legacy bundle without owners 1`] = `
 [
   {
     "kind": "evaluated",
@@ -688,35 +743,7 @@ exports[`parachain Session defers mixed key layouts and then checks both key typ
 ]
 `;
 
-exports[`parachain Session defers mixed key layouts and then checks both key types on 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f: wrong legacy owner and unregistered key type 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 2 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`parachain Session defers mixed key layouts and then checks both key types on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: legacy bundle without owners 1`] = `
-[
-  {
-    "kind": "evaluated",
-    "message": "Expected { bundlesWithWrongOwners: 0, orphanedOwnerEntries: 0 }, received { bundlesWithWrongOwners: 1, orphanedOwnerEntries: 0 }",
-    "status": "error",
-  },
-  {
-    "kind": "evaluated",
-    "status": "ok",
-  },
-]
-`;
-
-exports[`parachain Session defers mixed key layouts and then checks both key types on 0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008: wrong legacy owner and unregistered key type 1`] = `
+exports[`parachain Session defers mixed key layouts and then checks both key types: wrong legacy owner and unregistered key type 1`] = `
 [
   {
     "kind": "evaluated",

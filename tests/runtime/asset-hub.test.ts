@@ -14,6 +14,7 @@ import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { StorageChange, WatchPlan } from "../../src/chain/source.ts"
 import { loadConfig, monitorConfig } from "../../src/config.ts"
+import { PROTOCOL_VERSION } from "../../src/core/protocol.ts"
 import { handleResult } from "../../src/core/rules.ts"
 import { openCoreDatabase } from "../../src/db/core-repository.ts"
 import { actions } from "../../src/db/core-schema.ts"
@@ -148,7 +149,7 @@ async function checkAssetHubMigration(
       handleResult(core, config, {
         ...result,
         kind: "result",
-        version: 1,
+        version: PROTOCOL_VERSION,
         genesis: target.genesis,
         block: { hash: target.installed.blockHash, number: height },
         sequence: height,

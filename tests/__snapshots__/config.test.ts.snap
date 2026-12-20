@@ -1,5 +1,24 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`large transfer settings use exact plancks and keep delivery routes in the core 1`] = `
+[
+  [
+    {
+      "minimumPlancks": "10000000000000001",
+      "notificationId": "review",
+    },
+    "10000000000000001",
+  ],
+  [
+    {
+      "minimumPlancks": "1",
+      "notificationId": undefined,
+    },
+    "1",
+  ],
+]
+`;
+
 exports[`the dry-run example validates and keeps signer settings out of monitor configuration: invariants by chain 1`] = `
 [
   {
@@ -408,25 +427,23 @@ exports[`shared invariants resolve into each selected monitor and its rules 2`] 
 
 exports[`shared invariants resolve into each selected monitor and its rules 3`] = `"Unknown monitored chain at sharedInvariants.0.chains.0"`;
 
-exports[`duplicate genesis hashes are rejected after normalization 1`] = `"Duplicate chain at chains.2.genesis"`;
-
 exports[`one notification route can use distinct policies for warnings and errors 1`] = `"Conflicting notification repeat policy at rules.1.actions.0.repeat"`;
 
-exports[`a non-JSON invariant setting reports the configuration field 1`] = `"Invalid configuration at chains.0.monitor.invariants.0.checks.0.settings"`;
+exports[`invalid chain settings identify the failing configuration field: rpc 1`] = `"Invalid configuration at chains.0.rpc"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 1`] = `"Invalid configuration at freshnessMs"`;
+exports[`invalid chain settings identify the failing configuration field: retry 1`] = `"Invalid configuration at chains.0.retry.maxDelayMs"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 2`] = `"Invalid configuration at chains.0.rpc"`;
+exports[`invalid chain settings identify the failing configuration field: duplicateCheck 1`] = `"Duplicate ID at chains.0.checks.0.id"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 3`] = `"Invalid configuration at chains.0.retry.maxDelayMs"`;
+exports[`invalid chain settings identify the failing configuration field: arguments 1`] = `"Invalid configuration at chains.0.checks.0.command.args"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 4`] = `"Duplicate ID at chains.0.checks.0.id"`;
+exports[`invalid chain settings identify the failing configuration field: settings 1`] = `"Invalid configuration at chains.0.monitor.invariants.0.checks.0.settings"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 5`] = `"Invalid configuration at chains.0.checks.0.command.args"`;
+exports[`invalid chain settings identify the failing configuration field: missingCheck 1`] = `"Unknown check at rules.0.checkId"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 6`] = `"Unknown check at rules.0.checkId"`;
+exports[`invalid chain settings identify the failing configuration field: duplicate genesis 1`] = `"Duplicate chain at chains.2.genesis"`;
 
-exports[`missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely 7`] = `"Unknown governance target at rules.0.actions.0.targetGenesis"`;
+exports[`invalid chain settings identify the failing configuration field: missing target 1`] = `"Unknown governance target at rules.0.actions.0.targetGenesis"`;
 
 exports[`proposal and vote permissions are independently enforced for live cross-chain rules 1`] = `"Proposal permission required at rules.0.actions.0.propose"`;
 
@@ -442,14 +459,14 @@ exports[`checks and notifiers cannot request signing or Bun option variables 3`]
 
 exports[`checks and notifiers cannot request signing or Bun option variables 4`] = `"Protected environment variable at chatProviders.0"`;
 
-exports[`Pause rejects the executable source in dry-run and live modes 1`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 1`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 
-exports[`Pause rejects the executable source in dry-run and live modes 2`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 2`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 
-exports[`Pause rejects the general source in dry-run and live modes 1`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 3`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 
-exports[`Pause rejects the general source in dry-run and live modes 2`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 4`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 
-exports[`Pause rejects the migration-health source in dry-run and live modes 1`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 5`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 
-exports[`Pause rejects the migration-health source in dry-run and live modes 2`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
+exports[`Pause requires an accounting invariant in both dry-run and live modes 6`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;

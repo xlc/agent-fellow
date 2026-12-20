@@ -257,7 +257,7 @@ test("a fork correction only cancels its own transfer on a shared block", () => 
   expect(claimNotification(core, 3, ready(config))).toBeNull()
 })
 
-test("an event can share a check checkpoint only on the same block", () => {
+test("event receipts bind the checkpoint, preserve evidence and stop at finality", () => {
   using core = openCoreDatabase(":memory:")
   const config = settings("review")
   const event = frame(2, "selected")
@@ -274,24 +274,19 @@ test("an event can share a check checkpoint only on the same block", () => {
   ]) {
     expect(() =>
       handleResult(core, config, invalid),
-    ).toThrowErrorMatchingInlineSnapshot(`"Conflicting event checkpoint"`)
+    ).toThrowErrorMatchingSnapshot()
   }
   expect(handleResult(core, config, event)).toBe(true)
   expect(core.db.select().from(actions).all()).toHaveLength(1)
-})
 
-test("branch receipts preserve the original evidence and stop at finality", () => {
-  using core = openCoreDatabase(":memory:")
-  const config = settings("review")
-  handleResult(core, config, frame(1, "selected"))
-  const altered = { ...frame(2, "orphaned"), minimum: "1" }
+  const altered = { ...frame(3, "orphaned"), minimum: "1" }
   expect(() =>
     handleResult(core, config, altered),
-  ).toThrowErrorMatchingInlineSnapshot(`"Invalid event branch update"`)
-  expect(handleResult(core, config, frame(2, "finalized"))).toBe(true)
+  ).toThrowErrorMatchingSnapshot()
+  expect(handleResult(core, config, frame(3, "finalized"))).toBe(true)
   expect(() =>
-    handleResult(core, config, frame(3, "orphaned")),
-  ).toThrowErrorMatchingInlineSnapshot(`"Invalid event branch update"`)
+    handleResult(core, config, frame(4, "orphaned")),
+  ).toThrowErrorMatchingSnapshot()
 })
 
 test("recovered and shadow matches are recorded without an action or source-block checkpoint confusion", () => {
@@ -358,7 +353,11 @@ function statisticalFrame(
         start: 1,
         end: { ...replacement, number: 39 },
       },
-      size: { samples: 1000, percentile: "99.5", cutoff: "10000000000" },
+      size: {
+        samples: 1000,
+        percentile: percentile.sizePercentile,
+        cutoff: original.minimum,
+      },
     },
   }
 }
@@ -373,7 +372,7 @@ test("decrease notices require the matching policy route and show the observed n
       account: "Alice",
       before: "100",
       after: "80",
-      minimum: "20",
+      minimum: decrease.minimumDecrease,
     },
   } as const
   handleResult(core, config, event, 1)
@@ -382,14 +381,9 @@ test("decrease notices require the matching policy route and show the observed n
   ).toBeNull()
   const delivery = claimNotification(core, 3, ready(config))?.request
   if (!delivery) throw new Error("Missing balance decrease notice")
-  expect(renderNotification(delivery).split("\n").slice(0, 6)).toEqual([
-    "Native balance decrease",
-    `Asset Hub ${assetHubGenesis}`,
-    "Account Alice",
-    "Free plus reserved changed from 100 to 80 base units",
-    "Decrease 20 base units (minimum 20 base units)",
-    `Observed block #42 ${source.hash}`,
-  ])
+  expect(
+    renderNotification({ ...delivery, deliveryId: "decrease-1" }),
+  ).toMatchSnapshot()
 })
 
 test("statistical notices and corrections require readiness from their own chain", () => {

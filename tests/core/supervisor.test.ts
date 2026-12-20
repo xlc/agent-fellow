@@ -18,6 +18,7 @@ import { actions, observations } from "../../src/db/core-schema.ts"
 import { openStateRepository } from "../../src/db/state-repository.ts"
 import {
   genesis,
+  issuance,
   monitorReplayFixture,
   observedAt,
   otherGenesis,
@@ -41,7 +42,7 @@ function configuration(
           rpc: "ws://localhost",
           monitor: {
             invariants: [
-              { module: entry, checks: [{ id: "issuance", settings: mode }] },
+              { module: entry, checks: [{ id: issuance, settings: mode }] },
             ],
           },
         },
@@ -57,38 +58,40 @@ function configuration(
 
 test("child receives init, committed receipts get ACKs, and shutdown revokes readiness", async () => {
   const { config, monitor } = configuration("healthy")
-  const core = openCoreDatabase(":memory:")
+  using core = openCoreDatabase(":memory:")
   const controller = new AbortController()
   const { result } = monitorReplayFixture()
   let ready: MonitorReadiness | undefined
   const logs: string[] = []
   const eligible = () =>
-    ready?.allowsAccountingViolation(result, "issuance", "2", 50, observedAt)
-  try {
-    await runMonitorSession(entry, genesis, monitor, controller.signal, {
-      log(line) {
-        logs.push(line)
-      },
-      record(frame) {
-        handleResult(core, config, frame)
-      },
-      status(frame, session) {
-        if (frame.kind !== "health") return
-        ready = session
-        expect(core.db.select().from(observations).all()[0]?.payload).toEqual(
-          monitorPayload(result),
-        )
-        expect(eligible()).toBe(true)
-        controller.abort()
-      },
-    })
-    expect(eligible()).toBe(false)
-    expect(logs.map((line) => JSON.parse(line))).toEqual([
-      { level: 40, time: 0, msg: "Fixture monitor diagnostic" },
-    ])
-  } finally {
-    core.close()
-  }
+    ready?.allowsAccountingViolation(
+      result,
+      issuance,
+      result.revision,
+      50,
+      observedAt,
+    )
+  await runMonitorSession(entry, genesis, monitor, controller.signal, {
+    log(line) {
+      logs.push(line)
+    },
+    record(frame) {
+      handleResult(core, config, frame)
+    },
+    status(frame, session) {
+      if (frame.kind !== "health") return
+      ready = session
+      expect(core.db.select().from(observations).all()[0]?.payload).toEqual(
+        monitorPayload(result),
+      )
+      expect(eligible()).toBe(true)
+      controller.abort()
+    },
+  })
+  expect(eligible()).toBe(false)
+  expect(logs.map((line) => JSON.parse(line))).toEqual([
+    { level: 40, time: 0, msg: "Fixture monitor diagnostic" },
+  ])
 })
 
 test.each(["stalled", "heartbeats"])(

@@ -1,5 +1,10 @@
 import { fileURLToPath } from "node:url"
-import { Blake2256, Storage } from "@polkadot-api/substrate-bindings"
+import {
+  Blake2256,
+  compactNumber,
+  Storage,
+  u128,
+} from "@polkadot-api/substrate-bindings"
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { RuntimeContext } from "../../src/invariants/definition.ts"
@@ -7,6 +12,27 @@ import type { Hex } from "../../src/types.ts"
 import type { chopsticksStorage } from "../chain/chopsticks-fork.ts"
 
 export const convictionVotingLockId = "0x7079636f6e766f74"
+
+export function assetHubMetadata() {
+  return Bun.file(
+    new URL("../../.papi/metadata/asset-hub.scale", import.meta.url),
+  ).bytes()
+}
+
+export function transferVector(amounts: bigint[]): Hex {
+  // ApplyExtrinsic(2), Asset Hub Balances.Transfer, AccountId32 pair, u128, no topics.
+  const prefix = fromHex(`0x00020000000a02${"01".repeat(32)}${"02".repeat(32)}`)
+  return toHex(
+    Buffer.concat([
+      compactNumber.enc(amounts.length),
+      ...amounts.flatMap((amount) => [
+        prefix,
+        u128.enc(amount),
+        Uint8Array.of(0),
+      ]),
+    ]),
+  )
+}
 
 export const assetHubBlock = {
   number: 24_216_168,

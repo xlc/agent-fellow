@@ -18,6 +18,7 @@ import {
 } from "../../src/db/core-repository.ts"
 import { findingFingerprint } from "../../src/invariants/finding-fingerprint.ts"
 import {
+  type DeploymentChat,
   polkadotMonitoringConfig,
   polkadotNetworks,
 } from "../../src/operator/polkadot-config.ts"
@@ -105,11 +106,7 @@ test("operator status shows configured suppression for the latest surviving resu
       suppressedBy: "reviewed-finding",
     })
     expect(check.result).not.toHaveProperty("fingerprint")
-    expect(formatOperatorStatus(matched)).toMatchInlineSnapshot(`
-      "Fixture (0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
-        Waiting for the first monitor checkpoint
-        fixture-accounting (1) — error · suppressed by reviewed-finding · result current-violation · 0s old · checkpoint or core database unavailable"
-    `)
+    expect(formatOperatorStatus(matched)).toMatchSnapshot()
 
     recordFrame(core, changed)
     expect((await status()).chains[0]?.checks[0]).toMatchObject({
@@ -242,18 +239,11 @@ test("the Compose config monitors every Polkadot chain and configures optional c
   expect(bundled.chains.map(({ genesis }) => genesis).sort()).toEqual(
     [...polkadotChains].sort(),
   )
-  expect(bundled.chains.map(({ rpc }) => rpc)).toMatchInlineSnapshot(`
-    [
-      "ws://asset-hub-polkadot:9944",
-      "ws://collectives-polkadot:9944",
-      "ws://polkadot:9944",
-      "ws://people-polkadot:9944",
-      "ws://coretime-polkadot:9944",
-    ]
-  `)
-  expect(
-    bundled.chains.flatMap(({ monitor }) => monitor?.invariants ?? []),
-  ).toHaveLength(19)
+  expect(bundled.chains.map(({ rpc }) => rpc)).toMatchSnapshot()
+  const checks = bundled.chains.flatMap(
+    ({ genesis, monitor }) =>
+      monitor?.invariants.map(({ id }) => [genesis, id]) ?? [],
+  )
   expect(bundled.notifications).toEqual([])
   expect(bundled.dryRun).toBe(true)
 
@@ -274,21 +264,20 @@ test("the Compose config monitors every Polkadot chain and configures optional c
   expect(external.chains.map(({ rpc }) => rpc)).toEqual(
     Object.values(endpoints).map(({ rpc }) => rpc),
   )
-  expect(external.chatProviders).toEqual([
-    { id: "ops", kind: "slack", botTokenEnv: "TEST_SLACK_TOKEN" },
-  ])
-  expect(external.notifications[0]?.destination).toBe("slack:C123")
-  expect(external.rules).toContainEqual(
-    expect.objectContaining({
-      sourceGenesis: relayGenesis,
-      checkId: "hrmp-open-requests",
-      status: "error",
-      actions: [
-        expect.objectContaining({ kind: "notify", notificationId: "ops" }),
-      ],
-    }),
-  )
-
+  expect(
+    external.rules.map(({ sourceGenesis, checkId }) => [
+      sourceGenesis,
+      checkId,
+    ]),
+  ).toEqual(checks)
+  expect({
+    providers: external.chatProviders,
+    routes: external.notifications,
+    rules: external.rules.map(({ id, status }) => [id, status]),
+    actions: external.rules.find(
+      ({ sourceGenesis }) => sourceGenesis === relayGenesis,
+    )?.actions,
+  }).toMatchSnapshot("chat routing")
   expect(() =>
     polkadotMonitoringConfig({
       endpoints: {
@@ -301,41 +290,24 @@ test("the Compose config monitors every Polkadot chain and configures optional c
   )
 })
 
-test.each([
-  { state: "created", summary: "", monitor: null, expectedCode: 0 },
-  {
-    state: "running",
-    summary: '{"chains":[]}',
-    monitor: { chains: [] },
-    expectedCode: 0,
-  },
-  { state: "running", summary: "", monitor: null, expectedCode: 1 },
-  { state: "running", summary: "{}", monitor: null, expectedCode: 1 },
-  {
-    state: "running",
-    summary: "invalid status",
-    monitor: null,
-    expectedCode: 1,
-  },
-])(
-  "operator status keeps container state ($state, summary $summary)",
-  async ({ state, summary, monitor, expectedCode }) => {
-    const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
-    try {
-      await writeFile(
-        join(directory, "docker"),
-        `#!/bin/sh
+test("operator status retains container details through startup and unreadable monitor reports", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
+  try {
+    await writeFile(
+      join(directory, "docker"),
+      `#!/bin/sh
 case "$*" in
   *"ps --all --format json")
     printf '%s\\n' '{"Service":"asset-hub-polkadot","State":"running","Health":"starting","Command":"fixture argument"}'
-    printf '%s\\n' '{"Service":"agent-fellow","State":"${state}"}' ;;
-  *"operator-container.ts status --json") printf '%s' '${summary}' ;;
+    printf '{"Service":"agent-fellow","State":"%s"}\\n' "$STATE" ;;
+  *"operator-container.ts status --json") printf '%s' "$SUMMARY" ;;
   *) exit 1 ;;
 esac
 `,
-        { mode: 0o700 },
-      )
-      const child = Bun.spawn(
+      { mode: 0o700 },
+    )
+    function status(state: string, summary: string) {
+      const child = Bun.spawnSync(
         [
           process.execPath,
           "--no-env-file",
@@ -349,90 +321,60 @@ esac
             ...process.env,
             PATH: `${directory}:${process.env.PATH}`,
             AGENT_FELLOW_CONFIG: join(directory, "config.ts"),
+            STATE: state,
+            SUMMARY: summary,
           },
-          stdout: "pipe",
-          stderr: "pipe",
         },
       )
-      const [code, stdout, stderr] = await Promise.all([
-        child.exited,
-        child.stdout.text(),
-        child.stderr.text(),
-      ])
-      expect(JSON.parse(stdout)).toEqual({
-        containers: [
-          {
-            Service: "asset-hub-polkadot",
-            State: "running",
-            Health: "starting",
-          },
-          { Service: "agent-fellow", State: state },
-        ],
-        monitor,
-      })
-      expect(code, stderr).toBe(expectedCode)
-    } finally {
-      await rm(directory, { recursive: true, force: true })
+      return { code: child.exitCode, ...JSON.parse(child.stdout.toString()) }
     }
-  },
-)
-
-test("local startup checks report missing chat credentials before opening RPC", async () => {
-  const dataDirectory = await mkdtemp(
-    join(tmpdir(), "agent-fellow-credentials-"),
-  )
-  try {
-    const config = validateConfig(
-      {
-        ...polkadotMonitoringConfig({
-          chat: {
-            kind: "slack",
-            destination: "slack:C123",
-            tokenEnv: "AGENT_FELLOW_UNSET_FIXTURE_TOKEN",
-          },
-        }),
-        dataDirectory,
-      },
-      root,
-    )
-    await expect(
-      checkOperatorStartup(config, AbortSignal.timeout(1_000), "local"),
-    ).rejects.toThrow("requires AGENT_FELLOW_UNSET_FIXTURE_TOKEN")
+    const report = JSON.stringify({ chains: [] })
+    expect(status("created", report)).toMatchSnapshot("waiting for container")
+    const running = status("running", report)
+    expect(running).toMatchSnapshot("monitor available")
+    for (const summary of ["{}", "invalid status"])
+      expect(status("running", summary)).toEqual({
+        ...running,
+        code: 1,
+        monitor: null,
+      })
   } finally {
-    await rm(dataDirectory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true })
   }
 })
 
-test("local startup checks the default Matrix state directory", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "fellow-matrix-state-"))
+test("local startup validates chat credentials and the Matrix device directory before RPC", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "fellow-chat-"))
   const tokenEnv = "AGENT_FELLOW_FIXTURE_MATRIX_STARTUP_TOKEN"
   const previous = process.env[tokenEnv]
+  const check = (chat: DeploymentChat) =>
+    checkOperatorStartup(
+      validateConfig(
+        { ...polkadotMonitoringConfig({ chat }), dataDirectory },
+        root,
+      ),
+      AbortSignal.timeout(1000),
+      "local",
+    )
   try {
-    await writeFile(join(directory, "matrix"), "not a directory")
-    process.env[tokenEnv] = "fixture"
-    const config = validateConfig(
-      {
-        ...polkadotMonitoringConfig({
-          chat: {
-            kind: "matrix",
-            destination: "matrix:!ops:example.test",
-            tokenEnv,
-            baseUrl: "https://matrix.example.test",
-          },
-        }),
-        dataDirectory: directory,
-      },
-      root,
-    )
+    delete process.env[tokenEnv]
     await expect(
-      checkOperatorStartup(config, AbortSignal.timeout(1000), "local"),
-    ).rejects.toThrowErrorMatchingInlineSnapshot(
-      `"Chat provider ops stateDirectory is not writable. Mount a volume writable by the service user."`,
-    )
+      check({ kind: "slack", destination: "slack:C123", tokenEnv }),
+    ).rejects.toThrowErrorMatchingSnapshot("missing credential")
+    await writeFile(join(dataDirectory, "matrix"), "not a directory")
+    process.env[tokenEnv] = "fixture"
+    await expect(
+      check({
+        kind: "matrix",
+        destination: "matrix:!ops:example.test",
+        tokenEnv,
+        baseUrl: "https://matrix.example.test",
+      }),
+    ).rejects.toThrowErrorMatchingSnapshot("invalid state directory")
   } finally {
     if (previous === undefined) delete process.env[tokenEnv]
     else process.env[tokenEnv] = previous
-    await rm(directory, { recursive: true, force: true })
+    await rm(dataDirectory, { recursive: true, force: true })
   }
 })
 

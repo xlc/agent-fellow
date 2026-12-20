@@ -8,6 +8,7 @@ import { StorageCodecs } from "../../src/chain/codecs.ts"
 import { eventDecoder } from "../../src/chain/events.ts"
 import { bytes, fromHex, toHex } from "../../src/chain/rpc.ts"
 import type { Hex, StateSource, WatchPlan } from "../../src/chain/source.ts"
+import { assetHubMetadata, transferVector } from "../fixtures/asset-hub.ts"
 import { RpcFixture } from "./rpc-fixture.ts"
 
 const main = { childTrie: null, key: "0xaa01" } as const
@@ -36,17 +37,20 @@ function open(node: RpcFixture, overrides: Partial<ChainSourceOptions> = {}) {
   )
 }
 
+function expectUnsubscribed(node: RpcFixture) {
+  expect(
+    node.requests.find(({ method }) => method === "state_unsubscribeStorage")
+      ?.params,
+  ).toEqual([node.storageSubscriptionId])
+}
+
 test("reads the same transfer indexes from a feed, pinned state and retained history using the parent runtime", async () => {
   const node = new RpcFixture()
-  const metadata = new Uint8Array(
-    await Bun.file(
-      new URL("../../.papi/metadata/asset-hub.scale", import.meta.url),
-    ).arrayBuffer(),
-  )
+  node.storageSubscriptionId = ""
+  const metadata = await assetHubMetadata()
   node.base.metadata = toHex(metadata)
   const { key } = eventDecoder(metadata)
-  const record = `00020000000a02${"01".repeat(32)}${"02".repeat(32)}2a${"00".repeat(15)}00`
-  const vector: Hex = `0x08${record}${record}`
+  const vector = transferVector([42n, 42n])
   const block = node.block(2, node.base, { [key]: vector }, {}, 2)
   const feedBlock = node.block(3, node.base, {}, {}, 2)
   const cleared = node.block(4, node.base, { [key]: vector }, {}, 2)
@@ -77,6 +81,7 @@ test("reads the same transfer indexes from a feed, pinned state and retained his
   } finally {
     source.close()
   }
+  expectUnsubscribed(node)
 })
 
 async function collect(
@@ -114,6 +119,7 @@ async function collect(
 
 test("reports independent ordered heads and ties wildcard coverage to the requested block and scope", async () => {
   const node = new RpcFixture()
+  node.storageSubscriptionId = 0
   const source = await open(node)
   try {
     const heads = source
@@ -205,37 +211,8 @@ test("reports independent ordered heads and ties wildcard coverage to the reques
   } finally {
     source.close()
   }
+  expectUnsubscribed(node)
 })
-
-test.each([0, ""])(
-  "storage subscription ID %j receives writes and is used to unsubscribe",
-  async (id) => {
-    const node = new RpcFixture()
-    node.storageSubscriptionId = id
-    const source = await open(node)
-    try {
-      node.writes(node.base, [[main.key, "0x01"]])
-      const plan = { keys: [main], mainTriePrefixes: [] }
-      expect(
-        await source.writesAt(
-          node.base.hash,
-          plan,
-          0,
-          AbortSignal.timeout(1000),
-        ),
-      ).toMatchObject({
-        covered: plan,
-        changes: [{ ...main, value: fromHex("0x01") }],
-      })
-    } finally {
-      source.close()
-    }
-    expect(
-      node.requests.find(({ method }) => method === "state_unsubscribeStorage")
-        ?.params,
-    ).toEqual([id])
-  },
-)
 
 test("never certifies a missing notification, an invalid batch, or an evicted batch", async () => {
   const node = new RpcFixture()

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { execPath } from "node:process"
 import { fileURLToPath } from "node:url"
 import { runCli as runServiceCli } from "../src/main.ts"
+import { pauseConfig, sourceChain } from "./fixtures/pause.ts"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -31,42 +32,13 @@ function diagnostics(stderr: string) {
 test("--dry-run overrides live configuration before requiring signing credentials", async () => {
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-cli-"))
   const path = join(directory, "service.ts")
-  const genesis = `0x${"3".repeat(64)}`
-  const config = {
-    dryRun: false,
-    chains: [
-      {
-        genesis,
-        label: "Test governance",
-        rpc: "ws://localhost:9944",
-        governance: { track: 0, allowProposal: true, proxyFor: "member" },
-        monitor: {
-          invariants: [
-            {
-              module: "check.ts",
-              checks: [{ id: "issuance", category: "accounting" }],
-            },
-          ],
-        },
-      },
-    ],
-    rules: [
-      {
-        id: "pause",
-        sourceGenesis: genesis,
-        checkId: "issuance",
-        status: "error",
-        actions: [
-          {
-            kind: "pause",
-            targetGenesis: genesis,
-            propose: true,
-            proposal: { id: "pause" },
-          },
-        ],
-      },
-    ],
-  }
+  const config = pauseConfig({
+    track: 0,
+    allowProposal: true,
+    allowVote: true,
+    proxyFor: "member",
+  })
+  config.dryRun = false
   try {
     await writeFile(path, `export default ${JSON.stringify(config)}`)
     const live = runCli("--config", path)
@@ -89,7 +61,12 @@ test("--dry-run overrides live configuration before requiring signing credential
 
 const missingConfig = "absent-config.ts"
 
-test("the start script rejects invalid arguments before loading configuration", () => {
+test("the start script distinguishes bad arguments from an absent configuration", () => {
+  const missing = runCli("--config", missingConfig)
+  expect(missing.exitCode).toBe(1)
+  expect(diagnostics(missing.stderr.toString())).toMatchSnapshot(
+    "absent config",
+  )
   for (const [name, ...args] of [
     ["unknown option", "--unknown"],
     ["negated dry-run", "--no-dry-run"],
@@ -118,13 +95,20 @@ test("the start script resolves the config path from the caller's directory", as
   }
 })
 
-test("an absent configuration file exits before trying to start the core", () => {
-  const missingFile = runCli("--config", missingConfig)
-  expect(missingFile.exitCode).toBe(1)
-  expect(diagnostics(missingFile.stderr.toString())).toMatchSnapshot()
-})
-
 const fixture = join(projectRoot, "tests", "fixtures", "cli-service.ts")
+
+function startService(cwd: string, mode: string) {
+  return Bun.spawn(
+    [execPath, "--no-env-file", fixture, "--config", "service.ts"],
+    {
+      cwd,
+      env: { FIXTURE_START_MODE: mode },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 3000,
+    },
+  )
+}
 
 test.each([
   { mode: "normal", signal: "SIGTERM", status: 0 },
@@ -136,16 +120,7 @@ test.each([
     const directory = await mkdtemp(join(tmpdir(), "agent-fellow-cli-"))
     try {
       await writeFile(join(directory, "service.ts"), validConfig)
-      const child = Bun.spawn(
-        [execPath, "--no-env-file", fixture, "--config", "service.ts"],
-        {
-          cwd: directory,
-          env: { FIXTURE_START_MODE: mode },
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 3000,
-        },
-      )
+      const child = startService(directory, mode)
       const reader = child.stdout
         .pipeThrough(new TextDecoderStream())
         .getReader()
@@ -194,16 +169,7 @@ test("a partial startup failure closes the acquired resource and hides the raw e
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-cli-"))
   try {
     await writeFile(join(directory, "service.ts"), validConfig)
-    const child = Bun.spawn(
-      [execPath, "--no-env-file", fixture, "--config", "service.ts"],
-      {
-        cwd: directory,
-        env: { FIXTURE_START_MODE: "failure" },
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 3000,
-      },
-    )
+    const child = startService(directory, "failure")
     const [status, output, log] = await Promise.all([
       child.exited,
       child.stdout.text(),
@@ -217,9 +183,4 @@ test("a partial startup failure closes the acquired resource and hides the raw e
   }
 })
 
-const validConfig = `export default {
-  chains: [{
-    genesis: "0x" + "3".repeat(64), label: "Test governance", rpc: "ws://localhost:9944",
-    governance: { track: 0 }
-  }]
-}`
+const validConfig = `export default ${JSON.stringify({ chains: [sourceChain] })}`

@@ -145,7 +145,7 @@ test("core frames require init first and bind ACKs and shutdown to its genesis",
           label: "fixture",
           monitor: {
             invariants: [
-              { module: "fixture.ts", checks: [{ id: "issuance" }] },
+              { module: "fixture.ts", checks: [{ id: result.checkId }] },
             ],
           },
           governance: {

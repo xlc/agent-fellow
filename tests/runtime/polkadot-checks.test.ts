@@ -88,31 +88,8 @@ import {
   sessionReason,
 } from "./polkadot-fixture.ts"
 
-test("compatible chains can run account checks alongside genesis-scoped checks", async () => {
-  using f = await fixture(assetHubGenesis, {
-    accountExistenceReferences,
-    accountConsumerReferences,
-    disabledValidatorBounds,
-    disabledValidatorOrder,
-    assetSufficientAccounts,
-    totalIssuance,
-  })
-  const outcomes = f.run([f.ready], {
-    ...f.runtime,
-    genesis: toHex(new Uint8Array(32)),
-  })
-  expect(outcomes.map(({ kind }) => kind)).toEqual([
-    "evaluated",
-    "evaluated",
-    "unsupported",
-    "unsupported",
-    "unsupported",
-    "unsupported",
-  ])
-})
-
 test("reference runtimes select the expected shared checks", async () => {
-  for (const { genesis, specName } of runtimes) {
+  for (const { genesis, specName, descriptor } of runtimes) {
     const isRelay = genesis === relayGenesis
     const xcm = isRelay ? relayXcm : parachainXcm
     const checks = {
@@ -123,6 +100,10 @@ test("reference runtimes select the expected shared checks", async () => {
       assetSufficientAccounts,
       xcmVersionKeys: xcm.xcmVersionKeys,
       ...parachainConsensus,
+      ...parachainMessaging,
+      parachainSessionKeys,
+      totalIssuance,
+      ...(await balanceReasonChecks(descriptor, genesis)),
       ...blockProduction,
       parachainForwardBlockBounds,
       whitelistPreimageRequests,
@@ -131,11 +112,13 @@ test("reference runtimes select the expected shared checks", async () => {
     }
     using f = await fixture(genesis, checks)
     const names = Object.keys(checks)
-    expect(
-      Object.fromEntries(
-        f.run([f.ready]).map(({ kind }, index) => [names[index], kind]),
-      ),
-    ).toMatchSnapshot(specName)
+    const kinds = (outcomes: ReturnType<typeof f.run>) =>
+      Object.fromEntries(outcomes.map(({ kind }, i) => [names[i], kind]))
+    expect(kinds(f.run([f.ready]))).toMatchSnapshot(specName)
+    if (genesis === assetHubGenesis)
+      expect(
+        kinds(f.run([], { ...f.runtime, genesis: toHex(new Uint8Array(32)) })),
+      ).toMatchSnapshot("unrecognized genesis")
   }
 })
 
@@ -248,178 +231,126 @@ test("disabled validator indices stay ordered and within the active set", async 
     disabledValidatorBounds,
     disabledValidatorOrder,
   })
-  expect(f.run([f.ready, f.validators, f.disabled(0)])).toEqual([ok, ok])
+  f.expectOk([f.ready, f.validators, f.disabled(0)])
   expect(f.run([f.disabled(2, 0)])).toMatchSnapshot(
     "out of bounds and out of order",
   )
   expect(f.run([f.disabled(1, 1)])[1]).toMatchObject({ status: "error" })
-  expect(f.run([f.disabled(0, 1)])).toEqual([ok, ok])
+  f.expectOk([f.disabled(0, 1)])
 })
 
 test("parachain consensus detects inconsistent queued keys, authorities and collators", async () => {
   using f = await fixture(assetHubGenesis, parachainConsensus)
   const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
   const [one, two] = [f.address(1), f.address(2)] as const
   const authority = `0x${"01".repeat(32)}` as const
-  const { Session, Aura, Timestamp, CollatorSelection } = query
+
   const snapshot = (valid: boolean) => [
     f.ready,
-    f.row(
-      f.key("Session", "QueuedKeys"),
-      Session.QueuedKeys.value.enc([
+    write(
+      "Session",
+      "QueuedKeys",
+      [],
+      [
         [one, authority],
         [valid ? two : one, authority],
-      ]),
+      ],
     ),
-    f.row(f.key("Timestamp", "Now"), Timestamp.Now.value.enc(12_000n)),
-    f.row(
-      f.key("Aura", "Authorities"),
-      Aura.Authorities.value.enc(valid ? [authority] : []),
-    ),
-    f.row(
-      f.key("CollatorSelection", "CandidateList"),
-      CollatorSelection.CandidateList.value.enc([
+    write("Timestamp", "Now", [], 12_000n),
+    write("Aura", "Authorities", [], valid ? [authority] : []),
+    write(
+      "CollatorSelection",
+      "CandidateList",
+      [],
+      [
         { who: one, deposit: 20n },
         { who: valid ? two : one, deposit: valid ? 20n : 10n },
-      ]),
+      ],
     ),
-    f.row(
-      f.key("CollatorSelection", "Invulnerables"),
-      CollatorSelection.Invulnerables.value.enc(
-        valid ? [one, two] : [two, one],
-      ),
+    write(
+      "CollatorSelection",
+      "Invulnerables",
+      [],
+      valid ? [one, two] : [two, one],
     ),
   ]
-  expect(f.run([f.ready])).toEqual(Array(5).fill(ok))
+  f.expectOk([f.ready])
   expect(
     f
       .run(snapshot(false))
       .map((outcome) => outcome.kind === "evaluated" && outcome.status),
   ).toEqual(Array(5).fill("error"))
-  expect(f.run(snapshot(true))).toEqual(Array(5).fill(ok))
+  f.expectOk(snapshot(true))
 })
 
 test("forwarding uses current relay validation data and falls back to the saved relay height", async () => {
   const genesis = coretimeGenesis
   using f = await fixture(coretimeGenesis, { parachainForwardBlockBounds })
   const { query } = await getTypedCodecs(coretime)
-  const forward = f.row(
-    f.key("AccumulateForward", "LastForwardBlock"),
-    query.AccumulateForward.LastForwardBlock.value.enc(7),
-  )
-  const saved = f.row(
-    f.key("ParachainSystem", "LastRelayChainBlockNumber"),
-    query.ParachainSystem.LastRelayChainBlockNumber.value.enc(6),
-  )
-  const current = f.row(
-    f.key("ParachainSystem", "ValidationData"),
-    query.ParachainSystem.ValidationData.value.enc({
-      parent_head: new Uint8Array(),
-      relay_parent_number: 7,
-      relay_parent_storage_root: genesis,
-      max_pov_size: 1,
-    }),
-  )
-  expect(f.run([f.ready, saved, forward, current])).toEqual([ok])
+  const write = f.rows(query)
+  const forward = write("AccumulateForward", "LastForwardBlock", [], 7)
+  const saved = write("ParachainSystem", "LastRelayChainBlockNumber", [], 6)
+  const current = write("ParachainSystem", "ValidationData", [], {
+    parent_head: new Uint8Array(),
+    relay_parent_number: 7,
+    relay_parent_storage_root: genesis,
+    max_pov_size: 1,
+  })
+  f.expectOk([f.ready, saved, forward, current])
   expect(f.run([remove(current)])[0]).toMatchObject({
     kind: "evaluated",
     status: "error",
   })
-  expect(f.run([remove(forward)])).toEqual([ok])
+  f.expectOk([remove(forward)])
 })
 
-test.each(runtimes)(
-  "balances checks decode chain-local reason variants on $specName",
-  async ({ genesis, descriptor }) => {
-    const checks = Object.fromEntries(
-      Object.entries(await balanceReasonChecks(descriptor, genesis)).filter(
-        ([name]) => name.endsWith("Reasons"),
-      ),
-    )
+test.each([
+  [assetHubGenesis, assetHub],
+  [peopleGenesis, people],
+] as const)(
+  "balance reasons and backing follow changes to restrictions and accounts on %s",
+  async (genesis, descriptor) => {
+    const checks = await balanceReasonChecks(descriptor, genesis)
     using f = await fixture(genesis, checks)
     const { query } = await getTypedCodecs(descriptor)
+    const write = f.rows(query)
     const account = f.address(1)
-    const holds = f.key("Balances", "Holds", account)
-    const entries = [
-      { id: sessionReason, amount: 1n },
-      { id: sessionReason, amount: 2n },
-    ]
-    const freezes =
-      genesis === relayGenesis || genesis === assetHubGenesis
-        ? [
-            f.row(
-              f.key("Balances", "Freezes", account),
-              query.Balances.Freezes.value.enc([
-                { id: poolReason, amount: 1n },
-                { id: poolReason, amount: 2n },
-              ]),
-            ),
-          ]
-        : []
-    expect(f.run([f.ready])).toEqual(
-      Array(Object.keys(checks).length).fill({
-        kind: "evaluated",
-        status: "ok",
-      }),
-    )
-    expect(
-      f.run([
-        f.row(holds, query.Balances.Holds.value.enc(entries)),
-        ...freezes,
-      ]),
-    ).toEqual(
-      Array(Object.keys(checks).length).fill({
-        kind: "evaluated",
-        status: "error",
-        message: "Expected 0n, received 1n",
-      }),
-    )
-    const scans = f.runner.sdk.counters.prefixScans
-    expect(f.run([f.row(holds, null), ...freezes.map(remove)])).toEqual(
-      Array(Object.keys(checks).length).fill({
-        kind: "evaluated",
-        status: "ok",
-      }),
-    )
-    expect(f.runner.sdk.counters.prefixScans).toBe(scans)
-  },
-)
-
-test.each(
-  runtimes.filter(
-    ({ genesis }) => genesis === assetHubGenesis || genesis === peopleGenesis,
-  ),
-)(
-  "balance joins track changes to source and account rows on $specName",
-  async ({ genesis, descriptor }) => {
-    const checks = Object.fromEntries(
-      Object.entries(await balanceReasonChecks(descriptor, genesis)).filter(
-        ([name]) => name.endsWith("Covered"),
-      ),
-    )
-    using f = await fixture(genesis, checks)
-    const { query } = await getTypedCodecs(descriptor)
-    const account = f.address(1)
-    const hold = (amount: bigint) =>
-      f.row(
-        f.key("Balances", "Holds", account),
-        amount === 0n
-          ? null
-          : query.Balances.Holds.value.enc([{ id: sessionReason, amount }]),
+    const hold = (...amounts: bigint[]) =>
+      write(
+        "Balances",
+        "Holds",
+        [account],
+        amounts.map((amount) => ({ id: sessionReason, amount })),
       )
     const lock = (amount: bigint) =>
-      f.row(
-        f.key("Balances", "Locks", account),
-        amount === 0n
-          ? null
-          : query.Balances.Locks.value.enc([
-              {
-                id: "0x0000000000000000",
-                amount,
-                reasons: { type: "All", value: undefined },
-              },
-            ]),
+      write(
+        "Balances",
+        "Locks",
+        [account],
+        [
+          {
+            id: "0x0000000000000000",
+            amount,
+            reasons: { type: "All", value: undefined },
+          },
+        ],
       )
+    const freeze = (...amounts: bigint[]) =>
+      write(
+        "Balances",
+        "Freezes",
+        [account],
+        amounts.map((amount) => ({ id: poolReason, amount })),
+      )
+    const duplicates = [hold(1n, 2n)]
+    if (genesis === assetHubGenesis) duplicates.push(freeze(1n, 2n))
+    expect(f.run([f.ready, ...duplicates])).toMatchSnapshot(
+      "duplicate reasons without backing",
+    )
+    const { prefixScans } = f.runner.sdk.counters
+    f.expectOk(duplicates.map(remove))
+    expect(f.runner.sdk.counters.prefixScans).toBe(prefixScans)
     const scenarios = [
       { holds: 8n, locks: 10n, account: null },
       { holds: 8n, locks: 10n, account: { reserved: 8n, frozen: 10n } },
@@ -428,46 +359,33 @@ test.each(
     ]
     for (const sample of scenarios) {
       const outcomes = f.run([
-        f.ready,
-        hold(sample.holds),
-        lock(sample.locks),
+        sample.holds ? hold(sample.holds) : remove(hold()),
+        sample.locks ? lock(sample.locks) : remove(lock(0n)),
         f.account(1, sample.account ? [1, 0, 0, sample.account] : null),
       ])
-      const expected = [
-        sample.holds > (sample.account?.reserved ?? 0n),
-        sample.locks > (sample.account?.frozen ?? 0n),
-      ]
-      expect(
-        outcomes.map(
-          (outcome) =>
-            outcome.kind === "evaluated" && outcome.status === "error",
+      const expected: Record<string, boolean> = {
+        balanceHoldsCovered: sample.holds > (sample.account?.reserved ?? 0n),
+        balanceRestrictionsCovered:
+          sample.locks > (sample.account?.frozen ?? 0n),
+      }
+      expect(outcomes).toMatchObject(
+        Object.keys(checks).map((name) =>
+          expected[name] ? { kind: "evaluated", status: "error" } : ok,
         ),
-      ).toEqual(expected)
-      expect(outcomes.map(({ kind }) => kind)).toEqual([
-        "evaluated",
-        "evaluated",
-      ])
+      )
     }
     f.run([hold(1n), lock(1n)])
     const { projections } = f.runner.sdk.counters
     f.run([f.account(2, [1, 0, 0, { reserved: 1n, frozen: 1n }])])
     expect(f.runner.sdk.counters.projections).toBe(projections)
 
-    if (genesis === relayGenesis || genesis === assetHubGenesis) {
-      const freeze = f.row(
-        f.key("Balances", "Freezes", account),
-        query.Balances.Freezes.value.enc([{ id: poolReason, amount: 2n }]),
-      )
+    if (genesis === assetHubGenesis) {
       const balance = (frozen: bigint) =>
         f.account(1, [1, 0, 0, { reserved: 1n, frozen }])
-      expect(f.run([freeze, balance(1n)])[1]).toMatchObject({
-        kind: "evaluated",
-        status: "error",
-      })
-      expect(f.run([balance(2n)])[1]).toEqual({
-        kind: "evaluated",
-        status: "ok",
-      })
+      expect(f.run([freeze(2n), balance(1n)])).toMatchSnapshot(
+        "freeze exceeds frozen balance",
+      )
+      f.expectOk([balance(2n)])
     }
   },
 )
@@ -571,7 +489,7 @@ test.each([assetHubGenesis, peopleGenesis] as const)(
           ? null
           : query.AssetConversion.NextPoolAssetId.value.enc(id),
       )
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(
       f.run([
         pool(0, 0, 8),
@@ -583,23 +501,21 @@ test.each([assetHubGenesis, peopleGenesis] as const)(
     ).toMatchSnapshot(
       "duplicate asset, same-asset pair, missing assets, stale fee, and next id",
     )
-    expect(
-      f.run([
-        pool(0, 0, null),
-        fee(0, 3, null),
-        f.asset(8, 1, 1, false, "PoolAssets"),
-        f.asset(3, 1, 1, false, "PoolAssets"),
-        next(9),
-      ]),
-    ).toEqual([ok])
+    f.expectOk([
+      pool(0, 0, null),
+      fee(0, 3, null),
+      f.asset(8, 1, 1, false, "PoolAssets"),
+      f.asset(3, 1, 1, false, "PoolAssets"),
+      next(9),
+    ])
     const { projections } = f.runner.sdk.counters
     expect(f.run([next(8)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
     })
     expect(f.runner.sdk.counters.projections).toBe(projections)
-    expect(f.run([pool(0, 1, null), next(4)])).toEqual([ok])
-    expect(f.run([pool(0, 2, null), next(null)])).toEqual([ok])
+    f.expectOk([pool(0, 1, null), next(4)])
+    f.expectOk([pool(0, 2, null), next(null)])
   },
 )
 
@@ -692,11 +608,11 @@ test.each([
             ),
           ]
     const children = [account, approval, metadata, reserves, ...heldRows]
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(f.run(children)).toMatchSnapshot(
       "orphan account, approval, metadata, and reserves",
     )
-    expect(f.run([asset(4n + held, 1, 1, 1)])).toEqual([ok])
+    f.expectOk([asset(4n + held, 1, 1, 1)])
     for (const invalid of [
       asset(3n + held, 1, 1, 1),
       asset(4n + held, 2, 1, 1),
@@ -708,9 +624,9 @@ test.each([
         status: "error",
       })
     }
-    expect(f.run([asset(0n, 0, 0, 0, true)])).toEqual([ok])
-    expect(f.run(children.map(remove))).toEqual([ok])
-    expect(f.run([asset(0n, 0, 0, 0)])).toEqual([ok])
+    f.expectOk([asset(0n, 0, 0, 0, true)])
+    f.expectOk(children.map(remove))
+    f.expectOk([asset(0n, 0, 0, 0)])
   },
 )
 
@@ -721,14 +637,16 @@ test.each([
   "scheduler tracks named tasks and live retry slots on %s",
   async (genesis, descriptor, scheduler) => {
     using f = await fixture(genesis, { scheduler })
-    const {
-      query: { Scheduler },
-    } = await getTypedCodecs(descriptor)
+    const { query } = await getTypedCodecs(descriptor)
+    const write = f.rows(query)
+
     const name = `0x${"5a".repeat(32)}` as const
     const agenda = (maybe_id: typeof name | undefined) =>
-      f.row(
-        f.key("Scheduler", "Agenda", 12),
-        Scheduler.Agenda.value.enc([
+      write(
+        "Scheduler",
+        "Agenda",
+        [12],
+        [
           undefined,
           {
             maybe_id,
@@ -740,34 +658,28 @@ test.each([
               value: { type: "Root", value: undefined },
             },
           },
-        ]),
+        ],
       )
     const lookup = (slot: number) =>
-      f.row(
-        f.key("Scheduler", "Lookup", name),
-        Scheduler.Lookup.value.enc([12, slot]),
-      )
+      write("Scheduler", "Lookup", [name], [12, slot])
     const retry = (slot: number, remaining: number) =>
-      f.row(
-        f.key("Scheduler", "Retries", [12, slot]),
-        Scheduler.Retries.value.enc({
-          total_retries: 2,
-          remaining,
-          period: 1,
-        }),
-      )
-    expect(f.run([f.ready])).toEqual([ok])
+      write("Scheduler", "Retries", [[12, slot]], {
+        total_retries: 2,
+        remaining,
+        period: 1,
+      })
+    f.expectOk([f.ready])
     expect(
       f.run([agenda(name), lookup(0), retry(1, 3), retry(0, 1)]),
     ).toMatchSnapshot("stale name and invalid retry rows")
-    expect(f.run([lookup(1), retry(1, 2), remove(retry(0, 1))])).toEqual([ok])
-    expect(f.run([remove(lookup(1))])).toEqual([ok])
-    expect(f.run([agenda(undefined)])).toEqual([ok])
+    f.expectOk([lookup(1), retry(1, 2), remove(retry(0, 1))])
+    f.expectOk([remove(lookup(1))])
+    f.expectOk([agenda(undefined)])
     expect(f.run([remove(agenda(undefined))])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
     })
-    expect(f.run([remove(retry(1, 2))])).toEqual([ok])
+    f.expectOk([remove(retry(1, 2))])
   },
 )
 
@@ -776,9 +688,9 @@ const abcHash =
 
 test("preimage verification hashes the decoded bytes and resolves known-length requests", async () => {
   using f = await fixture(relayGenesis, { preimageIntegrity })
-  const {
-    query: { Preimage },
-  } = await getTypedCodecs(assetHub)
+  const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
+  const { Preimage } = query
   const bytes = (value: string | null, length = 3) =>
     f.row(
       f.key("Preimage", "PreimageFor", [abcHash, length]),
@@ -787,60 +699,51 @@ test("preimage verification hashes the decoded bytes and resolves known-length r
         : Preimage.PreimageFor.value.enc(new TextEncoder().encode(value)),
     )
   const request = (maybe_len: number | undefined) =>
-    f.row(
-      f.key("Preimage", "RequestStatusFor", abcHash),
-      Preimage.RequestStatusFor.value.enc({
-        type: "Requested",
-        value: { maybe_len, count: 1, maybe_ticket: undefined },
-      }),
-    )
-  expect(f.run([f.ready, request(undefined)])).toEqual([ok])
+    write("Preimage", "RequestStatusFor", [abcHash], {
+      type: "Requested",
+      value: { maybe_len, count: 1, maybe_ticket: undefined },
+    })
+  f.expectOk([f.ready, request(undefined)])
   expect(f.run([request(3)])).toMatchSnapshot("requested bytes are absent")
   expect(f.run([bytes("xyz"), bytes("abc", 4)])).toMatchSnapshot(
     "wrong content hash and length",
   )
-  expect(f.run([bytes("abc"), bytes(null, 4)])).toEqual([ok])
+  f.expectOk([bytes("abc"), bytes(null, 4)])
   const before = f.runner.sdk.counters
-  expect(f.run([request(undefined)])).toEqual([ok])
+  f.expectOk([request(undefined)])
   expect(f.runner.sdk.counters.projections - before.projections).toBe(1)
-  expect(f.run([bytes(null)])).toEqual([ok])
+  f.expectOk([bytes(null)])
   expect(f.runner.sdk.counters.prefixScans).toBe(before.prefixScans)
 })
 
 test("whitelist checks positive migrated and unmigrated preimage requests", async () => {
   using f = await fixture(assetHubGenesis, { whitelistPreimageRequests })
-  const {
-    query: { Preimage },
-  } = await getTypedCodecs(assetHub)
+  const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
+
   const call = f.row(
     f.key("Whitelist", "WhitelistedCall", abcHash),
     new Uint8Array(),
   )
   const current = (count: number) =>
-    f.row(
-      f.key("Preimage", "RequestStatusFor", abcHash),
-      Preimage.RequestStatusFor.value.enc({
-        type: "Requested",
-        value: { maybe_len: undefined, count, maybe_ticket: undefined },
-      }),
-    )
-  const unmigrated = f.row(
-    f.key("Preimage", "StatusFor", abcHash),
-    Preimage.StatusFor.value.enc({
+    write("Preimage", "RequestStatusFor", [abcHash], {
       type: "Requested",
-      value: { len: undefined, count: 1, deposit: undefined },
-    }),
-  )
+      value: { maybe_len: undefined, count, maybe_ticket: undefined },
+    })
+  const unmigrated = write("Preimage", "StatusFor", [abcHash], {
+    type: "Requested",
+    value: { len: undefined, count: 1, deposit: undefined },
+  })
   expect(f.run([f.ready, call])).toMatchSnapshot(
     "whitelisted hash with no request",
   )
-  expect(f.run([unmigrated])).toEqual([ok])
-  expect(f.run([remove(unmigrated), current(1)])).toEqual([ok])
+  f.expectOk([unmigrated])
+  f.expectOk([remove(unmigrated), current(1)])
   expect(f.run([current(0)])[0]).toMatchObject({
     kind: "evaluated",
     status: "error",
   })
-  expect(f.run([remove(call)])).toEqual([ok])
+  f.expectOk([remove(call)])
 })
 
 test.each([
@@ -896,14 +799,14 @@ test.each([
             })
       return f.row(f.key(pallet, "Spends", id), encoded)
     }
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(
       f.run([counter(8), spend(4, 11), spend(8, 10), approved]),
     ).toMatchSnapshot(
       "unallocated spend ID without a payout window and orphaned approval",
     )
-    expect(f.run([counter(9), spend(8, 11), proposal])).toEqual([ok])
-    expect(f.run([counter(7), remove(spend(8, 11))])).toEqual([ok])
+    f.expectOk([counter(9), spend(8, 11), proposal])
+    f.expectOk([counter(7), remove(spend(8, 11))])
     expect(f.run([remove(counter(7))])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
@@ -911,112 +814,95 @@ test.each([
   },
 )
 
-test.each([
-  [assetHubGenesis, assetHub],
-  [collectivesGenesis, collectives],
-  [coretimeGenesis, coretime],
-  [peopleGenesis, people],
-] as const)(
-  "parachain messaging checks track segment updates and exact page coverage on %s",
-  async (genesis, descriptor) => {
-    using f = await fixture(genesis, parachainMessaging)
-    const { query } = await getTypedCodecs(descriptor)
-    const { ParachainSystem, XcmpQueue } = query
-    type UsedBandwidth = Parameters<
-      typeof ParachainSystem.AggregatedUnincludedSegment.value.enc
-    >[0]["used_bandwidth"]
-    const useBandwidth = (
-      count: number,
-      bytes: number,
-      para: number,
-    ): UsedBandwidth => ({
-      ump_msg_count: count,
-      ump_total_bytes: bytes,
-      hrmp_outgoing: [[para, { msg_count: count, total_bytes: bytes }]],
+test("parachain messaging tracks segment updates and exact page coverage", async () => {
+  using f = await fixture(assetHubGenesis, parachainMessaging)
+  const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
+  const { ParachainSystem } = query
+  type UsedBandwidth = Parameters<
+    typeof ParachainSystem.AggregatedUnincludedSegment.value.enc
+  >[0]["used_bandwidth"]
+  const useBandwidth = (
+    count: number,
+    bytes: number,
+    para: number,
+  ): UsedBandwidth => ({
+    ump_msg_count: count,
+    ump_total_bytes: bytes,
+    hrmp_outgoing: [[para, { msg_count: count, total_bytes: bytes }]],
+  })
+  const segment = write(
+    "ParachainSystem",
+    "UnincludedSegment",
+    [],
+    [
+      { used_bandwidth: useBandwidth(3, 9, 10) },
+      { used_bandwidth: useBandwidth(1, 2, 10) },
+    ],
+  )
+  const tracker = (bytes: number, para: number) =>
+    write("ParachainSystem", "AggregatedUnincludedSegment", [], {
+      used_bandwidth: useBandwidth(4, bytes, para),
+      hrmp_watermark: 5,
+      consumed_go_ahead_signal: undefined,
     })
-    const segment = f.row(
-      f.key("ParachainSystem", "UnincludedSegment"),
-      ParachainSystem.UnincludedSegment.value.enc([
-        { used_bandwidth: useBandwidth(3, 9, 10) },
-        { used_bandwidth: useBandwidth(1, 2, 10) },
-      ]),
+  const thresholds = (resume_threshold: number) =>
+    write("XcmpQueue", "QueueConfig", [], {
+      resume_threshold,
+      suspend_threshold: 8,
+      drop_threshold: 10,
+    })
+  const channel = (
+    recipient: number,
+    first_index: number,
+    last_index: number,
+  ) => ({
+    recipient,
+    first_index,
+    last_index,
+    state: { type: "Ok", value: undefined } as const,
+    signals_exist: true,
+    flags: 0,
+    queued_bytes: 8,
+  })
+  const status = (...channels: ReturnType<typeof channel>[]) =>
+    write("XcmpQueue", "OutboundXcmpStatus", [], channels)
+  const page = (recipient: number, index: number) =>
+    write(
+      "XcmpQueue",
+      "OutboundXcmpMessages",
+      [recipient, index],
+      new Uint8Array([0]),
     )
-    const tracker = (bytes: number, para: number) =>
-      f.row(
-        f.key("ParachainSystem", "AggregatedUnincludedSegment"),
-        ParachainSystem.AggregatedUnincludedSegment.value.enc({
-          used_bandwidth: useBandwidth(4, bytes, para),
-          hrmp_watermark: 5,
-          consumed_go_ahead_signal: undefined,
-        }),
-      )
-    const thresholds = (resume_threshold: number) =>
-      f.row(
-        f.key("XcmpQueue", "QueueConfig"),
-        XcmpQueue.QueueConfig.value.enc({
-          resume_threshold,
-          suspend_threshold: 8,
-          drop_threshold: 10,
-        }),
-      )
-    const channel = (
-      recipient: number,
-      first_index: number,
-      last_index: number,
-    ) => ({
-      recipient,
-      first_index,
-      last_index,
-      state: { type: "Ok", value: undefined } as const,
-      signals_exist: true,
-      flags: 0,
-      queued_bytes: 8,
-    })
-    const status = (...channels: ReturnType<typeof channel>[]) =>
-      f.row(
-        f.key("XcmpQueue", "OutboundXcmpStatus"),
-        XcmpQueue.OutboundXcmpStatus.value.enc(channels),
-      )
-    const page = (recipient: number, index: number) =>
-      f.row(
-        f.key("XcmpQueue", "OutboundXcmpMessages", recipient, index),
-        XcmpQueue.OutboundXcmpMessages.value.enc(new Uint8Array([0])),
-      )
-    const okResults = Array(3).fill(ok)
-    expect(f.run([f.ready])).toEqual(okResults)
-    expect(
-      f.run([
-        segment,
-        tracker(10, 20),
-        thresholds(8),
-        status(channel(10, 7, 9), channel(10, 9, 7)),
-        page(10, 7),
-        page(10, 9),
-        page(20, 8),
-      ]),
-    ).toMatchSnapshot("invalid counters, thresholds and recipient ranges")
-    const channels = status(channel(10, 7, 9), channel(20, 8, 9))
-    expect(
-      f.run([tracker(11, 10), thresholds(7), channels])[1],
-    ).toMatchSnapshot("matching page count with a gap and an out-of-range page")
-    expect(f.run([page(10, 8), remove(page(10, 9))])).toEqual(okResults)
-    expect(
-      f.run([
-        status(channel(10, 8, 9)),
-        remove(page(10, 7)),
-        remove(page(20, 8)),
-      ]),
-    ).toEqual(okResults)
-    expect(
-      f.run([
-        remove(segment),
-        remove(tracker(11, 10)),
-        remove(status()),
-        remove(page(10, 8)),
-      ]),
-    ).toEqual(okResults)
-  },
-)
+  f.expectOk([f.ready])
+  expect(
+    f.run([
+      segment,
+      tracker(10, 20),
+      thresholds(8),
+      status(channel(10, 7, 9), channel(10, 9, 7)),
+      page(10, 7),
+      page(10, 9),
+      page(20, 8),
+    ]),
+  ).toMatchSnapshot("invalid counters, thresholds and recipient ranges")
+  const channels = status(channel(10, 7, 9), channel(20, 8, 9))
+  expect(f.run([tracker(11, 10), thresholds(7), channels])[1]).toMatchSnapshot(
+    "matching page count with a gap and an out-of-range page",
+  )
+  f.expectOk([page(10, 8), remove(page(10, 9))])
+  f.expectOk([
+    status(channel(10, 8, 9)),
+    remove(page(10, 7)),
+    remove(page(20, 8)),
+  ])
+  f.expectOk([
+    remove(segment),
+    remove(tracker(11, 10)),
+    remove(status()),
+    remove(page(10, 8)),
+  ])
+})
 
 test.each([
   [assetHubGenesis, parachainMessageQueue],
@@ -1081,14 +967,12 @@ test.each([
           heap: new Uint8Array(),
         }),
       )
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(f.run([head])).toMatchSnapshot("head without a ready book")
     const first = book(1, 6, 2, 2, 2)
     const second = book(2, 1, 1)
     const overweight = page(1, 2, 4)
-    expect(
-      f.run([first, second, page(1, 4, 2), overweight, page(2, 4, 1)]),
-    ).toEqual([ok])
+    f.expectOk([first, second, page(1, 4, 2), overweight, page(2, 4, 1)])
     const disconnected = book(3, 0, 3)
     expect(f.run([disconnected])).toMatchSnapshot(
       "reciprocal cycle disconnected from head",
@@ -1101,17 +985,15 @@ test.each([
     expect(
       f.run([second, remove(page(4, 100, 1)), page(1, 2, 3)]),
     ).toMatchSnapshot("remaining overweight messages disagree with book")
-    expect(f.run([overweight])).toEqual([ok])
-    expect(
-      f.run([
-        remove(head),
-        remove(first),
-        remove(second),
-        remove(page(1, 4, 2)),
-        remove(overweight),
-        remove(page(2, 4, 1)),
-      ]),
-    ).toEqual([ok])
+    f.expectOk([overweight])
+    f.expectOk([
+      remove(head),
+      remove(first),
+      remove(second),
+      remove(page(1, 4, 2)),
+      remove(overweight),
+      remove(page(2, 4, 1)),
+    ])
   },
 )
 
@@ -1169,7 +1051,6 @@ test.each([
         value: undefined,
       }),
     )
-    const okResults = Array(3).fill(ok)
     const otherChain = genesis === relayGenesis ? assetHubGenesis : relayGenesis
     const foreignRuntime = { ...f.runtime, genesis: otherChain } as const
     expect(f.run([f.ready], foreignRuntime)[2]?.kind).toBe("unsupported")
@@ -1188,20 +1069,16 @@ test.each([
       migrationId: "xcm-version-migration",
     })
     const max = 2n ** 64n - 1n
-    expect(
-      f.run([
-        counter(max),
-        queryRow(max),
-        remove(supported(4)),
-        remove(notifier),
-        remove(target),
-        supported(5),
-        remove(migration),
-      ]),
-    ).toEqual(okResults)
-    expect(
-      f.run([remove(queryRow(max)), counter(4n), remove(trap(1))]),
-    ).toEqual(okResults)
+    f.expectOk([
+      counter(max),
+      queryRow(max),
+      remove(supported(4)),
+      remove(notifier),
+      remove(target),
+      supported(5),
+      remove(migration),
+    ])
+    f.expectOk([remove(queryRow(max)), counter(4n), remove(trap(1))])
   },
 )
 
@@ -1211,36 +1088,30 @@ test("XCM aliases and bridge fees enforce the reviewed parachain runtime bounds"
     xcmBridgeFeeFactor,
   })
   const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
   const here = {
     type: "V5",
     value: { parents: 0, interior: { type: "Here", value: undefined } },
   } as const
   const aliases = (count: number) =>
-    f.row(
-      f.key("PolkadotXcm", "AuthorizedAliases", here),
-      query.PolkadotXcm.AuthorizedAliases.value.enc({
-        aliasers: Array.from({ length: count }, (_, parents) => ({
-          location: { ...here, value: { ...here.value, parents } },
-          expiry: undefined,
-        })),
-        ticket: 0n,
-      }),
-    )
+    write("PolkadotXcm", "AuthorizedAliases", [here], {
+      aliasers: Array.from({ length: count }, (_, parents) => ({
+        location: { ...here, value: { ...here.value, parents } },
+        expiry: undefined,
+      })),
+      ticket: 0n,
+    })
   const fee = (delivery_fee_factor: bigint) =>
-    f.row(
-      f.key("ToKusamaXcmRouter", "Bridge"),
-      query.ToKusamaXcmRouter.Bridge.value.enc({
-        delivery_fee_factor,
-        is_congested: false,
-      }),
-    )
+    write("ToKusamaXcmRouter", "Bridge", [], {
+      delivery_fee_factor,
+      is_congested: false,
+    })
   const minimum = 10n ** 18n
-  const okResults = Array(2).fill(ok)
-  expect(f.run([f.ready])).toEqual(okResults)
+  f.expectOk([f.ready])
   expect(f.run([aliases(11), fee(minimum - 1n)])).toMatchSnapshot(
     "above the alias bound and below the bridge fee minimum",
   )
-  expect(f.run([aliases(10), fee(minimum)])).toEqual(okResults)
+  f.expectOk([aliases(10), fee(minimum)])
 })
 
 test.each([
@@ -1307,13 +1178,11 @@ test.each([
     ).toMatchSnapshot(
       "out of range ID, unknown track, invalid deadline and missing referenced poll",
     )
-    expect(f.run([count(2), ongoing(knownTrack, 3), completed(0)])).toEqual([
-      ok,
-    ])
+    f.expectOk([count(2), ongoing(knownTrack, 3), completed(0)])
     expect(f.run([remove(completed(0)), completed(2)])[0]).toMatchSnapshot(
       "unchanged count cannot hide a missing ID",
     )
-    expect(f.run([completed(0), remove(completed(2))])).toEqual([ok])
+    f.expectOk([completed(0), remove(completed(2))])
   },
 )
 
@@ -1322,6 +1191,7 @@ test.each(runtimes)(
   async ({ genesis, descriptor }) => {
     using f = await fixture(genesis, proxyAndMultisig)
     const { query } = await getTypedCodecs(descriptor)
+    const write = f.rows(query)
     const a = f.address(1)
     const b = f.address(2)
     const c = f.address(3)
@@ -1335,31 +1205,23 @@ test.each(runtimes)(
       delay,
     })
     const proxies = (...grants: ReturnType<typeof grant>[]) =>
-      f.row(
-        f.key("Proxy", "Proxies", a),
-        query.Proxy.Proxies.value.enc([grants, 4n]),
-      )
-    const announcement = f.row(
-      f.key("Proxy", "Announcements", a),
-      query.Proxy.Announcements.value.enc([
-        [{ real: b, call_hash: relayGenesis, height: 7 }],
-        5n,
-      ]),
+      write("Proxy", "Proxies", [a], [grants, 4n])
+    const announcement = write(
+      "Proxy",
+      "Announcements",
+      [a],
+      [[{ real: b, call_hash: relayGenesis, height: 7 }], 5n],
     )
     const multisig = (hash: Hex, approvals: string[]) =>
-      f.row(
-        f.key("Multisig", "Multisigs", c, hash),
-        query.Multisig.Multisigs.value.enc({
-          when: { height: 2, index: 1 },
-          deposit: 5n,
-          depositor: b,
-          approvals,
-        }),
-      )
+      write("Multisig", "Multisigs", [c, hash], {
+        when: { height: 2, index: 1 },
+        deposit: 5n,
+        depositor: b,
+        approvals,
+      })
     const reserve = (id: number, reserved: bigint) =>
       f.account(id, [1, 0, 0, { reserved }])
-    const okResults = Array(2).fill(ok)
-    expect(f.run([f.ready])).toEqual(okResults)
+    f.expectOk([f.ready])
     expect(
       f.run([
         proxies(
@@ -1376,32 +1238,29 @@ test.each(runtimes)(
     ).toMatchSnapshot(
       "wrong ordering, missing approvals and combined deposits above reserves",
     )
-    expect(
-      f.run([
-        proxies(
-          grant(b, "NonTransfer"),
-          grant(b, "NonTransfer", 1),
-          grant(b, "CancelProxy"),
-        ),
-        reserve(1, 9n),
-        multisig(relayGenesis, [a, b, c]),
-        reserve(2, 10n),
-      ]),
-    ).toEqual(okResults)
-    expect(
-      f.run([
-        remove(announcement),
-        reserve(1, 4n),
-        remove(multisig(relayGenesis, [])),
-        reserve(2, 5n),
-      ]),
-    ).toEqual(okResults)
+    f.expectOk([
+      proxies(
+        grant(b, "NonTransfer"),
+        grant(b, "NonTransfer", 1),
+        grant(b, "CancelProxy"),
+      ),
+      reserve(1, 9n),
+      multisig(relayGenesis, [a, b, c]),
+      reserve(2, 10n),
+    ])
+    f.expectOk([
+      remove(announcement),
+      reserve(1, 4n),
+      remove(multisig(relayGenesis, [])),
+      reserve(2, 5n),
+    ])
   },
 )
 
 test("Aura slots and collator deposits agree with timestamp and balances", async () => {
   using f = await fixture(assetHubGenesis, blockProduction)
   const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
   const duration = new StorageCodecs().constant(
     f.runtime.installed,
     "Aura",
@@ -1412,151 +1271,130 @@ test("Aura slots and collator deposits agree with timestamp and balances", async
       return value
     },
   )
-  const stamp = (ms: bigint) =>
-    f.row(f.key("Timestamp", "Now"), query.Timestamp.Now.value.enc(ms))
-  const slot = (value: bigint) =>
-    f.row(f.key("Aura", "CurrentSlot"), query.Aura.CurrentSlot.value.enc(value))
-  const candidate = f.row(
-    f.key("CollatorSelection", "CandidateList"),
-    query.CollatorSelection.CandidateList.value.enc([
-      { who: f.address(1), deposit: 7n },
-    ]),
+  const stamp = (ms: bigint) => write("Timestamp", "Now", [], ms)
+  const slot = (value: bigint) => write("Aura", "CurrentSlot", [], value)
+  const candidate = write(
+    "CollatorSelection",
+    "CandidateList",
+    [],
+    [{ who: f.address(1), deposit: 7n }],
   )
   const reserve = (reserved: bigint) => f.account(1, [1, 0, 0, { reserved }])
-  const okResults = Array(2).fill(ok)
-  expect(f.run([f.ready, slot(1n)])).toEqual(okResults)
+  f.expectOk([f.ready, slot(1n)])
   expect(
     f.run([stamp(2n * duration + 1n), candidate, reserve(6n)]),
   ).toMatchSnapshot("mismatched slot and reservation")
-  expect(f.run([slot(2n), reserve(7n)])).toEqual(okResults)
+  f.expectOk([slot(2n), reserve(7n)])
   expect(f.run([f.account(1, null)])[1]).toMatchSnapshot(
     "candidate account removed",
   )
-  expect(f.run([remove(candidate)])).toEqual(okResults)
+  f.expectOk([remove(candidate)])
 })
 
-test.each([assetHubGenesis, peopleGenesis] as const)(
-  "parachain Session defers mixed key layouts and then checks both key types on %s",
-  async (genesis) => {
-    using f = await fixture(genesis, {
-      parachainSessionKeys,
-      queuedValidatorIds: parachainConsensus.queuedValidatorIds,
-    })
-    const decoded = decAnyMetadata(f.runtime.installed.metadata)
-    if (decoded.metadata.tag !== "v14")
-      throw new Error("Expected session fixture metadata v14")
-    const model = decoded.metadata.value
-    const session = model.pallets.find(({ name }) => name === "Session")
-    const nextKeys = session?.storage?.items.find(
-      ({ name }) => name === "NextKeys",
-    )?.type
-    const fields =
-      nextKeys?.tag === "map"
-        ? model.lookup[nextKeys.value.value]?.def
-        : undefined
-    if (fields?.tag !== "composite" || !fields.value[0])
-      throw new Error("Missing session-key fixture fields")
-    fields.value.push({ ...fields.value[0], name: "authority_discovery" })
-    const upgraded = metadata.enc(decoded)
-    const installed = {
-      ...f.runtime.installed,
-      specVersion: 2007001,
-      metadata: upgraded,
-      metadataHash: toHex(Blake2256(upgraded)),
-      codeHash: genesis,
-    } as const
-    const runtime = { ...f.runtime, installed, execution: f.runtime.installed }
-    const { query } = await getTypedCodecs(assetHub)
-    const account = f.address(1)
-    const other = f.address(2)
-    const aura = fromHex(relayGenesis)
-    const discovery = fromHex(assetHubGenesis)
-    const owner = (type: string, key: Uint8Array, who = account) =>
-      f.row(
-        f.key("Session", "KeyOwner", [toHex(Buffer.from(type)), key]),
-        query.Session.KeyOwner.value.enc(who),
-      )
-    const bundle = (raw: Uint8Array) =>
-      f.row(f.key("Session", "NextKeys", account), raw)
-    const queued = (raw: Uint8Array) =>
-      f.row(f.key("Session", "QueuedKeys"), raw)
-    const extended = Buffer.concat([aura, discovery])
-    const pair = Buffer.concat([AccountId(0).enc(account), extended])
-    const upgradedMarker = f.row(
-      f.key("System", "LastRuntimeUpgrade"),
-      query.System.LastRuntimeUpgrade.value.enc({
-        spec_name: installed.specName,
-        spec_version: installed.specVersion,
-      }),
-    )
+test("parachain Session defers mixed key layouts and then checks both key types", async () => {
+  using f = await fixture(assetHubGenesis, {
+    parachainSessionKeys,
+    queuedValidatorIds: parachainConsensus.queuedValidatorIds,
+  })
+  const decoded = decAnyMetadata(f.runtime.installed.metadata)
+  if (decoded.metadata.tag !== "v14")
+    throw new Error("Expected session fixture metadata v14")
+  const model = decoded.metadata.value
+  const session = model.pallets.find(({ name }) => name === "Session")
+  const nextKeys = session?.storage?.items.find(
+    ({ name }) => name === "NextKeys",
+  )?.type
+  const fields =
+    nextKeys?.tag === "map"
+      ? model.lookup[nextKeys.value.value]?.def
+      : undefined
+  if (fields?.tag !== "composite" || !fields.value[0])
+    throw new Error("Missing session-key fixture fields")
+  fields.value.push({ ...fields.value[0], name: "authority_discovery" })
+  const upgraded = metadata.enc(decoded)
+  const installed = {
+    ...f.runtime.installed,
+    specVersion: 2007001,
+    metadata: upgraded,
+    metadataHash: toHex(Blake2256(upgraded)),
+    codeHash: assetHubGenesis,
+  } as const
+  const runtime = { ...f.runtime, installed, execution: f.runtime.installed }
+  const { query } = await getTypedCodecs(assetHub)
+  const write = f.rows(query)
+  const account = f.address(1)
+  const other = f.address(2)
+  const aura = fromHex(relayGenesis)
+  const discovery = fromHex(assetHubGenesis)
+  const owner = (type: string, key: Uint8Array, who = account) =>
+    write("Session", "KeyOwner", [[toHex(Buffer.from(type)), key]], who)
+  const bundle = (raw: Uint8Array) =>
+    f.row(f.key("Session", "NextKeys", account), raw)
+  const queued = (raw: Uint8Array) => f.row(f.key("Session", "QueuedKeys"), raw)
+  const extended = Buffer.concat([aura, discovery])
+  const pair = Buffer.concat([AccountId(0).enc(account), extended])
+  const upgradedMarker = write("System", "LastRuntimeUpgrade", [], {
+    spec_name: installed.specName,
+    spec_version: installed.specVersion,
+  })
 
-    const legacyOwner = owner("aura", aura)
-    const staleOwner = owner("xxxx", aura)
-    expect(f.run([f.ready, bundle(aura)])).toMatchSnapshot(
-      "legacy bundle without owners",
-    )
-    expect(f.run([owner("aura", aura, other), staleOwner])).toMatchSnapshot(
-      "wrong legacy owner and unregistered key type",
-    )
-    expect(
-      f.run([
-        legacyOwner,
-        remove(staleOwner),
-        queued(query.Session.QueuedKeys.value.enc([[account, relayGenesis]])),
-      ]),
-    ).toEqual([ok, ok])
-    expect(f.run([], runtime)).toMatchObject([
-      { kind: "deferred" },
-      { kind: "deferred" },
-    ])
-    const upgradedRows = [
-      bundle(extended),
-      owner("audi", discovery),
-      queued(Buffer.concat([Uint8Array.of(4), pair])),
-    ]
-    expect(f.run([upgradedMarker, ...upgradedRows], runtime)).toEqual([ok, ok])
-    expect(
-      f.run(
-        [
-          owner("audi", discovery, other),
-          queued(Buffer.concat([Uint8Array.of(8), pair, pair])),
-        ],
-        runtime,
-      ),
-    ).toMatchObject([{ status: "error" }, { status: "error" }])
-    expect(f.run([...upgradedRows, legacyOwner].map(remove), runtime)).toEqual([
-      ok,
-      ok,
-    ])
-  },
-)
+  const legacyOwner = owner("aura", aura)
+  const staleOwner = owner("xxxx", aura)
+  expect(f.run([f.ready, bundle(aura)])).toMatchSnapshot(
+    "legacy bundle without owners",
+  )
+  expect(f.run([owner("aura", aura, other), staleOwner])).toMatchSnapshot(
+    "wrong legacy owner and unregistered key type",
+  )
+  f.expectOk([
+    legacyOwner,
+    remove(staleOwner),
+    queued(query.Session.QueuedKeys.value.enc([[account, relayGenesis]])),
+  ])
+  expect(f.run([], runtime)).toMatchObject([
+    { kind: "deferred" },
+    { kind: "deferred" },
+  ])
+  const upgradedRows = [
+    bundle(extended),
+    owner("audi", discovery),
+    queued(Buffer.concat([Uint8Array.of(4), pair])),
+  ]
+  f.expectOk([upgradedMarker, ...upgradedRows], runtime)
+  expect(
+    f.run(
+      [
+        owner("audi", discovery, other),
+        queued(Buffer.concat([Uint8Array.of(8), pair, pair])),
+      ],
+      runtime,
+    ),
+  ).toMatchObject([{ status: "error" }, { status: "error" }])
+  f.expectOk([...upgradedRows, legacyOwner].map(remove), runtime)
+})
 
 test("relay Session key index matches exact key types and bytes", async () => {
   using f = await fixture(relayGenesis, { relaySessionKeys })
-  const {
-    query: { Session },
-  } = await getTypedCodecs(relay)
+  const { query } = await getTypedCodecs(relay)
+  const write = f.rows(query)
+
   const validator = f.address(1)
   const other = f.address(2)
   const beefy = `0x${"22".repeat(33)}` as const
-  const bundle = f.row(
-    f.key("Session", "NextKeys", validator),
-    Session.NextKeys.value.enc({
-      grandpa: relayGenesis,
-      babe: relayGenesis,
-      para_validator: relayGenesis,
-      para_assignment: relayGenesis,
-      authority_discovery: relayGenesis,
-      beefy,
-    }),
-  )
+  const bundle = write("Session", "NextKeys", [validator], {
+    grandpa: relayGenesis,
+    babe: relayGenesis,
+    para_validator: relayGenesis,
+    para_assignment: relayGenesis,
+    authority_discovery: relayGenesis,
+    beefy,
+  })
   const owner = (type: string, key: Hex, account = validator) =>
-    f.row(
-      f.key("Session", "KeyOwner", [
-        toHex(Buffer.from(type)),
-        Uint8Array.fromHex(key.slice(2)),
-      ]),
-      Session.KeyOwner.value.enc(account),
+    write(
+      "Session",
+      "KeyOwner",
+      [[toHex(Buffer.from(type)), Uint8Array.fromHex(key.slice(2))]],
+      account,
     )
   const expected = [
     ...["gran", "babe", "para", "asgn", "audi"].map((type) =>
@@ -1567,10 +1405,10 @@ test("relay Session key index matches exact key types and bytes", async () => {
   const wrong = owner("beef", beefy, other)
   const stale = owner("xxxx", relayGenesis)
   expect(f.run([f.ready, bundle])).toMatchSnapshot("bundle with no owners")
-  expect(f.run(expected)).toEqual([ok])
+  f.expectOk(expected)
   expect(f.run([wrong, stale])).toMatchSnapshot(
     "wrong validator and unregistered key type",
   )
-  expect(f.run([...expected, remove(stale)])).toEqual([ok])
-  expect(f.run([remove(bundle), ...expected.map(remove)])).toEqual([ok])
+  f.expectOk([...expected, remove(stale)])
+  f.expectOk([remove(bundle), ...expected.map(remove)])
 })

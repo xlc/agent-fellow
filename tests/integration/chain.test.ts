@@ -20,6 +20,7 @@ import {
   type DurableFrame,
   encodeFrame,
   type MonitorFrame,
+  PROTOCOL_VERSION,
   readMonitorFrames,
 } from "../../src/core/protocol.ts"
 import { startService } from "../../src/core/service.ts"
@@ -788,7 +789,10 @@ test("a stalled monitor pipe preserves fork evidence, advances finality and repl
   const chain = cfg.chains[0]
   if (!chain) throw new Error("Missing fixture chain")
   const config = monitorConfig(cfg, chain)
-  const identity = { version: 1, genesis: node.base.hash } as const
+  const identity = {
+    version: PROTOCOL_VERSION,
+    genesis: node.base.hash,
+  } as const
   const log = Bun.file(join(directory, "monitor.log"))
   function launch() {
     const child = spawn(

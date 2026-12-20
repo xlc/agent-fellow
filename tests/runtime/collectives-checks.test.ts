@@ -27,11 +27,13 @@ import type { RuntimeContext } from "../../src/invariants/definition.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
-import { fixture, ok, remove } from "./polkadot-fixture.ts"
+import { fixture, remove } from "./polkadot-fixture.ts"
+
+const { query, tx } = await getTypedCodecs(collectives)
 
 test("referendum alarms address their own instance and ID across rescheduling", async () => {
   using f = await fixture(collectivesGenesis, { referendaSchedulerAlarms })
-  const { query, tx } = await getTypedCodecs(collectives)
+  const write = f.rows(query)
   const fellowship = "FellowshipReferenda"
   const ambassador = "AmbassadorReferenda"
   const root = {
@@ -83,19 +85,13 @@ test("referendum alarms address their own instance and ID across rescheduling", 
   const agenda = (
     height: number,
     ...tasks: (ReturnType<typeof scheduled> | undefined)[]
-  ) =>
-    f.row(
-      f.key("Scheduler", "Agenda", height),
-      query.Scheduler.Agenda.value.enc(tasks),
-    )
-  expect(
-    f.run([
-      f.ready,
-      indexed(fellowship, 10, 0),
-      indexed(ambassador, 10, 1),
-      agenda(10, scheduled(fellowship, 7), scheduled(ambassador, 7)),
-    ]),
-  ).toEqual([ok])
+  ) => write("Scheduler", "Agenda", [height], tasks)
+  f.expectOk([
+    f.ready,
+    indexed(fellowship, 10, 0),
+    indexed(ambassador, 10, 1),
+    agenda(10, scheduled(fellowship, 7), scheduled(ambassador, 7)),
+  ])
   expect(
     f.run([
       agenda(10, scheduled(fellowship, 7, signed), scheduled(ambassador, 7)),
@@ -120,13 +116,11 @@ test("referendum alarms address their own instance and ID across rescheduling", 
       },
     },
   ])
-  expect(
-    f.run([
-      agenda(10, undefined, scheduled(ambassador, 7)),
-      indexed(fellowship, 11, 0),
-      agenda(11, scheduled(fellowship, 7)),
-    ]),
-  ).toEqual([ok])
+  f.expectOk([
+    agenda(10, undefined, scheduled(ambassador, 7)),
+    indexed(fellowship, 11, 0),
+    agenda(11, scheduled(fellowship, 7)),
+  ])
   const completed = f.row(
     f.key(ambassador, "ReferendumInfoFor", 7),
     query.AmbassadorReferenda.ReferendumInfoFor.value.enc({
@@ -134,7 +128,7 @@ test("referendum alarms address their own instance and ID across rescheduling", 
       value: 10,
     }),
   )
-  expect(f.run([completed, remove(agenda(10))])).toEqual([ok])
+  f.expectOk([completed, remove(agenda(10))])
   expect(f.run([remove(agenda(11))])).toMatchObject([
     { status: "error", details: { count: 1 } },
   ])
@@ -144,12 +138,9 @@ test("Collectives Scheduler fingerprints the reviewed stale lookups and notices 
   const schedulerIntegrity = collectivesChecks.schedulerIntegrity
   if (!schedulerIntegrity) throw new Error("Missing Scheduler invariant")
   using f = await fixture(collectivesGenesis, { schedulerIntegrity })
-  const { query } = await getTypedCodecs(collectives)
+  const write = f.rows(query)
   const lookup = (name: Hex, at: number) =>
-    f.row(
-      f.key("Scheduler", "Lookup", name),
-      query.Scheduler.Lookup.value.enc([at, 0]),
-    )
+    write("Scheduler", "Lookup", [name], [at, 0])
   const first = lookup(
     "0xe492436ec0a0e5c41512d77b22bffad5c121081ad7ac6e51f751b867fc8c3181",
     5_837_435,
@@ -172,20 +163,22 @@ test("Collectives Scheduler fingerprints the reviewed stale lookups and notices 
   expect(f.run([remove(changed), second])[0]).toMatchObject({
     fingerprint: baseline,
   })
-  const occupiedAgenda = f.row(
-    f.key("Scheduler", "Agenda", 5_837_435),
-    query.Scheduler.Agenda.value.enc([
+  const occupiedAgenda = write(
+    "Scheduler",
+    "Agenda",
+    [5_837_435],
+    [
       {
         priority: 0,
         call: { type: "Inline", value: new Uint8Array() },
         origin: { type: "system", value: { type: "Root", value: undefined } },
       },
-    ]),
+    ],
   )
   const occupied = f.run([occupiedAgenda])[0]
   expect(occupied).toMatchObject({ kind: "evaluated", status: "error" })
   expect(occupied).not.toHaveProperty("fingerprint")
-  expect(f.run([remove(first), remove(second)])).toEqual([ok])
+  f.expectOk([remove(first), remove(second)])
 })
 
 test.each([
@@ -196,7 +189,6 @@ test.each([
   "collective rank counts and both index directions agree for %s",
   async (pallet, ranked) => {
     using f = await fixture(collectivesGenesis, { ranked })
-    const { query } = await getTypedCodecs(collectives)
     const first = f.address(1)
     const second = f.address(2)
     const row = (entry: string, value: Uint8Array | null, ...args: unknown[]) =>
@@ -213,7 +205,7 @@ test.each([
       row("IdToIndex", query[pallet].IdToIndex.value.enc(slot), rank, account),
       row("IndexToId", query[pallet].IndexToId.value.enc(account), rank, slot),
     ]
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(
       f.run([
         member(first, 2),
@@ -222,15 +214,13 @@ test.each([
         ...index(0, 1, first),
       ]),
     ).toMatchSnapshot("unindexed member and absent cumulative rank counts")
-    expect(
-      f.run([
-        count(1, 1),
-        count(2, 1),
-        ...index(0, 0, second),
-        ...index(1, 0, first),
-        ...index(2, 0, first),
-      ]),
-    ).toEqual([ok])
+    f.expectOk([
+      count(1, 1),
+      count(2, 1),
+      ...index(0, 0, second),
+      ...index(1, 0, first),
+      ...index(2, 0, first),
+    ])
     expect(f.run([count(0, 1), ...index(1, 1, second)])).toMatchSnapshot(
       "incorrect count and index above member rank",
     )
@@ -238,10 +228,10 @@ test.each([
       ...row,
       value: null,
     }))
-    expect(f.run([count(0, 2), ...removed])).toEqual([ok])
+    f.expectOk([count(0, 2), ...removed])
     const reduced = index(2, 0, first).map(remove)
-    expect(f.run([member(first, 1), count(2, 0), ...reduced])).toEqual([ok])
-    expect(f.run([count(2, null)])).toEqual([ok])
+    f.expectOk([member(first, 1), count(2, 0), ...reduced])
+    f.expectOk([count(2, null)])
   },
 )
 
@@ -252,26 +242,17 @@ test.each([
   "core members reconcile evidence and block clocks in %s",
   async (pallet, check) => {
     using f = await fixture(collectivesGenesis, { check })
-    const { query } = await getTypedCodecs(collectives)
+    const write = f.rows(query)
     const id = f.address(1)
-    const localHeight = f.row(
-      f.key("System", "Number"),
-      query.System.Number.value.enc(500),
-    )
+    const localHeight = write("System", "Number", [], 500)
     const height = (number: number) =>
-      f.row(
-        f.key("ParachainSystem", "LastRelayChainBlockNumber"),
-        query.ParachainSystem.LastRelayChainBlockNumber.value.enc(number),
-      )
-    const validation = f.row(
-      f.key("ParachainSystem", "ValidationData"),
-      query.ParachainSystem.ValidationData.value.enc({
-        parent_head: new Uint8Array(),
-        relay_parent_number: 11,
-        relay_parent_storage_root: relayGenesis,
-        max_pov_size: 0,
-      }),
-    )
+      write("ParachainSystem", "LastRelayChainBlockNumber", [], number)
+    const validation = write("ParachainSystem", "ValidationData", [], {
+      parent_head: new Uint8Array(),
+      relay_parent_number: 11,
+      relay_parent_storage_root: relayGenesis,
+      max_pov_size: 0,
+    })
     const member = (last_proof: number, last_promotion: number) =>
       f.row(
         f.key(pallet, "Member", id),
@@ -295,13 +276,13 @@ test.each([
       "promotion after the current block",
     )
     const { projections } = f.runner.sdk.counters
-    expect(f.run([validation])).toEqual([ok])
+    f.expectOk([validation])
     expect(f.runner.sdk.counters.projections).toBe(projections)
     expect(f.run([member(12, 10)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
     })
-    expect(f.run([remove(member(0, 0)), remove(evidence)])).toEqual([ok])
+    f.expectOk([remove(member(0, 0)), remove(evidence)])
   },
 )
 
@@ -313,14 +294,13 @@ test.each([
   "salary checks claimant cycles and the payout budget in %s",
   async (pallet, check) => {
     using f = await fixture(collectivesGenesis, { check })
-    const { query } = await getTypedCodecs(collectives)
+    const write = f.rows(query)
     const registration = new StorageCodecs().u32Constant(
       f.runtime.installed,
       pallet,
       "RegistrationPeriod",
     )
-    const height = (number: number) =>
-      f.row(f.key("System", "Number"), query.System.Number.value.enc(number))
+    const height = (number: number) => write("System", "Number", [], number)
     const claimant = (last_active: number) =>
       f.row(
         f.key(pallet, "Claimant", f.address(1)),
@@ -344,25 +324,25 @@ test.each([
         }),
       )
     const payout = 100 + registration
-    expect(f.run([f.ready])).toEqual([ok])
+    f.expectOk([f.ready])
     expect(f.run([claimant(1)])).toMatchSnapshot(
       "registered claimant without cycle",
     )
-    expect(f.run([height(payout - 1), cycle(5n, 5n)])).toEqual([ok])
+    f.expectOk([height(payout - 1), cycle(5n, 5n)])
     const { projections } = f.runner.sdk.counters
     const overBudget = f.run([height(payout)])
     expect(overBudget).toMatchSnapshot(
       "unregistered payouts above the remaining budget",
     )
     expect(f.runner.sdk.counters.projections).toBe(projections)
-    expect(f.run([cycle(5n, 4n)])).toEqual([ok])
+    f.expectOk([cycle(5n, 4n)])
     expect(f.run([cycle(10n, 1n)])).toEqual(overBudget)
-    expect(f.run([cycle(10n, 0n)])).toEqual([ok])
+    f.expectOk([cycle(10n, 0n)])
     expect(f.run([claimant(2)])[0]).toMatchObject({
       kind: "evaluated",
       status: "error",
     })
-    expect(f.run([remove(claimant(2))])).toEqual([ok])
+    f.expectOk([remove(claimant(2))])
   },
 )
 
@@ -383,7 +363,6 @@ test.each([
   "votes in %s resolve to the correct referendum instance",
   async (collective, referenda, other, check) => {
     using f = await fixture(collectivesGenesis, { check })
-    const { query } = await getTypedCodecs(collectives)
     const poll = (pallet: typeof referenda) =>
       f.row(
         f.key(pallet, "ReferendumInfoFor", 2),
@@ -396,8 +375,8 @@ test.each([
     expect(f.run([f.ready, poll(other), vote])).toMatchSnapshot(
       "referendum only exists in another instance",
     )
-    expect(f.run([poll(referenda)])).toEqual([ok])
-    expect(f.run([remove(poll(referenda)), remove(vote)])).toEqual([ok])
+    f.expectOk([poll(referenda)])
+    f.expectOk([remove(poll(referenda)), remove(vote)])
   },
 )
 
@@ -494,18 +473,17 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
   using f = await fixture(collectivesGenesis, {
     nativeReserveObligationsCovered,
   })
-  const { query } = await getTypedCodecs(collectives)
+  const write = f.rows(query)
   const who = f.address(1)
   const reserved = (amount: bigint) =>
     f.account(1, [1, 0, 0, { reserved: amount }])
   const candidates = (deposit: bigint) =>
-    f.row(
-      f.key("CollatorSelection", "CandidateList"),
-      query.CollatorSelection.CandidateList.value.enc([{ who, deposit }]),
-    )
-  const proxy = f.row(
-    f.key("Proxy", "Proxies", who),
-    query.Proxy.Proxies.value.enc([
+    write("CollatorSelection", "CandidateList", [], [{ who, deposit }])
+  const proxy = write(
+    "Proxy",
+    "Proxies",
+    [who],
+    [
       [
         {
           delegate: f.address(2),
@@ -514,9 +492,9 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
         },
       ],
       25n,
-    ]),
+    ],
   )
-  expect(f.run([f.ready, reserved(100n), proxy, candidates(75n)])).toEqual([ok])
+  f.expectOk([f.ready, reserved(100n), proxy, candidates(75n)])
   const scans = f.runner.sdk.counters.prefixScans
   expect(f.run([candidates(76n)])).toMatchObject([
     {
@@ -530,10 +508,10 @@ test("Collectives candidate and proxy deposits share the payer's native reserves
       },
     },
   ])
-  expect(f.run([reserved(25n), remove(candidates(76n))])).toEqual([ok])
+  f.expectOk([reserved(25n), remove(candidates(76n))])
   expect(f.run([remove(proxy), candidates(26n)])).toMatchObject([
     { status: "error", details: { jointOnly: 0 } },
   ])
-  expect(f.run([reserved(26n)])).toEqual([ok])
+  f.expectOk([reserved(26n)])
   expect(f.runner.sdk.counters.prefixScans).toBe(scans)
 })

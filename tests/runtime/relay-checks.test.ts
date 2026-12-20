@@ -25,45 +25,38 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { toHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
-import { fixture, ok, remove } from "./polkadot-fixture.ts"
+import { fixture, remove } from "./polkadot-fixture.ts"
 
-async function sessionRows(f: Awaited<ReturnType<typeof fixture>>) {
-  const { query } = await getTypedCodecs(relay)
+const { query } = await getTypedCodecs(relay)
+
+function sessionRows(f: Awaited<ReturnType<typeof fixture>>) {
+  const write = f.rows(query)
   const current = (index: number) =>
-    f.row(
-      f.key("ParasShared", "CurrentSessionIndex"),
-      query.ParasShared.CurrentSessionIndex.value.enc(index),
-    )
+    write("ParasShared", "CurrentSessionIndex", [], index)
   const live = (groups: number[][]) =>
-    f.row(
-      f.key("ParaScheduler", "ValidatorGroups"),
-      query.ParaScheduler.ValidatorGroups.value.enc(groups),
-    )
+    write("ParaScheduler", "ValidatorGroups", [], groups)
   const stored = (index: number, groups: number[][]) =>
-    f.row(
-      f.key("ParaSessionInfo", "Sessions", index),
-      query.ParaSessionInfo.Sessions.value.enc({
-        active_validator_indices: [0, 1, 2, 3],
-        random_seed: relayGenesis,
-        dispute_period: 6,
-        validators: [],
-        discovery_keys: [],
-        assignment_keys: [],
-        validator_groups: groups,
-        n_cores: groups.length,
-        zeroth_delay_tranche_width: 0,
-        relay_vrf_modulo_samples: 0,
-        n_delay_tranches: 0,
-        no_show_slots: 0,
-        needed_approvals: 0,
-      }),
-    )
+    write("ParaSessionInfo", "Sessions", [index], {
+      active_validator_indices: [0, 1, 2, 3],
+      random_seed: relayGenesis,
+      dispute_period: 6,
+      validators: [],
+      discovery_keys: [],
+      assignment_keys: [],
+      validator_groups: groups,
+      n_cores: groups.length,
+      zeroth_delay_tranche_width: 0,
+      relay_vrf_modulo_samples: 0,
+      n_delay_tranches: 0,
+      no_show_slots: 0,
+      needed_approvals: 0,
+    })
   return { current, live, stored }
 }
 
 test("Relay Scheduler groups match the current parachain session through rotation", async () => {
   using f = await fixture(relayGenesis, { paraSessionValidatorGroups })
-  const { current, live, stored } = await sessionRows(f)
+  const { current, live, stored } = sessionRows(f)
   const first = [
     [0, 1],
     [2, 3],
@@ -72,8 +65,8 @@ test("Relay Scheduler groups match the current parachain session through rotatio
     [2, 3],
     [0, 1],
   ]
-  expect(f.run([f.ready])).toEqual([ok])
-  expect(f.run([current(8), live(first), stored(8, first)])).toEqual([ok])
+  f.expectOk([f.ready])
+  f.expectOk([current(8), live(first), stored(8, first)])
   const scans = f.runner.sdk.counters.prefixScans
   expect(f.run([live(second)])).toMatchObject([
     {
@@ -81,8 +74,8 @@ test("Relay Scheduler groups match the current parachain session through rotatio
       details: { session: 8, liveGroups: 2, retainedGroups: 2 },
     },
   ])
-  expect(f.run([current(9), stored(9, second)])).toEqual([ok])
-  expect(f.run([remove(stored(8, first))])).toEqual([ok])
+  f.expectOk([current(9), stored(9, second)])
+  f.expectOk([remove(stored(8, first))])
   expect(f.run([remove(stored(9, second))])).toMatchObject([
     {
       status: "error",
@@ -113,7 +106,7 @@ test("relay reserve backing retains a registrar deposit until its pending refund
       codeHash: assetHubGenesis,
     },
   } as const
-  const { query } = await getTypedCodecs(relay)
+  const write = f.rows(query)
   const account = f.address(1)
   const para = 2001
   const deposit = query.Registrar.Paras.value.enc({
@@ -130,9 +123,11 @@ test("relay reserve backing retains a registrar deposit until its pending refund
   )
   const reserved = (amount: bigint) =>
     f.account(1, [1, 0, 0, { reserved: amount }])
-  const proxy = f.row(
-    f.key("Proxy", "Proxies", account),
-    query.Proxy.Proxies.value.enc([
+  const proxy = write(
+    "Proxy",
+    "Proxies",
+    [account],
+    [
       [
         {
           delegate: f.address(2),
@@ -141,11 +136,11 @@ test("relay reserve backing retains a registrar deposit until its pending refund
         },
       ],
       40n,
-    ]),
+    ],
   )
 
-  expect(f.run([f.ready, reserved(70n), proxy, active], runtime)).toEqual([ok])
-  expect(f.run([remove(active), pending], runtime)).toEqual([ok])
+  f.expectOk([f.ready, reserved(70n), proxy, active], runtime)
+  f.expectOk([remove(active), pending], runtime)
   expect(f.run([reserved(60n)], runtime)).toMatchObject([
     {
       status: "error",
@@ -164,23 +159,15 @@ test("relay reserve backing retains a registrar deposit until its pending refund
       },
     },
   ])
-  expect(f.run([remove(pending), reserved(40n)], runtime)).toEqual([ok])
+  f.expectOk([remove(pending), reserved(40n)], runtime)
 })
 
 test("relay authority and BABE checks report invalid state and clear on replacement data", async () => {
   using f = await fixture(relayGenesis, relayConsensus)
-  const { query } = await getTypedCodecs(relay)
+  const write = f.rows(query)
   const byteKey = `0x${"01".repeat(32)}` as const
   const beefyKey = `0x02${"01".repeat(32)}` as const
-  const {
-    AuthorityDiscovery,
-    Babe,
-    Grandpa,
-    Beefy,
-    System,
-    AccumulateForward,
-    Session,
-  } = query
+  const { Babe } = query
   const keys = {
     grandpa: byteKey,
     babe: byteKey,
@@ -191,22 +178,23 @@ test("relay authority and BABE checks report invalid state and clear on replacem
   }
   const steps = (valid: boolean) => [
     f.ready,
-    f.row(
-      f.key("Session", "QueuedKeys"),
-      Session.QueuedKeys.value.enc([
+    write(
+      "Session",
+      "QueuedKeys",
+      [],
+      [
         [f.address(1), keys],
         [f.address(valid ? 2 : 1), keys],
-      ]),
+      ],
     ),
-    f.row(
-      f.key("AuthorityDiscovery", "Keys"),
-      AuthorityDiscovery.Keys.value.enc(valid ? [byteKey] : [byteKey, byteKey]),
+    write(
+      "AuthorityDiscovery",
+      "Keys",
+      [],
+      valid ? [byteKey] : [byteKey, byteKey],
     ),
-    f.row(f.key("Babe", "GenesisSlot"), Babe.GenesisSlot.value.enc(10n)),
-    f.row(
-      f.key("Babe", "CurrentSlot"),
-      Babe.CurrentSlot.value.enc(valid ? 10n : 9n),
-    ),
+    write("Babe", "GenesisSlot", [], 10n),
+    write("Babe", "CurrentSlot", [], valid ? 10n : 9n),
     f.row(
       f.key("Babe", "EpochConfig"),
       valid
@@ -216,65 +204,58 @@ test("relay authority and BABE checks report invalid state and clear on replacem
           })
         : null,
     ),
-    f.row(
-      f.key("Babe", "SkippedEpochs"),
-      Babe.SkippedEpochs.value.enc(
-        valid
-          ? [
-              [10n, 1],
-              [12n, 2],
-            ]
-          : [
-              [10n, 1],
-              [9n, 2],
-            ],
-      ),
+    write(
+      "Babe",
+      "SkippedEpochs",
+      [],
+      valid
+        ? [
+            [10n, 1],
+            [12n, 2],
+          ]
+        : [
+            [10n, 1],
+            [9n, 2],
+          ],
     ),
-    f.row(
-      f.key("Grandpa", "Authorities"),
-      Grandpa.Authorities.value.enc(
-        valid
-          ? [[byteKey, 1n]]
-          : [
-              [byteKey, 1n],
-              [byteKey, 1n],
-            ],
-      ),
+    write(
+      "Grandpa",
+      "Authorities",
+      [],
+      valid
+        ? [[byteKey, 1n]]
+        : [
+            [byteKey, 1n],
+            [byteKey, 1n],
+          ],
     ),
-    f.row(
-      f.key("Beefy", "NextAuthorities"),
-      Beefy.NextAuthorities.value.enc(
-        valid ? [beefyKey] : [beefyKey, beefyKey],
-      ),
+    write(
+      "Beefy",
+      "NextAuthorities",
+      [],
+      valid ? [beefyKey] : [beefyKey, beefyKey],
     ),
-    f.row(f.key("System", "Number"), System.Number.value.enc(10)),
-    f.row(
-      f.key("AccumulateForward", "LastForwardBlock"),
-      AccumulateForward.LastForwardBlock.value.enc(valid ? 10 : 11),
-    ),
+    write("System", "Number", [], 10),
+    write("AccumulateForward", "LastForwardBlock", [], valid ? 10 : 11),
   ]
-  expect(f.run([f.ready])).toEqual(Array(8).fill(ok))
+  f.expectOk([f.ready])
   const invalid = f.run(steps(false))
   expect(
     invalid.filter(
       (outcome) => outcome.kind === "evaluated" && outcome.status === "error",
     ),
   ).toHaveLength(8)
-  expect(f.run(steps(true))).toEqual(Array(8).fill(ok))
+  f.expectOk(steps(true))
 })
 
 test("relay MMR peaks match a straightforward postorder append simulation", async () => {
   using f = await fixture(relayGenesis, {
     mmrPeakPositions: relayMmr.mmrPeakPositions,
   })
-  const {
-    query: { Mmr },
-  } = await getTypedCodecs(relay)
+  const write = f.rows(query)
+  const { Mmr } = query
   const leafCount = (leaves: number) =>
-    f.row(
-      f.key("Mmr", "NumberOfLeaves"),
-      Mmr.NumberOfLeaves.value.enc(BigInt(leaves)),
-    )
+    write("Mmr", "NumberOfLeaves", [], BigInt(leaves))
   const node = (position: bigint, present: boolean) =>
     f.row(
       f.key("Mmr", "Nodes", position),
@@ -283,7 +264,7 @@ test("relay MMR peaks match a straightforward postorder append simulation", asyn
   let next = 0n
   let former: bigint[] = []
   const stack: { position: bigint; height: number }[] = []
-  expect(f.run([f.ready])).toEqual([ok])
+  f.expectOk([f.ready])
   for (let leaves = 1; leaves <= 24; leaves++) {
     let root = { position: next++, height: 0 }
     while (stack.at(-1)?.height === root.height) {
@@ -293,17 +274,15 @@ test("relay MMR peaks match a straightforward postorder append simulation", asyn
     stack.push(root)
     const positions = stack.map(({ position }) => position)
     const removed = former.filter((position) => !positions.includes(position))
-    expect(
-      f.run([
-        leafCount(leaves),
-        ...removed.map((position) => node(position, false)),
-        ...positions.map((position) => node(position, true)),
-      ]),
-    ).toEqual([ok])
+    f.expectOk([
+      leafCount(leaves),
+      ...removed.map((position) => node(position, false)),
+      ...positions.map((position) => node(position, true)),
+    ])
     former = positions
   }
   expect(f.run([node(1n, true)])).toMatchSnapshot("unexpected non-peak node")
-  expect(f.run([node(1n, false)])).toEqual([ok])
+  f.expectOk([node(1n, false)])
 })
 
 test("relay BEEFY checks start at the configured genesis block", async () => {
@@ -312,13 +291,12 @@ test("relay BEEFY checks start at the configured genesis block", async () => {
     beefySetSessions,
     beefyMmrAuthoritySets,
   })
-  const { query } = await getTypedCodecs(relay)
+  const write = f.rows(query)
   const genesis = f.row(
     f.key("Beefy", "GenesisBlock"),
     Uint8Array.of(1, 10, 0, 0, 0), // Some(10u32)
   )
-  const height = (value: number) =>
-    f.row(f.key("System", "Number"), query.System.Number.value.enc(value))
+  const height = (value: number) => write("System", "Number", [], value)
   const session = (id: bigint, number: number | null) =>
     f.row(
       f.key("Beefy", "SetIdSession", id),
@@ -336,173 +314,105 @@ test("relay BEEFY checks start at the configured genesis block", async () => {
           }),
         ),
     )
-  const current = f.row(
-    f.key("Beefy", "ValidatorSetId"),
-    query.Beefy.ValidatorSetId.value.enc(7n),
-  )
-  const okResults = Array(2).fill(ok)
-  expect(f.run([f.ready, genesis, height(9)])).toEqual(okResults)
+  const current = write("Beefy", "ValidatorSetId", [], 7n)
+  f.expectOk([f.ready, genesis, height(9)])
   expect(
     f.run([height(10), current, session(8n, 1), ...commitments(9n, 0)]),
   ).toMatchSnapshot(
     "missing active session, future session, and invalid commitments",
   )
-  expect(
-    f.run([session(7n, 1), session(8n, null), ...commitments(8n, 1)]),
-  ).toEqual(okResults)
+  f.expectOk([session(7n, 1), session(8n, null), ...commitments(8n, 1)])
 })
 
 test("relay history checks follow report and session index changes", async () => {
   using f = await fixture(relayGenesis, relayHistory)
-  const { query } = await getTypedCodecs(relay)
-  const { Historical, Grandpa, Offences } = query
-  const index = f.row(
-    f.key(
-      "Offences",
-      "ConcurrentReportsIndex",
-      `0x${"11".repeat(16)}`,
-      new Uint8Array(),
-    ),
-    Offences.ConcurrentReportsIndex.value.enc([relayGenesis]),
+  const write = f.rows(query)
+
+  const index = write(
+    "Offences",
+    "ConcurrentReportsIndex",
+    [`0x${"11".repeat(16)}`, new Uint8Array()],
+    [relayGenesis],
   )
-  const report = f.row(
-    f.key("Offences", "Reports", relayGenesis),
-    Offences.Reports.value.enc({
-      offender: [f.address(1), { total: 0n, own: 0n, others: [] }],
-      reporters: [],
-    }),
-  )
+  const report = write("Offences", "Reports", [relayGenesis], {
+    offender: [f.address(1), { total: 0n, own: 0n, others: [] }],
+    reporters: [],
+  })
   const historical = (id: number) =>
-    f.row(
-      f.key("Historical", "HistoricalSessions", id),
-      Historical.HistoricalSessions.value.enc([relayGenesis, 1]),
-    )
-  const range = f.row(
-    f.key("Historical", "StoredRange"),
-    Historical.StoredRange.value.enc([5, 7]),
-  )
-  const setId = (id: bigint) =>
-    f.row(f.key("Grandpa", "CurrentSetId"), Grandpa.CurrentSetId.value.enc(id))
-  const setSession = (id: bigint) =>
-    f.row(
-      f.key("Grandpa", "SetIdSession", id),
-      Grandpa.SetIdSession.value.enc(3),
-    )
-  const okResults = Array(4).fill(ok)
-  expect(f.run([f.ready])).toEqual(okResults)
+    write("Historical", "HistoricalSessions", [id], [relayGenesis, 1])
+  const range = write("Historical", "StoredRange", [], [5, 7])
+  const setId = (id: bigint) => write("Grandpa", "CurrentSetId", [], id)
+  const setSession = (id: bigint) => write("Grandpa", "SetIdSession", [id], 3)
+  f.expectOk([f.ready])
   expect(
     f.run([index, historical(5), setId(2n), setSession(3n)]),
   ).toMatchSnapshot(
     "missing report and range with inconsistent GRANDPA sessions",
   )
-  expect(f.run([report, range, historical(6), setId(3n)])).toEqual(okResults)
+  f.expectOk([report, range, historical(6), setId(3n)])
   expect(f.run([historical(7)])[1]).toMatchSnapshot("exclusive upper endpoint")
-  expect(f.run([remove(historical(7))])).toEqual(okResults)
+  f.expectOk([remove(historical(7))])
   expect(
     f.run([remove(report), remove(range), remove(setSession(3n))]),
   ).toMatchSnapshot("referenced rows removed")
-  expect(
-    f.run([
-      remove(index),
-      remove(historical(5)),
-      remove(historical(6)),
-      setSession(3n),
-    ]),
-  ).toEqual(okResults)
+  f.expectOk([
+    remove(index),
+    remove(historical(5)),
+    remove(historical(6)),
+    setSession(3n),
+  ])
 })
 
 test("relay parachain validator indices use the full validator set of the matching session", async () => {
   using f = await fixture(relayGenesis, {
     parachainValidatorIndices: relayHistory.parachainValidatorIndices,
   })
-  const { query } = await getTypedCodecs(relay)
-  const paraSession = f.row(
-    f.key("ParasShared", "CurrentSessionIndex"),
-    query.ParasShared.CurrentSessionIndex.value.enc(3),
-  )
-  const session = f.row(
-    f.key("Session", "CurrentIndex"),
-    query.Session.CurrentIndex.value.enc(3),
-  )
-  const validators = f.row(
-    f.key("Session", "Validators"),
-    query.Session.Validators.value.enc([
-      f.address(1),
-      f.address(2),
-      f.address(3),
-    ]),
+  const write = f.rows(query)
+  const paraSession = write("ParasShared", "CurrentSessionIndex", [], 3)
+  const session = write("Session", "CurrentIndex", [], 3)
+  const validators = write(
+    "Session",
+    "Validators",
+    [],
+    [f.address(1), f.address(2), f.address(3)],
   )
   const indices = (active: number[]) =>
-    f.row(
-      f.key("ParasShared", "ActiveValidatorIndices"),
-      query.ParasShared.ActiveValidatorIndices.value.enc(active),
-    )
-  expect(f.run([f.ready, validators, indices([2, 3, 2]), paraSession])).toEqual(
-    [ok],
-  )
+    write("ParasShared", "ActiveValidatorIndices", [], active)
+  f.expectOk([f.ready, validators, indices([2, 3, 2]), paraSession])
   expect(f.run([session])).toMatchSnapshot("duplicate and out of bounds")
-  expect(f.run([indices([2])])).toEqual([ok])
+  f.expectOk([indices([2])])
 })
 
 test("relay parachain registration reconciles live rows, code references and manager reserves", async () => {
   using f = await fixture(relayGenesis, relayParas)
-  const { query } = await getTypedCodecs(relay)
-  const { Paras, Registrar } = query
+  const write = f.rows(query)
+
   const manager = f.address(1)
   const deposit = (id: number, amount: bigint) =>
-    f.row(
-      f.key("Registrar", "Paras", id),
-      Registrar.Paras.value.enc({
-        manager,
-        deposit: amount,
-        locked: undefined,
-      }),
-    )
-  const list = (...ids: number[]) =>
-    f.row(f.key("Paras", "Parachains"), Paras.Parachains.value.enc(ids))
+    write("Registrar", "Paras", [id], {
+      manager,
+      deposit: amount,
+      locked: undefined,
+    })
+  const list = (...ids: number[]) => write("Paras", "Parachains", [], ids)
   const lifecycle = (id: number, type: "Parachain" | "OffboardingParachain") =>
-    f.row(
-      f.key("Paras", "ParaLifecycles", id),
-      Paras.ParaLifecycles.value.enc({ type, value: undefined }),
-    )
-  const head = f.row(
-    f.key("Paras", "Heads", 1),
-    Paras.Heads.value.enc(new Uint8Array([1])),
-  )
-  const current = f.row(
-    f.key("Paras", "CurrentCodeHash", 1),
-    Paras.CurrentCodeHash.value.enc(relayGenesis),
-  )
-  const old = f.row(
-    f.key("Paras", "PastCodeHash", [2, 5]),
-    Paras.PastCodeHash.value.enc(assetHubGenesis),
-  )
-  const future = f.row(
-    f.key("Paras", "FutureCodeHash", 1),
-    Paras.FutureCodeHash.value.enc(assetHubGenesis),
-  )
+    write("Paras", "ParaLifecycles", [id], { type, value: undefined })
+  const head = write("Paras", "Heads", [1], new Uint8Array([1]))
+  const current = write("Paras", "CurrentCodeHash", [1], relayGenesis)
+  const old = write("Paras", "PastCodeHash", [[2, 5]], assetHubGenesis)
+  const future = write("Paras", "FutureCodeHash", [1], assetHubGenesis)
   const wasm = (hash: Hex) =>
-    f.row(
-      f.key("Paras", "CodeByHash", hash),
-      Paras.CodeByHash.value.enc(new Uint8Array([0])),
-    )
+    write("Paras", "CodeByHash", [hash], new Uint8Array([0]))
   const votes = (...hashes: Hex[]) =>
-    f.row(
-      f.key("Paras", "PvfActiveVoteList"),
-      Paras.PvfActiveVoteList.value.enc(hashes),
-    )
-  const vote = f.row(
-    f.key("Paras", "PvfActiveVoteMap", assetHubGenesis),
-    Paras.PvfActiveVoteMap.value.enc({
-      votes_accept: [],
-      votes_reject: [],
-      age: 0,
-      created_at: 0,
-      causes: [],
-    }),
-  )
-  const okResults = Array(4).fill(ok)
-  expect(f.run([f.ready])).toEqual(okResults)
+    write("Paras", "PvfActiveVoteList", [], hashes)
+  const vote = write("Paras", "PvfActiveVoteMap", [assetHubGenesis], {
+    votes_accept: [],
+    votes_reject: [],
+    age: 0,
+    created_at: 0,
+    causes: [],
+  })
+  f.expectOk([f.ready])
   expect(
     f.run([
       list(2),
@@ -519,110 +429,78 @@ test("relay parachain registration reconciles live rows, code references and man
   ).toMatchSnapshot(
     "missing registration rows, validation code and mismatched vote indexes",
   )
-  expect(
-    f.run([
-      list(1),
-      head,
-      wasm(relayGenesis),
-      wasm(assetHubGenesis),
-      votes(assetHubGenesis),
-      f.account(1, [1, 0, 0, { reserved: 8n }]),
-    ]),
-  ).toEqual(okResults)
+  f.expectOk([
+    list(1),
+    head,
+    wasm(relayGenesis),
+    wasm(assetHubGenesis),
+    votes(assetHubGenesis),
+    f.account(1, [1, 0, 0, { reserved: 8n }]),
+  ])
   const offboarding = lifecycle(3, "OffboardingParachain")
   expect(f.run([list(1, 1), offboarding])[1]).toMatchSnapshot(
     "duplicate listed IDs and a missing offboarding parachain without a registrar deposit",
   )
-  expect(f.run([list(1), remove(offboarding)])).toEqual(okResults)
+  f.expectOk([list(1), remove(offboarding)])
   expect(f.run([remove(wasm(assetHubGenesis))])[2]).toMatchSnapshot(
     "one deleted code row affects past and future references",
   )
-  expect(f.run([remove(old), remove(future), remove(deposit(2, 3n))])).toEqual(
-    okResults,
-  )
+  f.expectOk([remove(old), remove(future), remove(deposit(2, 3n))])
 })
 
 test("relay messaging checks active DMP pages and HRMP indexes and queue totals", async () => {
   using f = await fixture(relayGenesis, relayMessaging)
-  const { query } = await getTypedCodecs(relay)
-  const { Dmp, Hrmp } = query
+  const write = f.rows(query)
+  const { Hrmp } = query
   const channel = { sender: 1, recipient: 2 }
   const second = { sender: 1, recipient: 3 }
   const meta = (first_full: bigint, first_free: bigint) =>
-    f.row(
-      f.key("Dmp", "DownwardMessageQueueMeta", 1),
-      Dmp.DownwardMessageQueueMeta.value.enc({ first_full, first_free }),
-    )
+    write("Dmp", "DownwardMessageQueueMeta", [1], { first_full, first_free })
   const lazyDelete = (first: bigint, last: bigint, id = 1) =>
-    f.row(
-      f.key("Dmp", "DownwardMessageQueueLazyDelete", id),
-      Dmp.DownwardMessageQueueLazyDelete.value.enc([first, last]),
-    )
+    write("Dmp", "DownwardMessageQueueLazyDelete", [id], [first, last])
   const page = (index: bigint, id = 1) =>
-    f.row(
-      f.key("Dmp", "DownwardMessageQueuePages", id, index),
-      Dmp.DownwardMessageQueuePages.value.enc({
-        sent_at: 1,
-        msg: new Uint8Array(),
-      }),
-    )
+    write("Dmp", "DownwardMessageQueuePages", [id, index], {
+      sent_at: 1,
+      msg: new Uint8Array(),
+    })
   const open = (msg_count: number, total_size: number, id = channel) =>
-    f.row(
-      f.key("Hrmp", "HrmpChannels", id),
-      Hrmp.HrmpChannels.value.enc({
-        msg_count,
-        total_size,
-        max_capacity: 8,
-        max_total_size: 100,
-        max_message_size: 50,
-        mqc_head: undefined,
-        sender_deposit: 0n,
-        recipient_deposit: 0n,
-      }),
-    )
+    write("Hrmp", "HrmpChannels", [id], {
+      msg_count,
+      total_size,
+      max_capacity: 8,
+      max_total_size: 100,
+      max_message_size: 50,
+      mqc_head: undefined,
+      sender_deposit: 0n,
+      recipient_deposit: 0n,
+    })
   const ingress = (recipient: number, ...senders: number[]) =>
-    f.row(
-      f.key("Hrmp", "HrmpIngressChannelsIndex", recipient),
-      Hrmp.HrmpIngressChannelsIndex.value.enc(senders),
-    )
+    write("Hrmp", "HrmpIngressChannelsIndex", [recipient], senders)
   const egress = (...recipients: number[]) =>
-    f.row(
-      f.key("Hrmp", "HrmpEgressChannelsIndex", 1),
-      Hrmp.HrmpEgressChannelsIndex.value.enc(recipients),
-    )
-  const messages = f.row(
-    f.key("Hrmp", "HrmpChannelContents", channel),
-    Hrmp.HrmpChannelContents.value.enc([
+    write("Hrmp", "HrmpEgressChannelsIndex", [1], recipients)
+  const messages = write(
+    "Hrmp",
+    "HrmpChannelContents",
+    [channel],
+    [
       { sent_at: 1, data: new Uint8Array([1]) },
       { sent_at: 2, data: new Uint8Array([2, 3]) },
-    ]),
+    ],
   )
   const request = (id: typeof channel) =>
-    f.row(
-      f.key("Hrmp", "HrmpOpenChannelRequests", id),
-      Hrmp.HrmpOpenChannelRequests.value.enc({
-        confirmed: false,
-        _age: 0,
-        sender_deposit: 0n,
-        max_message_size: 50,
-        max_capacity: 8,
-        max_total_size: 100,
-      }),
-    )
+    write("Hrmp", "HrmpOpenChannelRequests", [id], {
+      confirmed: false,
+      _age: 0,
+      sender_deposit: 0n,
+      max_message_size: 50,
+      max_capacity: 8,
+      max_total_size: 100,
+    })
   const requests = (...channels: (typeof channel)[]) =>
-    f.row(
-      f.key("Hrmp", "HrmpOpenChannelRequestsList"),
-      Hrmp.HrmpOpenChannelRequestsList.value.enc(channels),
-    )
+    write("Hrmp", "HrmpOpenChannelRequestsList", [], channels)
   const count = (id: number, value: number) =>
-    f.row(
-      f.key("Hrmp", "HrmpOpenChannelRequestCount", id),
-      Hrmp.HrmpOpenChannelRequestCount.value.enc(value),
-    )
-  const okResults = Array(3).fill(ok)
-  expect(f.run([f.ready, lazyDelete(1n, 2n, 2), page(1n, 2)])).toEqual(
-    okResults,
-  )
+    write("Hrmp", "HrmpOpenChannelRequestCount", [id], value)
+  f.expectOk([f.ready, lazyDelete(1n, 2n, 2), page(1n, 2)])
   expect(
     f.run([
       meta(5n, 7n),
@@ -640,27 +518,25 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
   ).toMatchSnapshot(
     "missing active page, orphan page, invalid channel references and mismatched open requests",
   )
-  expect(
-    f.run([
-      page(6n),
-      remove(page(7n)),
-      open(2, 3),
-      ingress(2, 1),
-      egress(2),
-      requests(channel, second),
-      request(second),
-      count(1, 2),
-      remove(count(2, 1)),
-    ]),
-  ).toEqual(okResults)
+  f.expectOk([
+    page(6n),
+    remove(page(7n)),
+    open(2, 3),
+    ingress(2, 1),
+    egress(2),
+    requests(channel, second),
+    request(second),
+    count(1, 2),
+    remove(count(2, 1)),
+  ])
   expect(f.run([remove(lazyDelete(1n, 2n, 2))])[0]).toMatchSnapshot(
     "page orphaned by removing its lazy-delete range",
   )
-  expect(f.run([lazyDelete(1n, 2n, 2)])).toEqual(okResults)
+  f.expectOk([lazyDelete(1n, 2n, 2)])
   expect(f.run([lazyDelete(4n, 3n, 3)])[0]).toMatchSnapshot(
     "reversed lazy-delete range",
   )
-  expect(f.run([remove(lazyDelete(4n, 3n, 3))])).toEqual(okResults)
+  f.expectOk([remove(lazyDelete(4n, 3n, 3))])
   const orphanedContents = f.row(
     f.key("Hrmp", "HrmpChannelContents", second),
     messages.value,
@@ -679,36 +555,32 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
   ).toMatchSnapshot(
     "contents without an open channel, a stored empty queue and duplicate requests",
   )
-  expect(
-    f.run([
-      remove(orphanedContents),
-      messages,
-      open(2, 3),
-      requests(channel, second),
-    ]),
-  ).toEqual(okResults)
+  f.expectOk([
+    remove(orphanedContents),
+    messages,
+    open(2, 3),
+    requests(channel, second),
+  ])
   expect(f.run([count(2, 0)])[2]).toMatchSnapshot(
     "stale zero counter for a sender without requests",
   )
-  expect(f.run([remove(count(2, 0))])).toEqual(okResults)
+  f.expectOk([remove(count(2, 0))])
   expect(
     f.run([open(0, 0, second), ingress(2, 1, 1), ingress(3, 1), egress(3, 2)]),
   ).toMatchSnapshot("duplicate ingress and unsorted egress indexes")
-  expect(f.run([ingress(2, 1), egress(2, 3)])).toEqual(okResults)
+  f.expectOk([ingress(2, 1), egress(2, 3)])
   expect(f.run([meta(6n, 5n)])[0]).toMatchSnapshot(
     "reversed downward message range",
   )
-  expect(
-    f.run([
-      meta(6n, 7n),
-      lazyDelete(4n, 6n),
-      open(0, 0),
-      remove(messages),
-      requests(second),
-      remove(request(channel)),
-      count(1, 1),
-    ]),
-  ).toEqual(okResults)
+  f.expectOk([
+    meta(6n, 7n),
+    lazyDelete(4n, 6n),
+    open(0, 0),
+    remove(messages),
+    requests(second),
+    remove(request(channel)),
+    count(1, 1),
+  ])
   const baseline = exampleConfig.knownIssues?.find(
     ({ checkId }) => checkId === "hrmp-open-requests",
   )?.fingerprint
@@ -750,7 +622,6 @@ test("relay messaging checks active DMP pages and HRMP indexes and queue totals"
 
 test("Relay staking forwarding validates complete validators and dense offence pages", async () => {
   using f = await fixture(relayGenesis, stakingForwarding)
-  const { query } = await getTypedCodecs(relay)
   const { ValidatorSet, OffenceSendQueueCursor, OffenceSendQueueOffences } =
     query.StakingAhClient
   const validators = (...owners: string[]) =>
@@ -770,8 +641,7 @@ test("Relay staking forwarding validates complete validators and dense offence p
         [1, { offender: f.address(1), reporters: [], slash_fraction: 0 }],
       ]),
     )
-  const okResults = Array(2).fill(ok)
-  expect(f.run([f.ready])).toEqual(okResults)
+  f.expectOk([f.ready])
   expect(
     f.run([
       validators(f.address(2), f.address(1), f.address(1)),
@@ -780,33 +650,31 @@ test("Relay staking forwarding validates complete validators and dense offence p
       page(2),
     ]),
   ).toMatchSnapshot("unordered validator set and missing offence page")
-  expect(f.run([validators(f.address(1), f.address(2)), page(1)])).toEqual(
-    okResults,
-  )
+  f.expectOk([validators(f.address(1), f.address(2)), page(1)])
   expect(f.run([remove(page(2))])[1]).toMatchSnapshot(
     "cursor points beyond the last page",
   )
-  expect(f.run([cursor(1)])).toEqual(okResults)
-  expect(
-    f.run([cursor(0), remove(page(1)), remove(page(0)), remove(validators())]),
-  ).toEqual(okResults)
+  f.expectOk([cursor(1)])
+  f.expectOk([
+    cursor(0),
+    remove(page(1)),
+    remove(page(0)),
+    remove(validators()),
+  ])
 })
 
 test("BEEFY authority roots follow activation and ordered current and queued sets", async () => {
   using f = await fixture(relayGenesis, {
     beefyMmrAuthorityRoots: relayMmr.beefyMmrAuthorityRoots,
   })
-  const {
-    query: { Beefy, BeefyMmrLeaf, System },
-  } = await getTypedCodecs(relay)
+  const write = f.rows(query)
+  const { Beefy, BeefyMmrLeaf } = query
   const activation = f.row(
     f.key("Beefy", "GenesisBlock"),
     Uint8Array.of(1, 10, 0, 0, 0), // Some(10u32)
   )
-  const height = (block: number) =>
-    f.row(f.key("System", "Number"), System.Number.value.enc(block))
-  const set = (id: bigint) =>
-    f.row(f.key("Beefy", "ValidatorSetId"), Beefy.ValidatorSetId.value.enc(id))
+  const height = (block: number) => write("System", "Number", [], block)
+  const set = (id: bigint) => write("Beefy", "ValidatorSetId", [], id)
   const first =
     "0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
   const second =
@@ -833,44 +701,42 @@ test("BEEFY authority roots follow activation and ordered current and queued set
       BeefyMmrLeaf[entry].value.enc({ id, len, keyset_commitment }),
     )
 
-  expect(f.run([f.ready, activation, height(9)])).toEqual([ok])
-  expect(
-    f.run([
-      height(10),
-      set(7n),
-      keys("Authorities", first, second, third),
-      keys("NextAuthorities", first),
-      commitment("BeefyAuthorities", 7n, 3, root3),
-      commitment("BeefyNextAuthorities", 8n, 1, root1),
-    ]),
-  ).toEqual([ok])
+  f.expectOk([f.ready, activation, height(9)])
+  f.expectOk([
+    height(10),
+    set(7n),
+    keys("Authorities", first, second, third),
+    keys("NextAuthorities", first),
+    commitment("BeefyAuthorities", 7n, 3, root3),
+    commitment("BeefyNextAuthorities", 8n, 1, root1),
+  ])
   expect(
     f.run([
       keys("Authorities", second, first, third),
       commitment("BeefyNextAuthorities", 9n, 1, root1),
     ]),
   ).toMatchSnapshot("reordered active keys and a mismatched queued set ID")
-  expect(
-    f.run([
-      height(11),
-      set(8n),
-      keys("Authorities", first),
-      keys("NextAuthorities", toHex(new Uint8Array(33))),
-      commitment("BeefyAuthorities", 8n, 1, root1),
-      commitment("BeefyNextAuthorities", 9n, 1, sentinel),
-    ]),
-  ).toEqual([ok])
-  expect(f.run([height(12)])).toEqual([ok])
+  f.expectOk([
+    height(11),
+    set(8n),
+    keys("Authorities", first),
+    keys("NextAuthorities", toHex(new Uint8Array(33))),
+    commitment("BeefyAuthorities", 8n, 1, root1),
+    commitment("BeefyNextAuthorities", 9n, 1, sentinel),
+  ])
+  f.expectOk([height(12)])
 })
 
 test("pending candidates use the current scheduling session through timeout and rotation", async () => {
   using f = await fixture(relayGenesis, { paraPendingAvailability })
-  const { current, stored } = await sessionRows(f)
-  const { query } = await getTypedCodecs(relay)
+  const { current, stored } = sessionRows(f)
+  const write = f.rows(query)
   const pending = (core: number, backing_group: number, para_id = 1000) =>
-    f.row(
-      f.key("ParaInclusion", "V1", 1000),
-      query.ParaInclusion.V1.value.enc([
+    write(
+      "ParaInclusion",
+      "V1",
+      [1000],
+      [
         {
           core,
           backing_group,
@@ -904,7 +770,7 @@ test("pending candidates use the current scheduling session through timeout and 
           relay_parent_number: 10,
           backed_in_number: 12,
         },
-      ]),
+      ],
     )
   const groups = [
     [0, 1],
@@ -915,15 +781,13 @@ test("pending candidates use the current scheduling session through timeout and 
     f.run([f.ready, current(8), stored(7, groups), pending(1, 0)]),
   ).toMatchObject(error)
   const scans = f.runner.sdk.counters.prefixScans
-  expect(f.run([stored(8, groups)])).toEqual([ok])
+  f.expectOk([stored(8, groups)])
   for (const invalid of [pending(2, 0), pending(0, 2), pending(0, 1, 2000)])
     expect(f.run([invalid])).toMatchObject(error)
-  expect(f.run([remove(pending(1, 0))])).toEqual([ok])
-  expect(f.run([pending(0, 1)])).toEqual([ok])
-  expect(
-    f.run([current(9), stored(9, [[0, 1]]), remove(pending(0, 1))]),
-  ).toEqual([ok])
-  expect(f.run([pending(0, 0)])).toEqual([ok])
+  f.expectOk([remove(pending(1, 0))])
+  f.expectOk([pending(0, 1)])
+  f.expectOk([current(9), stored(9, [[0, 1]]), remove(pending(0, 1))])
+  f.expectOk([pending(0, 0)])
   expect(f.run([current(10)])).toMatchObject([
     { status: "error", details: { session: 10 } },
   ])

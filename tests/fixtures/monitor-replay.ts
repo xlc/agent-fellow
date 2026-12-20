@@ -9,6 +9,7 @@ export const genesis =
 export const otherGenesis =
   "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 export const observedAt = 1500
+export const issuance = "issuance"
 
 export function monitorReplayFixture() {
   const identity = { version: PROTOCOL_VERSION, genesis } as const
@@ -22,7 +23,7 @@ export function monitorReplayFixture() {
     sequence: 2,
     block: firstBlock,
     id: "current-violation",
-    checkId: "issuance",
+    checkId: issuance,
     revision: "2",
     runtime: "runtime-1",
     branch: "stable",

@@ -1,3 +1,4 @@
+import { expect } from "bun:test"
 import { AccountId, Blake2256 } from "@polkadot-api/substrate-bindings"
 import { getTypedCodecs } from "polkadot-api"
 import {
@@ -33,6 +34,12 @@ export type FixtureAccount = [
   sufficients: number,
   state?: { nonce?: number; free?: bigint; reserved?: bigint; frozen?: bigint },
 ]
+
+type Encoder<T = unknown> = { enc(value: T): Uint8Array }
+type StorageQuery = Record<
+  string,
+  Record<string, { args: Encoder<unknown[]>; value: Encoder }>
+>
 
 export const runtimes = [
   { genesis: assetHubGenesis, descriptor: assetHub, specName: "statemint" },
@@ -100,6 +107,18 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
     }),
     row,
     key,
+    rows<Q extends StorageQuery>(query: Q) {
+      return <P extends keyof Q & string, E extends keyof Q[P] & string>(
+        pallet: P,
+        entry: E,
+        args: Parameters<Q[P][E]["args"]["enc"]>[0],
+        value: Parameters<Q[P][E]["value"]["enc"]>[0],
+      ) => {
+        const codec = query[pallet]?.[entry]
+        if (!codec) throw new Error(`Missing codec for ${pallet}.${entry}`)
+        return row(key(pallet, entry, ...args), codec.value.enc(value))
+      }
+    },
     address,
     ready: row(
       key("System", "LastRuntimeUpgrade"),
@@ -173,6 +192,9 @@ export async function fixture(genesis: Hex, checks: InvariantGroup) {
           },
         }),
       )
+    },
+    expectOk(rows: StorageChange[], target?: RuntimeContext) {
+      expect(this.run(rows, target)).toEqual(Object.keys(checks).map(() => ok))
     },
     run(rows: StorageChange[], target: RuntimeContext = runtime) {
       height++

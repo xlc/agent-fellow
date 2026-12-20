@@ -1,0 +1,170 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`operator status shows configured suppression for the latest surviving result 1`] = `
+"Fixture (0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  Waiting for the first monitor checkpoint
+  fixture-accounting (1) — error · suppressed by reviewed-finding · result current-violation · 0s old · checkpoint or core database unavailable"
+`;
+
+exports[`the Compose config monitors every Polkadot chain and configures optional chat without signing 1`] = `
+[
+  "ws://asset-hub-polkadot:9944",
+  "ws://collectives-polkadot:9944",
+  "ws://polkadot:9944",
+  "ws://people-polkadot:9944",
+  "ws://coretime-polkadot:9944",
+]
+`;
+
+exports[`the Compose config monitors every Polkadot chain and configures optional chat without signing: chat routing 1`] = `
+{
+  "actions": [
+    {
+      "kind": "notify",
+      "notificationId": "ops",
+      "repeat": {
+        "kind": "once",
+      },
+    },
+  ],
+  "providers": [
+    {
+      "botTokenEnv": "TEST_SLACK_TOKEN",
+      "id": "ops",
+      "kind": "slack",
+    },
+  ],
+  "routes": [
+    {
+      "destination": "slack:C123",
+      "id": "ops",
+      "providerId": "ops",
+      "retry": {
+        "attempts": 5,
+        "initialDelayMs": 500,
+        "maxDelayMs": 30000,
+      },
+    },
+  ],
+  "rules": [
+    [
+      "asset-hub-migration-health",
+      "error",
+    ],
+    [
+      "asset-hub-migration-progress",
+      "warning",
+    ],
+    [
+      "asset-hub-account-existence-references",
+      "warning",
+    ],
+    [
+      "asset-hub-account-consumer-references",
+      "error",
+    ],
+    [
+      "asset-hub-total-issuance",
+      "error",
+    ],
+    [
+      "collectives-account-existence-references",
+      "warning",
+    ],
+    [
+      "collectives-account-consumer-references",
+      "error",
+    ],
+    [
+      "collectives-total-issuance",
+      "error",
+    ],
+    [
+      "collectives-scheduler-integrity",
+      "error",
+    ],
+    [
+      "relay-account-existence-references",
+      "warning",
+    ],
+    [
+      "relay-account-consumer-references",
+      "error",
+    ],
+    [
+      "relay-total-issuance",
+      "error",
+    ],
+    [
+      "relay-hrmp-open-requests",
+      "error",
+    ],
+    [
+      "people-account-existence-references",
+      "warning",
+    ],
+    [
+      "people-account-consumer-references",
+      "error",
+    ],
+    [
+      "people-total-issuance",
+      "error",
+    ],
+    [
+      "coretime-account-existence-references",
+      "warning",
+    ],
+    [
+      "coretime-account-consumer-references",
+      "error",
+    ],
+    [
+      "coretime-total-issuance",
+      "error",
+    ],
+  ],
+}
+`;
+
+exports[`operator status retains container details through startup and unreadable monitor reports: waiting for container 1`] = `
+{
+  "code": 0,
+  "containers": [
+    {
+      "Health": "starting",
+      "Service": "asset-hub-polkadot",
+      "State": "running",
+    },
+    {
+      "Service": "agent-fellow",
+      "State": "created",
+    },
+  ],
+  "monitor": null,
+}
+`;
+
+exports[`operator status retains container details through startup and unreadable monitor reports: monitor available 1`] = `
+{
+  "code": 0,
+  "containers": [
+    {
+      "Health": "starting",
+      "Service": "asset-hub-polkadot",
+      "State": "running",
+    },
+    {
+      "Service": "agent-fellow",
+      "State": "running",
+    },
+  ],
+  "monitor": {
+    "chains": [],
+  },
+}
+`;
+
+exports[`local startup validates chat credentials and the Matrix device directory before RPC: missing credential 1`] = `"Chat provider ops requires AGENT_FELLOW_FIXTURE_MATRIX_STARTUP_TOKEN in the service environment."`;
+
+exports[`local startup validates chat credentials and the Matrix device directory before RPC: invalid state directory 1`] = `"Chat provider ops stateDirectory is not writable. Mount a volume writable by the service user."`;

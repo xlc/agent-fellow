@@ -21,6 +21,7 @@ import { operatorStatus } from "../../src/operator/status.ts"
 import type { BalancePolicy } from "../../src/statistics/outliers.ts"
 import { chopsticksStorage } from "../chain/chopsticks-fork.ts"
 import { type FixtureBlock, RpcFixture } from "../chain/rpc-fixture.ts"
+import { assetHubMetadata, transferVector } from "../fixtures/asset-hub.ts"
 import {
   deliveredNotifications,
   launchCli,
@@ -29,16 +30,6 @@ import {
   scriptRoute,
   waitForCli,
 } from "../fixtures/service-rpc.ts"
-
-function transferVector(amounts: [bigint] | [bigint, bigint]): Hex {
-  const records = amounts.map((amount) => {
-    const balance = Buffer.alloc(16)
-    balance.writeBigUInt64LE(amount)
-    // ApplyExtrinsic(2), Asset Hub Balances.Transfer, AccountId32 pair, u128, no topics.
-    return `00020000000a02${"01".repeat(32)}${"02".repeat(32)}${balance.toString("hex")}00`
-  })
-  return `0x${(amounts.length * 4).toString(16).padStart(2, "0")}${records.join("")}`
-}
 
 test("the service delivers transfer notices and recovers skipped events after a paired restore", async () => {
   const storage = chopsticksStorage()
@@ -56,9 +47,7 @@ test("the service delivers transfer notices and recovers skipped events after a 
   })
   node.genesisHash = assetHubGenesis
   layers.set(node.base.hash, "common")
-  const metadata = await Bun.file(
-    join(root, ".papi/metadata/asset-hub.scale"),
-  ).bytes()
+  const metadata = await assetHubMetadata()
   node.base.metadata = toHex(metadata)
   const { key } = eventDecoder(metadata)
   const minimum = 10_000_000_000n

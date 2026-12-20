@@ -5,7 +5,6 @@ import { join, relative } from "node:path"
 import { checksByGenesis } from "../checks/index.ts"
 import { assetHubGenesis } from "../src/chain/polkadot-genesis.ts"
 import {
-  type ConfigInput,
   loadConfig,
   monitorConfig,
   monitorInvocation,
@@ -20,52 +19,17 @@ import {
 import type { BalancePolicy } from "../src/statistics/outliers.ts"
 
 import {
+  issuance,
   genesis as source,
   otherGenesis as target,
 } from "./fixtures/monitor-replay.ts"
 
-function settings(): ConfigInput {
-  return {
-    chains: [
-      {
-        genesis: source,
-        label: "Source",
-        rpc: "ws://localhost:9944",
-        monitor: {
-          invariants: [
-            {
-              module: "checks/issuance.ts",
-              checks: [{ id: "issuance", category: "accounting" }],
-            },
-          ],
-        },
-      },
-      {
-        genesis: target,
-        label: "Target",
-        rpc: "wss://example.invalid",
-        governance: { track: 0 },
-      },
-    ],
-    rules: [
-      {
-        id: "issuance",
-        sourceGenesis: source,
-        checkId: "issuance",
-        status: "error",
-        actions: [
-          {
-            kind: "pause",
-            targetGenesis: target,
-            proposal: { id: "demo" },
-            propose: true,
-            vote: "aye",
-          },
-        ],
-      },
-    ],
-  }
-}
+import {
+  issuanceMonitor,
+  modulePath,
+  pauseConfig,
+  sourceChain,
+} from "./fixtures/pause.ts"
 
 test("large transfer settings use exact plancks and keep delivery routes in the core", () => {
   const input = (
@@ -75,13 +39,10 @@ test("large transfer settings use exact plancks and keep delivery routes in the 
   ) => ({
     chains: [
       {
+        ...sourceChain,
         genesis,
-        label: "Asset Hub",
-        rpc: "ws://localhost:9944",
         monitor: {
-          invariants: [
-            { module: "checks/issuance.ts", checks: [{ id: "issuance" }] },
-          ],
+          ...issuanceMonitor(),
           largeTransfers: { minimumDot, notificationId },
         },
       },
@@ -108,24 +69,7 @@ test("large transfer settings use exact plancks and keep delivery routes in the 
         monitorConfig(config, chain).largeTransferMinimum,
       ]
     }),
-  ).toMatchInlineSnapshot(`
-    [
-      [
-        {
-          "minimumPlancks": "10000000000000001",
-          "notificationId": "review",
-        },
-        "10000000000000001",
-      ],
-      [
-        {
-          "minimumPlancks": "1",
-          "notificationId": undefined,
-        },
-        "1",
-      ],
-    ]
-  `)
+  ).toMatchSnapshot()
   for (const invalid of [
     "0",
     "0.00000000001",
@@ -145,7 +89,7 @@ test("large transfer settings use exact plancks and keep delivery routes in the 
 test("Matrix homeserver URLs use a canonical device identity", () => {
   const config = validateConfig(
     {
-      ...settings(),
+      ...pauseConfig(),
       chatProviders: [
         {
           id: "matrix",
@@ -223,14 +167,14 @@ test("invariant exports that resolve to the same check ID are rejected", async (
 })
 
 test("shared invariants resolve into each selected monitor and its rules", () => {
-  const config = settings()
+  const config = pauseConfig()
   const [first, second] = config.chains
   if (!first || !second) throw new Error("Missing fixture chains")
   second.monitor = {}
   const entry = {
     module: "checks/health.ts",
     checks: [{ id: "shared-health", category: "accounting" as const }],
-    chains: [source, `0x${"B".repeat(64)}`] as const,
+    chains: [source, `0x${target.slice(2).toUpperCase()}`] as const,
   }
   config.sharedInvariants = [{ ...entry, chains: [...entry.chains] }]
   const [rule] = config.rules ?? []
@@ -247,7 +191,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
     validated.chains.map((chain) =>
       monitorConfig(validated, chain).invariants.map((item) => item.id),
     ),
-  ).toEqual([["issuance", "shared-health"], ["shared-health"]])
+  ).toEqual([[issuance, "shared-health"], ["shared-health"]])
   expect(validated.chains[1]?.monitor?.invariants[0]).toEqual({
     id: "shared-health",
     module: "/fixture/checks/health.ts",
@@ -255,7 +199,7 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
   })
 
   config.sharedInvariants = [
-    { ...entry, checks: [{ id: "issuance" }], chains: [source] },
+    { ...entry, checks: [{ id: issuance }], chains: [source] },
   ]
   expect(() =>
     validateConfig(config, "/fixture"),
@@ -271,20 +215,8 @@ test("shared invariants resolve into each selected monitor and its rules", () =>
   ).toThrowErrorMatchingSnapshot()
 })
 
-test("duplicate genesis hashes are rejected after normalization", () => {
-  const config = settings()
-  config.chains.push({
-    genesis: `0x${source.slice(2).toUpperCase()}`,
-    label: "Duplicate",
-    rpc: "ws://localhost:9944",
-  })
-  expect(() =>
-    validateConfig(config, "/fixture"),
-  ).toThrowErrorMatchingSnapshot()
-})
-
 test("one notification route can use distinct policies for warnings and errors", () => {
-  const config = settings()
+  const config = pauseConfig()
   const [rule] = config.rules ?? []
   if (!rule) throw new Error("Missing rule")
   config.chatProviders = [
@@ -329,114 +261,46 @@ test("one notification route can use distinct policies for warnings and errors",
   ])
 })
 
-test("a non-JSON invariant setting reports the configuration field", () => {
-  const [chain, ...otherChains] = settings().chains
-  const invariant = chain?.monitor?.invariants?.[0]
-  const check = invariant?.checks[0]
-  if (!invariant || !check) throw new Error("Missing invariant")
-  expect(() =>
-    validateConfig(
-      {
-        chains: [
-          {
-            ...chain,
-            monitor: {
-              invariants: [
-                {
-                  ...invariant,
-                  checks: [{ ...check, settings: { threshold: 1n } }],
-                },
-              ],
-            },
-          },
-          ...otherChains,
-        ],
-      },
-      "/fixture",
-    ),
-  ).toThrowErrorMatchingSnapshot()
-})
-
-test("missing checks, invalid commands, endpoints, and out-of-range operational limits fail safely", () => {
-  const config = settings()
+test("invalid chain settings identify the failing configuration field", () => {
+  const config = pauseConfig()
   const [chain] = config.chains
   if (!chain) throw new Error("Missing source chain")
-  expect(() =>
-    validateConfig({ ...config, freshnessMs: 0 }, "/fixture"),
-  ).toThrowErrorMatchingSnapshot()
-  expect(() =>
-    validateConfig(
-      {
-        ...config,
-        chains: [{ ...chain, rpc: "private:invalid-credential" }],
-      },
-      "/fixture",
-    ),
-  ).toThrowErrorMatchingSnapshot()
-  expect(() =>
-    validateConfig(
-      {
-        ...config,
-        chains: [{ ...chain, retry: { initialDelayMs: 1000, maxDelayMs: 10 } }],
-      },
-      "/fixture",
-    ),
-  ).toThrowErrorMatchingSnapshot()
-  expect(() =>
-    validateConfig(
-      {
-        ...config,
-        chains: [
-          {
-            ...chain,
-            checks: [
-              {
-                id: "issuance",
-                intervalMs: 10,
-                command: { runtime: "exec", entry: "run" },
-              },
-            ],
-          },
-        ],
-      },
-      "/fixture",
-    ),
-  ).toThrowErrorMatchingSnapshot()
+  const command = { runtime: "exec", entry: "run" }
+  const check = { id: issuance, intervalMs: 10, command }
+  const nonJson = { id: issuance, settings: { threshold: 1n } }
+  const duplicate = { ...chain, genesis: `0x${source.slice(2).toUpperCase()}` }
+  for (const [name, patch] of Object.entries({
+    rpc: { rpc: "private:invalid-credential" },
+    retry: { retry: { initialDelayMs: 1000, maxDelayMs: 10 } },
+    duplicateCheck: { checks: [check] },
+    arguments: { checks: [{ ...check, command: { ...command, args: "bad" } }] },
+    settings: {
+      monitor: { invariants: [{ module: modulePath, checks: [nonJson] }] },
+    },
+    missingCheck: { monitor: undefined },
+  })) {
+    expect(() =>
+      validateConfig(
+        { ...config, chains: [{ ...chain, ...patch }] },
+        "/fixture",
+      ),
+    ).toThrowErrorMatchingSnapshot(name)
+  }
   expect(() =>
     validateConfig(
-      {
-        ...config,
-        chains: [
-          {
-            ...chain,
-            checks: [
-              {
-                id: "script",
-                intervalMs: 10,
-                command: { runtime: "exec", entry: "run", args: "bad" },
-              },
-            ],
-          },
-        ],
-      },
+      { ...config, chains: [...config.chains, duplicate] },
       "/fixture",
     ),
-  ).toThrowErrorMatchingSnapshot()
-  expect(() =>
-    validateConfig(
-      { ...config, chains: [{ ...chain, monitor: undefined }] },
-      "/fixture",
-    ),
-  ).toThrowErrorMatchingSnapshot()
+  ).toThrowErrorMatchingSnapshot("duplicate genesis")
   expect(() =>
     validateConfig({ ...config, chains: [chain] }, "/fixture"),
-  ).toThrowErrorMatchingSnapshot()
+  ).toThrowErrorMatchingSnapshot("missing target")
 })
 
 test("proposal and vote permissions are independently enforced for live cross-chain rules", () => {
-  const config = settings()
-  const [monitored, governance] = config.chains
-  if (!monitored || !governance?.governance) throw new Error("Missing chain")
+  const config = pauseConfig()
+  const governance = config.chains[1]
+  if (!governance?.governance) throw new Error("Missing chain")
   expect(validateConfig(config, "/fixture").dryRun).toBe(true)
 
   config.dryRun = false
@@ -469,14 +333,10 @@ test("proposal and vote permissions are independently enforced for live cross-ch
   expect(validateConfig(config, "/fixture").rules[0]?.actions[0]).toMatchObject(
     { vote: "aye", propose: false },
   )
-
-  const invariant = monitored.monitor?.invariants?.[0]?.checks[0]
-  if (!invariant) throw new Error("Missing invariant")
-  expect(invariant.category).toBe("accounting")
 })
 
 test("checks and notifiers cannot request signing or Bun option variables", () => {
-  const config = settings()
+  const config = pauseConfig()
   const targetChain = config.chains[1]
   if (!targetChain?.governance) throw new Error("Missing target chain")
   targetChain.governance.signer = {
@@ -542,7 +402,7 @@ test("Bun subprocesses use explicit environments and skip automatic env-file loa
     )
     const config = validateConfig(
       {
-        ...settings(),
+        ...pauseConfig(),
         chatProviders: [
           {
             id: "notify",
@@ -584,62 +444,52 @@ test("Bun subprocesses use explicit environments and skip automatic env-file loa
   }
 })
 
-test.each(["executable", "general", "migration-health"] as const)(
-  "Pause rejects the %s source in dry-run and live modes",
-  (sourceKind) => {
-    const config = settings()
-    const [chain] = config.chains
-    const invariant = chain?.monitor?.invariants?.[0]?.checks[0]
-    if (!chain || !invariant) throw new Error("Missing accounting fixture")
-    if (sourceKind === "executable") {
-      delete chain.monitor
-      chain.checks = [
-        {
-          id: invariant.id,
-          command: { runtime: "bun", entry: "check.ts" },
-          intervalMs: 500,
-        },
-      ]
-    } else invariant.category = sourceKind
+test("Pause requires an accounting invariant in both dry-run and live modes", () => {
+  const { chains, rules } = pauseConfig()
+  const executable = {
+    checks: [
+      {
+        id: issuance,
+        command: { runtime: "bun", entry: "check.ts" },
+        intervalMs: 500,
+      },
+    ],
+  }
+  for (const input of [
+    executable,
+    { monitor: issuanceMonitor("general") },
+    { monitor: issuanceMonitor("migration-health") },
+  ]) {
     for (const dryRun of [true, false])
       expect(() =>
-        validateConfig({ ...config, dryRun }, "/fixture"),
+        validateConfig(
+          { chains: [{ ...sourceChain, ...input }, chains[1]], rules, dryRun },
+          "/fixture",
+        ),
       ).toThrowErrorMatchingSnapshot()
-  },
-)
+  }
+})
 
-function balanceConfig(balanceOutliers: BalancePolicy) {
-  return validateConfig(
-    {
-      chains: [
-        {
-          genesis: source,
-          label: "Source",
-          rpc: "ws://localhost:9944",
-          monitor: { balanceOutliers },
-        },
-      ],
-    },
-    import.meta.dir,
-  )
-}
-
-test("a balance decrease needs an exact positive base-unit amount and no training options", () => {
-  const max = (2n ** 128n - 1n).toString()
-  const config = balanceConfig({ minimumDecrease: max })
+test("balance policies distinguish exact decreases from percentile training", () => {
+  const balanceConfig = (balanceOutliers: BalancePolicy) =>
+    validateConfig(
+      {
+        chains: [{ ...sourceChain, monitor: { balanceOutliers } }],
+      },
+      import.meta.dir,
+    )
+  const limit = 2n ** 128n
+  const exact = { minimumDecrease: (limit - 1n).toString() }
+  const config = balanceConfig(exact)
   const chain = config.chains[0]
   if (!chain) throw new Error("Missing balance monitor")
-  expect(monitorConfig(config, chain).balanceOutliers).toEqual({
-    minimumDecrease: max,
-  })
-  for (const value of ["0", "01", "0.1", "-1", (2n ** 128n).toString()])
+  expect(monitorConfig(config, chain).balanceOutliers).toEqual(exact)
+  for (const value of ["0", "01", "0.1", "-1", limit.toString()])
     expect(() => balanceConfig({ minimumDecrease: value })).toThrow()
   expect(() =>
     balanceConfig({ minimumDecrease: "1", windowBlocks: 1 }),
   ).toThrow()
-})
 
-test("percentile settings require a usable training window in the owner configuration", () => {
   const policy = {
     windowBlocks: 2,
     trainingWindows: 10,

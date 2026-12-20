@@ -179,7 +179,7 @@ test.each(cases)(
       },
       ".",
     )
-    const core = openCoreDatabase(":memory:")
+    using core = openCoreDatabase(":memory:")
     const session = new MonitorReadiness(result.genesis, 5000, 5000)
     const sent: Hex[] = []
     const encoded: Hex[] = []
@@ -266,24 +266,20 @@ test.each(cases)(
         },
       },
     }
-    try {
-      handleResult(core, config, result)
-      session.observe(result)
-      session.observe(fixture.ready)
-      const work = readyPauseClaims(core, config, session, result.sequence)[0]
-      if (!work) throw new Error("Missing ready fixture claim")
-      const signal = AbortSignal.timeout(2000)
-      if (sample.mode === "vote")
-        await advancePause(core, config, session, work.claim, target, signal)
+    handleResult(core, config, result)
+    session.observe(result)
+    session.observe(fixture.ready)
+    const work = readyPauseClaims(core, config, session, result.sequence)[0]
+    if (!work) throw new Error("Missing ready fixture claim")
+    const signal = AbortSignal.timeout(2000)
+    if (sample.mode === "vote")
       await advancePause(core, config, session, work.claim, target, signal)
-      expect(encoded).toHaveLength(1)
-      if ("proxy" in sample) expect(encoded[0]).toBe(sample.proxy)
-      expect(sent).toEqual(encoded.map<Hex>((call) => `0x01${call.slice(2)}`))
-      expect(outstandingSubmissions(core)[0]?.signed.operation.kind).toBe(
-        sample.mode,
-      )
-    } finally {
-      core.close()
-    }
+    await advancePause(core, config, session, work.claim, target, signal)
+    expect(encoded).toHaveLength(1)
+    if ("proxy" in sample) expect(encoded[0]).toBe(sample.proxy)
+    expect(sent).toEqual(encoded.map<Hex>((call) => `0x01${call.slice(2)}`))
+    expect(outstandingSubmissions(core)[0]?.signed.operation.kind).toBe(
+      sample.mode,
+    )
   },
 )

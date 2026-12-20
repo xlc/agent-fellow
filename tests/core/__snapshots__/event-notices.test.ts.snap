@@ -10,3 +10,22 @@ Event 1, extrinsic 2
 Branch provisional
 Delivery transfer-1"
 `;
+
+exports[`event receipts bind the checkpoint, preserve evidence and stop at finality 1`] = `"Conflicting event checkpoint"`;
+
+exports[`event receipts bind the checkpoint, preserve evidence and stop at finality 2`] = `"Conflicting event checkpoint"`;
+
+exports[`event receipts bind the checkpoint, preserve evidence and stop at finality 3`] = `"Invalid event branch update"`;
+
+exports[`event receipts bind the checkpoint, preserve evidence and stop at finality 4`] = `"Invalid event branch update"`;
+
+exports[`decrease notices require the matching policy route and show the observed net loss 1`] = `
+"Native balance decrease
+Asset Hub 0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f
+Account Alice
+Free plus reserved changed from 100 to 80 base units
+Decrease 20 base units (minimum 20 base units)
+Observed block #42 0xabababababababababababababababababababababababababababababababab
+Branch provisional
+Delivery decrease-1"
+`;

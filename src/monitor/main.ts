@@ -1,7 +1,6 @@
 import { openStateSource } from "../chain/client.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
 import { chainSourceOptions } from "../config.ts"
-import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import { MonitorTransitions } from "./checkpoint.ts"
 import { EventScanner } from "./event-scanner.ts"
@@ -152,10 +151,7 @@ export async function followSelectedHeads(
 
 const startMonitor: MonitorWork = async (session) => {
   const { config, repo, signal } = session
-  const registry = new InvariantRegistry(
-    await loadInvariants(config),
-    Boolean(config.balanceOutliers),
-  )
+  const registry = await InvariantRegistry.fromMonitor(config)
   const { active } = repo.readCheckpoint()
   // Drain previous cold imports before pinning a head and starting its evaluation deadline.
   if (!active)

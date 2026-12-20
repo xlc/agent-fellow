@@ -6,7 +6,12 @@ import { isDeepStrictEqual } from "node:util"
 import { eq } from "drizzle-orm"
 import { TargetAncestry } from "../chain/ancestry.ts"
 import { openStateSource } from "../chain/client.ts"
-import { type Config, chainSourceOptions, monitorConfig } from "../config.ts"
+import {
+  type Config,
+  chainSourceOptions,
+  type MonitorConfig,
+  monitorConfig,
+} from "../config.ts"
 import { monitorPayload } from "../core/observations.ts"
 import { decodeMonitorReceipt } from "../core/protocol.ts"
 import { handleResult } from "../core/rules.ts"
@@ -22,7 +27,6 @@ import {
   type StateRepository,
 } from "../db/state-repository.ts"
 import { canResumeMonitor } from "../db/state-types.ts"
-import { loadInvariants } from "../invariants/definition.ts"
 import { activateFinalizedRepair } from "../monitor/checkpoint.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 import type { Hex } from "../types.ts"
@@ -85,7 +89,7 @@ function install(staged: string, path: string, backup: string) {
 
 async function rebuild(
   core: DatabaseConnection,
-  config: ReturnType<typeof monitorConfig>,
+  config: MonitorConfig,
   repo: StateRepository,
   sequenceFloor: number,
   signal: AbortSignal,
@@ -98,7 +102,7 @@ async function rebuild(
     .get()
   if (!bound)
     throw new Error("No recorded monitor finality. Restore a paired backup.")
-  const registry = new InvariantRegistry(await loadInvariants(config))
+  const registry = await InvariantRegistry.fromMonitor(config)
   const source = await openStateSource(
     chainSourceOptions(genesis, config),
     signal,

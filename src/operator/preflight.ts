@@ -12,7 +12,6 @@ import {
   monitorConfig,
   providerCredentialKeys,
 } from "../config.ts"
-import { loadInvariants } from "../invariants/definition.ts"
 import { InvariantRegistry } from "../runtime/registry.ts"
 
 async function checkCommand(command: Command, field: string) {
@@ -80,19 +79,20 @@ export async function checkOperatorStartup(
         check.command,
         `Chain ${chain.label}, check ${check.id}`,
       )
-    const invariants = chain.monitor
-      ? await loadInvariants(monitorConfig(config, chain)).catch(() => {
-          throw new ConfigurationError(
-            `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
-          )
-        })
-      : undefined
-    if (mode === "rpc" && (invariants || chain.checks.length > 0))
-      probes.push({ chain, invariants })
+    let registry: InvariantRegistry | undefined
+    if (chain.monitor) {
+      const monitor = monitorConfig(config, chain)
+      registry = await InvariantRegistry.fromMonitor(monitor).catch(() => {
+        throw new ConfigurationError(
+          `Chain ${chain.label} could not load its invariants. Check the configured module paths and IDs.`,
+        )
+      })
+    }
+    if (mode === "rpc" && (registry || chain.checks.length > 0))
+      probes.push({ chain, registry })
   }
 
-  for (const { chain, invariants } of probes) {
-    const registry = invariants && new InvariantRegistry(invariants)
+  for (const { chain, registry } of probes) {
     try {
       const options = chainSourceOptions(chain.genesis, chain)
       const source = registry

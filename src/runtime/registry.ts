@@ -9,10 +9,12 @@ import {
   type WatchPlan,
 } from "../chain/source.ts"
 import { mergeWatches } from "../chain/storage-source.ts"
-import type {
-  Declaration,
-  LoadedInvariant,
-  RuntimeContext,
+import type { MonitorConfig } from "../config.ts"
+import {
+  type Declaration,
+  type LoadedInvariant,
+  loadInvariants,
+  type RuntimeContext,
 } from "../invariants/definition.ts"
 import { type CheckOutcome, checkOutcomeSchema } from "../types.ts"
 export type Unavailable = Exclude<CheckOutcome, { kind: "evaluated" }>
@@ -76,6 +78,14 @@ export class InvariantRegistry {
     readonly checks: readonly LoadedInvariant[],
     private readonly watchBalances = false,
   ) {}
+
+  static async fromMonitor(config: MonitorConfig) {
+    return new InvariantRegistry(
+      await loadInvariants(config),
+      config.balanceOutliers !== undefined,
+    )
+  }
+
   async prepareAt(
     genesis: Hex,
     pin: PinnedBlock,

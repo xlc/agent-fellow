@@ -2,11 +2,13 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Storage } from "@polkadot-api/substrate-bindings"
 import { inspectResult, inspectState } from "../../scripts/inspect-state.ts"
 import {
   polkadotChains,
   relayGenesis,
 } from "../../src/chain/polkadot-genesis.ts"
+import { bytes, toHex } from "../../src/chain/rpc.ts"
 import { validateConfig } from "../../src/config.ts"
 import { PROTOCOL_VERSION, type ResultFrame } from "../../src/core/protocol.ts"
 import {
@@ -547,6 +549,51 @@ test.each([true, false])(
     }
   },
 )
+
+test("operator startup probes System.Account for a balance-only monitor", async () => {
+  const node = new RpcFixture()
+  node.genesisHash = relayGenesis
+  node.base.metadata = toHex(
+    await Bun.file(join(root, ".papi/metadata/relay.scale")).bytes(),
+  )
+  const server = loopback(node)
+  const directory = await mkdtemp(join(tmpdir(), "fellow-balance-probe-"))
+  try {
+    const config = validateConfig(
+      {
+        dataDirectory: directory,
+        chains: [
+          {
+            genesis: relayGenesis,
+            label: "Relay",
+            rpc: `ws://127.0.0.1:${server.port}`,
+            monitor: { balanceOutliers: { minimumDecrease: "20" } },
+          },
+        ],
+      },
+      directory,
+    )
+    await checkOperatorStartup(config, AbortSignal.timeout(3000))
+    const page = node.requests.find(
+      ({ method }) => method === "state_getKeysPaged",
+    )
+    expect(page?.params).toEqual([
+      bytes(Storage("System")("Account").enc()),
+      1,
+      null,
+      node.base.hash,
+    ])
+    node.unsupportedMethod = "state_queryStorageAt"
+    await expect(
+      checkOperatorStartup(config, AbortSignal.timeout(3000)),
+    ).rejects.toThrowErrorMatchingInlineSnapshot(
+      `"Chain Relay failed its RPC capability check. Verify chain-head, wildcard storage subscription, and pinned reads on the configured node."`,
+    )
+  } finally {
+    server.stop(true)
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test("operator startup probes declared storage, reports first results, and reopens the checkpoint", async () => {
   const node = new RpcFixture()

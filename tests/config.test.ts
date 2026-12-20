@@ -509,6 +509,16 @@ test("checks and notifiers cannot request signing or Bun option variables", () =
   targetChain.checks = []
   const [notification] = config.chatProviders
   if (notification?.kind !== "script") throw new Error("Missing notifier")
+  notification.command.env = ["chat_token"]
+  config.chatProviders.push({
+    id: "chat",
+    kind: "slack",
+    botTokenEnv: "CHAT_TOKEN",
+  })
+  expect(() =>
+    validateConfig(config, "/fixture"),
+  ).toThrowErrorMatchingSnapshot()
+  notification.command.env = []
   notification.credentialEnv = ["BUN_OPTIONS"]
   expect(() =>
     validateConfig(config, "/fixture"),

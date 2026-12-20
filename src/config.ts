@@ -302,7 +302,8 @@ const configSchema = z.strictObject({
 
 export type ConfigInput = z.input<typeof configSchema>
 export type InvariantGroupInput = z.input<typeof invariantGroupSchema>
-export type Config = Omit<z.output<typeof configSchema>, "sharedInvariants">
+type ParsedConfig = z.output<typeof configSchema>
+export type Config = Omit<ParsedConfig, "sharedInvariants">
 export type ChainConfig = Config["chains"][number]
 export type Command = z.output<typeof commandSchema>
 export type Notification = Config["notifications"][number]
@@ -369,20 +370,26 @@ export function validateConfig(
   const { sharedInvariants, ...config } = parsed.data
   if (forceDryRun) config.dryRun = true
   config.dataDirectory = resolve(baseDirectory, config.dataDirectory)
-  const chains = new Map<
-    Hex,
-    {
-      checks: Set<string>
-      monitor: ChainConfig["monitor"]
-      governance: ChainConfig["governance"]
-    }
-  >()
+  const { providers, protectedEnv } = resolveProviders(config, baseDirectory)
+  const chains = resolveChains(
+    config.chains,
+    sharedInvariants,
+    baseDirectory,
+    protectedEnv,
+  )
+  validateKnownIssues(config.knownIssues, chains)
+  const notifications = validateNotifications(config, providers, chains)
+  validateRules(config, chains, notifications)
+  return config
+}
+
+function resolveProviders(config: Config, baseDirectory: string) {
   const coreEnv = new Set(["BUN_OPTIONS"])
   for (const chain of config.chains) {
     const signer = chain.governance?.signer
     if (signer) coreEnv.add(signer.secretEnv.toUpperCase())
   }
-  const checkEnv = new Set(coreEnv)
+  const protectedEnv = new Set(coreEnv)
   const providers = new Map<string, ChatProvider>()
   for (const [index, provider] of config.chatProviders.entries()) {
     const field = `chatProviders.${index}`
@@ -391,7 +398,7 @@ export function validateConfig(
     providers.set(provider.id, provider)
     const keys = providerCredentialKeys(provider)
     validateEnvironment(keys, coreEnv, field)
-    for (const key of keys) checkEnv.add(key.toUpperCase())
+    for (const key of keys) protectedEnv.add(key.toUpperCase())
     if (
       (provider.kind === "slack" || provider.kind === "telegram") &&
       provider.commands
@@ -419,38 +426,43 @@ export function validateConfig(
         )
     }
   }
+  // Script environments must also exclude credentials of providers declared later.
   for (const [index, provider] of config.chatProviders.entries()) {
-    if (provider.kind !== "script") continue
-    validateEnvironment(
-      provider.command.env,
-      checkEnv,
-      `chatProviders.${index}.command.env`,
-    )
-    resolveCommand(provider.command, baseDirectory)
+    if (provider.kind === "script")
+      resolveCommand(
+        provider.command,
+        baseDirectory,
+        protectedEnv,
+        `chatProviders.${index}`,
+      )
   }
-  for (const [index, chain] of config.chains.entries()) {
+  return { providers, protectedEnv }
+}
+
+type ChainIndex = Map<Hex, { chain: ChainConfig; checkIds: Set<string> }>
+
+function resolveChains(
+  configured: ChainConfig[],
+  sharedInvariants: ParsedConfig["sharedInvariants"],
+  baseDirectory: string,
+  protectedEnv: Set<string>,
+) {
+  const chains: ChainIndex = new Map()
+  for (const [index, chain] of configured.entries()) {
     const field = `chains.${index}`
     if (chains.has(chain.genesis)) {
       throw new ConfigurationError(`Duplicate chain at ${field}.genesis`)
     }
-    const chainChecks = new Set<string>()
-    chains.set(chain.genesis, {
-      checks: chainChecks,
-      monitor: chain.monitor,
-      governance: chain.governance,
-    })
+    const checkIds = new Set<string>()
+    chains.set(chain.genesis, { chain, checkIds })
     for (const invariant of chain.monitor?.invariants ?? []) {
-      addId(chainChecks, invariant.id, `${field}.monitor.invariants`)
+      addId(checkIds, invariant.id, `${field}.monitor.invariants`)
       invariant.module = resolve(baseDirectory, invariant.module)
     }
     for (const [i, check] of chain.checks.entries()) {
-      addId(chainChecks, check.id, `${field}.checks.${i}.id`)
-      validateEnvironment(
-        check.command.env,
-        checkEnv,
-        `${field}.checks.${i}.command.env`,
-      )
-      resolveCommand(check.command, baseDirectory)
+      const path = `${field}.checks.${i}`
+      addId(checkIds, check.id, `${path}.id`)
+      resolveCommand(check.command, baseDirectory, protectedEnv, path)
     }
   }
   for (const [
@@ -460,41 +472,58 @@ export function validateConfig(
     const path = resolve(baseDirectory, module)
     for (const [targetIndex, genesis] of targets.entries()) {
       const field = `sharedInvariants.${index}.chains.${targetIndex}`
-      const chain = chains.get(genesis)
-      if (!chain?.monitor)
+      const target = chains.get(genesis)
+      if (!target?.chain.monitor)
         throw new ConfigurationError(`Unknown monitored chain at ${field}`)
       for (const check of checks) {
-        addId(chain.checks, check.id, field)
-        chain.monitor.invariants.push({ ...check, module: path })
+        addId(target.checkIds, check.id, field)
+        target.chain.monitor.invariants.push({ ...check, module: path })
       }
     }
   }
-  for (const [index, { monitor }] of config.chains.entries()) {
+  for (const [index, { monitor }] of configured.entries()) {
     if (monitor?.invariants.length === 0 && !monitor.balanceOutliers)
       throw new ConfigurationError(
         `Missing invariants at chains.${index}.monitor`,
       )
   }
+  return chains
+}
+
+function validateKnownIssues(issues: KnownIssue[], chains: ChainIndex) {
   const issueIds = new Set<string>()
   const issueScopes = new Set<string>()
-  for (const [index, issue] of config.knownIssues.entries()) {
+  for (const [index, issue] of issues.entries()) {
     const field = `knownIssues.${index}`
     addId(issueIds, issue.id, `${field}.id`)
-    if (!chains.get(issue.genesis)?.checks.has(issue.checkId))
+    if (!chains.get(issue.genesis)?.checkIds.has(issue.checkId))
       throw new ConfigurationError(`Unknown check at ${field}.checkId`)
     addId(issueScopes, findingScope(issue), field)
   }
+}
+
+function requireNotification(ids: Set<string>, id: string, field: string) {
+  if (!ids.has(id))
+    throw new ConfigurationError(
+      `Unknown notification at ${field}.notificationId`,
+    )
+}
+
+function validateNotifications(
+  config: Config,
+  providers: Map<string, ChatProvider>,
+  chains: ChainIndex,
+) {
   const notifications = new Set<string>()
   for (const [index, item] of config.notifications.entries()) {
-    addId(notifications, item.id, `notifications.${index}.id`)
+    const field = `notifications.${index}`
+    addId(notifications, item.id, `${field}.id`)
     const provider = providers.get(item.providerId)
     if (!provider)
-      throw new ConfigurationError(
-        `Unknown provider at notifications.${index}.providerId`,
-      )
+      throw new ConfigurationError(`Unknown provider at ${field}.providerId`)
     if (!validateChatDestination(provider.kind, item.destination))
       throw new ConfigurationError(
-        `Invalid destination at notifications.${index}.destination`,
+        `Invalid destination at ${field}.destination`,
       )
   }
   for (const [index, chain] of config.chains.entries()) {
@@ -504,24 +533,24 @@ export function validateConfig(
       const field = `chains.${index}.monitor.${name}`
       if (name === "largeTransfers" && chain.genesis !== assetHubGenesis)
         throw new ConfigurationError(`Asset Hub is required at ${field}`)
-      if (
-        detector.notificationId &&
-        !notifications.has(detector.notificationId)
-      )
-        throw new ConfigurationError(
-          `Unknown notification at ${field}.notificationId`,
-        )
+      if (detector.notificationId)
+        requireNotification(notifications, detector.notificationId, field)
     }
   }
   for (const [index, forwarding] of config.logForwarding.entries()) {
     const field = `logForwarding.${index}`
-    if (!notifications.has(forwarding.notificationId))
-      throw new ConfigurationError(
-        `Unknown notification at ${field}.notificationId`,
-      )
+    requireNotification(notifications, forwarding.notificationId, field)
     if (forwarding.chainGenesis && !chains.has(forwarding.chainGenesis))
       throw new ConfigurationError(`Unknown chain at ${field}.chainGenesis`)
   }
+  return notifications
+}
+
+function validateRules(
+  config: Config,
+  chains: ChainIndex,
+  notifications: Set<string>,
+) {
   const rules = new Set<string>()
   const notificationIntervals = new Map<string, number | null>()
   for (const [index, rule] of config.rules.entries()) {
@@ -530,16 +559,12 @@ export function validateConfig(
     const source = chains.get(rule.sourceGenesis)
     if (!source)
       throw new ConfigurationError(`Unknown chain at ${field}.sourceGenesis`)
-    if (!source.checks.has(rule.checkId))
+    if (!source.checkIds.has(rule.checkId))
       throw new ConfigurationError(`Unknown check at ${field}.checkId`)
     for (const [i, action] of rule.actions.entries()) {
       const actionField = `${field}.actions.${i}`
       if (action.kind === "notify") {
-        if (!notifications.has(action.notificationId)) {
-          throw new ConfigurationError(
-            `Unknown notification at ${actionField}.notificationId`,
-          )
-        }
+        requireNotification(notifications, action.notificationId, actionField)
         const scope = JSON.stringify([
           rule.sourceGenesis,
           rule.checkId,
@@ -556,35 +581,43 @@ export function validateConfig(
         notificationIntervals.set(scope, interval)
         continue
       }
-      if (!isAccountingInvariant(source.monitor, rule.checkId))
+      if (!isAccountingInvariant(source.chain.monitor, rule.checkId))
         throw new ConfigurationError(
           `Pause requires an accounting monitor invariant at ${actionField}`,
         )
-      const target = chains.get(action.targetGenesis)?.governance
-      if (!target)
-        throw new ConfigurationError(
-          `Unknown governance target at ${actionField}.targetGenesis`,
-        )
-      if (config.dryRun) continue
-      if (action.propose && !target.allowProposal) {
-        throw new ConfigurationError(
-          `Proposal permission required at ${actionField}.propose`,
-        )
-      }
-      if (action.vote && !target.allowVote) {
-        throw new ConfigurationError(
-          `Vote permission required at ${actionField}.vote`,
-        )
-      }
-      if (!target.signer)
-        throw new ConfigurationError(
-          `Signing configuration required at ${actionField}`,
-        )
-      if (!target.proxyFor)
-        throw new ConfigurationError(`Proxy account required at ${actionField}`)
+      validatePauseTarget(
+        action,
+        chains.get(action.targetGenesis)?.chain.governance,
+        config.dryRun,
+        actionField,
+      )
     }
   }
-  return config
+}
+
+function validatePauseTarget(
+  action: Extract<z.output<typeof actionSchema>, { kind: "pause" }>,
+  target: ChainConfig["governance"],
+  dryRun: boolean,
+  field: string,
+) {
+  if (!target)
+    throw new ConfigurationError(
+      `Unknown governance target at ${field}.targetGenesis`,
+    )
+  if (dryRun) return
+  if (action.propose && !target.allowProposal) {
+    throw new ConfigurationError(
+      `Proposal permission required at ${field}.propose`,
+    )
+  }
+  if (action.vote && !target.allowVote) {
+    throw new ConfigurationError(`Vote permission required at ${field}.vote`)
+  }
+  if (!target.signer)
+    throw new ConfigurationError(`Signing configuration required at ${field}`)
+  if (!target.proxyFor)
+    throw new ConfigurationError(`Proxy account required at ${field}`)
 }
 
 function addId(ids: Set<string>, id: string, field: string) {
@@ -604,7 +637,13 @@ function validateEnvironment(
   }
 }
 
-function resolveCommand(command: Command, base: string) {
+function resolveCommand(
+  command: Command,
+  base: string,
+  protectedEnv: Set<string>,
+  field: string,
+) {
+  validateEnvironment(command.env, protectedEnv, `${field}.command.env`)
   command.entry = resolve(base, command.entry)
   command.cwd = resolve(base, command.cwd)
 }

@@ -438,7 +438,9 @@ exports[`checks and notifiers cannot request signing or Bun option variables 1`]
 
 exports[`checks and notifiers cannot request signing or Bun option variables 2`] = `"Protected environment variable at chains.1.checks.0.command.env"`;
 
-exports[`checks and notifiers cannot request signing or Bun option variables 3`] = `"Protected environment variable at chatProviders.0"`;
+exports[`checks and notifiers cannot request signing or Bun option variables 3`] = `"Protected environment variable at chatProviders.0.command.env"`;
+
+exports[`checks and notifiers cannot request signing or Bun option variables 4`] = `"Protected environment variable at chatProviders.0"`;
 
 exports[`Pause rejects the executable source in dry-run and live modes 1`] = `"Pause requires an accounting monitor invariant at rules.0.actions.0"`;
 

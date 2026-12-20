@@ -43,12 +43,21 @@ export class ReleaseUpdates {
     signal: AbortSignal,
   ) {
     const log = createLogger()
-    async function report(identity: UpdateIdentity, text: string) {
+    async function report(
+      identity: UpdateIdentity,
+      text: string,
+      setPending?: (pending: boolean) => void,
+    ) {
+      if (signal.aborted) return
       const { providerId, destination, ownerUserId } = identity
       const provider = config.chatProviders.find(({ id }) => id === providerId)
-      if (!provider || !isCommandOwner(provider, ownerUserId, destination))
+      if (!provider || !isCommandOwner(provider, ownerUserId, destination)) {
+        setPending?.(false)
         return
+      }
       for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        // Claim the message before each send so an uncertain receipt cannot cause a duplicate.
+        setPending?.(false)
         const result = await send(providerId, destination, text).catch(() => ({
           status: "unknown" as const,
         }))
@@ -60,6 +69,7 @@ export class ReleaseUpdates {
           )
           return
         }
+        setPending?.(true)
         await sleep(Math.max(2000, result.retryAfterMs ?? 0), undefined, {
           signal,
         }).catch(() => {})
@@ -69,10 +79,13 @@ export class ReleaseUpdates {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     const active = readRelease(this.directory, this.base)
     if (active?.request && active.revision === this.revision) {
-      // Claim the startup message before sending to avoid duplicates on restart.
-      writeRelease(this.directory, { ...active, request: undefined })
       this.status = "Agent Fellow updated and started."
-      await report(active.request, `${this.status}\n${snapshot()}`)
+      await report(active.request, `${this.status}\n${snapshot()}`, (pending) =>
+        writeRelease(this.directory, {
+          ...active,
+          request: pending ? active.request : undefined,
+        }),
+      )
     }
     for (const name of await readdir(this.directory)) {
       if (releaseName.test(name) && name !== active?.directory)

@@ -95,19 +95,26 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
       fixture,
     )
 
-    async function run(current: string, enqueue: boolean) {
+    async function run(
+      current: string,
+      enqueue: boolean,
+      delivery: "delivered" | "retryable" | "cancelled" = "delivered",
+    ) {
       const messages: string[][] = []
       const stop = new AbortController()
       const updates = new ReleaseUpdates(directory, base, current)
       let restarted = false
       if (enqueue) expect(updates.request(request)).toBe("Update requested.")
+      if (delivery === "cancelled") stop.abort()
       await updates.run(
         config,
         () => "Version · fixture\nFixture: synchronizing",
         async (...message) => {
           messages.push(message)
           stop.abort()
-          return { status: "delivered" }
+          return {
+            status: delivery === "retryable" ? "retryable" : "delivered",
+          }
         },
         () => {
           restarted = true
@@ -144,7 +151,12 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
       "existing cache",
     )
 
-    expect(await run(revision, false)).toEqual({
+    expect(await run(revision, false, "cancelled")).toEqual({
+      restarted: false,
+      messages: [],
+    })
+    expect(readRelease(directory, base)?.request).toEqual(request)
+    const confirmation = {
       restarted: false,
       messages: [
         [
@@ -153,7 +165,10 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
           "Agent Fellow updated and started.\nVersion · fixture\nFixture: synchronizing",
         ],
       ],
-    })
+    }
+    expect(await run(revision, false, "retryable")).toEqual(confirmation)
+    expect(readRelease(directory, base)?.request).toEqual(request)
+    expect(await run(revision, false)).toEqual(confirmation)
     expect(readRelease(directory, base)?.request).toBeUndefined()
   } finally {
     if (previousPath === undefined) delete process.env.PATH

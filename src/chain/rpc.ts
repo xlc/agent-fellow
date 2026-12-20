@@ -83,21 +83,26 @@ export function decodeRpcHeader(target: Hex, raw: unknown) {
   )
 }
 
-export function checkSignal(signal: AbortSignal): void {
-  if (!signal.aborted) return
-  if (signal.reason instanceof ChainError) throw signal.reason
-  const timeout = signal.reason?.name === "TimeoutError"
-  throw new ChainError(
+export function rpcDeadline(timeoutMs: number, ...signals: AbortSignal[]) {
+  return AbortSignal.any([...signals, AbortSignal.timeout(timeoutMs)])
+}
+
+export function abortError({ reason }: AbortSignal): ChainError {
+  if (reason instanceof ChainError) return reason
+  const timeout = reason?.name === "TimeoutError"
+  return new ChainError(
     timeout ? "deadline" : "cancelled",
     timeout ? "RPC deadline elapsed" : "Read cancelled",
-    {
-      cause: signal.reason,
-    },
+    { cause: reason },
   )
 }
 
+export function checkSignal(signal: AbortSignal): void {
+  if (signal.aborted) throw abortError(signal)
+}
+
 export function rpcFailure(error: unknown, signal: AbortSignal): ChainError {
-  checkSignal(signal)
+  if (signal.aborted) return abortError(signal)
   if (error instanceof ChainError) return error
   if (error instanceof OperationInaccessibleError) {
     return new ChainError(
@@ -141,13 +146,7 @@ export function abortable<T>(
   signal: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const abort = () => {
-      try {
-        checkSignal(signal)
-      } catch (error) {
-        reject(error)
-      }
-    }
+    const abort = () => reject(abortError(signal))
     signal.addEventListener("abort", abort, { once: true })
     promise
       .then(resolve, reject)

@@ -7,6 +7,7 @@ import {
   decodeRpcHeader,
   fromHex,
   hash,
+  rpcDeadline,
   rpcFailure,
   toHex,
 } from "./rpc.ts"
@@ -49,10 +50,7 @@ export class RuntimeReader {
   ) {}
 
   async read(block: Hex, caller: AbortSignal): Promise<RuntimeDescriptor> {
-    const signal = AbortSignal.any([
-      caller,
-      AbortSignal.timeout(this.requestTimeoutMs),
-    ])
+    const signal = rpcDeadline(this.requestTimeoutMs, caller)
     try {
       checkSignal(signal)
       const method =

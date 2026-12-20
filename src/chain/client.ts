@@ -10,11 +10,13 @@ import { eventDecoder } from "./events.ts"
 import { RuntimeReader, readRpcHeader } from "./read-runtime.ts"
 import {
   abortable,
+  abortError,
   bytes,
   checkSignal,
   decodeBlockHeader,
   fromHex,
   hash,
+  rpcDeadline,
   rpcFailure,
 } from "./rpc.ts"
 import {
@@ -102,11 +104,7 @@ async function openSource(
   }
   const expectedGenesisHash = hash(options.expectedGenesisHash)
   const connection = new AbortController()
-  const startup = AbortSignal.any([
-    signal,
-    connection.signal,
-    AbortSignal.timeout(limits.startup),
-  ])
+  const startup = rpcDeadline(limits.startup, signal, connection.signal)
   checkSignal(startup)
   let source: ChainSource | undefined
   const provider =
@@ -372,9 +370,7 @@ class ChainSource {
   ) {
     if (!Number.isSafeInteger(height) || height < 0 || height > boundary.number)
       throw new RangeError("Block height is outside the finalized range")
-    const signal = this.#deadline(
-      AbortSignal.any([caller, this.#session.signal]),
-    )
+    const signal = this.#deadline(caller)
     checkSignal(signal)
     if (height === boundary.number) return boundary.hash
     try {
@@ -395,9 +391,7 @@ class ChainSource {
   }
 
   async nativeTransfers(block: BlockRef, caller: AbortSignal) {
-    const signal = this.#deadline(
-      AbortSignal.any([caller, this.#session.signal]),
-    )
+    const signal = this.#deadline(caller)
     const runtime = await this.#executionRuntime(block, signal)
     if (!runtime)
       throw new ChainError("unsupported", "Genesis has no execution runtime")
@@ -514,11 +508,7 @@ class ChainSource {
   }
 
   #deadline(signal: AbortSignal): AbortSignal {
-    return AbortSignal.any([
-      signal,
-      this.#session.signal,
-      AbortSignal.timeout(this.limits.request),
-    ])
+    return rpcDeadline(this.limits.request, signal, this.#session.signal)
   }
 
   #subscribeStorage(feed: StorageFeed, signal: AbortSignal): Promise<void> {
@@ -790,11 +780,7 @@ function waitForChange<T extends unknown[]>(
     }
     const abort = () => {
       cleanup()
-      try {
-        checkSignal(signal)
-      } catch (error) {
-        reject(error)
-      }
+      reject(abortError(signal))
     }
     listeners.add(notify)
     signal.addEventListener("abort", abort, { once: true })

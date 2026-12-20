@@ -10,10 +10,12 @@ import { z } from "zod"
 import { childStorageKey } from "./child-storage.ts"
 import {
   abortable,
+  abortError,
   bytes,
   checkSignal,
   fromHex,
   hash,
+  rpcDeadline,
   rpcFailure,
 } from "./rpc.ts"
 import {
@@ -286,10 +288,7 @@ export class StorageReader {
     size: number,
     signal: AbortSignal,
   ): Promise<Hex[]> {
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(this.requestTimeoutMs),
-    ])
+    const deadline = rpcDeadline(this.requestTimeoutMs, signal)
     const method =
       childTrie === null ? "state_getKeysPaged" : "childstate_getKeysPaged"
     const pageParams = [prefix, size, cursor, blockHash]
@@ -331,10 +330,7 @@ export class StorageReader {
     keys: Hex[],
     signal: AbortSignal,
   ) {
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(this.requestTimeoutMs),
-    ])
+    const deadline = rpcDeadline(this.requestTimeoutMs, signal)
     const rows = await this.#rpcValues(block, childTrie, keys, deadline)
     if (rows.some(({ value }) => value === null))
       throw new ChainError(
@@ -420,10 +416,7 @@ export class StorageReader {
     keys: Hex[],
     signal: AbortSignal,
   ) {
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(this.requestTimeoutMs),
-    ])
+    const deadline = rpcDeadline(this.requestTimeoutMs, signal)
     // Snapshots and exact reads share the same operation budget.
     const result = this.#previous.then(() =>
       this.#readBatch(block, childTrie, keys, deadline),
@@ -494,13 +487,7 @@ export class StorageReader {
         cancel?.()
         reject(error)
       }
-      const abort = () => {
-        try {
-          checkSignal(signal)
-        } catch (error) {
-          fail(error)
-        }
-      }
+      const abort = () => fail(abortError(signal))
       signal.addEventListener("abort", abort, { once: true })
       try {
         cancel = follow.storageSubscription(

@@ -1,4 +1,5 @@
 import { TargetAncestry } from "../chain/ancestry.ts"
+import { rpcDeadline } from "../chain/rpc.ts"
 import { type BlockRef, ChainError, type StateSource } from "../chain/source.ts"
 import type { EventScan } from "../db/event-history.ts"
 import type { StateRepository } from "../db/state-repository.ts"
@@ -24,10 +25,7 @@ export class EventScanner {
     const first = progress.through + 1
     if (best.hash !== this.source.getBestHead().hash) return
 
-    const signal = AbortSignal.any([
-      caller,
-      AbortSignal.timeout(monitorLimits.eventReadMs),
-    ])
+    const signal = rpcDeadline(monitorLimits.eventReadMs, caller)
     const now = Date.now()
     const due = (hash: BlockRef["hash"]) => {
       const row = this.repo.events.read(hash)

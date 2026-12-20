@@ -3,7 +3,7 @@ import {
   compactNumber,
   extrinsicFormat,
 } from "@polkadot-api/substrate-bindings"
-import { abortable, bytes, fromHex, toHex } from "../chain/rpc.ts"
+import { abortable, bytes, fromHex, rpcDeadline, toHex } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
 import type { Config } from "../config.ts"
 import {
@@ -101,10 +101,7 @@ export async function submitGovernanceStep(
   if (!target || target.genesis !== client.genesis) return null
   const chain = config.chains.find((chain) => chain.genesis === client.genesis)
   if (!chain) return null
-  const signal = AbortSignal.any([
-    shutdown,
-    AbortSignal.timeout(chain.connectionTimeoutMs),
-  ])
+  const signal = rpcDeadline(chain.connectionTimeoutMs, shutdown)
   const id = reserveGovernanceAttempt(
     core,
     config,

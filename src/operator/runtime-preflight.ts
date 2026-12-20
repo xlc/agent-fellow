@@ -1,7 +1,7 @@
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
 import { RuntimeReader, readRpcHeader } from "../chain/read-runtime.ts"
-import { checkSignal, hash, rpcFailure } from "../chain/rpc.ts"
+import { checkSignal, hash, rpcDeadline, rpcFailure } from "../chain/rpc.ts"
 import {
   ChainError,
   type Hex,
@@ -39,8 +39,7 @@ export async function preflightRuntime(
     await loadInvariants(monitorConfig(config, chain)),
   )
   const client = createClient(getWsProvider(chain.rpc))
-  const deadline = () =>
-    AbortSignal.any([signal, AbortSignal.timeout(chain.connectionTimeoutMs)])
+  const deadline = () => rpcDeadline(chain.connectionTimeoutMs, signal)
   try {
     const identity = deadline()
     try {

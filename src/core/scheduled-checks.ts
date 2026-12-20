@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { openHeadSource } from "../chain/client.ts"
+import { rpcDeadline } from "../chain/rpc.ts"
 import { type ChainConfig, type Config, chainSourceOptions } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { ObservationResult } from "./observations.ts"
@@ -37,10 +38,7 @@ export async function runScheduledChecks(
         core,
         config,
         source,
-        AbortSignal.any([
-          running,
-          AbortSignal.timeout(chain.connectionTimeoutMs),
-        ]),
+        rpcDeadline(chain.connectionTimeoutMs, running),
         report,
       )
       if (classified) ready()

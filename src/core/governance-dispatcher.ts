@@ -2,7 +2,7 @@ import { stdout } from "node:process"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createClient } from "@polkadot-api/substrate-client"
 import { getWsProvider } from "@polkadot-api/ws-provider"
-import { abortable } from "../chain/rpc.ts"
+import { abortable, rpcDeadline } from "../chain/rpc.ts"
 import type { Hex } from "../chain/source.ts"
 import type { ChainConfig, Config } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
@@ -270,10 +270,7 @@ export class GovernanceDispatcher {
       (chain) => chain.genesis === target.genesis,
     )
     const deadline = () =>
-      AbortSignal.any([
-        shutdown,
-        AbortSignal.timeout(chain?.connectionTimeoutMs ?? 10000),
-      ])
+      rpcDeadline(chain?.connectionTimeoutMs ?? 10000, shutdown)
     const log = createLogger().child({
       genesis: target.genesis,
       role: "governance",

@@ -78,6 +78,10 @@ export const notificationRequestSchema = z
     }),
   ])
   .refine(validEvidence)
+export const notificationInputSchema = z.union([
+  notificationRequestSchema,
+  z.strictObject({ destination: z.string(), text: z.string() }),
+])
 export const notificationResultSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("delivered"),
@@ -97,6 +101,7 @@ export type EventNotice = Extract<
   { kind: "event" }
 >
 export type NotificationRequest = z.output<typeof notificationRequestSchema>
+export type NotificationInput = z.output<typeof notificationInputSchema>
 export type NotificationResult = z.output<typeof notificationResultSchema>
 
 export function reconcileRequest(

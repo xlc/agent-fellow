@@ -16,7 +16,7 @@ import {
 } from "./matrix-ipc.ts"
 import { renderNotification } from "./message.ts"
 import {
-  type NotificationRequest,
+  type NotificationInput,
   type NotificationResult,
   notificationResultSchema,
 } from "./protocol.ts"
@@ -129,17 +129,24 @@ export class MatrixCommands {
   }
 
   async deliver(
-    request: NotificationRequest,
+    request: NotificationInput,
     includeAck: boolean,
     signal: AbortSignal,
   ): Promise<NotificationResult> {
+    if ("text" in request)
+      return this.#deliverText(
+        request.destination,
+        crypto.randomUUID(),
+        request.text,
+        signal,
+      )
     if (request.operation === "reconcile") return { status: "unknown" }
     const text =
       renderNotification(request) +
       (includeAck
         ? `\nReact with ✅ or send !fellow ack-alert ${request.deliveryId}`
         : "")
-    return this.deliverText(
+    return this.#deliverText(
       request.destination,
       request.attemptId,
       text,
@@ -147,7 +154,7 @@ export class MatrixCommands {
     )
   }
 
-  async deliverText(
+  async #deliverText(
     destination: string,
     attemptId: string,
     text: string,

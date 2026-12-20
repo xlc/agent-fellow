@@ -3,11 +3,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  notificationInvocation,
-  type ScriptProvider,
-  validateConfig,
-} from "../../src/config.ts"
+import { type ScriptProvider, validateConfig } from "../../src/config.ts"
 import {
   claimNotification,
   finishNotification,
@@ -28,6 +24,7 @@ import {
   observations,
 } from "../../src/db/core-schema.ts"
 import {
+  type NotificationInput,
   type NotificationRequest,
   type NotificationResult,
   reconcileRequest,
@@ -225,8 +222,9 @@ test("alerts and corrections proceed during a slow log delivery", async () => {
   const core = openCoreDatabase(":memory:")
   const config = alertConfig()
   const provider =
-    notifier(`const [, destination, , text] = process.argv.slice(2)
+    notifier(`const [operation, destination, deliveryId, text] = process.argv.slice(2)
 if (destination === "logs") {
+  if (operation !== "send" || !deliveryId || text !== "Log batch") process.exit(1)
   await Bun.write("log-started", "started")
   while (!(await Bun.file("release-log").exists())) await Bun.sleep(5)
 } else {
@@ -857,33 +855,6 @@ test("worker wakes for a persisted retry deadline without a new block", async ()
   }
 })
 
-function runBundled(
-  request: NotificationRequest,
-  env: NodeJS.ProcessEnv,
-  args: string[] = [],
-) {
-  const route: ScriptProvider = {
-    id: "ops",
-    kind: "script",
-    credentialEnv: Object.keys(env),
-    command: {
-      runtime: "bun",
-      entry: fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url)),
-      cwd: tmpdir(),
-      args,
-      env: [],
-      timeoutMs: 2500,
-      maxOutputBytes: 8192,
-    },
-  }
-  return runBundledNotification(
-    notificationInvocation(route, env),
-    route.command,
-    request,
-    AbortSignal.timeout(4000),
-  )
-}
-
 test.each(["slack", "telegram"] as const)(
   "bundled %s notifier sends one bounded message and reports provider outcomes",
   async (platform) => {
@@ -935,7 +906,7 @@ test.each(["slack", "telegram"] as const)(
     })
     const destination = platform === "slack" ? "slack:C123" : "telegram:-123:41"
     const base = server.url.origin
-    const env =
+    const env: Record<string, string> =
       platform === "slack"
         ? { SLACK_API_URL: `${base}/`, SLACK_BOT_TOKEN: "fixture" }
         : { TELEGRAM_API_BASE_URL: base, TELEGRAM_BOT_TOKEN: "123:fixture" }
@@ -947,8 +918,13 @@ test.each(["slack", "telegram"] as const)(
         message: `<!channel> @everyone **literal** ${"word ".repeat(1200)}`,
       },
     }
-    const run = (request: NotificationRequest) =>
-      runBundled(request, env, ["--ack-button"])
+    const run = (request: NotificationInput) =>
+      runBundledNotification(
+        { cwd: tmpdir(), env },
+        request,
+        true,
+        AbortSignal.timeout(4000),
+      )
     try {
       expect(await run(alert)).toMatchObject({
         status: "delivered",
@@ -1013,6 +989,12 @@ test.each(["slack", "telegram"] as const)(
       expect(await run(reconcileRequest(alert, "lookup"))).toEqual({
         status: "unknown",
       })
+      expect(await run({ destination, text: "Log batch" })).toMatchObject({
+        status: "delivered",
+      })
+      expect(posts[2]?.text).toBe("Log batch")
+      expect(posts[2]?.blocks).toBeUndefined()
+      expect(posts[2]?.reply_markup).toBeUndefined()
       response = "rate"
       expect(await run(alert)).toEqual({
         status: "retryable",
@@ -1022,7 +1004,7 @@ test.each(["slack", "telegram"] as const)(
       expect(await run(alert)).toEqual({ status: "permanent" })
       response = "ambiguous"
       expect(await run(alert)).toEqual({ status: "unknown" })
-      expect(posts).toHaveLength(5)
+      expect(posts).toHaveLength(6)
       expect(requests).toBe(posts.length)
     } finally {
       await server.stop(true)
@@ -1092,7 +1074,14 @@ test("Matrix routes sharing a device retry before posting, and a killed owner re
       MATRIX_BASE_URL: base,
     }
     for (const room of [destination, "matrix:!second:local"]) {
-      expect(await runBundled({ ...send, destination: room }, env)).toEqual({
+      expect(
+        await runBundledNotification(
+          { cwd: tmpdir(), env },
+          { ...send, destination: room },
+          false,
+          AbortSignal.timeout(4000),
+        ),
+      ).toEqual({
         status: "retryable",
       })
     }

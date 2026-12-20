@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url"
 import {
   type ChatProvider,
   type Config,
@@ -7,7 +6,7 @@ import {
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { MatrixCommands } from "../notifications/matrix-commands.ts"
 import type {
-  NotificationRequest,
+  NotificationInput,
   NotificationResult,
 } from "../notifications/protocol.ts"
 import type { Hex } from "../types.ts"
@@ -19,21 +18,12 @@ import {
 } from "./actions.ts"
 import { issueForResult } from "./chat-commands.ts"
 import { eventRoutes } from "./event-notices.ts"
-import {
-  runBundledNotification,
-  runPlainNotification,
-  runScriptNotification,
-  runScriptText,
-} from "./scripts.ts"
+import { runBundledNotification, runScriptNotification } from "./scripts.ts"
 
-const entry = fileURLToPath(new URL("../../scripts/notify.ts", import.meta.url))
-const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 }
-
-function bundledInvocation(
+function bundledEnvironment(
   provider: Exclude<ChatProvider, { kind: "script" }>,
   config: Config,
-  flag?: "--plain" | "--ack-button",
-) {
+): Record<string, string> | undefined {
   const token =
     process.env[
       provider.kind === "matrix"
@@ -42,21 +32,16 @@ function bundledInvocation(
     ]
   if (!token) return
 
-  const env: Record<string, string> =
-    provider.kind === "matrix"
-      ? {
-          MATRIX_ACCESS_TOKEN: token,
-          MATRIX_BASE_URL: provider.baseUrl,
-          MATRIX_STATE_DIR: matrixStateDirectory(config, provider),
-        }
-      : {
-          [provider.kind === "slack"
-            ? "SLACK_BOT_TOKEN"
-            : "TELEGRAM_BOT_TOKEN"]: token,
-        }
-  const argv = [process.execPath, "--no-env-file", entry]
-  if (flag) argv.push(flag)
-  return { argv, cwd: config.dataDirectory, env }
+  return provider.kind === "matrix"
+    ? {
+        MATRIX_ACCESS_TOKEN: token,
+        MATRIX_BASE_URL: provider.baseUrl,
+        MATRIX_STATE_DIR: matrixStateDirectory(config, provider),
+      }
+    : {
+        [provider.kind === "slack" ? "SLACK_BOT_TOKEN" : "TELEGRAM_BOT_TOKEN"]:
+          token,
+      }
 }
 
 /** One notification worker. The receipt path wakes it only after a successful commit. */
@@ -91,35 +76,10 @@ export class NotificationDispatcher {
     const route = this.config.notifications.find(
       ({ id }) => id === notificationId,
     )
-    const provider = this.config.chatProviders.find(
-      ({ id }) => id === route?.providerId,
-    )
-    if (!route || !provider) return false
-    const { destination } = route
-    if (provider.kind === "script")
-      return (
-        (await runScriptText(provider, destination, text, signal)).status ===
-        "delivered"
-      )
-    const matrix = this.matrix.get(provider.id)
-    if (matrix)
-      return (
-        (
-          await matrix.deliverText(
-            destination,
-            crypto.randomUUID(),
-            text,
-            signal,
-          )
-        ).status === "delivered"
-      )
-    const invocation = bundledInvocation(provider, this.config, "--plain")
-    if (!invocation) return false
-    const result = await runPlainNotification(
-      invocation,
-      { ...limits, timeoutMs: 5000 },
-      destination,
-      text,
+    if (!route) return false
+    const result = await this.#deliver(
+      route.providerId,
+      { destination: route.destination, text },
       signal,
     )
     return result.status === "delivered"
@@ -141,12 +101,9 @@ export class NotificationDispatcher {
       const route = this.config.notifications.find(
         (n) => n.id === request.notificationId,
       )
-      const provider = this.config.chatProviders.find(
-        ({ id }) => id === providerId,
-      )
       this.#delivering = true
       try {
-        const result = await this.#deliver(provider, request, signal)
+        const result = await this.#deliver(providerId, request, signal)
         finishNotification(
           this.core,
           request.attemptId,
@@ -161,35 +118,44 @@ export class NotificationDispatcher {
   }
 
   async #deliver(
-    provider: ChatProvider | undefined,
-    request: NotificationRequest,
+    providerId: string | null,
+    request: NotificationInput,
     signal: AbortSignal,
   ): Promise<NotificationResult> {
-    if (!provider)
-      return { status: request.operation === "send" ? "permanent" : "unknown" }
-    if (provider.kind === "script")
+    const provider = this.config.chatProviders.find(
+      ({ id }) => id === providerId,
+    )
+    if (provider?.kind === "script")
       return runScriptNotification(provider, request, signal)
-    if (request.operation === "reconcile") return { status: "unknown" }
+    if ("operation" in request && request.operation === "reconcile")
+      return { status: "unknown" }
+    if (!provider) return { status: "permanent" }
     // A provider ID is bound to its original account and kind.
     const prefix = `${provider.kind}:`
-    const { destination, genesis, notice } = request
+    const { destination } = request
     if (!destination.startsWith(prefix)) return { status: "permanent" }
     const channel = destination.slice(prefix.length)
     const includeAck =
-      notice.kind === "alert" &&
-      notice.branch.kind === "provisional" &&
+      "notice" in request &&
+      request.notice.kind === "alert" &&
+      request.notice.branch.kind === "provisional" &&
       provider.commands?.channelIds.includes(channel) === true &&
-      issueForResult(this.core, this.config, genesis, notice.resultId) !==
-        undefined
+      issueForResult(
+        this.core,
+        this.config,
+        request.genesis,
+        request.notice.resultId,
+      ) !== undefined
     const matrix = this.matrix.get(provider.id)
     if (matrix) return matrix.deliver(request, includeAck, signal)
-    const invocation = bundledInvocation(
-      provider,
-      this.config,
-      includeAck ? "--ack-button" : undefined,
+    const env = bundledEnvironment(provider, this.config)
+    if (!env) return { status: "permanent" }
+    return runBundledNotification(
+      { cwd: this.config.dataDirectory, env },
+      request,
+      includeAck,
+      signal,
     )
-    if (!invocation) return { status: "permanent" }
-    return runBundledNotification(invocation, limits, request, signal)
   }
 
   #wait(signal: AbortSignal): Promise<void> {

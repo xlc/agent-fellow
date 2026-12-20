@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import type { BlockRef } from "../chain/source.ts"
 import {
   type Command,
@@ -7,6 +8,7 @@ import {
 } from "../config.ts"
 import { renderNotification } from "../notifications/message.ts"
 import {
+  type NotificationInput,
   type NotificationRequest,
   type NotificationResult,
   notificationResultSchema,
@@ -153,63 +155,53 @@ export async function runCheck(
   }
 }
 
+const logTimeoutMs = 5000
+const bundledEntry = fileURLToPath(
+  new URL("../../scripts/notify.ts", import.meta.url),
+)
+
 export function runScriptNotification(
   provider: ScriptProvider,
-  request: NotificationRequest,
+  request: NotificationInput,
   signal: AbortSignal,
   environment = process.env,
 ): Promise<NotificationResult> {
-  const { operation, destination, deliveryId } = request
   const invocation = notificationInvocation(provider, environment)
+  const { command } = provider
+  if ("text" in request) {
+    invocation.argv.push(
+      "send",
+      request.destination,
+      crypto.randomUUID(),
+      request.text,
+    )
+    const limits = {
+      ...command,
+      timeoutMs: Math.min(logTimeoutMs, command.timeoutMs),
+    }
+    return runNotificationCommand(invocation, limits, "send", signal)
+  }
+  const { operation, destination, deliveryId } = request
   invocation.argv.push(operation, destination, deliveryId)
   if (operation === "send") invocation.argv.push(renderNotification(request))
-  return runNotificationCommand(invocation, provider.command, operation, signal)
+  return runNotificationCommand(invocation, command, operation, signal)
 }
 
 export function runBundledNotification(
-  invocation: ReturnType<typeof commandInvocation>,
-  limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
-  request: NotificationRequest,
+  options: { cwd: string; env: Record<string, string> },
+  request: NotificationInput,
+  includeAck: boolean,
   signal: AbortSignal,
 ): Promise<NotificationResult> {
+  const argv = [process.execPath, "--no-env-file", bundledEntry]
+  if (includeAck) argv.push("--ack-button")
+  const plain = "text" in request
   return runNotificationCommand(
-    invocation,
-    limits,
-    request.operation,
+    { ...options, argv },
+    { timeoutMs: plain ? logTimeoutMs : 30_000, maxOutputBytes: 64 * 1024 },
+    plain ? "send" : request.operation,
     signal,
     request,
-  )
-}
-
-export function runPlainNotification(
-  invocation: ReturnType<typeof commandInvocation>,
-  limits: Pick<Command, "timeoutMs" | "maxOutputBytes">,
-  destination: string,
-  text: string,
-  signal: AbortSignal,
-) {
-  return runNotificationCommand(invocation, limits, "send", signal, {
-    destination,
-    text,
-  })
-}
-
-export function runScriptText(
-  provider: ScriptProvider,
-  destination: string,
-  text: string,
-  signal: AbortSignal,
-) {
-  const invocation = notificationInvocation(provider, process.env)
-  invocation.argv.push("send", destination, crypto.randomUUID(), text)
-  return runNotificationCommand(
-    invocation,
-    {
-      ...provider.command,
-      timeoutMs: Math.min(5000, provider.command.timeoutMs),
-    },
-    "send",
-    signal,
   )
 }
 

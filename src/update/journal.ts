@@ -4,17 +4,13 @@ import { drizzle } from "drizzle-orm/bun-sqlite"
 import type { NotificationResult } from "../notifications/protocol.ts"
 import type { UpdateIdentity, UpdateReply, UpdateRequest } from "./protocol.ts"
 
-type Phase =
-  | "queued"
-  | "installing"
-  | "starting"
-  | "current"
-  | "updated"
-  | "failed"
+type ActivePhase = "queued" | "installing" | "starting"
+type TerminalPhase = "current" | "updated" | "failed"
+type Phase = ActivePhase | TerminalPhase
 export type Candidate = { reference: string; imageId: string; revision: string }
-type Job = {
+export type UpdateJob = {
   id: string
-  phase: Phase
+  phase: ActivePhase
   queuedAt: number
   reference: string | null
   imageId: string | null
@@ -71,14 +67,14 @@ export function openUpdateJournal(path: string) {
     ) STRICT;
   `)
   const db = drizzle({ client: native })
-  const active = () => db.all<Job>(selectActive)[0] ?? null
+  const active = () => db.all<UpdateJob>(selectActive)[0] ?? null
   const latest = () =>
     db.all<{ id: string; phase: Phase; delivery: string | null }>(sql`
       SELECT id,phase,delivery FROM jobs ORDER BY rowid DESC LIMIT 1
     `)[0]
   const complete = (
     id: string,
-    phase: "current" | "updated" | "failed",
+    phase: TerminalPhase,
     detail: string,
     now: number,
   ) => {
@@ -108,7 +104,7 @@ export function openUpdateJournal(path: string) {
             WHERE provider=${providerId} AND event=${eventId}
           `)[0]
           if (prior) return summary(prior.phase, prior.id)
-          const pending = tx.all<Job>(selectActive)[0]
+          const pending = tx.all<UpdateJob>(selectActive)[0]
           const id = pending?.id ?? crypto.randomUUID()
           if (!pending)
             tx.run(sql`INSERT INTO jobs (id,phase,queuedAt,providerId,ownerUserId,destination)
@@ -135,7 +131,7 @@ export function openUpdateJournal(path: string) {
     poll({ startup }: Extract<UpdateRequest, { kind: "poll" }>, now: number) {
       return db.transaction(
         (tx) => {
-          const job = tx.all<Job>(selectActive)[0]
+          const job = startup && tx.all<UpdateJob>(selectActive)[0]
           if (
             job?.phase === "starting" &&
             job.deadline !== null &&
@@ -168,9 +164,9 @@ export function openUpdateJournal(path: string) {
         result.status === "delivered"
           ? (result.receipt?.messageId ?? null)
           : null
+      const delivery = result.status === "retryable" ? "pending" : result.status
       db.run(sql`UPDATE jobs SET delivery=CASE
-          WHEN ${result.status}='retryable' AND attempts<10 THEN 'pending'
-          WHEN ${result.status}='retryable' THEN 'permanent' ELSE ${result.status} END,
+          WHEN ${delivery}='pending' AND attempts>=10 THEN 'permanent' ELSE ${delivery} END,
         due=${retryAt}, receipt=${receipt} WHERE id=${id} AND lease=${lease} AND delivery='sending'`)
     },
   }

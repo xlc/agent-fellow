@@ -1,6 +1,9 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
-import { managedOverride } from "../../src/update/compose.ts"
-import { imageRepository, serviceName } from "../../src/update/protocol.ts"
+import {
+  imageRepository,
+  managedOverride,
+  serviceName,
+} from "../../src/update/compose.ts"
 
 const executable = process.env.UPDATE_FIXTURE_CLI
 const args = process.argv.slice(2)

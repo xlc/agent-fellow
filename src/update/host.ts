@@ -14,31 +14,28 @@ import {
 import { dirname, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
-import { composeArguments, managedOverride } from "./compose.ts"
-import { type Candidate, openUpdateJournal } from "./journal.ts"
 import {
-  imageDigest,
+  composeArguments,
+  composeProjectName,
   imageRepository,
+  managedOverride,
   repository,
-  revisionPattern,
   serviceName,
   updateDirectory,
-  updateRequest,
-  updateSocket,
-} from "./protocol.ts"
+} from "./compose.ts"
+import { type Candidate, openUpdateJournal, type UpdateJob } from "./journal.ts"
+import { revisionPattern, updateRequest } from "./protocol.ts"
 
 const statePath = join(updateDirectory, "updates.sqlite")
 const socketDirectory = join(updateDirectory, "socket")
+const updateSocket = "/run/agent-fellow-update/updater.sock"
+const imageDigest = /^sha256:[0-9a-f]{64}$/
 const sourceRevision = "org.opencontainers.image.revision"
 const attemptLabel = "io.agent-fellow.update-attempt"
 const dataMount = "/var/lib/agent-fellow"
 const prefix = `${imageRepository}@`
-const installOptions = z.strictObject({
-  project: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
-  volume: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
-  config: z.string().startsWith("/").optional(),
-})
 const managedDeployment = z.looseObject({
+  name: z.string().regex(composeProjectName),
   services: z.looseObject({
     [serviceName]: z.looseObject({
       image: z.string(),
@@ -47,7 +44,10 @@ const managedDeployment = z.looseObject({
     }),
   }),
   volumes: z.looseObject({
-    "agent-data": z.object({ name: z.string(), external: z.literal(true) }),
+    "agent-data": z.object({
+      name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
+      external: z.literal(true),
+    }),
   }),
 })
 
@@ -71,6 +71,8 @@ function writeJson(path: string, value: unknown) {
 }
 
 function bind(source: string, target: string) {
+  if (!source.startsWith("/"))
+    throw new Error("Expected an absolute Compose mount path")
   return {
     type: "bind",
     source: source.replaceAll("$", () => "$$"),
@@ -80,71 +82,51 @@ function bind(source: string, target: string) {
   }
 }
 
-function initializeDeployment(
-  cwd: string,
-  installation: z.output<typeof installOptions>,
-  reference: string,
-) {
-  const { project, volume, config } = installation
-  writeJson(join(cwd, managedOverride), {
-    name: project,
-    services: {
-      [serviceName]: {
-        image: reference,
-        pull_policy: "missing",
-        environment: {
-          AGENT_FELLOW_UPDATE_SOCKET: updateSocket,
-          AGENT_FELLOW_UPDATE_ATTEMPT: "",
-        },
-        volumes: [
-          {
-            type: "volume",
-            source: "agent-data",
-            target: dataMount,
-          },
-          bind(join(cwd, socketDirectory), dirname(updateSocket)),
-          ...(config ? [bind(config, "/opt/agent-fellow/config.ts")] : []),
+function hostCommands(cwd: string, signal: AbortSignal) {
+  async function run(args: string[], timeout = 30_000) {
+    signal.throwIfAborted()
+    const child = Bun.spawn(args, {
+      cwd,
+      signal,
+      timeout,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    })
+    const [output, code] = await Promise.all([
+      child.stdout.text(),
+      child.exited,
+    ])
+    if (code !== 0)
+      throw new Error(`${args.slice(0, 3).join(" ")} failed (exit ${code})`)
+    return output.trim()
+  }
+  const docker = (args: string[], timeout?: number) =>
+    run(["docker", ...args], timeout)
+  return {
+    docker,
+    compose: (args: string[], timeout?: number) =>
+      docker([...composeArguments(cwd), ...args], timeout),
+    verify: (reference: string) =>
+      run(
+        [
+          "gh",
+          "attestation",
+          "verify",
+          `oci://${reference}`,
+          "--repo",
+          repository,
+          "--signer-workflow",
+          `${repository}/.github/workflows/ci.yml`,
+          "--source-ref",
+          "refs/heads/master",
         ],
-      },
-    },
-    volumes: { "agent-data": { external: true, name: volume } },
-  })
+        60_000,
+      ),
+  }
 }
 
-async function command(
-  cwd: string,
-  signal: AbortSignal,
-  args: string[],
-  timeout = 30_000,
-) {
-  signal.throwIfAborted()
-  const child = Bun.spawn(args, {
-    cwd,
-    signal,
-    timeout,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  })
-  const [output, code] = await Promise.all([child.stdout.text(), child.exited])
-  if (code !== 0)
-    throw new Error(`${args.slice(0, 3).join(" ")} failed (exit ${code})`)
-  return output.trim()
-}
-
-function compose(
-  cwd: string,
-  signal: AbortSignal,
-  args: string[],
-  timeout?: number,
-) {
-  return command(
-    cwd,
-    signal,
-    ["docker", ...composeArguments(cwd), ...args],
-    timeout,
-  )
-}
+type HostCommands = ReturnType<typeof hostCommands>
 
 const containerSchema = z.object({
   Id: z.string().regex(/^[0-9a-f]{64}$/),
@@ -174,12 +156,8 @@ function usesDataVolume(
   )
 }
 
-async function serviceContainer(
-  cwd: string,
-  signal: AbortSignal,
-  attempt?: string,
-) {
-  const listing = await compose(cwd, signal, [
+async function serviceContainer(host: HostCommands, attempt?: string) {
+  const listing = await host.compose([
     "ps",
     "--quiet",
     ...(attempt ? ["--all"] : []),
@@ -189,8 +167,7 @@ async function serviceContainer(
   if (ids.some((id) => !/^[0-9a-f]{12,64}$/.test(id)))
     throw new Error("The Agent Fellow service container is unavailable")
   // Request only deployment metadata so the updater never reads container credentials.
-  const raw = await command(cwd, signal, [
-    "docker",
+  const raw = await host.docker([
     "inspect",
     "--format",
     '{"Id":{{json .Id}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}},"Labels":{{json .Config.Labels}}},"State":{"Status":{{json .State.Status}}},"Mounts":{{json .Mounts}}}',
@@ -210,36 +187,15 @@ async function serviceContainer(
   return container
 }
 
-async function runningContainer(cwd: string, signal: AbortSignal) {
-  const container = await serviceContainer(cwd, signal)
+async function runningContainer(host: HostCommands) {
+  const container = await serviceContainer(host)
   if (container.State.Status !== "running")
     throw new Error("Agent Fellow is not running")
   return container
 }
 
-async function verify(cwd: string, signal: AbortSignal, reference: string) {
-  await command(
-    cwd,
-    signal,
-    [
-      "gh",
-      "attestation",
-      "verify",
-      `oci://${reference}`,
-      "--repo",
-      repository,
-      "--signer-workflow",
-      `${repository}/.github/workflows/ci.yml`,
-      "--source-ref",
-      "refs/heads/master",
-    ],
-    60_000,
-  )
-}
-
-async function image(cwd: string, signal: AbortSignal, reference: string) {
-  const raw = await command(cwd, signal, [
-    "docker",
+async function image(host: HostCommands, reference: string) {
+  const raw = await host.docker([
     "image",
     "inspect",
     "--format",
@@ -259,12 +215,8 @@ async function image(cwd: string, signal: AbortSignal, reference: string) {
     .parse(JSON.parse(raw))
 }
 
-async function prepareCandidate(
-  cwd: string,
-  signal: AbortSignal,
-): Promise<Candidate> {
-  const raw = await command(cwd, signal, [
-    "docker",
+async function prepareCandidate(host: HostCommands): Promise<Candidate> {
+  const raw = await host.docker([
     "buildx",
     "imagetools",
     "inspect",
@@ -276,9 +228,9 @@ async function prepareCandidate(
     .object({ digest: z.string().regex(imageDigest) })
     .parse(JSON.parse(raw))
   const reference = `${prefix}${digest}`
-  await verify(cwd, signal, reference)
-  await command(cwd, signal, ["docker", "pull", reference], 300_000)
-  const pulled = await image(cwd, signal, reference)
+  await host.verify(reference)
+  await host.docker(["pull", reference], 300_000)
+  const pulled = await image(host, reference)
   return {
     reference,
     imageId: pulled.Id,
@@ -286,11 +238,57 @@ async function prepareCandidate(
   }
 }
 
+async function replaceContainer(
+  host: HostCommands,
+  deploymentPath: string,
+  { id, reference, imageId }: UpdateJob,
+  signal: AbortSignal,
+) {
+  if (!reference || !imageId)
+    throw new Error("Missing the recorded update image")
+
+  const deployment = readDeployment(deploymentPath)
+  const service = deployment.services[serviceName]
+  service.image = reference
+  service.labels[attemptLabel] = id
+  service.environment.AGENT_FELLOW_UPDATE_ATTEMPT = id
+  writeJson(deploymentPath, deployment)
+
+  let composeFailure: unknown
+  try {
+    await host.compose(
+      ["up", "-d", "--no-deps", "--no-build", "--pull", "never", serviceName],
+      120_000,
+    )
+  } catch (error) {
+    composeFailure = error
+  }
+  signal.throwIfAborted()
+  // Compose can return an error after creating the expected replacement.
+  try {
+    const current = await serviceContainer(host, id)
+    if (
+      current.Image !== imageId ||
+      current.Config.Image !== reference ||
+      !usesDataVolume(current, deployment.volumes["agent-data"].name)
+    )
+      throw new Error("Replacement is using an unexpected image or volume")
+  } catch (error) {
+    throw composeFailure ?? error
+  }
+  if (composeFailure)
+    console.warn(
+      `Compose did not confirm update ${id}. Waiting for the replacement to report startup.`,
+    )
+}
+
 export async function initializeUpdater(cwd: string, signal: AbortSignal) {
-  if (statSync(join(cwd, managedOverride), { throwIfNoEntry: false }))
+  const host = hostCommands(cwd, signal)
+  const deploymentPath = join(cwd, managedOverride)
+  if (statSync(deploymentPath, { throwIfNoEntry: false }))
     throw new Error("The updater is already initialized")
-  const container = await runningContainer(cwd, signal)
-  const running = await image(cwd, signal, container.Image)
+  const container = await runningContainer(host)
+  const running = await image(host, container.Image)
   const reference = [container.Config.Image, ...running.RepoDigests].find(
     (tag) =>
       tag.startsWith(prefix) && imageDigest.test(tag.slice(prefix.length)),
@@ -299,7 +297,7 @@ export async function initializeUpdater(cwd: string, signal: AbortSignal) {
     throw new Error(
       "Start a published Agent Fellow image before enabling updates",
     )
-  await verify(cwd, signal, reference)
+  await host.verify(reference)
   const data = container.Mounts.find(
     ({ Destination }) => Destination === dataMount,
   )
@@ -309,16 +307,32 @@ export async function initializeUpdater(cwd: string, signal: AbortSignal) {
     ({ Type, Destination }) =>
       Type === "bind" && Destination === "/opt/agent-fellow/config.ts",
   )
-  const installation = installOptions.parse({
-    project: container.Config.Labels["com.docker.compose.project"],
-    volume: data.Name,
-    config: configMount?.Source,
+  const deployment = managedDeployment.parse({
+    name: container.Config.Labels["com.docker.compose.project"],
+    services: {
+      [serviceName]: {
+        image: reference,
+        pull_policy: "missing",
+        environment: {
+          AGENT_FELLOW_UPDATE_SOCKET: updateSocket,
+          AGENT_FELLOW_UPDATE_ATTEMPT: "",
+        },
+        volumes: [
+          { type: "volume", source: "agent-data", target: dataMount },
+          bind(join(cwd, socketDirectory), dirname(updateSocket)),
+          ...(configMount
+            ? [bind(configMount.Source, configMount.Destination)]
+            : []),
+        ],
+      },
+    },
+    volumes: { "agent-data": { external: true, name: data.Name } },
   })
   mkdirSync(join(cwd, updateDirectory), { recursive: true, mode: 0o700 })
   mkdirSync(join(cwd, socketDirectory), { recursive: true, mode: 0o755 })
   chmodSync(join(cwd, updateDirectory), 0o700)
   chmodSync(join(cwd, socketDirectory), 0o755)
-  initializeDeployment(cwd, installation, reference)
+  writeJson(deploymentPath, deployment)
 }
 
 export function updaterStatus(cwd: string) {
@@ -334,6 +348,7 @@ export function updaterStatus(cwd: string) {
 }
 
 export async function runUpdater(cwd: string, signal: AbortSignal) {
+  const host = hostCommands(cwd, signal)
   const deploymentPath = join(cwd, managedOverride)
   readDeployment(deploymentPath)
   const socket = join(cwd, socketDirectory, "updater.sock")
@@ -358,10 +373,11 @@ export async function runUpdater(cwd: string, signal: AbortSignal) {
       const now = Date.now()
       if (event.kind === "request")
         return Response.json({ status: journal.enqueue(event, now) })
-      if (event.kind === "finish")
+      if (event.kind === "finish") {
         journal.finish(event.job, event.lease, event.result, now)
-      const delivery =
-        event.kind === "poll" ? journal.poll(event, now) : undefined
+        return Response.json({})
+      }
+      const delivery = journal.poll(event, now)
       return Response.json({ status: journal.status(), delivery })
     },
   })
@@ -370,12 +386,12 @@ export async function runUpdater(cwd: string, signal: AbortSignal) {
     while (!signal.aborted) {
       const job = journal.active()
       const now = Date.now()
-      if (job && job.queuedAt + 3000 <= now) {
+      if (job) {
         try {
-          if (job.phase === "queued") {
-            const current = await runningContainer(cwd, signal)
-            const candidate = await prepareCandidate(cwd, signal)
-            const stillRunning = await runningContainer(cwd, signal)
+          if (job.phase === "queued" && job.queuedAt + 3000 <= now) {
+            const current = await runningContainer(host)
+            const candidate = await prepareCandidate(host)
+            const stillRunning = await runningContainer(host)
             if (stillRunning.Id !== current.Id)
               throw new Error(
                 "Agent Fellow changed while the release was being prepared",
@@ -400,49 +416,8 @@ export async function runUpdater(cwd: string, signal: AbortSignal) {
               journal.install(job.id, candidate)
               continue
             }
-          } else if (job.phase === "installing" && job.reference) {
-            const deployment = readDeployment(deploymentPath)
-            const service = deployment.services[serviceName]
-            service.image = job.reference
-            service.labels[attemptLabel] = job.id
-            service.environment.AGENT_FELLOW_UPDATE_ATTEMPT = job.id
-            writeJson(deploymentPath, deployment)
-            const failure: unknown = await compose(
-              cwd,
-              signal,
-              [
-                "up",
-                "-d",
-                "--no-deps",
-                "--no-build",
-                "--pull",
-                "never",
-                serviceName,
-              ],
-              120_000,
-            ).then(
-              () => undefined,
-              (error: unknown) => error,
-            )
-            signal.throwIfAborted()
-            const current = await serviceContainer(cwd, signal, job.id).catch(
-              (error) => {
-                throw failure ?? error
-              },
-            )
-            if (
-              current.Image !== job.imageId ||
-              current.Config.Image !== job.reference ||
-              !usesDataVolume(current, deployment.volumes["agent-data"].name)
-            )
-              throw (
-                failure ??
-                new Error("Replacement is using an unexpected image or volume")
-              )
-            if (failure)
-              console.warn(
-                `Compose did not confirm update ${job.id}. Waiting for the replacement to report startup.`,
-              )
+          } else if (job.phase === "installing") {
+            await replaceContainer(host, deploymentPath, job, signal)
             journal.starting(job.id, Date.now() + 120_000)
           } else if (
             job.phase === "starting" &&

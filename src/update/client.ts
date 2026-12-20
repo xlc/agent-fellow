@@ -50,20 +50,27 @@ export class UpdateClient {
     ) => Promise<NotificationResult>,
   ) {
     const log = createLogger()
-    const startup =
-      this.attempt && buildRevision
-        ? { attempt: this.attempt, revision: buildRevision, status: snapshot() }
-        : undefined
+    const poll: UpdateRequest = {
+      kind: "poll",
+      startup:
+        this.attempt && buildRevision
+          ? {
+              attempt: this.attempt,
+              revision: buildRevision,
+              status: snapshot(),
+            }
+          : undefined,
+    }
     let unavailable = false
     let receipt: Extract<UpdateRequest, { kind: "finish" }> | undefined
     while (!this.signal.aborted) {
       try {
-        if (receipt) {
-          await this.#send(receipt)
-          receipt = undefined
-        }
-        const { delivery, status } = await this.#send({ kind: "poll", startup })
+        const { delivery, status } = await this.#send(receipt ?? poll)
         unavailable = false
+        if (receipt) {
+          receipt = undefined
+          continue
+        }
         this.status = status
         if (delivery) {
           const { providerId, ownerUserId, destination, text, job, lease } =

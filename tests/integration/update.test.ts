@@ -13,11 +13,14 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { validateConfig } from "../../src/config.ts"
 import { UpdateClient } from "../../src/update/client.ts"
-import { composeArguments, managedOverride } from "../../src/update/compose.ts"
+import {
+  composeArguments,
+  managedOverride,
+  updateDirectory,
+} from "../../src/update/compose.ts"
 import { openUpdateJournal } from "../../src/update/journal.ts"
 import {
   type UpdateRequest,
-  updateDirectory,
   updateReply,
   updateRequest,
 } from "../../src/update/protocol.ts"

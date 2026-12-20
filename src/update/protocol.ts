@@ -2,13 +2,7 @@ import { z } from "zod"
 import { notificationResultSchema } from "../notifications/protocol.ts"
 import { idSchema } from "../types.ts"
 
-export const serviceName = "agent-fellow"
-export const repository = "xlc/agent-fellow"
-export const imageRepository = `ghcr.io/${repository}`
-export const imageDigest = /^sha256:[0-9a-f]{64}$/
 export const revisionPattern = /^[0-9a-f]{40}$/
-export const updateSocket = "/run/agent-fellow-update/updater.sock"
-export const updateDirectory = ".agent-fellow-update"
 
 const text = z.string().min(1)
 const jobId = z.uuid()

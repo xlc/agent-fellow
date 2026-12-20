@@ -1,7 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "../shared/frame-check.ts"
 
@@ -21,17 +21,7 @@ export const stakingBonds = defineProfiledCheck(
     const holds = keyedStorage(entries.Balances.Holds.resolve(runtime, codecs))
     const locks = keyedStorage(entries.Balances.Locks.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          bonded.prefix,
-          ledgers.prefix,
-          payees.prefix,
-          virtual.prefix,
-          holds.prefix,
-          locks.prefix,
-        ],
-      },
+      data: watchPlan(bonded, ledgers, payees, virtual, holds, locks),
       build({ storage, computed }) {
         const controllers = storage.map(bonded)
         const ledgerRows = storage.map(ledgers)

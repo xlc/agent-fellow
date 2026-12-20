@@ -8,7 +8,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import type { ReactiveMap } from "../../src/reactive/collection.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
@@ -61,15 +61,14 @@ export const electionSnapshotHashes = defineProfiledCheck(
       Election.PagedTargetSnapshotHash.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [phase.address, round.address],
-        mainTriePrefixes: [
-          voterPages.prefix,
-          voterHashes.prefix,
-          targetPages.prefix,
-          targetHashes.prefix,
-        ],
-      },
+      data: watchPlan(
+        phase,
+        round,
+        voterPages,
+        voterHashes,
+        targetPages,
+        targetHashes,
+      ),
       build({ storage, computed }) {
         const activePhase = storage.value(phase)
         const activeRound = storage.value(round)
@@ -122,10 +121,7 @@ export const electionSignedScores = defineProfiledCheck(
       Signed.SubmissionMetadataStorage.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [phase.address, round.address],
-        mainTriePrefixes: [scores.prefix, submissions.prefix],
-      },
+      data: watchPlan(phase, round, scores, submissions),
       build({ storage, computed }) {
         const activePhase = storage.value(phase)
         const activeRound = storage.value(round)

@@ -1,6 +1,7 @@
 import type { StorageCodecs } from "../chain/codecs.ts"
 import type { Hex, StorageAddress, WatchPlan } from "../chain/source.ts"
 import { runtimeIdentity } from "../db/state-types.ts"
+import type { StoragePrefix } from "../monitor/prefix-index.ts"
 import type { Value } from "../reactive/computed.ts"
 import type { BranchStorage, ValueDescriptor } from "../reactive/storage.ts"
 import type { JsonValue } from "../types.ts"
@@ -32,6 +33,25 @@ export type CheckProfile = Pick<
     controls: WatchPlan
     select(context: SelectionContext): GuardDecision
   }
+}
+
+/** Declare the same resolved values and map ranges that the check reads. */
+export function watchPlan(
+  ...inputs: (ValueDescriptor<unknown> | StoragePrefix)[]
+): WatchPlan {
+  const keys: StorageAddress[] = []
+  const mainTriePrefixes: Hex[] = []
+  const childTriePrefixes: { childTrie: Hex; prefix: Hex }[] = []
+  for (const input of inputs) {
+    if ("address" in input) {
+      keys.push(input.address)
+      continue
+    }
+    const { childTrie, prefix } = input
+    if (childTrie === null) mainTriePrefixes.push(prefix)
+    else childTriePrefixes.push({ childTrie, prefix })
+  }
+  return { keys, mainTriePrefixes, childTriePrefixes }
 }
 
 type StorageReads = {

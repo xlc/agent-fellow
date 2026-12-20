@@ -1,5 +1,5 @@
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { expect } from "../../src/monitor/index.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
@@ -26,19 +26,19 @@ export const accountConsumerReferences = defineProfiledCheck(
   "error",
   frameProfile,
   (runtime, codecs) => {
-    const { childTrie, prefix, codec, decodeKey } = keyedStorage(
+    const accounts = keyedStorage(
       assetHubStorage.entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [prefix] },
+      data: watchPlan(accounts),
       build({ storage, computed }) {
         // Decode the account ID only for rows that violate the check.
         const violations = storage.groupSums(
           "accounts with consumers and no providers",
-          { childTrie, prefix, codec, decodeKey: (key) => key },
+          { ...accounts, decodeKey: (key) => key },
           ({ providers, consumers }, key) => {
             if (providers !== 0 || consumers === 0) return null
-            const [account] = decodeKey(key)
+            const [account] = accounts.decodeKey(key)
             return [account, [BigInt(consumers)]]
           },
         )

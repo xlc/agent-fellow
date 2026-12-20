@@ -1,7 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -15,10 +15,7 @@ export const aliasAccountMappings = defineProfiledCheck(
     const aliases = keyedStorage(AliasToAccount.resolve(runtime, codecs))
     const stale = keyedStorage(StaleSince.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [accounts.prefix, aliases.prefix, stale.prefix],
-      },
+      data: watchPlan(accounts, aliases, stale),
       build({ storage, computed }) {
         const byAccount = storage.map(accounts)
         const byAlias = storage.map(aliases)

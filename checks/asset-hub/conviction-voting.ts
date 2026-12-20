@@ -1,7 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -17,7 +17,7 @@ export const convictionVotingRecords = defineProfiledCheck(
       ConvictionVoting.VotingFor.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [votes.prefix] },
+      data: watchPlan(votes),
       build({ storage, computed }) {
         const failures = storage.groupSums(
           "invalid conviction voting rows",
@@ -90,10 +90,7 @@ export const convictionVotingLockCoverage = defineProfiledCheck(
       assetHubStorage.entries.Balances.Locks.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [classLocks.prefix, balanceLocks.prefix],
-      },
+      data: watchPlan(classLocks, balanceLocks),
       build({ storage, computed }) {
         const classes = storage.map(classLocks)
         const balances = storage.map(balanceLocks)
@@ -156,7 +153,7 @@ export const convictionVotingReferendumTracks = defineProfiledCheck(
       ),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [votes.prefix, referenda.prefix] },
+      data: watchPlan(votes, referenda),
       build({ storage, computed }) {
         const polls = storage.map(referenda)
         const mismatchedTrack = (index: number, votingClass: number) => {

@@ -15,7 +15,7 @@ import {
   type StorageEntry,
   storageFor,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -65,7 +65,7 @@ function sessionKeys<T>(
       const keys = keyedStorage(resolveNextKeys(runtime, codecs))
       const owners = keyedStorage(paraSession.KeyOwner.resolve(runtime, codecs))
       return {
-        data: { keys: [], mainTriePrefixes: [keys.prefix, owners.prefix] },
+        data: watchPlan(keys, owners),
         build({ storage, computed }) {
           const ownerIndex = storage.map(owners)
           const bundles = storage

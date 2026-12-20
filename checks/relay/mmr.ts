@@ -9,7 +9,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
@@ -40,7 +40,7 @@ export const mmrPeakPositions = defineProfiledCheck(
     )
     const nodes = keyedStorage(entries.Mmr.Nodes.resolve(runtime, codecs))
     return {
-      data: { keys: [leaves.address], mainTriePrefixes: [nodes.prefix] },
+      data: watchPlan(leaves, nodes),
       build({ storage, computed }) {
         const size = storage.value(leaves)
         const peaks = storage.map(nodes)
@@ -67,10 +67,7 @@ export const beefySetSessions = defineProfiledCheck(
     const current = storageValue(Beefy.ValidatorSetId.resolve(runtime, codecs))
     const sessions = keyedStorage(Beefy.SetIdSession.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [start.address, height.address, current.address],
-        mainTriePrefixes: [sessions.prefix],
-      },
+      data: watchPlan(start, height, current, sessions),
       build({ storage, computed }) {
         const genesis = storage.value(start)
         const number = storage.value(height)
@@ -163,18 +160,15 @@ export const beefyMmrAuthorityRoots = defineProfiledCheck(
       BeefyMmrLeaf.BeefyNextAuthorities.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [
-          start.address,
-          height.address,
-          setId.address,
-          currentKeys.address,
-          nextKeys.address,
-          currentCommitment.address,
-          nextCommitment.address,
-        ],
-        mainTriePrefixes: [],
-      },
+      data: watchPlan(
+        start,
+        height,
+        setId,
+        currentKeys,
+        nextKeys,
+        currentCommitment,
+        nextCommitment,
+      ),
       build({ storage, computed }) {
         const genesis = storage.value(start)
         const block = storage.value(height)

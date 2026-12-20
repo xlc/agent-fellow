@@ -5,7 +5,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
 
@@ -84,7 +84,7 @@ export const xcmpOutboundPages = defineProfiledCheck(
     const status = storageValue(OutboundXcmpStatus.resolve(runtime, codecs))
     const pages = keyedStorage(OutboundXcmpMessages.resolve(runtime, codecs))
     return {
-      data: { keys: [status.address], mainTriePrefixes: [pages.prefix] },
+      data: watchPlan(status, pages),
       build({ storage, computed }) {
         const current = storage.value(status)
         const recipientRanges = computed(

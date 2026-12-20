@@ -4,7 +4,7 @@ import {
   keyedStorage,
   type StorageEntry,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
 export function assetBalanceCheck<K extends readonly unknown[]>(
@@ -20,7 +20,7 @@ export function assetBalanceCheck<K extends readonly unknown[]>(
       const inputs = keyedStorage(records.resolve(runtime, codecs))
       const balances = keyedStorage(totals.resolve(runtime, codecs))
       return {
-        data: { keys: [], mainTriePrefixes: [inputs.prefix, balances.prefix] },
+        data: watchPlan(inputs, balances),
         build({ storage, computed }) {
           const source = storage.map(inputs)
           const stored = storage.map(balances)

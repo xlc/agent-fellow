@@ -6,7 +6,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
@@ -27,10 +27,7 @@ export const parachainRegistrations = defineProfiledCheck(
     const heads = keyedStorage(Heads.resolve(runtime, codecs))
     const hashes = keyedStorage(CurrentCodeHash.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [registered.address],
-        mainTriePrefixes: [lifecycles.prefix, heads.prefix, hashes.prefix],
-      },
+      data: watchPlan(registered, lifecycles, heads, hashes),
       build({ storage, computed }) {
         const list = storage.value(registered)
         const parachains = computed(
@@ -81,15 +78,7 @@ export const parachainValidationCode = defineProfiledCheck(
     const future = keyedStorage(FutureCodeHash.resolve(runtime, codecs))
     const code = keyedStorage(CodeByHash.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          code.prefix,
-          current.prefix,
-          past.prefix,
-          future.prefix,
-        ],
-      },
+      data: watchPlan(code, current, past, future),
       build({ storage, computed }) {
         const wasm = storage.map(code)
         const missing = (hash: Parameters<typeof wasm.has>[0][0]) =>
@@ -123,7 +112,7 @@ export const parachainPvfVotes = defineProfiledCheck(
     const list = storageValue(PvfActiveVoteList.resolve(runtime, codecs))
     const map = keyedStorage(PvfActiveVoteMap.resolve(runtime, codecs))
     return {
-      data: { keys: [list.address], mainTriePrefixes: [map.prefix] },
+      data: watchPlan(list, map),
       build({ storage, computed }) {
         const ids = storage.value(list)
         const listed = computed(
@@ -163,7 +152,7 @@ export const registrarDepositsCovered = defineProfiledCheck(
       entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [registrar.prefix, accounts.prefix] },
+      data: watchPlan(registrar, accounts),
       build({ storage, computed }) {
         const balances = storage.map(accounts)
         const deposits = storage.groupSums(

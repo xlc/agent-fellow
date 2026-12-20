@@ -14,7 +14,7 @@ import type { Hex } from "../../src/chain/source.ts"
 import type { InvariantGroup } from "../../src/invariants/definition.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
 type PolkadotDescriptor =
@@ -61,7 +61,7 @@ export async function balanceReasonChecks(
         readonly { amount: bigint }[]
       >(entries.Balances.Holds.resolve(runtime, codecs))
       return {
-        data: { keys: [], mainTriePrefixes: [holds.prefix, accounts.prefix] },
+        data: watchPlan(holds, accounts),
         build({ storage, computed }) {
           const balances = storage.map(accounts)
           const failures = storage
@@ -94,10 +94,7 @@ export async function balanceReasonChecks(
         entries.System.Account.resolve(runtime, codecs),
       )
       return {
-        data: {
-          keys: [],
-          mainTriePrefixes: [locks.prefix, freezes.prefix, accounts.prefix],
-        },
+        data: watchPlan(locks, freezes, accounts),
         build({ storage, computed }) {
           const balances = storage.map(accounts)
           const exceedsFrozen = (

@@ -2,7 +2,7 @@ import { AccountId } from "@polkadot-api/substrate-bindings"
 import { polkadotParachains } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { storageValue } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
 import { resolveAuthorityDiscoverySessionEntry } from "./session-keys.ts"
@@ -19,7 +19,7 @@ export const queuedValidatorIds = defineProfiledCheck(
         assetHubStorage.entries.Session.QueuedKeys.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [queued.address], mainTriePrefixes: [] },
+      data: watchPlan(queued),
       build({ storage, computed }) {
         const entries = storage.value(queued)
         return computed("queued validator identities", () => {

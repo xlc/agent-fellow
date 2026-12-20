@@ -10,7 +10,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameCheck, frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
@@ -34,7 +34,7 @@ function xcmChecks(pallet: "PolkadotXcm" | "XcmPallet") {
       )
       const queries = keyedStorage(entries.Queries.resolve(runtime, codecs))
       return {
-        data: { keys: [counter.address], mainTriePrefixes: [queries.prefix] },
+        data: watchPlan(counter, queries),
         build({ storage, computed }) {
           const next = storage.value(counter)
           const ids = numericFrequencies(
@@ -61,13 +61,13 @@ function xcmChecks(pallet: "PolkadotXcm" | "XcmPallet") {
     profile,
     (runtime, codecs) => {
       const traps = entries.AssetTraps.resolve(runtime, codecs)
-      const prefix = traps.prefix()
+      const range = { childTrie: null, prefix: traps.prefix() }
       return {
-        data: { keys: [], mainTriePrefixes: [prefix] },
+        data: watchPlan(range),
         build({ storage, computed }) {
           const zeroTraps = storage.sumValues(
             "empty XCM asset traps",
-            { childTrie: null, prefix },
+            range,
             (raw) => (traps.decode(raw) === 0 ? 1n : 0n),
           )
           return computed("positive XCM asset traps", () =>
@@ -122,14 +122,7 @@ function xcmChecks(pallet: "PolkadotXcm" | "XcmPallet") {
         entries.VersionNotifyTargets.resolve(runtime, codecs),
       )
       return {
-        data: {
-          keys: [],
-          mainTriePrefixes: [
-            supported.prefix,
-            notifiers.prefix,
-            targets.prefix,
-          ],
-        },
+        data: watchPlan(supported, notifiers, targets),
         build({ storage, computed }) {
           const wrongVersion = (
             _: unknown,

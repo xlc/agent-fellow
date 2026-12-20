@@ -5,7 +5,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -36,10 +36,7 @@ export const voterListIntegrity = defineProfiledCheck(
     )
     activeBounds.add(maximumScore)
     return {
-      data: {
-        keys: [nodeCounter.address],
-        mainTriePrefixes: [nodeRows.prefix, bagRows.prefix],
-      },
+      data: watchPlan(nodeCounter, nodeRows, bagRows),
       build({ storage, computed }) {
         const nodes = storage.map(nodeRows)
         const bags = storage.map(bagRows)
@@ -109,15 +106,7 @@ export const stakingVoterMembership = defineProfiledCheck(
       VoterList.PendingRebag.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          validators.prefix,
-          nominators.prefix,
-          nodes.prefix,
-          pending.prefix,
-        ],
-      },
+      data: watchPlan(validators, nominators, nodes, pending),
       build({ storage, computed }) {
         const activeNodes = storage.map(nodes)
         const queued = storage.map(pending)

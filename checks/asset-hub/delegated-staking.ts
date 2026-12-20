@@ -1,7 +1,7 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -16,7 +16,7 @@ export const delegatedStakingIntegrity = defineProfiledCheck(
     const agents = keyedStorage(Agents.resolve(runtime, codecs))
     const delegators = keyedStorage(Delegators.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [agents.prefix, delegators.prefix] },
+      data: watchPlan(agents, delegators),
       build({ storage, computed }) {
         const ledgers = storage.map(agents)
         const delegations = storage.map(delegators)
@@ -64,7 +64,7 @@ export const delegatedStakingHoldCoverage = defineProfiledCheck(
     )
     const holds = keyedStorage(Balances.Holds.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [delegators.prefix, holds.prefix] },
+      data: watchPlan(delegators, holds),
       build({ storage, computed }) {
         const delegations = storage.map(delegators)
         const backing = storage.groupSums(
@@ -167,16 +167,7 @@ export const delegatedStakingAgentStakeCoverage = defineProfiledCheck(
     )
     const validators = keyedStorage(Staking.Validators.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          agents.prefix,
-          bonded.prefix,
-          ledgers.prefix,
-          virtual.prefix,
-          validators.prefix,
-        ],
-      },
+      data: watchPlan(agents, bonded, ledgers, virtual, validators),
       build({ storage, computed }) {
         const bonds = storage.map(bonded)
         const ledgerRows = storage.map(ledgers)

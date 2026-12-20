@@ -3,6 +3,8 @@ import type {
   RuntimeContext,
   SelectionContext,
 } from "../invariants/definition.ts"
+import { storageValue } from "../invariants/papi-storage.ts"
+import { watchPlan } from "../invariants/storage.ts"
 import { assetHubStorage } from "./asset-hub-storage.ts"
 import {
   type MigrationPhase,
@@ -25,17 +27,10 @@ export function frameMigrationControls(
   codecs: StorageCodecs,
 ) {
   const { installed, execution } = runtime
-  const last = upgradeEntry.resolve(runtime, codecs)
+  const upgrade = storageValue(upgradeEntry.resolve(runtime, codecs))
   const cursor = cursorEntry.resolveIfPresent(runtime, codecs)
-  const upgrade = { address: { childTrie: null, key: last.key() }, codec: last }
-  const position = cursor && {
-    address: { childTrie: null, key: cursor.key() },
-    codec: cursor,
-  }
-  const controls = {
-    keys: position ? [upgrade.address, position.address] : [upgrade.address],
-    mainTriePrefixes: [],
-  }
+  const position = cursor && storageValue(cursor)
+  const controls = position ? watchPlan(upgrade, position) : watchPlan(upgrade)
   function phase(
     ctx: SelectionContext,
     previous: MigrationState | null,

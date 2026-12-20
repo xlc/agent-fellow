@@ -3,7 +3,7 @@ import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { bytes, toHex } from "../../src/chain/rpc.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -20,10 +20,7 @@ export const reviveCodeIntegrity = defineProfiledCheck(
     const info = keyedStorage(Revive.CodeInfoOf.resolve(runtime, codecs))
     const accounts = keyedStorage(Revive.AccountInfoOf.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [code.prefix, info.prefix, accounts.prefix],
-      },
+      data: watchPlan(code, info, accounts),
       build({ storage, computed }) {
         const codeRows = storage.map(code)
         const metadata = storage.map(info)
@@ -95,7 +92,7 @@ export const reviveAccountMappings = defineProfiledCheck(
       Revive.OriginalAccount.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [originals.prefix] },
+      data: watchPlan(originals),
       build({ storage, computed }) {
         const mismatches = storage.sumValues(
           "Revive original accounts with incorrect addresses",

@@ -7,6 +7,7 @@ import {
 import {
   defineProfiledCheck,
   defineStorageCheck,
+  watchPlan,
 } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
@@ -49,10 +50,7 @@ export const vestingLockCoverage = defineProfiledCheck(
       ),
     )
     return {
-      data: {
-        keys: clock.keys,
-        mainTriePrefixes: [schedules.prefix, locks.prefix],
-      },
+      data: watchPlan(...clock.inputs, schedules, locks),
       build({ storage, computed }) {
         const height = computed("vesting relay height", clock.bind(storage))
         const lockRows = storage.map(locks)

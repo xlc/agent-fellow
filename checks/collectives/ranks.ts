@@ -2,7 +2,7 @@ import { collectives } from "../../.papi/descriptors/dist/index.js"
 import { collectivesGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const { entries } = await storageFor(collectives)
@@ -19,15 +19,7 @@ function ranksCheck(pallet: RankedCollective) {
     const idToIndex = keyedStorage(pallet.IdToIndex.resolve(runtime, codecs))
     const indexToId = keyedStorage(pallet.IndexToId.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          members.prefix,
-          counts.prefix,
-          idToIndex.prefix,
-          indexToId.prefix,
-        ],
-      },
+      data: watchPlan(members, counts, idToIndex, indexToId),
       build({ storage, computed }) {
         const ranks = storage.map(members)
         const memberCounts = storage.map(counts)
@@ -132,7 +124,7 @@ function collectiveVotes(
       entries[referenda].ReferendumInfoFor.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [votes.prefix, referendums.prefix] },
+      data: watchPlan(votes, referendums),
       build({ storage, computed }) {
         const polls = storage.map(referendums)
         const orphans = storage

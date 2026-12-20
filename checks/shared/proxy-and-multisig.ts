@@ -20,7 +20,7 @@ import {
   type StorageEntry,
   storageFor,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import type { GroupSums } from "../../src/reactive/group-sums.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { accountsAreOrdered } from "./account-order.ts"
@@ -185,14 +185,7 @@ export const proxyIntegrity = defineProfiledCheck(
       entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          proxies.prefix,
-          announcements.prefix,
-          accounts.prefix,
-        ],
-      },
+      data: watchPlan(proxies, announcements, accounts),
       build({ storage, computed }) {
         const current = storage.map(proxies)
         const balances = storage.map(accounts)
@@ -247,7 +240,7 @@ export const multisigIntegrity = defineProfiledCheck(
       entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [multisigs.prefix, accounts.prefix] },
+      data: watchPlan(multisigs, accounts),
       build({ storage, computed }) {
         const operations = storage.map(multisigs)
         const balances = storage.map(accounts)

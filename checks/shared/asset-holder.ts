@@ -10,7 +10,7 @@ import {
   type StorageEntry,
   storageFor,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { assetBalanceCheck } from "./asset-balance.ts"
 import { hasRepeatedReasons } from "./balance-reasons.ts"
@@ -40,7 +40,7 @@ function holderJoins<K extends readonly unknown[]>(
       const balances = keyedStorage(totals.resolve(runtime, codecs))
       const assets = keyedStorage(accounts.resolve(runtime, codecs))
       return {
-        data: { keys: [], mainTriePrefixes: [balances.prefix, assets.prefix] },
+        data: watchPlan(balances, assets),
         build({ storage, computed }) {
           const holders = storage.map(assets)
           const missing = storage

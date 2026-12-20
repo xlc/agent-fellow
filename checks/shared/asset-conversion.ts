@@ -5,7 +5,7 @@ import {
 } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
@@ -24,10 +24,7 @@ export const assetConversionPools = defineProfiledCheck(
       codec: nextCodec,
     }
     return {
-      data: {
-        keys: [next.address],
-        mainTriePrefixes: [pools.prefix, fees.prefix, assets.prefix],
-      },
+      data: watchPlan(next, pools, fees, assets),
       build({ storage, computed }) {
         const poolRows = storage.map(pools)
         const assetRows = storage.map(assets)

@@ -6,7 +6,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -48,16 +48,7 @@ export const nominationPoolsIntegrity = defineProfiledCheck(
       entries.Staking.Ledger.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [total.address],
-        mainTriePrefixes: [
-          pools.prefix,
-          members.prefix,
-          reverse.prefix,
-          bonds.prefix,
-          ledgers.prefix,
-        ],
-      },
+      data: watchPlan(total, pools, members, reverse, bonds, ledgers),
       build({ storage, computed }) {
         const stored = storage.value(total)
         const bonded = storage.map(bonds)

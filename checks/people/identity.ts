@@ -2,7 +2,7 @@ import { people } from "../../.papi/descriptors/dist/index.js"
 import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [peopleGenesis] as const }
@@ -16,7 +16,7 @@ export const identitySubAccounts = defineProfiledCheck(
     const parents = keyedStorage(Identity.SuperOf.resolve(runtime, codecs))
     const children = keyedStorage(Identity.SubsOf.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [parents.prefix, children.prefix] },
+      data: watchPlan(parents, children),
       build({ storage, computed }) {
         const parentByChild = storage.map(parents)
         const childrenByParent = storage.map(children)
@@ -61,15 +61,7 @@ export const identityUsernameReferences = defineProfiledCheck(
     )
     const primary = keyedStorage(Identity.UsernameOf.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          usernames.prefix,
-          pending.prefix,
-          unbinding.prefix,
-          primary.prefix,
-        ],
-      },
+      data: watchPlan(usernames, pending, unbinding, primary),
       build({ storage, computed }) {
         const owners = storage.map(usernames)
         const duplicates = storage
@@ -131,10 +123,7 @@ export const identityDepositsCovered = defineProfiledCheck(
       entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [registrations.prefix, subs.prefix, accounts.prefix],
-      },
+      data: watchPlan(registrations, subs, accounts),
       build({ storage, computed }) {
         const deposits = storage
           .map(registrations)

@@ -3,7 +3,7 @@ import { peopleGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [peopleGenesis] as const }
@@ -23,7 +23,7 @@ export const coinageAssetIndex = defineProfiledCheck(
     const byAsset = keyedStorage(AssetToInstance.resolve(runtime, codecs))
     const instances = keyedStorage(Instances.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [byAsset.prefix, instances.prefix] },
+      data: watchPlan(byAsset, instances),
       build({ storage, computed }) {
         const indexed = storage.map(byAsset)
         const records = storage.map(instances)
@@ -66,7 +66,7 @@ export const chunkPageCommitments = defineProfiledCheck(
     const pages = keyedStorage(Chunks.resolve(runtime, codecs))
     const commitments = keyedStorage(ChunkPageHashes.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [pages.prefix, commitments.prefix] },
+      data: watchPlan(pages, commitments),
       build({ storage, computed }) {
         const hashes = storage.map(commitments)
         const missing = storage

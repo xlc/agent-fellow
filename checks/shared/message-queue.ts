@@ -11,7 +11,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -57,10 +57,7 @@ function messageQueue<Origin>(
       const pages = keyedStorage(Pages.resolve(runtime, codecs))
       const head = storageValue(ServiceHead.resolve(runtime, codecs))
       return {
-        data: {
-          keys: [head.address],
-          mainTriePrefixes: [books.prefix, pages.prefix],
-        },
+        data: watchPlan(head, books, pages),
         build({ storage, computed }) {
           const serviceHead = storage.value(head)
           const bookRows = storage.map(books)

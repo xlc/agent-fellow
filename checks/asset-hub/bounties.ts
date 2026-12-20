@@ -4,7 +4,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import { numericFrequencies } from "../shared/numeric-frequencies.ts"
@@ -34,10 +34,7 @@ export const bountyRegistry = defineProfiledCheck(
     const approvals = storageValue(BountyApprovals.resolve(runtime, codecs))
     const counter = storageValue(BountyCount.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [approvals.address, counter.address],
-        mainTriePrefixes: [bounties.prefix, descriptions.prefix],
-      },
+      data: watchPlan(approvals, counter, bounties, descriptions),
       build({ storage, computed }) {
         const approved = storage.value(approvals)
         const next = storage.value(counter)
@@ -99,7 +96,7 @@ export const childBountyRegistry = defineProfiledCheck(
     const children = keyedStorage(ChildBounties.resolve(runtime, codecs))
     const counts = keyedStorage(ParentChildBounties.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [children.prefix, counts.prefix] },
+      data: watchPlan(children, counts),
       build({ storage, computed }) {
         const fees = storage
           .map(children)
@@ -165,15 +162,7 @@ export const multiAssetBountyRegistry = defineProfiledCheck(
       ChildBountiesValuePerParent.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [counter.address],
-        mainTriePrefixes: [
-          parents.prefix,
-          children.prefix,
-          counts.prefix,
-          values.prefix,
-        ],
-      },
+      data: watchPlan(counter, parents, children, counts, values),
       build({ storage, computed }) {
         const next = storage.value(counter)
         const bounties = storage.map(parents)

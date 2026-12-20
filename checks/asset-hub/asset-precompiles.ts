@@ -1,7 +1,10 @@
 import { assetHubGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { expect } from "../../src/invariants/expect.ts"
-import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import {
+  keyedStorage,
+  storageValue,
+} from "../../src/invariants/papi-storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import { numericFrequencies } from "../shared/numeric-frequencies.ts"
@@ -21,17 +24,13 @@ export const assetPrecompileIndexes = defineProfiledCheck(
     const byAsset = keyedStorage(
       ForeignAssetIdToAssetIndex.resolve(runtime, codecs),
     )
-    const codec = NextAssetIndex.resolve(runtime, codecs)
-    const address = { childTrie: null, key: codec.key() }
+    const counter = storageValue(NextAssetIndex.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [address],
-        mainTriePrefixes: [byIndex.prefix, byAsset.prefix],
-      },
+      data: watchPlan(counter, byIndex, byAsset),
       build({ storage, computed }) {
         const indexes = storage.map(byIndex)
         const assetIds = storage.map(byAsset)
-        const next = storage.value({ address, codec, whenMissing: () => 0 })
+        const next = storage.value({ ...counter, whenMissing: () => 0 })
         const wrongIndexes = indexes.count(
           "indexes without their asset reverse entry",
           (asset, [index]) => assetIds.get([asset]) !== index,

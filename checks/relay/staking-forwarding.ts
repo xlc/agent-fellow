@@ -6,7 +6,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { accountsAreOrdered } from "../shared/account-order.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import { numericFrequencies } from "../shared/numeric-frequencies.ts"
@@ -34,7 +34,7 @@ export const offenceForwardingPages = defineProfiledCheck(
       OffenceSendQueueOffences.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [cursor.address], mainTriePrefixes: [pages.prefix] },
+      data: watchPlan(cursor, pages),
       build({ storage, computed }) {
         const last = storage.value(cursor)
         const active = storage.map(pages)

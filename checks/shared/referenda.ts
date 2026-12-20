@@ -10,7 +10,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
@@ -55,10 +55,7 @@ function referenda(
         readonly (readonly (bigint | number)[])[]
       >(TrackQueue.resolve(runtime, codecs))
       return {
-        data: {
-          keys: [counter.address],
-          mainTriePrefixes: [polls.prefix, metadata.prefix, queue.prefix],
-        },
+        data: watchPlan(counter, polls, metadata, queue),
         build({ storage, computed }) {
           const allocated = storage.value(counter)
           const records = storage.map(polls)

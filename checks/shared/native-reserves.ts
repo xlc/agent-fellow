@@ -13,7 +13,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import type { JsonValue } from "../../src/types.ts"
 import { frameProfile } from "./frame-check.ts"
@@ -91,19 +91,17 @@ export const nativeReserveObligationsCovered = defineProfiledCheck(
       entries.Multisig.Multisigs.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: candidates ? [candidates.address] : [],
-        mainTriePrefixes: [
-          accountRows.prefix,
-          holds.prefix,
-          proxies.prefix,
-          announcements.prefix,
-          multisigs.prefix,
-          ...(registrations && pendingRefunds
-            ? [registrations.prefix, pendingRefunds.prefix]
-            : []),
-        ],
-      },
+      data: watchPlan(
+        ...(candidates ? [candidates] : []),
+        accountRows,
+        holds,
+        proxies,
+        announcements,
+        multisigs,
+        ...(registrations && pendingRefunds
+          ? [registrations, pendingRefunds]
+          : []),
+      ),
       build({ storage, computed }) {
         const balances = storage.map(accountRows)
         const holdRows = storage.map(holds)

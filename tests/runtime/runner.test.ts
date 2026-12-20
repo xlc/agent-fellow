@@ -17,7 +17,7 @@ import {
 } from "../../src/invariants/definition.ts"
 import { expect as invariantExpect } from "../../src/invariants/expect.ts"
 import { InvariantRunner } from "../../src/invariants/runner.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { StateStore } from "../../src/monitor/state-store.ts"
 import { rawDependencies } from "../../src/reactive/computed.ts"
 import { InvariantRegistry } from "../../src/runtime/registry.ts"
@@ -63,8 +63,8 @@ test("only Asset Hub can prepare child-trie watches", () => {
       revision: "1",
 
       declare: () => ({
-        controls: { ...empty, keys: [childKey] },
-        data: { ...empty, childTriePrefixes: [childPrefix] },
+        controls: watchPlan({ address: childKey, codec }),
+        data: watchPlan(accounts, childPrefix),
         select: () => ({
           kind: "run",
           key: "child",
@@ -78,7 +78,7 @@ test("only Asset Hub can prepare child-trie watches", () => {
     registry.prepare({ ...context, genesis: assetHubGenesis }, empty).watch,
   ).toEqual({
     keys: [childKey],
-    mainTriePrefixes: [],
+    mainTriePrefixes: [accounts.prefix],
     childTriePrefixes: [childPrefix],
   })
   const otherChains = polkadotChains.filter(

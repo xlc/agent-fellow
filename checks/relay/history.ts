@@ -6,7 +6,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
@@ -20,7 +20,7 @@ export const offenceReportReferences = defineProfiledCheck(
     const reports = keyedStorage(Reports.resolve(runtime, codecs))
     const index = keyedStorage(ConcurrentReportsIndex.resolve(runtime, codecs))
     return {
-      data: { keys: [], mainTriePrefixes: [reports.prefix, index.prefix] },
+      data: watchPlan(reports, index),
       build({ storage, computed }) {
         const records = storage.map(reports)
         const missing = storage
@@ -44,7 +44,7 @@ export const historicalSessionRange = defineProfiledCheck(
     const sessions = keyedStorage(HistoricalSessions.resolve(runtime, codecs))
     const range = storageValue(StoredRange.resolve(runtime, codecs))
     return {
-      data: { keys: [range.address], mainTriePrefixes: [sessions.prefix] },
+      data: watchPlan(range, sessions),
       build({ storage, computed }) {
         const bounds = storage.value(range)
         const outside = storage
@@ -71,10 +71,7 @@ export const grandpaSetSessions = defineProfiledCheck(
     const anchor = storageValue(CurrentSetId.resolve(runtime, codecs))
     const sessions = keyedStorage(SetIdSession.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [anchor.address, authorities.address],
-        mainTriePrefixes: [sessions.prefix],
-      },
+      data: watchPlan(anchor, authorities, sessions),
       build({ storage, computed }) {
         const active = storage.value(authorities)
         const current = storage.value(anchor)

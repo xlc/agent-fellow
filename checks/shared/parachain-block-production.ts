@@ -5,7 +5,7 @@ import {
   keyedStorage,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -28,7 +28,7 @@ export const auraSlotTimestamp = defineProfiledCheck(
       entries.Timestamp.Now.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [slot.address, timestamp.address], mainTriePrefixes: [] },
+      data: watchPlan(slot, timestamp),
       build({ storage, computed }) {
         const current = storage.value(slot)
         const now = storage.value(timestamp)
@@ -55,7 +55,7 @@ export const collatorCandidateDepositsCovered = defineProfiledCheck(
       entries.System.Account.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [candidates.address], mainTriePrefixes: [accounts.prefix] },
+      data: watchPlan(candidates, accounts),
       build({ storage, computed }) {
         const list = storage.value(candidates)
         const balances = storage.map(accounts)

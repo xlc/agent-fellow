@@ -7,7 +7,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const profile = { ...frameProfile, chains: [relayGenesis] as const }
@@ -39,10 +39,7 @@ export const downwardMessagePages = defineProfiledCheck(
       DownwardMessageQueueLazyDelete.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [meta.prefix, pages.prefix, lazyDelete.prefix],
-      },
+      data: watchPlan(meta, pages, lazyDelete),
       build({ storage, computed }) {
         const queues = storage.map(meta)
         const deletions = storage.map(lazyDelete)
@@ -125,15 +122,7 @@ export const hrmpChannels = defineProfiledCheck(
     )
     const contents = keyedStorage(HrmpChannelContents.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          channels.prefix,
-          ingress.prefix,
-          egress.prefix,
-          contents.prefix,
-        ],
-      },
+      data: watchPlan(channels, ingress, egress, contents),
       build({ storage, computed }) {
         const open = storage.map(channels)
         const incoming = storage.map(ingress)
@@ -228,10 +217,7 @@ export const hrmpOpenRequests = defineProfiledCheck(
       HrmpOpenChannelRequestCount.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [list.address],
-        mainTriePrefixes: [requests.prefix, counts.prefix],
-      },
+      data: watchPlan(list, requests, counts),
       build({ storage, computed }) {
         const pending = storage.map(requests)
         const queued = storage.value(list)

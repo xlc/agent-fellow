@@ -7,7 +7,7 @@ import {
 import { toHex } from "../../src/chain/rpc.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -25,7 +25,7 @@ export const preimageIntegrity = defineProfiledCheck(
       Preimage.RequestStatusFor.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [bytes.prefix, status.prefix] },
+      data: watchPlan(bytes, status),
       build({ storage, computed }) {
         const contents = storage.map(bytes)
         const invalidBytes = contents.count(
@@ -68,10 +68,7 @@ export const whitelistPreimageRequests = defineProfiledCheck(
     )
     const legacy = keyedStorage(Preimage.StatusFor.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [calls.prefix, current.prefix, legacy.prefix],
-      },
+      data: watchPlan(calls, current, legacy),
       build({ storage, computed }) {
         const requestStatuses = storage.map(current)
         const unmigratedStatuses = storage.map(legacy)

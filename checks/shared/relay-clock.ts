@@ -8,7 +8,7 @@ export function relayClock(
   savedHeight: ValueDescriptor<number>,
 ) {
   return {
-    keys: [validation.address, savedHeight.address],
+    inputs: [validation, savedHeight],
     bind(storage: BranchStorage) {
       const data = storage.value(validation)
       const last = storage.value(savedHeight)

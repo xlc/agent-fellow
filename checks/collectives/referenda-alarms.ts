@@ -8,7 +8,7 @@ import { collectivesGenesis } from "../../src/chain/polkadot-genesis.ts"
 import { ChainError } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage, storageFor } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const { entries } = await storageFor(collectives)
@@ -55,13 +55,7 @@ export const referendaSchedulerAlarms = defineProfiledCheck(
       ),
     }))
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          agenda.prefix,
-          ...referenda.map(({ rows }) => rows.prefix),
-        ],
-      },
+      data: watchPlan(agenda, ...referenda.map(({ rows }) => rows)),
       build({ storage, computed }) {
         const tasks = storage.map(agenda)
         const instances = referenda.map(

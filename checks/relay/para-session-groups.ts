@@ -9,7 +9,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
 const { entries } = await storageFor(relay)
@@ -36,10 +36,7 @@ export const paraSessionValidatorGroups = defineProfiledCheck(
       entries.ParaScheduler.ValidatorGroups.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [session.address, scheduler.address],
-        mainTriePrefixes: [sessions.prefix],
-      },
+      data: watchPlan(session, scheduler, sessions),
       build({ storage, computed }) {
         const current = storage.value(session)
         const scheduledGroups = storage.value(scheduler)
@@ -76,10 +73,7 @@ export const paraPendingAvailability = defineProfiledCheck(
       entries.ParaInclusion.V1.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [session.address],
-        mainTriePrefixes: [sessions.prefix, pending.prefix],
-      },
+      data: watchPlan(session, sessions, pending),
       build({ storage, computed }) {
         const current = storage.value(session)
         const retained = storage.map(sessions)

@@ -12,6 +12,7 @@ import {
 import {
   defineProfiledCheck,
   defineStorageCheck,
+  watchPlan,
 } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -77,7 +78,7 @@ export const brokerRegions = defineProfiledCheck(
       entries.Broker.Regions.resolve(runtime, codecs),
     )
     return {
-      data: { keys: [], mainTriePrefixes: [regions.prefix] },
+      data: watchPlan(regions),
       build({ storage, computed }) {
         const invalid = storage
           .map(regions)
@@ -116,14 +117,14 @@ export const brokerPayoutsCovered = defineProfiledCheck(
       account,
     )
     const history = entries.Broker.InstaPoolHistory.resolve(runtime, codecs)
-    const prefix = history.prefix()
+    const range = { childTrie: null, prefix: history.prefix() }
     return {
-      data: { keys: [pot.address], mainTriePrefixes: [prefix] },
+      data: watchPlan(pot, range),
       build({ storage, computed }) {
         const balance = storage.value(pot)
         const payouts = storage.sumValues(
           "outstanding broker payouts",
-          { childTrie: null, prefix },
+          range,
           (raw) => history.decode(raw).maybe_payout ?? 0n,
         )
         return computed("broker payout backing", () => {

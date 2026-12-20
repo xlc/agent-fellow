@@ -11,7 +11,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "./frame-check.ts"
 import { numericFrequencies } from "./numeric-frequencies.ts"
 
@@ -33,10 +33,7 @@ function treasury(genesis: Hex, entries: TreasuryEntries) {
       const proposals = keyedStorage(Proposals.resolve(runtime, codecs))
       const spends = keyedStorage(Spends.resolve(runtime, codecs))
       return {
-        data: {
-          keys: [counter.address, approvals.address],
-          mainTriePrefixes: [spends.prefix, proposals.prefix],
-        },
+        data: watchPlan(counter, approvals, spends, proposals),
         build({ storage, computed }) {
           const nextSpend = storage.value(counter)
           const approved = storage.value(approvals)

@@ -6,7 +6,7 @@ import {
   storageFor,
   storageValue,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 import { numericFrequencies } from "../shared/numeric-frequencies.ts"
 import { relayClock } from "../shared/relay-clock.ts"
@@ -26,10 +26,7 @@ function coreMembers(pallet: "FellowshipCore" | "AmbassadorCore") {
       storageValue(LastRelayChainBlockNumber.resolve(runtime, codecs)),
     )
     return {
-      data: {
-        keys: clock.keys,
-        mainTriePrefixes: [members.prefix, evidence.prefix],
-      },
+      data: watchPlan(...clock.inputs, members, evidence),
       build({ storage, computed }) {
         const currentHeight = clock.bind(storage)
         const membersById = storage.map(members)
@@ -70,10 +67,7 @@ function salary(
     const status = storageValue(Status.resolve(runtime, codecs))
     const height = storageValue(entries.System.Number.resolve(runtime, codecs))
     return {
-      data: {
-        keys: [status.address, height.address],
-        mainTriePrefixes: [claimants.prefix],
-      },
+      data: watchPlan(status, height, claimants),
       build({ storage, computed }) {
         const currentStatus = storage.value(status)
         const currentHeight = storage.value(height)

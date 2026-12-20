@@ -4,7 +4,7 @@ import {
   keyedStorage,
   type StorageEntry,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -38,16 +38,13 @@ function ownershipCheck(entries: OwnershipStorage) {
           keyedStorage(entry.resolve(runtime, codecs)),
         ) ?? []
       return {
-        data: {
-          keys: [],
-          mainTriePrefixes: [
-            collections,
-            items,
-            collectionOwners,
-            itemOwners,
-            ...details,
-          ].map(({ prefix }) => prefix),
-        },
+        data: watchPlan(
+          collections,
+          items,
+          collectionOwners,
+          itemOwners,
+          ...details,
+        ),
         build({ storage, computed }) {
           const collectionsById = storage.map(collections)
           const itemsById = storage.map(items)

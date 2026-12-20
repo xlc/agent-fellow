@@ -220,6 +220,8 @@ Run `bun run generate:storage` after installing dependencies or updating a refer
 
 Declare the exact keys and prefixes a supported runtime branch can read. Declare a map prefix for invariants that must include future entries, such as an account-balance sum. An exact-key declaration covers a missing value, and a child-trie declaration includes its child identifier. Evaluate only when the required state is available at the selected best block hash. On a fork, the SDK restores state and reevaluates against the replacement branch.
 
+For a profiled check, pass the resolved value and map descriptors to [`watchPlan`](../src/invariants/storage.ts). For example, `data: watchPlan(counter, proposals)` watches the exact counter key and the whole proposals map. Use those same descriptors with `storage.value(counter)` and `storage.map(proposals)` inside `build`.
+
 Keep raw bytes in ordinary maps, outside deep MobX observability. Use canonical content-based storage identities; distinct `Uint8Array` objects containing the same key must resolve to the same entry.
 
 Create named MobX atoms lazily for observed addresses and observed collection membership. Reads call `reportObserved()`; changed bytes call `reportChanged()`. `createAtom` is the documented extension point for external data. [2]

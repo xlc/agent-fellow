@@ -10,7 +10,7 @@ import {
   type StorageEntry,
   storageFor,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -49,15 +49,15 @@ function ledgerCheck<Id>(
       const metadata = keyedStorage(ledger.Metadata.resolve(runtime, codecs))
       const reserves = keyedStorage(ledger.Reserves.resolve(runtime, codecs))
       const holds = holder && keyedStorage(holder.resolve(runtime, codecs))
-      const maps = [asset, account, approvals, metadata, reserves]
       return {
-        data: {
-          keys: [],
-          mainTriePrefixes: [
-            ...maps.map(({ prefix }) => prefix),
-            ...(holds ? [holds.prefix] : []),
-          ],
-        },
+        data: watchPlan(
+          asset,
+          account,
+          approvals,
+          metadata,
+          reserves,
+          ...(holds ? [holds] : []),
+        ),
         build({ storage, computed }) {
           const assets = storage.map(asset)
           const balances = storage.groupSums(

@@ -12,7 +12,7 @@ import {
   type StorageEntry,
   storageFor,
 } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "./frame-check.ts"
 
@@ -35,10 +35,7 @@ function schedulerCheck(genesis: Hex, entries: SchedulerEntries) {
       const lookup = keyedStorage(entries.Lookup.resolve(runtime, codecs))
       const retries = keyedStorage(entries.Retries.resolve(runtime, codecs))
       return {
-        data: {
-          keys: [],
-          mainTriePrefixes: [agenda.prefix, lookup.prefix, retries.prefix],
-        },
+        data: watchPlan(agenda, lookup, retries),
         build({ storage, computed }) {
           const agendas = storage.map(agenda)
           const names = storage.map(lookup)

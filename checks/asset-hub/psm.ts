@@ -4,7 +4,7 @@ import { bytes, fromHex } from "../../src/chain/rpc.ts"
 import type { Hex } from "../../src/chain/source.ts"
 import { expect } from "../../src/invariants/expect.ts"
 import { keyedStorage } from "../../src/invariants/papi-storage.ts"
-import { defineProfiledCheck } from "../../src/invariants/storage.ts"
+import { defineProfiledCheck, watchPlan } from "../../src/invariants/storage.ts"
 import { assetHubStorage } from "../../src/runtime/asset-hub-storage.ts"
 import { frameProfile } from "../shared/frame-check.ts"
 
@@ -81,16 +81,13 @@ export const psmIntegrity = defineProfiledCheck(
       entries.ForeignAssets.Account.resolve(runtime, codecs),
     )
     return {
-      data: {
-        keys: [],
-        mainTriePrefixes: [
-          instances.prefix,
-          externals.prefix,
-          debts.prefix,
-          localAccounts.prefix,
-          foreignAccounts.prefix,
-        ],
-      },
+      data: watchPlan(
+        instances,
+        externals,
+        debts,
+        localAccounts,
+        foreignAccounts,
+      ),
       build({ storage, computed }) {
         const registered = storage.map(instances)
         const markets = storage.map(externals)

@@ -19,7 +19,7 @@ import type { DurableFrame, ReadyCheckpoint } from "../core/protocol.ts"
 import type { Hex } from "../types.ts"
 import { type DatabaseConnection, openDatabase } from "./connection.ts"
 import { actions, monitorFinality, observations } from "./core-schema.ts"
-import type { MonitorPosition } from "./state-types.ts"
+import { canResumeMonitor, type MonitorPosition } from "./state-types.ts"
 
 const migrationsFolder = fileURLToPath(
   new URL("../../drizzle/core/", import.meta.url),
@@ -167,6 +167,36 @@ function validEventUpdate(
   })
 }
 
+function validateCheckCheckpoint(
+  core: DatabaseConnection,
+  { genesis, checkId, sequence, blockHash, blockNumber }: Observation,
+) {
+  if (!checkId) throw new Error("Monitor receipt has no check")
+  const latest = core.db
+    .select({
+      sequence: observations.sequence,
+      hash: observations.blockHash,
+      number: observations.blockNumber,
+      kind: sql<string>`json_extract(${observations.payload}, '$.kind')`,
+    })
+    .from(observations)
+    .where(
+      and(eq(observations.genesis, genesis), eq(observations.checkId, checkId)),
+    )
+    .orderBy(desc(observations.sequence), sql`rowid DESC`)
+    .limit(1)
+    .get()
+  if (latest && sequence < latest.sequence)
+    throw new Error("Out-of-order monitor receipt")
+  if (
+    latest?.sequence === sequence &&
+    (latest.kind === "result" ||
+      blockHash !== latest.hash ||
+      blockNumber !== latest.number)
+  )
+    throw new Error("Conflicting monitor checkpoint")
+}
+
 type ReceiptOptions = {
   apply?: (observation: Observation, firstEvent?: boolean) => undefined
   receivedAt?: number
@@ -216,108 +246,60 @@ export function recordObservation(
           throw new Error("Conflicting monitor receipt ID")
         return false
       }
-      if (frame.kind === "event") {
-        const position = latestMonitorReceipt(core, frame.genesis)
-        if (
-          position &&
-          (position.sequence > frame.sequence ||
-            (position.sequence === frame.sequence &&
-              !isDeepStrictEqual(position.block, frame.block)))
-        )
-          throw new Error("Conflicting event checkpoint")
-        const previous = latestEvent(core, frame)
-        if (!validEventUpdate(frame, previous))
-          throw new Error("Invalid event branch update")
-        const observation: Observation = {
-          genesis: frame.genesis,
-          id: frame.id,
-          sequence: frame.sequence,
-          blockHash: frame.block.hash,
-          blockNumber: frame.block.number,
-          checkId: null,
-          revision: null,
-          scriptState: null,
-          observedAt: receivedAt,
-          payload: frame,
-          orphaned: frame.branch === "orphaned",
-          incidentId: null,
-        }
-        core.db.insert(observations).values(observation).run()
-        apply?.(observation, !previous)
-        return true
-      }
-      let corrected: Observation | null = null
+
+      let corrected: Observation | undefined
       if (frame.kind === "correction") {
-        const source = core.db
+        corrected = core.db
           .select()
           .from(observations)
           .where(identity(frame.orphanedResultId))
           .get()
         if (
-          source?.payload.kind !== "result" ||
-          source.orphaned ||
-          (source.scriptState === null) !== (scriptState === null) ||
-          source.sequence >= frame.sequence
+          corrected?.payload.kind !== "result" ||
+          corrected.orphaned ||
+          (corrected.scriptState === null) !== (scriptState === null) ||
+          corrected.sequence >= frame.sequence
         )
           throw new Error("Invalid correction source")
-        corrected = source
         core.db
           .update(observations)
           .set({ orphaned: true })
-          .where(identity(source.id))
+          .where(identity(corrected.id))
           .run()
       }
-      const checkId =
-        frame.kind === "result" ? frame.checkId : corrected?.checkId
-      if (!checkId) throw new Error("Monitor receipt has no check")
-      const latest = core.db
-        .select({
-          sequence: observations.sequence,
-          hash: observations.blockHash,
-          number: observations.blockNumber,
-          kind: sql<string>`json_extract(${observations.payload}, '$.kind')`,
-        })
-        .from(observations)
-        .where(
-          and(
-            eq(observations.genesis, frame.genesis),
-            eq(observations.checkId, checkId),
-          ),
-        )
-        .orderBy(desc(observations.sequence), sql`rowid DESC`)
-        .limit(1)
-        .get()
-      if (latest && frame.sequence < latest.sequence)
-        throw new Error("Out-of-order monitor receipt")
-      if (
-        latest?.sequence === frame.sequence &&
-        (latest.kind === "result" ||
-          frame.block.hash !== latest.hash ||
-          frame.block.number !== latest.number)
-      )
-        throw new Error("Conflicting monitor checkpoint")
+
+      const check = frame.kind === "result" ? frame : corrected
       const observation: Observation = {
         genesis: frame.genesis,
         id: frame.id,
         sequence: frame.sequence,
         blockHash: frame.block.hash,
         blockNumber: frame.block.number,
-        checkId,
-        revision:
-          frame.kind === "result"
-            ? frame.revision
-            : (corrected?.revision ?? null),
+        checkId: check?.checkId ?? null,
+        revision: check?.revision ?? null,
         scriptState,
         observedAt: frame.kind === "result" ? frame.observedAt : receivedAt,
         payload: frame,
-        orphaned: false,
+        orphaned: frame.kind === "event" && frame.branch === "orphaned",
         incidentId: corrected?.incidentId ?? null,
       }
-      core.db.insert(observations).values(observation).run()
-      if (scriptState !== "pending") {
-        const incidentId = applyIncident(core, frame, corrected)
-        apply?.({ ...observation, incidentId })
+      let firstEvent: boolean | undefined
+      if (frame.kind === "event") {
+        const position = latestMonitorReceipt(core, frame.genesis)
+        if (position && !canResumeMonitor(frame, position))
+          throw new Error("Conflicting event checkpoint")
+        const previous = latestEvent(core, frame)
+        if (!validEventUpdate(frame, previous))
+          throw new Error("Invalid event branch update")
+        firstEvent = !previous
+      } else {
+        validateCheckCheckpoint(core, observation)
       }
+
+      core.db.insert(observations).values(observation).run()
+      if (scriptState === "pending") return true
+      observation.incidentId = applyIncident(core, frame, corrected)
+      apply?.(observation, firstEvent)
       return true
     })
     .immediate()

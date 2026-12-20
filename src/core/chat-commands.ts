@@ -9,22 +9,10 @@ import {
   observations,
 } from "../db/core-schema.ts"
 import { findingScope, type Hex, idSchema } from "../types.ts"
+import { latestPass } from "./incidents.ts"
 import { findKnownIssue } from "./known-issues.ts"
 
 const visibleToChat = sql`${observations.scriptState} IS NOT 'pending'`
-
-function latestPass(core: DatabaseConnection, issue: KnownIssue) {
-  return (
-    core.native
-      .query<{ sequence: number }, [Hex, string]>(
-        `SELECT sequence FROM observations
-         WHERE genesis=? AND check_id=? AND orphaned=0
-           AND script_state IS NOT 'pending' AND json_extract(payload,'$.outcome.status')='ok'
-         ORDER BY sequence DESC LIMIT 1`,
-      )
-      .get(issue.genesis, issue.checkId)?.sequence ?? 0
-  )
-}
 
 export function isAcknowledged(core: DatabaseConnection, issue: KnownIssue) {
   const passSequence = core.db

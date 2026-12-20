@@ -316,6 +316,22 @@ export type KnownIssue = Config["knownIssues"][number]
 
 export class ConfigurationError extends Error {}
 
+export function* matchingActions(
+  config: Config,
+  { genesis, checkId }: { genesis: Hex; checkId: string },
+  status: "warning" | "error",
+) {
+  for (const rule of config.rules) {
+    if (
+      rule.sourceGenesis !== genesis ||
+      rule.checkId !== checkId ||
+      rule.status !== status
+    )
+      continue
+    for (const action of rule.actions) yield { ruleId: rule.id, action }
+  }
+}
+
 export function isAccountingInvariant(
   monitor: ChainConfig["monitor"],
   checkId: string,

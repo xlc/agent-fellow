@@ -1,6 +1,10 @@
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm"
 import type { Hex } from "../chain/source.ts"
-import { type Config, isAccountingInvariant } from "../config.ts"
+import {
+  type Config,
+  isAccountingInvariant,
+  matchingActions,
+} from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, observations } from "../db/core-schema.ts"
@@ -15,31 +19,27 @@ function configuredPlans(config: Config, frame: ObservationResult) {
   if (frame.branch == null || frame.runtime == null) return []
   const chain = config.chains.find((c) => c.genesis === frame.genesis)
   if (!isAccountingInvariant(chain?.monitor, frame.checkId)) return []
-  for (const rule of config.rules) {
+  for (const { ruleId, action } of matchingActions(
+    config,
+    frame,
+    frame.outcome.status,
+  )) {
+    if (action.kind !== "pause") continue
+    const target = config.chains.find(
+      (c) => c.genesis === action.targetGenesis,
+    )?.governance
     if (
-      rule.sourceGenesis !== frame.genesis ||
-      rule.checkId !== frame.checkId ||
-      rule.status !== frame.outcome.status
+      !target ||
+      (action.propose && !target.allowProposal) ||
+      (action.vote && !target.allowVote)
     )
       continue
-    for (const action of rule.actions) {
-      if (action.kind !== "pause") continue
-      const target = config.chains.find(
-        (c) => c.genesis === action.targetGenesis,
-      )?.governance
-      if (
-        !target ||
-        (action.propose && !target.allowProposal) ||
-        (action.vote && !target.allowVote)
-      )
-        continue
-      plans.push({
-        ruleId: rule.id,
-        action,
-        track: target.track,
-        proxyFor: target.proxyFor ?? null,
-      })
-    }
+    plans.push({
+      ruleId,
+      action,
+      track: target.track,
+      proxyFor: target.proxyFor ?? null,
+    })
   }
   return plans
 }

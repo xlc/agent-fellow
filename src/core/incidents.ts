@@ -12,21 +12,29 @@ function resolveOnPass(core: DatabaseConnection, id: string, resultId: string) {
     .run()
 }
 
+export function latestPass(
+  core: DatabaseConnection,
+  { genesis, checkId }: Pick<ObservationResult, "genesis" | "checkId">,
+  through = Number.MAX_SAFE_INTEGER,
+) {
+  return (
+    core.native
+      .query<{ sequence: number }, [string, string, number]>(
+        `SELECT sequence FROM observations
+         WHERE genesis=? AND check_id=? AND sequence<=? AND orphaned=0
+           AND script_state IS NOT 'pending' AND json_extract(payload,'$.outcome.status')='ok'
+         ORDER BY sequence DESC LIMIT 1`,
+      )
+      .get(genesis, checkId, through)?.sequence ?? 0
+  )
+}
+
 /** Rebuild episodes after the last surviving pass preceding the corrected result.
  * Observation and action references retain their original incident IDs. */
 function correctIncidents(core: DatabaseConnection, source: ObservationResult) {
   const { native, db } = core
-  const { genesis, checkId, sequence } = source
-  const boundary =
-    native
-      .query<{ sequence: number }, [string, string, number]>(
-        `SELECT sequence FROM observations
-     WHERE genesis=?1 AND check_id=?2 AND sequence<?3 AND orphaned=0
-       AND script_state IS NOT 'pending'
-       AND json_extract(payload,'$.outcome.status')='ok'
-     ORDER BY sequence DESC LIMIT 1`,
-      )
-      .get(genesis, checkId, sequence)?.sequence ?? 0
+  const { genesis, checkId } = source
+  const boundary = latestPass(core, source, source.sequence - 1)
 
   // Look up each incident's opening by primary key. Healthy observations need no incident state.
   const reset = native.run(
@@ -70,7 +78,7 @@ function correctIncidents(core: DatabaseConnection, source: ObservationResult) {
 export function applyIncident(
   core: DatabaseConnection,
   frame: ObservationPayload,
-  corrected: Observation | null = null,
+  corrected?: Observation,
 ): string | null {
   if (corrected?.payload.kind === "result") {
     if (corrected.payload.outcome.kind === "evaluated")

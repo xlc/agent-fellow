@@ -20,6 +20,7 @@ import {
 import { actions, incidents } from "../../src/db/core-schema.ts"
 import { renderNotification } from "../../src/notifications/message.ts"
 import type { BalancePolicy } from "../../src/statistics/outliers.ts"
+import { monitorReplayFixture } from "../fixtures/monitor-replay.ts"
 
 const source = { hash: `0x${"ab".repeat(32)}`, number: 42 } as const
 const replacement = { hash: `0x${"cd".repeat(32)}`, number: 42 } as const
@@ -254,6 +255,29 @@ test("a fork correction only cancels its own transfer on a shared block", () => 
     transfer: other.transfer,
   })
   expect(claimNotification(core, 3, ready(config))).toBeNull()
+})
+
+test("an event can share a check checkpoint only on the same block", () => {
+  using core = openCoreDatabase(":memory:")
+  const config = settings("review")
+  const event = frame(2, "selected")
+  handleResult(core, config, {
+    ...monitorReplayFixture().result,
+    checkId: "accounting",
+    genesis: event.genesis,
+    sequence: event.sequence,
+    block: event.block,
+  })
+  for (const invalid of [
+    frame(1, "selected"),
+    { ...event, block: replacement, source: replacement },
+  ]) {
+    expect(() =>
+      handleResult(core, config, invalid),
+    ).toThrowErrorMatchingInlineSnapshot(`"Conflicting event checkpoint"`)
+  }
+  expect(handleResult(core, config, event)).toBe(true)
+  expect(core.db.select().from(actions).all()).toHaveLength(1)
 })
 
 test("branch receipts preserve the original evidence and stop at finality", () => {

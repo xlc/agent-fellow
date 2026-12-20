@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm"
-import type { Config } from "../config.ts"
+import { type Config, matchingActions } from "../config.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import type { Observation } from "../db/core-repository.ts"
 import { actions, attempts, observations } from "../db/core-schema.ts"
@@ -129,66 +129,58 @@ export function enqueueAlerts(
       ),
     ),
   )
-  for (const rule of config.rules) {
-    if (
-      rule.sourceGenesis !== frame.genesis ||
-      rule.checkId !== frame.checkId ||
-      rule.status !== status
+  for (const { ruleId, action } of matchingActions(config, frame, status)) {
+    if (action.kind !== "notify") continue
+    const notification = config.notifications.find(
+      (item) => item.id === action.notificationId,
     )
-      continue
-    for (const action of rule.actions) {
-      if (action.kind !== "notify") continue
-      const notification = config.notifications.find(
-        (item) => item.id === action.notificationId,
-      )
-      if (!notification) throw new Error("Unknown notification route")
-      const scope = [
-        "alert",
-        incidentId,
-        notification.id,
-        notification.destination,
+    if (!notification) throw new Error("Unknown notification route")
+    const scope = [
+      "alert",
+      incidentId,
+      notification.id,
+      notification.destination,
+      status,
+    ]
+    const interval =
+      action.repeat.kind === "interval"
+        ? action.repeat.intervalMs
+        : notification.retry.maxDelayMs
+    const alert = nextAlert(
+      core,
+      scope,
+      notification.providerId,
+      canRemind ? frame.observedAt - interval : null,
+      action.repeat.kind === "interval",
+      knownEvidence,
+    )
+    if (!alert) continue
+    const delivery: NotificationDelivery = {
+      deliveryId: crypto.randomUUID(),
+      notificationId: notification.id,
+      destination: notification.destination,
+      genesis: frame.genesis,
+      label: source.label,
+      checkId: frame.checkId,
+      revision: frame.revision,
+      incidentId,
+      notice: {
+        kind: "alert",
+        resultId: frame.id,
+        block: frame.block,
         status,
-      ]
-      const interval =
-        action.repeat.kind === "interval"
-          ? action.repeat.intervalMs
-          : notification.retry.maxDelayMs
-      const alert = nextAlert(
-        core,
-        scope,
-        notification.providerId,
-        canRemind ? frame.observedAt - interval : null,
-        action.repeat.kind === "interval",
-        knownEvidence,
-      )
-      if (!alert) continue
-      const delivery: NotificationDelivery = {
-        deliveryId: crypto.randomUUID(),
-        notificationId: notification.id,
-        destination: notification.destination,
-        genesis: frame.genesis,
-        label: source.label,
-        checkId: frame.checkId,
-        revision: frame.revision,
-        incidentId,
-        notice: {
-          kind: "alert",
-          resultId: frame.id,
-          block: frame.block,
-          status,
-          isRepeated: alert === "reminder",
-          message,
-          branch: { kind: "provisional" },
-        },
-      }
-      queueDelivery(core, delivery, {
-        dedupKey: JSON.stringify([...scope, frame.id]),
-        ruleId: rule.id,
-        evidence: frame.id,
-        nextAttemptAt: now,
-        notificationProviderId: notification.providerId,
-      })
+        isRepeated: alert === "reminder",
+        message,
+        branch: { kind: "provisional" },
+      },
     }
+    queueDelivery(core, delivery, {
+      dedupKey: JSON.stringify([...scope, frame.id]),
+      ruleId,
+      evidence: frame.id,
+      nextAttemptAt: now,
+      notificationProviderId: notification.providerId,
+    })
   }
 }
 

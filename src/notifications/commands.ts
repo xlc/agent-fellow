@@ -97,13 +97,12 @@ export function createCommandHandler(
     { once: true },
   )
   return (provider, event, push) => {
-    const { id: providerId, commands } = provider
+    const { id: providerId } = provider
     const { command, destination, ownerUserId, eventId } = event
     if (signal.aborted || !eventId || eventId.length > 512) return
     if (!isCommandOwner(provider, ownerUserId, destination)) return
-    const canUpdate = config.dryRun && commands.allowUpdate && requestUpdate
     if (!command || command.kind === "help")
-      return canUpdate
+      return requestUpdate
         ? `${chatHelp}\nupdate — install the current published release`
         : chatHelp
     const identity = { providerId, eventId, ownerUserId, destination }
@@ -111,9 +110,9 @@ export function createCommandHandler(
       case "status":
         return agentStatus()
       case "update":
-        return canUpdate
-          ? canUpdate(identity)
-          : "Chat updates are disabled for this service or provider."
+        return requestUpdate
+          ? requestUpdate(identity)
+          : "Set up the host updater to use chat updates."
       case "ack":
       case "unack":
       case "ack-alert":

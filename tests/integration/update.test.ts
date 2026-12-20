@@ -24,6 +24,7 @@ import {
   updateReply,
   updateRequest,
 } from "../../src/update/protocol.ts"
+import { root, waitForCli } from "../fixtures/service-rpc.ts"
 
 const identity = {
   providerId: "ops",
@@ -68,6 +69,58 @@ async function waitFor(check: () => boolean | Promise<boolean>) {
   throw new Error("Timed out waiting for the updater fixture")
 }
 
+test("the service connects to the host updater with dry-run disabled", async () => {
+  const directory = mkdtempSync(join("/tmp", "fellow-update-"))
+  const unix = join(directory, "updater.sock")
+  const config = join(directory, "config.ts")
+  writeFileSync(
+    config,
+    `export default ${JSON.stringify({
+      dataDirectory: directory,
+      dryRun: false,
+      chains: [
+        {
+          genesis: `0x${"a".repeat(64)}`,
+          label: "Fixture",
+          rpc: "ws://fixture",
+        },
+      ],
+    })}`,
+  )
+  let polled = false
+  const server = Bun.serve({
+    unix,
+    async fetch(request) {
+      polled = updateRequest.parse(await request.json()).kind === "poll"
+      return Response.json({})
+    },
+  })
+  const log = Bun.file(join(directory, "service.log"))
+  const service = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      join(root, "src/main.ts"),
+      "--config",
+      config,
+    ],
+    {
+      env: { ...process.env, AGENT_FELLOW_UPDATE_SOCKET: unix },
+      stdout: "ignore",
+      stderr: log,
+      timeout: 7000,
+    },
+  )
+  try {
+    await waitForCli(() => service, log)("host updater poll", () => polled)
+  } finally {
+    service.kill()
+    await service.exited
+    await server.stop(true)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("the update client retries only the receipt after an updater outage", async () => {
   const directory = mkdtempSync(join("/tmp", "fellow-update-"))
   const unix = join(directory, "updater.sock")
@@ -105,7 +158,6 @@ test("the update client retries only the receipt after an updater outage", async
           kind: "telegram",
           botTokenEnv: "TELEGRAM_TOKEN",
           commands: {
-            allowUpdate: true,
             signingSecretEnv: "TELEGRAM_SECRET",
             ownerUserIds: [identity.ownerUserId],
             channelIds: [identity.destination.slice("telegram:".length)],

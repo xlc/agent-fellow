@@ -1,6 +1,6 @@
 # Chat-triggered self-update
 
-The [shared command handler](../../src/notifications/commands.ts) accepts an argument-free `update` from configured owners in allowed conversations when the provider opts in. The host updater records the provider and event ID before acknowledging the request. Replays return the existing job, and concurrent requests report the active job. [Setup and commands](../operations.md#update-from-chat)
+The [shared command handler](../../src/notifications/commands.ts) accepts an argument-free `update` from configured owners in allowed conversations when the service is connected to the host updater. The host updater records the provider and event ID before acknowledging the request. Replays return the existing job, and concurrent requests report the active job. [Setup and commands](../operations.md#update-from-chat)
 
 ## Release and startup
 

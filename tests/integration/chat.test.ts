@@ -141,20 +141,20 @@ function fixtureCommands(
   })
 }
 
-test("only an opted-in owner in the allowed conversation can request the published update", async () => {
+test("only an owner in the allowed conversation can request an update from the host updater", async () => {
   using core = openCoreDatabase(":memory:")
-  const config = fixtureConfig({
-    ...slack,
-    commands: { ...slack.commands, allowUpdate: true },
-  })
+  const config = { ...fixtureConfig(), dryRun: false }
   const provider = config.chatProviders[0]
   if (!provider || !hasCommands(provider))
     throw new Error("Missing command provider")
   const requests: unknown[] = []
-  const execute = createCommandHandler(core, config, {
+  const options = {
     signal: new AbortController().signal,
     agentStatus: () => "Running",
     idleChecks: new Map(),
+  }
+  const execute = createCommandHandler(core, config, {
+    ...options,
     async requestUpdate(request) {
       requests.push(request)
       return "Update requested"
@@ -174,8 +174,9 @@ test("only an opted-in owner in the allowed conversation can request the publish
   expect(
     execute(provider, { ...owner, destination: "slack:C11" }, ignore),
   ).toBeUndefined()
-  expect(execute(slack, owner, ignore)).toBe(
-    "Chat updates are disabled for this service or provider.",
+  const withoutUpdater = createCommandHandler(core, config, options)
+  expect(withoutUpdater(provider, owner, ignore)).toBe(
+    "Set up the host updater to use chat updates.",
   )
   expect(await execute(provider, owner, ignore)).toBe("Update requested")
   expect(requests).toEqual([

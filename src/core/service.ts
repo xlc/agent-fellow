@@ -109,14 +109,13 @@ export async function startService(
   const monitors = new Map<Hex, MonitorActivity>()
   const idleChecks: IdleChecks = new Map()
   const socket = process.env.AGENT_FELLOW_UPDATE_SOCKET
-  const updates =
-    socket && config.dryRun
-      ? new UpdateClient(
-          socket,
-          process.env.AGENT_FELLOW_UPDATE_ATTEMPT || undefined,
-          running,
-        )
-      : undefined
+  const updates = socket
+    ? new UpdateClient(
+        socket,
+        process.env.AGENT_FELLOW_UPDATE_ATTEMPT || undefined,
+        running,
+      )
+    : undefined
   const versionLine = `Version · ${buildVersion}`
   const status = (heading: readonly string[]) =>
     renderAgentStatus(core, config, monitors, blockedMonitors, heading)

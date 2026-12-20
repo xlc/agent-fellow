@@ -2,7 +2,7 @@
 
 ## Scope and order
 
-Use synchronized full nodes for the five-chain deployment while qualifying the [heavier watch sets](operations.md#deployment-verification). Measure sustained resource use with all five chains enabled. Use the intended deployment's nodes for detector calibration.
+Reuse [synchronized full nodes](operations.md#use-existing-full-nodes) for deployment trials while qualifying cold starts and the [heavier watch sets](operations.md#deployment-verification). Measure sustained resource use with all five chains enabled. Use the intended deployment's nodes for detector calibration.
 
 Governance work and governance-related invariant candidates are deferred pending the upstream releases and [deployment verification](operations.md#fellowship-pause-support). Keep signing disabled.
 

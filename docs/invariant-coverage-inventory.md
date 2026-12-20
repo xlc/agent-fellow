@@ -5,17 +5,17 @@ Track remaining coverage here, one row per pallet name. The five Polkadot runtim
 | Runtime | Metadata fixture | Pallet instances | With storage | With a registered check's declared data read |
 | --- | --- | ---: | ---: | ---: |
 | Asset Hub | [asset-hub.scale](../.papi/metadata/asset-hub.scale) | 70 | 61 | 44 |
-| Relay | [relay.scale](../.papi/metadata/relay.scale) | 61 | 57 | 24 |
+| Relay | [relay.scale](../.papi/metadata/relay.scale) | 61 | 57 | 27 |
 | Collectives | [collectives.scale](../.papi/metadata/collectives.scale) | 40 | 35 | 27 |
 | People | [people.scale](../.papi/metadata/people.scale) | 41 | 36 | 21 |
 | Coretime | [coretime.scale](../.papi/metadata/coretime.scale) | 21 | 18 | 14 |
-| **Total** | | **233** | **207** | **130** |
+| **Total** | | **233** | **207** | **133** |
 
-**Existing data read** means that at least one registered check declares a data key or prefix matching a storage entry in that pallet on the checked-in reference metadata. The audit instantiated the registry against the recorded v2.7.0 runtime identities. A dash means no matching data read. Control-only watches, runtime API calls and constants are outside this column. A declared read provides a starting point for reviewing predicates. Check availability, evaluation, and live deployment must be established separately. All parachains means Asset Hub, Collectives, People and Coretime. [Reference runtime identities](../checks/shared/reference-runtimes.ts) · [Registered predicates](writing-invariants.md#polkadot-checks)
+**Existing data read** means that at least one registered check declares a data key or prefix matching a storage entry in that pallet on the checked-in reference metadata. The audit prepares the current registry against the checked-in v2.7.0 fixtures. A dash means no matching data read. Control-only watches, runtime API calls and constants are outside this column. A declared read provides a starting point for reviewing predicates. Check availability, evaluation, and live deployment must be established separately. All parachains means Asset Hub, Collectives, People and Coretime. [Reference fixtures](../tests/runtime/polkadot-fixture.ts) · [Registered predicates](writing-invariants.md#polkadot-checks)
 
-Of the 207 storage-bearing instances in the fixtures, 77 have no declared check data read. A further 26 instances [declare no storage](#pallets-without-declared-storage).
+Of the 207 storage-bearing instances in the fixtures, 74 have no declared check data read. A further 26 instances [declare no storage](#pallets-without-declared-storage).
 
-The last column in the pallet tables tracks outstanding work. A check can read a pallet on a later runtime even if this reference audit shows a dash. For example, the Relay validator group check targets v2.7.1. See [how to qualify a relation](writing-invariants.md#qualify-a-cross-pallet-check) and [how to refresh this inventory](#refresh-the-inventory).
+The last column in the pallet tables tracks outstanding work. A check can read a pallet on a later runtime even if this reference audit shows a dash. See [how to qualify a relation](writing-invariants.md#qualify-a-cross-pallet-check) and [how to refresh this inventory](#refresh-the-inventory).
 
 ## Evidence still needed
 
@@ -134,10 +134,10 @@ Relay added `Registrar.PendingRefunds`. The comparison also found changed layout
 | `Mmr` | Yes | Validate a representative root update and leaf provenance with runtime replay, bounded by retained nodes and off-chain storage availability. |
 | `Offences` | Yes | Prove linkage from active reports to retained Session data or forwarding pages. Replay a duplicate report and a report whose session has been pruned. |
 | `OnDemand` | — | Trace orders and credits to eligible paras and assigned supply; reconcile revenue or credit backing only where ownership and settlement are represented locally. |
-| `ParaInclusion` | — | Pending candidate core and group bounds are covered on Relay v2.7.1. Verify claim queue assignment and backing timing through timeout and reassignment. [Pending availability check](../checks/relay/para-session-groups.ts) |
+| `ParaInclusion` | Yes | Pending candidate core and group bounds are covered on Relay v2.7.1. Verify claim queue assignment and backing timing through timeout and reassignment. [Pending availability check](../checks/relay/para-session-groups.ts) |
 | `ParaInherent` | — | Check transition-scoped included candidates and votes in a replay with `ParaInclusion` and `ParasDisputes`. Identify marker lifetime before attempting a durable join. |
-| `ParaScheduler` | — | Relay v2.7.1 reconciles all validator groups with the current retained parachain session. Audit core descriptors, schedules, and inclusion across reuse. [Session groups check](../checks/relay/para-session-groups.ts) |
-| `ParaSessionInfo` | — | Current validator group linkage is covered. Derive dimensions and index bounds for retained candidate sessions and audit session-specific key mappings. [Session groups check](../checks/relay/para-session-groups.ts) |
+| `ParaScheduler` | Yes | Relay v2.7.1 reconciles all validator groups with the current retained parachain session. Audit core descriptors, schedules, and inclusion across reuse. [Session groups check](../checks/relay/para-session-groups.ts) |
+| `ParaSessionInfo` | Yes | Current validator group linkage is covered. Derive dimensions and index bounds for retained candidate sessions and audit session-specific key mappings. [Session groups check](../checks/relay/para-session-groups.ts) |
 | `Paras` | Yes | Extend the code bucket check to reference counts only after enumerating current, future and retained code owners. Verify registrar and messaging lifecycle transitions. |
 | `ParasDisputes` | — | Resolve disputes and backers to the same retained session and candidate domain. Exercise pruning or late arrival before requiring a counterpart. |
 | `ParasShared` | Yes | Relate active indices and keys to the correct retained para session. Exercise pending session changes and distinct candidate and scheduling parents. |

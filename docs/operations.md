@@ -2,52 +2,51 @@
 
 Run, configure, and recover `agent-fellow` and its full nodes.
 
-[Setup](#operator-quickstart) · [Health](#check-service-and-monitor-health) · [Configuration](#configuration-surface) · [Chat](#configure-chat-providers) · [Detectors](#choose-a-detector) · [Recovery](#back-up-and-restore-a-release) · [Pause](#fellowship-pause-support) · [Inspect state](#inspect-persisted-state)
+[Setup](#run-the-service) · [Existing nodes](#use-existing-full-nodes) · [Health](#check-service-and-monitor-health) · [Configuration](#configuration-surface) · [Chat](#configure-chat-providers) · [Detectors](#choose-a-detector) · [Recovery](#back-up-and-restore-a-release) · [Pause](#fellowship-pause-support) · [Inspect state](#inspect-persisted-state)
 
 ## Operator quickstart
 
-The [default deployment](#run-the-service) starts Agent Fellow and full nodes for Polkadot Relay, Asset Hub, People, Coretime, and Collectives from one Compose file.
+### Run the service
 
-The nodes use named volumes and wait for their readiness checks before the monitor starts. During cold synchronization, `docker compose ps -a` shows node health, and `docker compose logs -f polkadot asset-hub-polkadot` shows progress. Rerunning `docker compose up -d` reuses those volumes. `AGENT_FELLOW_NODE_START_PERIOD` sets the bundled node health-check grace period, which defaults to two hours. The service checks config mounts and state-directory access at startup. Each monitor checks its chain identity and RPC capabilities for the declared watches on its own connection before beginning its first snapshot.
+Follow the [README quickstart](../README.md#self-host-with-docker-compose) to start the service and all five full nodes from one Compose file. The image evaluates account reference and issuance checks on every chain, plus migration checks on Asset Hub, HRMP open requests on Relay, and Scheduler integrity on Collectives. The initial results are available in [operator status](#check-service-and-monitor-health). [Bundled check configuration](../src/operator/polkadot-config.ts)
 
-### Deployment verification
+Use the same Compose project for subsequent commands so Docker reuses its named volumes. The default project is `agent-fellow`. Keep the project name consistent if you set `COMPOSE_PROJECT_NAME` or use `-p`. `docker compose stop` keeps the databases. Removing the volumes discards the node sync state, checkpoints, and alert history.
 
-On December 11, 2026, an isolated Compose project started the bundled nodes with empty volumes. The relay became healthy first. Asset Hub downloaded 1,610.52 MiB of warp state and reached the import phase, where Docker reported an out-of-memory event and exit code 137. Compose kept the monitor stopped.
+If `up` reports an unhealthy dependency, use `docker compose ps -a` and inspect that node's logs. For slower imports, set `AGENT_FELLOW_NODE_START_PERIOD=4h` in the Compose project's `.env` before rerunning `up`. The default grace period is two hours. If a node exits during import, check for an OOM event and give the Docker host or VM more memory before retrying with the same volumes. A repeatable minimum RAM and disk budget for empty volumes is still unmeasured. [Capacity measurements](#deployment-verification)
 
-The OrbStack kernel log identifies a VM-wide OOM at 17:26:39 NZDT. The guest had a 16 GiB memory limit and no free swap at the time. Asset Hub had no container memory cap and used about 5.8 GiB of resident memory and 8.8 GiB of swap when it was killed. The other three Polkadot node processes used about 7.9 GiB of resident memory and swap combined.
+### Use existing full nodes
 
-An earlier import completed on the same 16 GiB guest with the same Asset Hub image and flags, before the second pair of nodes was started. That container's lifetime memory peak was 13.2 GiB when inspected after the run. The minimum memory for a repeatable empty-volume deployment is still unmeasured.
+Run only Agent Fellow if you already have synchronized full nodes. Use the same [compose.yaml](../compose.yaml). The built-in configuration switches to external RPCs when any of the five variables below is set and then requires all five. Each URL must be reachable from inside the container. Use a private WebSocket RPC with chain-head subscriptions, wildcard `state_subscribeStorage`, and pinned reads for the configured watches. An Asset Hub deployment with child-trie checks also needs pinned child-state reads. [Verify the chain adapter](#verify-the-chain-adapter)
 
-A second isolated Compose project used a fresh monitor volume and the existing healthy nodes over their private RPC network. The first monitor transaction committed sequence 1 at Asset Hub block 24,251,431, hash `0xd7cd420d9fe664825f165426e97e0cdfb75d21c53d34d2b32fbc3cf90af39852`. The recorded runtime was `statemint` spec version 2007000. The core recorded `ok` for `total-issuance`, `migration-health`, and `migration-progress` at that checkpoint. [Asset Hub runtime identity](writing-invariants.md#generate-descriptors)
+In the deployment directory, create the environment file and restrict its permissions before adding URLs.
 
-The monitor stopped at sequence 34, block 24,251,464. After restart with the same volume, it retained its state generation, reported readiness at sequence 74, block 24,251,508, and advanced to sequence 99, block 24,251,533. The test projects were stopped with their volumes retained.
+```sh
+touch .env.agent-fellow
+chmod 600 .env.agent-fellow
+```
 
-#### Asset Hub capacity trial on 15 December 2026
+Set each value to your own endpoint. Put raw `KEY=value` lines in the file. Compose passes quotes and dollar signs literally, so leave the values unquoted. [Compose environment file format](https://docs.docker.com/reference/compose-file/services/#format)
 
-Run `bun --no-env-file scripts/measure-monitor.ts <ws-url> <baseline|reserve|delegation|both> [blocks]` against a synchronized Asset Hub node. Use a private endpoint without credentials in the command line. Each run uses disposable monitor and core databases, no delivery routes and a stopped copy for the restart. The script compares the copied checkpoint, finality, outbox count and core receipt before resuming. It also verifies the selected hash and pinned total issuance after stopping each session. To exercise recovery, disconnect only a test RPC proxy once after readiness.
+```dotenv
+RELAY_RPC=wss://relay.example.invalid
+ASSET_HUB_RPC=wss://assethub.example.invalid
+PEOPLE_RPC=wss://people.example.invalid
+CORETIME_RPC=wss://coretime.example.invalid
+COLLECTIVES_RPC=wss://collectives.example.invalid
+```
 
-The Bun monitor ran on a 128 GiB Apple Silicon host against private Docker nodes. The baseline evaluated account consumer references, issuance, migration health and migration progress on Asset Hub. Each extended workload adds the indicated checks. Peak RSS comes from macOS `/usr/bin/time -l`. Database size covers the stopped monitor file. Readiness excludes node sync. Evaluation timings cover post-ready evaluation frames including finality work. Receipt age runs from observing the head to recording its first result in the core.
+```sh
+docker compose run --rm --no-deps -T agent-fellow check &&
+  docker compose up -d --no-deps agent-fellow
+```
 
-| Workload | Ready / restored (s) | Rows | DB (MiB) | Peak RSS (GiB) | Evaluation p50 / p95 (ms) | Receipt age p50 / p95 (ms) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Asset Hub baseline | 50 / 49 | 1,962,701 | 680 | 5.1 | 4 / 18 | 6 / 20 |
-| Joint reserves | 121 / 128 | 5,916,512 | 1,732 | 12.6 | 9 / 24 | 65,341 / 125,002 |
-| Delegation holds | 163 / 174 | 5,946,117 | 1,741 | 12.8 | 4 / 11 | 6 / 12 |
-| Both | 161 / 159 | 5,949,237 | 1,742 | 12.9 | 6 / 17 | 7 / 18 |
-
-The 150 baseline blocks ending at 24,421,921 included 127 with two extrinsics and 23 with three to six. Both groups had 20 ms p95 receipt age. A separate baseline run restarted in 11.7 s and restored in 12.9 s. With concurrent load, a forced disconnect recovered from 24,421,576 to 24,421,619 in 84.8 s. Each stopped checkpoint matched the node's canonical hash at inspection.
-
-A 131 s reserve evaluation delayed a batch of 66 results. The other extended runs sampled only 24 blocks each. All four restored pairs advanced with matching receipts and empty outboxes. Run the extra checks in preflight pending sustained busy-block and recovery measurements. The trial covered Asset Hub. Measure resource use on the deployment host with all five chains enabled.
-
-**Cold nodes.** A separate empty-volume trial ran one Relay and one Asset Hub node alongside an existing pair and monitor. The 16-CPU guest had 15.7 GiB RAM and 16.7 GiB swap, initially about 8.6 and 12.2 GiB available. Relay failed at a 1.5 GiB memory cap, then reached readiness in about 12 minutes at a 4 GiB cap. Its peak was 2.69 GiB RAM and 0.65 GiB swap. Its data directory grew to 831 MiB.
-
-Asset Hub used the synchronized local peer for warp sync and reached import after downloading 1,613.87 MiB. An 8 GiB combined limit failed. The retry reached limits of 8 GiB RAM and 16 GiB combined as guest capacity changed. Sampled peaks reached 7.05 GiB RAM and 6.17 GiB swap. Guest free swap fell to 62 MiB and Docker recorded an OOM event during import. There was no first monitor result for this deployment. Use a synchronized node or an isolated guest with more headroom. The trial does not establish a minimum memory budget.
+`check` validates the chain identity and RPC capabilities for the configured watches. Use `--no-deps` for subsequent starts and upgrades so the bundled nodes stay stopped. Use the [same monitor status command](../README.md#self-host-with-docker-compose) to confirm checkpoint progress.
 
 ### Guided setup and day-to-day commands
 
-From the checkout, run `bun run operator setup` to configure chat or use existing RPC endpoints. For a standalone helper, build it with `bun run build:operator` and run it from the directory containing `compose.yaml`. Setup can save and mount a custom `config.ts`, then run a one-off preflight before starting the stack. Set `AGENT_FELLOW_CONFIG` to use a different path. Enter a credential variable name for an authenticated RPC endpoint and set it in the same environment file used for chat credentials. Pass `--external` when using a hand-written config for existing nodes. The helper remembers the mode for configurations it generates.
+With Bun 1.4.4 installed, run `bun run operator setup` from a repository checkout in a terminal. Choose bundled nodes or existing RPCs and optionally configure an outbound chat route. For a standalone helper, build it with `bun run build:operator` and invoke the resulting `dist/agent-fellow` binary from the directory containing `compose.yaml`.
 
-For chat, put the configured provider's named credential in `.env.agent-fellow`, such as `SLACK_BOT_TOKEN=…`. Compose passes that file's values to the service. Use `AGENT_FELLOW_ENV_FILE` to select another credential file. [Chat provider setup](#configure-chat-providers)
+Setup can generate and mount `config.ts`, run a one-off preflight, start the stack, and wait for results. Set `AGENT_FELLOW_CONFIG` in the helper's environment to use a different config path. For an authenticated RPC URL, enter its credential variable name when prompted. Set the named variables for RPC and chat in `.env.agent-fellow` before confirming startup. In the same way, use `AGENT_FELLOW_ENV_FILE` to select a different file. For a hand-written config that points at existing nodes, pass `--external` to the helper's setup, start and stop commands. The helper remembers the mode for configurations it generates. [Chat provider setup](#configure-chat-providers)
 
 ```sh
 bun run operator status
@@ -55,9 +54,10 @@ bun run operator status --json
 bun run operator test-chat ops
 bun run operator logs
 bun run operator stop
+bun run operator start
 ```
 
-`status` shows container state during sync and persisted results once the monitor is running. JSON output includes both snapshots and sets `monitor` to `null` while the service is unavailable. When a running service fails to return a usable summary, the command still prints container state and exits with status 1. `test-chat` sends one explicitly requested test message from a one-off container. For a Matrix account with an active command session, stop the service before testing so the one-off process can take the device lock. `stop` keeps volumes for the next start. With just Docker, run `docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status` after the service starts. Add `--json` to this in-container command for the persisted results alone.
+`status` shows container state during sync and persisted results once the monitor is running. JSON output includes both snapshots and sets `monitor` to `null` while the service is unavailable. When a running service fails to return a usable summary, the command still prints container state and exits with status 1. `stop` keeps volumes for the next start. Use `start` to reuse the helper's config mount when restarting. [Send a chat test](#configure-chat-providers)
 
 ## Running the full nodes
 
@@ -140,12 +140,38 @@ Repeated gaps warrant checking RPC retention, read deadlines and processing time
 
 ## Configuration surface
 
-Start the service with `bun run start --config ./config.ts`. Relative paths
-passed to `--config` start from the directory you run the command in. Relative
-paths inside the file, including the data directory, invariant modules, and
-command entries and working directories, start from the config file's directory.
+### Customize a Compose deployment
 
-The [example configuration](../config.example.ts) uses the five bundled genesis hashes and Compose RPC endpoints. Set the notification destination and credentials for your deployment. The example runs both System account checks and `total-issuance` on every chain. Its rules notify on Asset Hub issuance and migration findings, Collectives Scheduler errors and Relay HRMP errors, subject to [known-issue suppression](#suppress-reviewed-findings). Proposal and vote permissions are disabled. **Dry-run still sends configured notifications.**
+The image supplies `/opt/agent-fellow/config.ts`. To change the checks, rules, or chat providers, use [guided setup](#guided-setup-and-day-to-day-commands) or place a local `config.ts` alongside `compose.yaml`. Start from the [bundled config](../config.compose.example.ts) to keep its environment-based RPC selection. The [custom rules example](../config.example.ts) shows how to define providers and write rules for specific findings. It uses bundled RPC URLs and a host-relative data directory. For Compose, set `dataDirectory: "/var/lib/agent-fellow"` to keep SQLite and Matrix state on the named volume. Preserve your external RPC settings if you use existing nodes.
+
+When using Docker directly, add the following to `compose.override.yaml` next to `compose.yaml`. The mount replaces the config bundled in the image. A `config.ts` file on the host takes effect only when mounted.
+
+```yaml
+services:
+  agent-fellow:
+    volumes:
+      - type: bind
+        source: ./config.ts
+        target: /opt/agent-fellow/config.ts
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+Make the config readable by the container's service user. Keep credentials in the permission-restricted `.env.agent-fellow` file, and reference variable names from the config. Set `AGENT_FELLOW_ENV_FILE` in the shell or Compose's `.env` to override the credential file path. To validate and apply config changes once RPC is ready, run:
+
+```sh
+docker compose run --rm --no-deps -T agent-fellow check &&
+  docker compose up -d --no-deps --force-recreate agent-fellow
+```
+
+Recreating the container reloads config and credentials while retaining its data volume. Use `check --local` before the first bundled node sync. For a deployment that uses the helper's generated mount, run `docker compose stop agent-fellow` followed by `bun run operator start` to restart with the mounted config. Add `--external` to the helper command for a hand-written external RPC config.
+
+### Configuration paths and settings
+
+When running from source, start the service with `bun run start --config ./config.ts`. Relative paths passed to `--config` start from the directory you run the command in. Relative paths inside the file, including the data directory, invariant modules, and command entries and working directories, start from the config file's directory. With Compose those paths resolve inside the container. Mount any custom modules and scripts at the paths used by the config.
+
+The custom rules example notifies on Asset Hub issuance and migration findings, Collectives Scheduler errors, and Relay HRMP errors, subject to [known-issue suppression](#suppress-reviewed-findings). Proposal and vote permissions are disabled. **Dry-run still sends configured notifications.**
 
 The [configuration schema](../src/config.ts) defines these settings.
 
@@ -223,7 +249,7 @@ Check `bun run operator status` for coverage, training bounds, cutoffs and recen
 | `stale` | Compare applied finality and aligned training end with the lag limit. |
 | `insufficient-tail` | Check the sample count against the percentile and `minimumTail`. Size scoring can be unavailable while bursts still run. |
 
-When upgrading from the statistical transfer pilot, replace `monitor.transferOutliers` with `monitor.balanceOutliers` and begin in shadow mode. The migration starts a new baseline, retires queued statistical transfer notices, and retains historical core receipts and delivery records. The historical [collector](../scripts/collect-transfer-history.ts) and [replay](../scripts/replay-transfer-outliers.ts) measure transfer events. Balance models need consecutive account-state samples.
+Balance models need consecutive account-state samples. The [transfer history collector](../scripts/collect-transfer-history.ts) and [transfer replay](../scripts/replay-transfer-outliers.ts) can be used to study transfer event volume for the large-transfer detector.
 
 ### Export unsigned governance transactions
 
@@ -255,6 +281,14 @@ Declare each account or executable in `chatProviders`. Set `providerId` and `des
 | `script` | `command` and optional `credentialEnv`. See [custom notification scripts](#custom-notification-scripts). | A destination understood by the script |
 
 Keep a provider ID bound to the same account or executable. A route change affects new deliveries. The core retains the recorded provider ID and destination for previous deliveries and their corrections.
+
+After [mounting and validating the config](#customize-a-compose-deployment), send one test message to a route you control. Replace `ops` with its route ID.
+
+```sh
+docker compose run --rm --no-deps -T agent-fellow test-chat ops
+```
+
+If you configured the deployment with the helper, use `bun run operator test-chat ops`. Stop Agent Fellow first if a command-enabled Matrix worker holds the device lock. Start it again after the test.
 
 Alerts include the original block, result, incident, and delivery IDs. Corrections also include the replacement block and original delivery ID. Check text is shortened to 1,200 UTF-16 code units and rendered with literal mentions. The core stores the provider message ID and honors an explicit rate-limit delay. An uncertain built-in send stays available for operator review with its original request. [Slack adapter](https://chat-sdk.dev/adapters/official/slack) · [Telegram adapter](https://chat-sdk.dev/adapters/official/telegram)
 
@@ -346,7 +380,14 @@ commands: {
 },
 ```
 
-For Slack and Telegram, set `chatWebhook: { port: 8080 }` and route public HTTPS requests for `/chat/<providerId>` to the listener. It defaults to `127.0.0.1`. With Compose and a host reverse proxy, bind it to `0.0.0.0` inside the container and publish the port on host loopback.
+For Slack and Telegram, route public HTTPS requests for `/chat/<providerId>` through a reverse proxy to the chat listener. With a reverse proxy on the Docker host, set `chatWebhook: { hostname: "0.0.0.0", port: 8080 }` in `config.ts` and add the port below to the existing `agent-fellow` entry in `compose.override.yaml`. Forward the HTTPS endpoint to `http://127.0.0.1:8080` on that host and preserve the request path and body.
+
+```yaml
+services:
+  agent-fellow:
+    ports:
+      - "127.0.0.1:8080:8080"
+```
 
 - **Slack.** Set `signingSecretEnv` and `teamId` in `commands`. Point the app's slash-command, event, and interactivity request URLs to the endpoint. Register `/fellow`, subscribe to `app_mention`, grant `commands`, `app_mentions:read`, and `chat:write`, and invite the bot to the channels. [Slack adapter setup](https://chat-sdk.dev/adapters/official/slack)
 - **Telegram.** Set `signingSecretEnv` in `commands` and register the same value as the webhook's `secret_token`. Allow `message` and `callback_query` updates and register `fellow` in the bot's command menu. [Telegram adapter setup](https://chat-sdk.dev/adapters/official/telegram)
@@ -377,58 +418,48 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 - Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. Use a verified test adapter to also exercise unsigned transaction export. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Review the [Pause prerequisites](#fellowship-pause-support) and [capacity criteria](v1-implementation-plan.md#verification-and-performance-acceptance).
 
-### Run the service
+### Upgrade the Compose image
 
-**Compose.** Copy [compose.yaml](../compose.yaml) to the host and run these commands from its directory. The published image includes the five-chain configuration. Compose starts the full nodes and waits for all five to report healthy before starting Agent Fellow. Initial synchronization needs substantial RAM and disk. [Deployment observations](#deployment-verification)
+The default image is `ghcr.io/xlc/agent-fellow:latest`. To control when it changes, set `AGENT_FELLOW_IMAGE` in the Compose project's `.env` to the full `ghcr.io/xlc/agent-fellow@sha256:…` reference. Record the running version and image digest with the [backup](#back-up-and-restore-a-release), then test the new release against a copy of that backup. To apply an approved release, set its digest and run:
 
 ```sh
-docker compose up -d
-docker compose ps -a
+docker compose up -d --no-deps agent-fellow
 docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status --wait
 ```
 
-Compose checks GHCR for `latest` whenever you run `up`. After [backing up state](#back-up-and-restore-a-release), set `AGENT_FELLOW_IMAGE` to a digest reference to deploy that exact monitor image.
+This replaces only Agent Fellow and assumes its RPC endpoints are already healthy. If you enabled the chat updater, use the [managed commands](#update-from-chat) and its pinned image instead.
 
-**Existing full nodes.** To run only the monitor, put all five synchronized WebSocket URLs in `.env.agent-fellow` with permissions set to `600`. The endpoints must be reachable from the container. [RPC requirements](#verify-the-chain-adapter)
+### Run directly under systemd
 
-```dotenv
-RELAY_RPC=wss://relay.example.invalid
-ASSET_HUB_RPC=wss://assethub.example.invalid
-PEOPLE_RPC=wss://people.example.invalid
-CORETIME_RPC=wss://coretime.example.invalid
-COLLECTIVES_RPC=wss://collectives.example.invalid
-```
+Use synchronized full nodes reachable from the host. Install Bun 1.4.4 at `/usr/local/bin/bun` and a checkout of the selected release under `/opt/agent-fellow`, owned by root. In that checkout run `bun install --frozen-lockfile` and `bun run generate:storage` so the generated descriptors and imports are available to the service. The checkout includes both migration directories.
+
+Copy `config.compose.example.ts` to `config.ts` in the checkout. Put the [five external RPC variables](#use-existing-full-nodes) in `/etc/agent-fellow/environment`, readable only by root. Leave `dataDirectory` at `/var/lib/agent-fellow` so it uses the persistent directory created by systemd for the service account. The service reads `/opt/agent-fellow/config.ts` and gets its credentials from the systemd environment file.
 
 ```sh
-docker compose run --rm --no-deps agent-fellow check &&
-  docker compose up -d --no-deps agent-fellow
+sudo install -m 0644 deploy/agent-fellow.service /etc/systemd/system/
+sudo systemd-analyze verify /etc/systemd/system/agent-fellow.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent-fellow.service
+sudo journalctl -u agent-fellow.service -f
 ```
 
-**systemd.** Install the release, both migration sets, and its production dependencies under `/opt/agent-fellow` with root ownership. Install Bun 1.4.4 at `/usr/local/bin/bun`, point the configuration at RPC endpoints reachable from the host, and install `deploy/agent-fellow.service` in `/etc/systemd/system/`. Systemd creates the private persistent state directory for the service account. The optional root-readable `/etc/agent-fellow/environment` supplies named credentials to the core.
-
-```sh
-systemctl daemon-reload
-systemctl enable --now agent-fellow.service
-journalctl -u agent-fellow.service -f
-systemctl stop agent-fellow.service
-```
-
-Validate the installed unit with `systemd-analyze verify /etc/systemd/system/agent-fellow.service`. After a restart, check that the monitor advances from its saved checkpoint.
+Look for advancing [ready checkpoints](#check-service-and-monitor-health) in the journal. Use `sudo systemctl stop agent-fellow.service` to stop before backing up or replacing the release.
 
 ### Update from chat
 
-The Compose updater is opt-in. Use a Linux host with a local Docker daemon, Compose, Buildx, Bun 1.4.4, and a GitHub CLI login that can verify attestations for `xlc/agent-fellow`. Use an attested published image and a deployment with `dryRun: true`. Keep the updater checkout, Compose files and GitHub CLI credentials writable only by trusted host operators. The updater socket is mounted only into Agent Fellow. Treat code executed in that container, including configured scripts, as trusted for this installation.
+The Compose updater is opt-in. Use a Linux host with a local Docker daemon, Compose, Buildx, Bun 1.4.4, and a GitHub CLI login that can verify attestations for `xlc/agent-fellow`. Use a running deployment with an attested published image and `dryRun: true`. Keep the updater checkout, Compose files and GitHub CLI credentials writable only by trusted host operators. The updater socket is mounted only into Agent Fellow. Treat code executed in that container, including configured scripts, as trusted for this installation.
 
-In the chat provider configuration, set `commands.allowUpdate: true` alongside the existing owner and conversation allowlists. Put Compose customizations such as webhook ports in `compose.override.yaml`. The updater records the running project's name, Agent Fellow data volume, image digest, and config bind mount if present.
+Set `commands.allowUpdate: true` on the configured chat provider and apply the config to the running deployment before initialization. Put Compose customizations such as webhook ports in `compose.override.yaml`. The updater records the running project's name, Agent Fellow data volume, image digest, and config bind mount if present. Confirm that `status` works from chat before enabling updates.
 
-From the running Compose deployment directory, install the updater's dependencies and initialize it. The supplied systemd unit runs as root and uses `/opt/agent-fellow` for the project and `/usr/local/bin/bun` for Bun. Run initialization and managed operator commands as the updater account so they can read the same deployment files and GitHub CLI credentials.
+Use a repository checkout for the updater. The supplied systemd unit runs as root and expects the running Compose project and checkout at `/opt/agent-fellow`, with Bun at `/usr/local/bin/bun`. If the deployment lives elsewhere, adapt the unit's `WorkingDirectory` and Bun path to match. Keep using the same Compose project and volumes. From the root operator shell for the supplied unit, run the following after signing in to `gh` as that account.
 
 ```sh
+cd /opt/agent-fellow
 bun install --production --frozen-lockfile
 bun --no-env-file scripts/update-host.ts init
-sudo install -m 0644 deploy/agent-fellow-updater.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now agent-fellow-updater.service
+install -m 0644 deploy/agent-fellow-updater.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now agent-fellow-updater.service
 bun run operator start
 ```
 
@@ -448,13 +479,39 @@ bun run operator logs
 
 A healthy node has peers and is synchronized. A running service or monitor process can still be downloading, catching up, or restoring state. Look for `Starting chain session` followed by `Chain session ready` for the same genesis and role. The first ready record for each monitor session includes its applied block hash, number and transition sequence. `Restarting session` reports the failure reason, retry count and backoff. Retries at the maximum delay log at error level so log forwarding can report an ongoing outage.
 
+For a Docker-only deployment, run these commands from the deployment directory. The status command waits up to two minutes for checkpoints and aligned results, and exits with code 2 if they are still pending. A reported result can be deferred, unsupported, or an execution error, so review each check's outcome. Rerun status after a few blocks to confirm progress. Add `--json` for a machine-readable summary.
+
+```sh
+docker compose ps -a
+docker compose logs --tail=100 agent-fellow
+docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status --wait
+```
+
 Common reasons include `deadline` for a timeout, `session-lost` for an interrupted RPC session, and `session-closed` when the monitor pipe closes. When the worker reports its own failure, the preceding `Monitor session failed` entry with the same genesis gives the worker's reason.
 
 Use the operator status command to compare the monitor checkpoint with results received by the core. Its database reads show committed progress, and the Compose table or service logs show process state. Heartbeats establish process liveness. A ready checkpoint establishes synchronization at that sequence. Automation additionally requires an evaluated accounting violation that passes the current rule, freshness and branch checks. Deferred, unsupported and execution-error outcomes remain recorded. During catch-up, already committed alerts can still be delivered. [Operator commands](#guided-setup-and-day-to-day-commands) · [Inspect persisted state](#inspect-persisted-state)
 
 ### Back up and restore a release
 
-Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, Bun version and matching owner configuration. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. On a Unix host, with `DATA_DIR` pointing to that directory and `BACKUP` set to a new archive path:
+Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, image digest or Bun version, matching Compose files, owner configuration, and credential file. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. This backs up Agent Fellow's state. Its full-node volumes are separate.
+
+For the default Compose deployment, run this in the project directory. Use a fresh archive path for each backup. If you enabled the updater, include its managed override in the Compose invocation so the command reads the recorded volume.
+
+```sh
+docker compose stop agent-fellow
+(umask 077; docker compose run --rm --no-deps -T --entrypoint tar agent-fellow \
+  -C /var/lib/agent-fellow -cpf - . > agent-fellow-state.tar)
+tar -tf agent-fellow-state.tar
+```
+
+For a restore drill with Compose, use a separate deployment directory and unused project name with the saved image and config. Restore into a fresh volume by running the following there with `BACKUP` set to the absolute archive path. Omit the managed override so the drill uses its own volume. Use that project name throughout the drill. Point it at existing synchronized RPCs, isolate notification delivery, and use `up -d --no-deps agent-fellow` when ready to start.
+
+```sh
+docker compose -p agent-fellow-restore run --rm --no-deps -T --entrypoint tar agent-fellow \
+  -C /var/lib/agent-fellow -xpf - < "$BACKUP"
+```
+
+On a Unix host outside Docker, with `DATA_DIR` pointing to the state directory and `BACKUP` set to a new archive path, use:
 
 ```sh
 umask 077
@@ -489,6 +546,14 @@ bun --no-env-file scripts/repair-monitor.ts --config ./repair-config.ts --genesi
 ```
 
 The command stages a monitor snapshot at a verified finalized block and commits corrections into the copied core database. It queues corrections for delivery by the service. If interrupted, rerun against the same copy and keep the staged `.repair` database until the command succeeds. A replaced monitor database is saved beside the installed one with a `.before-repair` suffix. Archive any backup from a previous completed repair before starting another repair. After installation, start one service instance on the repaired copy and verify fresh readiness and correction delivery. [Repair fixture](../tests/integration/repair-monitor.test.ts)
+
+### Deployment verification
+
+A cold five-node Compose trial exhausted a 16 GiB Docker VM during Asset Hub warp-state import. A separate successful Asset Hub import peaked at 13.2 GiB of container memory with fewer nodes running. Initial sync and steady monitoring have different peaks. Keep synchronized nodes and their volumes for reuse and measure the full stack on the intended host.
+
+A monitor-only Asset Hub trial against a synchronized node reached its first results and advanced after a restart from the persisted volume. In a later capacity trial, the Asset Hub monitor peaked at 5.1 GiB RSS on the baseline workload and 12.9 GiB with both reserve and delegation checks. One reserve evaluation took 131 seconds and delayed 66 results. Keep heavier checks in preflight pending sustained busy-block and recovery measurements. These runs covered Asset Hub, and the [five-chain capacity qualification](v1-implementation-plan.md#1-qualify-cold-deployment-and-sustained-capacity) remains open.
+
+To repeat the capacity measurement from a development checkout, run `bun --no-env-file scripts/measure-monitor.ts <ws-url> <baseline|reserve|delegation|both> [blocks]` against a synchronized Asset Hub node. Use a private endpoint without credentials in the command line. The script uses disposable databases, runs with no delivery routes, and verifies the pinned state before and after restart. To exercise reconnect recovery, disconnect only a test RPC proxy after readiness.
 
 ## Fellowship Pause support
 

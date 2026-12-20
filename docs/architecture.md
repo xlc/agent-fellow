@@ -15,7 +15,7 @@ Each monitored genesis has one Bun subprocess and one state-transition writer. T
 - All configured reactive invariant instances for that chain.
 - A durable result outbox.
 
-Use `data/agent.sqlite` for core records and `data/chains/<genesis-hash>/state.sqlite` for each monitored chain. Identify chains by genesis hash, with names used only as labels.
+The core stores `agent.sqlite` under the configured `dataDirectory`. Each monitored chain stores `chains/<genesis-hash>/state.sqlite` there. The bundled Compose deployment uses `/var/lib/agent-fellow` on the Agent Fellow data volume. Identify chains by genesis hash, with names used only as labels. [Backup and restore](operations.md#back-up-and-restore-a-release)
 
 Governance-only connections can query specific finalized storage without starting a monitor. Owner-written executable checks run as subprocesses on their configured schedules. Their chain session verifies genesis, follows heads, and retains the selected block for the run. Reactive monitors also subscribe to storage changes and read pinned storage and runtime metadata.
 

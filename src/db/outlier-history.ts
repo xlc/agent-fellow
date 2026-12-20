@@ -153,23 +153,6 @@ export class OutlierHistory {
       .run()
   }
 
-  provisional(after: number) {
-    return this.db
-      .select({
-        hash: outlierBlocks.hash,
-        number: outlierBlocks.height,
-        branch: outlierBlocks.branch,
-      })
-      .from(outlierBlocks)
-      .where(
-        and(
-          inArray(outlierBlocks.branch, ["selected", "orphaned"]),
-          gt(outlierBlocks.height, after),
-        ),
-      )
-      .all()
-  }
-
   record(balances: AccountBalanceChanges, active: ActiveState): EventReceipt[] {
     const { hash, number: height } = active.best.block
     const finalized = active.finalized.number

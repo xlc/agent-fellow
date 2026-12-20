@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lte, ne, sql } from "drizzle-orm"
+import { and, eq, gt, lte, ne, sql } from "drizzle-orm"
 import type { Hex } from "../types.ts"
 import type { DatabaseConnection } from "./connection.ts"
 import { eventGaps, eventProgress, eventScans } from "./monitor-schema.ts"
@@ -27,23 +27,6 @@ export class EventHistory {
       .from(eventScans)
       .where(eq(eventScans.hash, hash))
       .get()
-  }
-
-  provisional(after: number) {
-    return this.db
-      .select({
-        hash: eventScans.hash,
-        number: eventScans.height,
-        branch: eventScans.branch,
-      })
-      .from(eventScans)
-      .where(
-        and(
-          inArray(eventScans.branch, ["selected", "orphaned"]),
-          gt(eventScans.height, after),
-        ),
-      )
-      .all()
   }
 
   /** These mutations participate in the monitor writer's checkpoint transaction. */

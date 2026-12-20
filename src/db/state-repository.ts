@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
-import { and, eq, gt, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, sql } from "drizzle-orm"
 import type {
   BlockRef,
   RuntimeDescriptor,
@@ -29,8 +29,10 @@ import {
 import {
   appliedTransitions,
   checkpoint,
+  eventScans,
   generations,
   migrationObservations,
+  outlierBlocks,
   retractableResults,
   runtimeMetadata,
   storageUndo,
@@ -571,8 +573,16 @@ export class StateRepository {
   }
 
   *provisionalFindings(after: number) {
-    yield* this.events.provisional(after)
-    yield* this.outliers.provisional(after)
+    for (const table of [eventScans, outlierBlocks]) {
+      const { hash, height, branch } = table
+      yield* this.db
+        .select({ hash, number: height, branch })
+        .from(table)
+        .where(
+          and(inArray(branch, ["selected", "orphaned"]), gt(height, after)),
+        )
+        .all()
+    }
   }
 
   recordEventGap(

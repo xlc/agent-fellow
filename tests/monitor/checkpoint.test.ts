@@ -1158,6 +1158,7 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
       signal,
     )
     const repo = openStateRepository(":memory:", node.base.hash)
+    const abandon = spyOn(repo, "abandonGeneration")
     try {
       node.announce(middle)
       node.announce(tip)
@@ -1228,7 +1229,12 @@ test.each(["intermediate", "target", "conflicting sibling"] as const)(
           runner.dispose()
         }
       })
+      // Releasing the pin must not discard a successful activation or repeat a failed cleanup.
+      expect(abandon).toHaveBeenCalledTimes(
+        boundary === "conflicting sibling" ? 1 : 0,
+      )
     } finally {
+      abandon.mockRestore()
       source.close()
       repo.close()
     }

@@ -136,6 +136,42 @@ async function confirmFinality(
   }
 }
 
+/** Discard uncommitted state on failure or when the pin closes between preparation and commit. */
+async function prepareCommit<T>(
+  run: HeadRun,
+  discard: () => void,
+  prepare: () => Promise<() => T>,
+): Promise<() => T> {
+  const { signal } = run.pin
+  let pending = true
+  function cancel() {
+    if (!pending) return
+    pending = false
+    signal.removeEventListener("abort", cancel)
+    discard()
+  }
+  signal.addEventListener("abort", cancel, { once: true })
+  let commit: () => T
+  try {
+    run.check()
+    commit = await prepare()
+  } catch (error) {
+    cancel()
+    throw error
+  }
+  return () => {
+    try {
+      const result = commit()
+      pending = false
+      signal.removeEventListener("abort", cancel)
+      return result
+    } catch (error) {
+      cancel()
+      throw error
+    }
+  }
+}
+
 /** Stage a complete pinned generation and reverse path. SQLite activation is the publication boundary. */
 export async function prepareGeneration(
   repo: StateRepository,
@@ -211,15 +247,11 @@ async function preparePinnedGeneration(
     batchSize,
   )
   let runner: InvariantRunner | undefined
-  let activated = false
   function discard() {
-    if (activated) return
     runner?.dispose()
     repo.abandonGeneration(generation)
   }
-  pin.signal.addEventListener("abort", discard, { once: true })
-  try {
-    run.check()
+  return prepareCommit(run, discard, async () => {
     const raw = new StateStore(repo.iterateState(generation))
     const current = new InvariantRunner(raw, registry)
     runner = current
@@ -247,62 +279,52 @@ async function preparePinnedGeneration(
       finalized.number,
     )
     return () => {
-      try {
-        run.check()
-        const { results, observations } = current.settle(
-          prepared,
-          { blockHash: best.hash, covered: prepared.watch },
-          [],
-          {
-            observedAt: run.head.observedAt,
-            blockNumber: best.number,
-            continuous: false,
-            previous,
-          },
-        )
-        const next = settledObservations(registry, previous, observations)
-        // A sample on the surviving branch at or below finality also belongs to its baseline.
-        const baseline =
-          prior && prior.best.block.number <= finalized.number
-            ? previous
-            : new Map<string, JsonValue>()
-        const activationPath = edge
-          ? [{ ...edge, observations: observationDiff(next, baseline) }]
-          : []
-        check()
-        const checkpoint = repo.activateGeneration({
-          expected,
-          generation,
-          best: head,
-          finalized,
-          changes: [],
-          path: activationPath,
-          orphans,
-          eventBranches,
-          scanEvents,
-          outlierSettings,
-          syncEvent: prior
-            ? { reason: "rebuild", from: prior.best.block, to: best }
-            : undefined,
-          metadata,
-          results,
-          observations: Array.from(next, ([id, state]) => ({
-            id,
-            observation: { state },
-          })),
-        })
-        activated = true
-        pin.signal.removeEventListener("abort", discard)
-        return { checkpoint, runner: current }
-      } catch (error) {
-        discard()
-        throw error
-      }
+      run.check()
+      const { results, observations } = current.settle(
+        prepared,
+        { blockHash: best.hash, covered: prepared.watch },
+        [],
+        {
+          observedAt: run.head.observedAt,
+          blockNumber: best.number,
+          continuous: false,
+          previous,
+        },
+      )
+      const next = settledObservations(registry, previous, observations)
+      // A sample on the surviving branch at or below finality also belongs to its baseline.
+      const baseline =
+        prior && prior.best.block.number <= finalized.number
+          ? previous
+          : new Map<string, JsonValue>()
+      const activationPath = edge
+        ? [{ ...edge, observations: observationDiff(next, baseline) }]
+        : []
+      check()
+      const checkpoint = repo.activateGeneration({
+        expected,
+        generation,
+        best: head,
+        finalized,
+        changes: [],
+        path: activationPath,
+        orphans,
+        eventBranches,
+        scanEvents,
+        outlierSettings,
+        syncEvent: prior
+          ? { reason: "rebuild", from: prior.best.block, to: best }
+          : undefined,
+        metadata,
+        results,
+        observations: Array.from(next, ([id, state]) => ({
+          id,
+          observation: { state },
+        })),
+      })
+      return { checkpoint, runner: current }
     }
-  } catch (error) {
-    discard()
-    throw error
-  }
+  })
 }
 
 function applyObservations(
@@ -577,9 +599,7 @@ export class MonitorTransitions {
     const discard = () => {
       if (current === this.#runner) this.dispose()
     }
-    pin.signal.addEventListener("abort", discard, { once: true })
-    try {
-      run.check()
+    return prepareCommit(run, discard, async () => {
       const prepared = await registry.prepareAt(repo.genesis, pin, anchor.watch)
       const head = context(best, prepared)
       let updates: StorageUpdates | undefined
@@ -611,97 +631,87 @@ export class MonitorTransitions {
         active.finalized.number,
       )
       return () => {
-        try {
-          check()
-          const { accounts } = prepared
-          const direct =
-            best.parentHash === anchor.block.hash &&
-            best.number === anchor.block.number + 1
-          const { delta, results, observations } = current.settle(
-            prepared,
-            { blockHash: best.hash, covered: head.watch },
-            changes,
-            {
-              blockNumber: best.number,
-              observedAt: run.head.observedAt,
-              continuous: best.parentHash === anchor.block.hash,
-              previous,
-            },
-          )
-          const balances =
-            accounts && direct && accounts.layout === anchor.balanceLayout
-              ? balanceChanges(accounts, delta)
-              : undefined
-          const next = settledObservations(registry, previous, observations)
-          const observationUndo = observationDiff(next, previous)
-          const path: StagedRollback[] = []
-          if (anchor.block.hash !== best.hash) {
-            path.push({
-              kind: direct ? "direct" : "net",
-              from: anchor,
-              to: best,
-              undo: delta.undo,
-              observations: observationUndo,
-            })
-          } else if (incoming) {
-            const changed =
-              delta.undo.length ||
-              observationUndo.length ||
-              !isDeepStrictEqual(anchor, head)
-            if (changed) {
-              const baseline = new Map(previous)
-              applyObservations(baseline, incoming.observations)
-              path.push({
-                ...incoming,
-                undo: refreshUndo(incoming, delta.undo, raw),
-                observations: observationDiff(next, baseline),
-              })
-            }
-          }
-          if (rewrites) {
-            for (const row of delta.changes) rewrites.set(addressId(row), row)
-          }
-          const skipped =
-            best.hash !== active.best.block.hash &&
-            best.parentHash !== active.best.block.hash
-          const metadata = descriptors(prepared).filter(
-            (runtime) => !anchor.runtimes.includes(runtimeIdentity(runtime)),
-          )
-          const changedObservations = observationDiff(durable, next)
-          check()
-          const checkpoint = repo.commitTransition({
-            expected,
-            best: head,
-            finalized: active.finalized,
-            anchor: path[0]?.from.block ?? anchor.block,
-            path,
-            changes: rewrites ? [...rewrites.values()] : delta.changes,
-            metadata,
-            observations: changedObservations,
-            results,
-            orphans,
-            eventBranches,
-            scanEvents: this.config.largeTransferMinimum !== undefined,
-            outlierSettings: this.config.balanceOutliers ?? null,
-            balanceChanges: balances,
-            syncEvent: skipped
-              ? {
-                  reason: run.recovery ?? "reconcile",
-                  from: active.best.block,
-                  to: best,
-                }
-              : undefined,
+        check()
+        const { accounts } = prepared
+        const direct =
+          best.parentHash === anchor.block.hash &&
+          best.number === anchor.block.number + 1
+        const { delta, results, observations } = current.settle(
+          prepared,
+          { blockHash: best.hash, covered: head.watch },
+          changes,
+          {
+            blockNumber: best.number,
+            observedAt: run.head.observedAt,
+            continuous: best.parentHash === anchor.block.hash,
+            previous,
+          },
+        )
+        const balances =
+          accounts && direct && accounts.layout === anchor.balanceLayout
+            ? balanceChanges(accounts, delta)
+            : undefined
+        const next = settledObservations(registry, previous, observations)
+        const observationUndo = observationDiff(next, previous)
+        const path: StagedRollback[] = []
+        if (anchor.block.hash !== best.hash) {
+          path.push({
+            kind: direct ? "direct" : "net",
+            from: anchor,
+            to: best,
+            undo: delta.undo,
+            observations: observationUndo,
           })
-          pin.signal.removeEventListener("abort", discard)
-          return checkpoint
-        } catch (error) {
-          discard()
-          throw error
+        } else if (incoming) {
+          const changed =
+            delta.undo.length ||
+            observationUndo.length ||
+            !isDeepStrictEqual(anchor, head)
+          if (changed) {
+            const baseline = new Map(previous)
+            applyObservations(baseline, incoming.observations)
+            path.push({
+              ...incoming,
+              undo: refreshUndo(incoming, delta.undo, raw),
+              observations: observationDiff(next, baseline),
+            })
+          }
         }
+        if (rewrites) {
+          for (const row of delta.changes) rewrites.set(addressId(row), row)
+        }
+        const skipped =
+          best.hash !== active.best.block.hash &&
+          best.parentHash !== active.best.block.hash
+        const metadata = descriptors(prepared).filter(
+          (runtime) => !anchor.runtimes.includes(runtimeIdentity(runtime)),
+        )
+        const changedObservations = observationDiff(durable, next)
+        check()
+        return repo.commitTransition({
+          expected,
+          best: head,
+          finalized: active.finalized,
+          anchor: path[0]?.from.block ?? anchor.block,
+          path,
+          changes: rewrites ? [...rewrites.values()] : delta.changes,
+          metadata,
+          observations: changedObservations,
+          results,
+          orphans,
+          eventBranches,
+          scanEvents: this.config.largeTransferMinimum !== undefined,
+          outlierSettings: this.config.balanceOutliers ?? null,
+          balanceChanges: balances,
+          syncEvent: skipped
+            ? {
+                reason: run.recovery ?? "reconcile",
+                from: active.best.block,
+                to: best,
+              }
+            : undefined,
+        })
       }
-    } catch (error) {
-      discard()
-      throw error
-    }
+    })
   }
 }

@@ -142,7 +142,7 @@ Repeated gaps warrant checking RPC retention, read deadlines and processing time
 
 ### Customize a Compose deployment
 
-The image supplies `/opt/agent-fellow/config.ts`. To change the checks, rules, or chat providers, use [guided setup](#guided-setup-and-day-to-day-commands) or place a local `config.ts` alongside `compose.yaml`. Start from the [bundled config](../config.compose.example.ts) to keep its environment-based RPC selection. The [custom rules example](../config.example.ts) shows how to define providers and write rules for specific findings. It uses bundled RPC URLs and a host-relative data directory. For Compose, set `dataDirectory: "/var/lib/agent-fellow"` to keep SQLite and Matrix state on the named volume. Preserve your external RPC settings if you use existing nodes.
+The image supplies a default configuration. To change the checks, rules, or chat providers, use [guided setup](#guided-setup-and-day-to-day-commands) or place a local `config.ts` alongside `compose.yaml`. Start from the [bundled config](../config.compose.example.ts) to keep its environment-based RPC selection. The [custom rules example](../config.example.ts) shows how to define providers and write rules for specific findings. It uses bundled RPC URLs and a host-relative data directory. For Compose, set `dataDirectory: "/var/lib/agent-fellow"` to keep SQLite and Matrix state on the named volume. Preserve your external RPC settings if you use existing nodes.
 
 When using Docker directly, add the following to `compose.override.yaml` next to `compose.yaml`. The mount replaces the config bundled in the image. A `config.ts` file on the host takes effect only when mounted.
 
@@ -414,20 +414,20 @@ Chopsticks 1.6.5 immediately finalizes every head it emits through `chainHead_v1
 ## Deployment and upgrades
 
 - Keep the data directory on persistent storage. Include [snapshot staging](#cold-start) and [core history growth](implementation/core-database-growth.md) in the disk budget.
-- The core and each monitor [apply their own migrations](../src/db/connection.ts) on startup. Test upgrades on a [backup copy](#back-up-and-restore-a-release).
+- The core and each monitor [apply their own migrations](../src/db/connection.ts) on startup.
 - Use Chopsticks dry runs to exercise startup, recovery, invariant evaluation, and action eligibility. Use a verified test adapter to also exercise unsigned transaction export. Verify the chain identity, declared storage coverage, and freshness of supported results on the intended networks.
 - Review the [Pause prerequisites](#fellowship-pause-support) and [capacity criteria](v1-implementation-plan.md#verification-and-performance-acceptance).
 
 ### Upgrade the Compose image
 
-The default image is `ghcr.io/xlc/agent-fellow:latest`. To control when it changes, set `AGENT_FELLOW_IMAGE` in the Compose project's `.env` to the full `ghcr.io/xlc/agent-fellow@sha256:…` reference. Record the running version and image digest with the [backup](#back-up-and-restore-a-release), then test the new release against a copy of that backup. To apply an approved release, set its digest and run:
+The default image is `ghcr.io/xlc/agent-fellow:latest`. To select a specific image, set `AGENT_FELLOW_IMAGE` in the Compose project's `.env` to the full `ghcr.io/xlc/agent-fellow@sha256:…` reference. To apply the selected image, run:
 
 ```sh
 docker compose up -d --no-deps agent-fellow
 docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status --wait
 ```
 
-This replaces only Agent Fellow and assumes its RPC endpoints are already healthy. If you enabled the chat updater, use the [managed commands](#update-from-chat) and its pinned image instead.
+This replaces only Agent Fellow and assumes its RPC endpoints are already healthy. It refreshes the container image, including Bun and the base system.
 
 ### Run directly under systemd
 
@@ -447,32 +447,16 @@ Look for advancing [ready checkpoints](#check-service-and-monitor-health) in the
 
 ### Update from chat
 
-Run the host updater to accept update commands from configured chat owners in allowed conversations. Use a Linux host with a local Docker daemon, Compose, Buildx, Bun 1.4.4, and a GitHub CLI login that can verify attestations for `xlc/agent-fellow`. Start the deployment from an attested published image. Keep the updater checkout, Compose files and GitHub CLI credentials writable only by trusted host operators. The updater socket is mounted only into Agent Fellow. Treat code executed in that container, including configured scripts, as trusted for this installation.
+On a standard Compose deployment, a configured owner can send `/fellow update` on Slack or Telegram or `!fellow update` on Matrix. Agent Fellow verifies and stages the latest published application release and restarts. It posts the running version and chain status back to the requesting conversation when the service starts. Chain sessions can still be synchronizing. Use `/fellow status` or `!fellow status` for their current state.
 
-Put Compose customizations such as webhook ports in `compose.override.yaml`. The updater records the running project's name, Agent Fellow data volume, image digest, and config bind mount if present. Confirm that `status` works from chat before requesting an update. If the deployment used `commands.allowUpdate`, remove that field from the mounted config before replacing the running container.
+The restart uses the existing Agent Fellow volume and SQLite caches in place. Inspect failures with `docker compose logs agent-fellow`. Chat updates replace the application files and dependencies. Use the [Compose image upgrade](#upgrade-the-compose-image) to refresh Bun and the base system or to select a specific image. [Update design](implementation/chat-self-update.md)
 
-Use a repository checkout for the updater. The supplied systemd unit runs as root and expects the running Compose project and checkout at `/opt/agent-fellow`, with Bun at `/usr/local/bin/bun`. If the deployment lives elsewhere, adapt the unit's `WorkingDirectory` and Bun path to match. Keep using the same Compose project and volumes. From the root operator shell for the supplied unit, run the following after signing in to `gh` as that account.
-
-```sh
-cd /opt/agent-fellow
-bun install --production --frozen-lockfile
-bun --no-env-file scripts/update-host.ts init
-install -m 0644 deploy/agent-fellow-updater.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now agent-fellow-updater.service
-bun run operator start
-```
-
-Use `bun run operator start --external` for an installation that uses existing RPC endpoints. Managed operator commands include `.agent-fellow-update/compose.json`, which pins the image and reuses the existing Agent Fellow volume. Retain that file and the host updater's job database between starts.
-
-Send `/fellow update` on Slack or Telegram or `!fellow update` on Matrix. The command acknowledges the job and posts the running version and chain status when the replacement starts. Slack posts the result as a channel message. Matrix uses the configured device, and Telegram preserves the originating topic. Chain sessions can still be synchronizing at startup. Check `/fellow status` or `!fellow status` for the current state.
-
-The updater verifies and pulls the digest before replacing just `agent-fellow`. It reuses the running data volume directly. Empty SQLite caches initialize on startup. If startup fails, inspect the job and the container logs. To select a working release, edit the `agent-fellow` image in `.agent-fellow-update/compose.json` to its verified digest, then use the managed start command. If you need to rebuild the SQLite caches, stop the service and clear the core and monitor databases together. Keep the Matrix device directory and owner settings. [Design and failure handling](implementation/chat-self-update.md)
+If a staged release fails to start, clear its selection to boot the application bundled in the image:
 
 ```sh
-bun --no-env-file scripts/update-host.ts status
-journalctl -u agent-fellow-updater.service -n 100
-bun run operator logs
+docker compose stop agent-fellow
+docker compose run --rm --no-deps -T --entrypoint rm agent-fellow -f /var/lib/agent-fellow/.release/active.json
+docker compose up -d --no-deps agent-fellow
 ```
 
 ### Check service and monitor health
@@ -495,7 +479,7 @@ Use the operator status command to compare the monitor checkpoint with results r
 
 Stop the service and wait for the core, monitors and notifier processes to exit. Save the release revision, image digest or Bun version, matching Compose files, owner configuration, and credential file. Copy the entire data directory, including SQLite WAL and shared-memory sidecars and any notifier device state. Protect the backup with the same permissions as the original. This backs up Agent Fellow's state. Its full-node volumes are separate.
 
-For the default Compose deployment, run this in the project directory. Use a fresh archive path for each backup. If you enabled the updater, include its managed override in the Compose invocation so the command reads the recorded volume.
+For the default Compose deployment, run this in the project directory. Use a fresh archive path for each backup.
 
 ```sh
 docker compose stop agent-fellow

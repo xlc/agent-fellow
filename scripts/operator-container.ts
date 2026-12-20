@@ -1,93 +1,31 @@
-import { setTimeout as sleep } from "node:timers/promises"
-import { loadConfig } from "../src/config.ts"
-import { startService } from "../src/core/service.ts"
-import { runCli } from "../src/main.ts"
-import { checkOperatorStartup } from "../src/operator/preflight.ts"
-import {
-  formatOperatorStatus,
-  operatorResultsPending,
-  operatorStatus,
-} from "../src/operator/status.ts"
+import { dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { containerConfigPath } from "../src/update/compose.ts"
-import { buildVersion } from "../src/update/version.ts"
-
-async function run(args: string[]) {
-  const [command, ...options] = args
-  if (command === "version" && options.length === 0) {
-    console.log(buildVersion)
-    return 0
-  }
-  if (command === "start" && options.length === 0) {
-    return runCli(["--config", containerConfigPath], async (context) => {
-      await checkOperatorStartup(context.config, context.signal, "local")
-      console.error("Configuration checks passed. Starting chain workers.")
-      await startService(context)
-    })
-  }
-  if (
-    command === "check" &&
-    (options.length === 0 || (options.length === 1 && options[0] === "--local"))
-  ) {
-    await checkOperatorStartup(
-      await loadConfig(containerConfigPath),
-      new AbortController().signal,
-      options[0] ? "local" : "rpc",
-    )
-    console.log("Startup checks passed.")
-    return 0
-  }
-  if (
-    command === "status" &&
-    options.every((option) => option === "--json" || option === "--wait")
-  ) {
-    const config = await loadConfig(containerConfigPath)
-    const wait = options.includes("--wait")
-    const deadline = performance.now() + 120_000
-    let status = await operatorStatus(config)
-    while (
-      wait &&
-      operatorResultsPending(status) &&
-      performance.now() < deadline
-    ) {
-      await sleep(2_000)
-      status = await operatorStatus(config)
-    }
-    console.log(
-      options.includes("--json")
-        ? JSON.stringify({ version: buildVersion, ...status }, null, 2)
-        : `Version · ${buildVersion}\n${formatOperatorStatus(status)}`,
-    )
-    if (wait && operatorResultsPending(status)) {
-      console.error(
-        "Monitor checkpoints or current check results are still pending. Check status again or follow the service logs.",
-      )
-      return 2
-    }
-    return 0
-  }
-  if (command === "test-chat" && options.length === 1 && options[0]) {
-    const { testChatRoute } = await import("../src/operator/chat-test.ts")
-    const timeout = setTimeout(() => {
-      console.error(
-        "The chat provider did not confirm delivery in time. Check the destination before retrying.",
-      )
-      process.exit(1)
-    }, 30_000)
-    try {
-      await testChatRoute(await loadConfig(containerConfigPath), options[0])
-    } finally {
-      clearTimeout(timeout)
-    }
-    console.log(`Test message delivered via ${options[0]}.`)
-    return 0
-  }
-  throw new Error(
-    "Use start, check [--local], status [--json] [--wait], version, or test-chat <route>.",
-  )
-}
+import {
+  configForRelease,
+  readRelease,
+  releaseDirectory,
+} from "../src/update/release.ts"
+import { buildRevision } from "../src/update/version.ts"
 
 try {
-  process.exitCode = await run(process.argv.slice(2))
+  const bundled = dirname(import.meta.dir)
+  const imageRevision =
+    bundled === dirname(containerConfigPath) ? buildRevision : undefined
+  const active = imageRevision
+    ? readRelease(releaseDirectory, imageRevision)
+    : undefined
+  const application = active
+    ? join(releaseDirectory, active.directory)
+    : bundled
+  const operator: typeof import("../src/operator/container.ts") = await import(
+    pathToFileURL(join(application, "src/operator/container.ts")).href
+  )
+  process.exitCode = await operator.runOperator(
+    process.argv.slice(2),
+    await configForRelease(application),
+    imageRevision,
+  )
 } catch (error) {
   console.error(
     error instanceof Error ? error.message : "Operator command failed.",

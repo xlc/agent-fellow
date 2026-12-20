@@ -17,7 +17,6 @@ import {
   bindMount,
   composeArguments,
   containerConfigPath,
-  managedOverride,
   serviceName,
 } from "../src/update/compose.ts"
 
@@ -155,7 +154,7 @@ async function withConfig(
   path: string,
   command: (base: string[]) => Promise<number>,
 ) {
-  if (existsSync(managedOverride) || !existsSync(path)) return command(compose)
+  if (!existsSync(path)) return command(compose)
   const directory = await mkdtemp(join(tmpdir(), "agent-fellow-compose-"))
   try {
     const override = join(directory, "compose.json")

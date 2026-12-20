@@ -15,7 +15,7 @@ import { createCommandHandler, hasCommands } from "../notifications/commands.ts"
 import { MatrixCommands } from "../notifications/matrix-commands.ts"
 import { runChatWebhook } from "../notifications/webhook.ts"
 import type { Hex } from "../types.ts"
-import { UpdateClient } from "../update/client.ts"
+import type { ReleaseUpdates } from "../update/service.ts"
 import { buildVersion } from "../update/version.ts"
 import { type MonitorActivity, renderAgentStatus } from "./agent-status.ts"
 import {
@@ -77,6 +77,7 @@ async function supervise(
 export async function startService(
   { config, signal, onClose }: Parameters<StartService>[0],
   targets: readonly GovernanceTarget[] = [],
+  updates?: ReleaseUpdates,
 ) {
   signal.throwIfAborted()
   const core = openCoreDatabase(join(config.dataDirectory, "agent.sqlite"))
@@ -108,14 +109,6 @@ export async function startService(
   }
   const monitors = new Map<Hex, MonitorActivity>()
   const idleChecks: IdleChecks = new Map()
-  const socket = process.env.AGENT_FELLOW_UPDATE_SOCKET
-  const updates = socket
-    ? new UpdateClient(
-        socket,
-        process.env.AGENT_FELLOW_UPDATE_ATTEMPT || undefined,
-        running,
-      )
-    : undefined
   const versionLine = `Version · ${buildVersion}`
   const status = (heading: readonly string[]) =>
     renderAgentStatus(core, config, monitors, blockedMonitors, heading)
@@ -232,6 +225,8 @@ export async function startService(
         () => status([versionLine]),
         (providerId, destination, text) =>
           notifications.sendText(providerId, destination, text, running),
+        () => stop.abort(),
+        running,
       ),
     )
   try {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import packageInfo from "../../package.json"
-import { revisionPattern } from "./protocol.ts"
+
+export const revisionPattern = /^[0-9a-f]{40}$/
 
 // The image carries this file in its read-only application directory.
 const revisionPath = new URL("../../BUILD_REVISION", import.meta.url)

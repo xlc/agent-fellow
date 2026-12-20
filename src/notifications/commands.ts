@@ -65,7 +65,7 @@ export type CommandHandler = (
   provider: CommandProvider,
   event: CommandEvent,
   push: (text: string) => void,
-) => string | undefined | Promise<string | undefined>
+) => string | undefined
 
 export function createCommandHandler(
   core: DatabaseConnection,
@@ -80,7 +80,7 @@ export function createCommandHandler(
     signal: AbortSignal
     agentStatus: () => string
     idleChecks: Pick<IdleChecks, "get">
-    requestUpdate?: (identity: UpdateIdentity) => string | Promise<string>
+    requestUpdate?: (identity: UpdateIdentity) => string
     minuteMs?: number
   },
 ): CommandHandler {
@@ -182,7 +182,7 @@ export function webhookCommands(
 ) {
   const pending = new Set<Promise<unknown>>()
   return {
-    async handle(...args: Parameters<typeof commandEvent>) {
+    handle(...args: Parameters<typeof commandEvent>) {
       const event = commandEvent(...args)
       if (!event) return
       const push = (text: string) => {
@@ -192,7 +192,7 @@ export function webhookCommands(
         pending.add(reply)
         void reply.then(() => pending.delete(reply))
       }
-      const text = await execute(provider, event, push)
+      const text = execute(provider, event, push)
       if (text) push(text)
     },
     async drain() {

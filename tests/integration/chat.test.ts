@@ -141,7 +141,7 @@ function fixtureCommands(
   })
 }
 
-test("only an owner in the allowed conversation can request a Compose update", async () => {
+test("only an owner in the allowed conversation can request a Compose update", () => {
   using core = openCoreDatabase(":memory:")
   const config = { ...fixtureConfig(), dryRun: false }
   const provider = config.chatProviders[0]
@@ -155,7 +155,7 @@ test("only an owner in the allowed conversation can request a Compose update", a
   }
   const execute = createCommandHandler(core, config, {
     ...options,
-    async requestUpdate(request) {
+    requestUpdate(request) {
       requests.push(request)
       return "Update requested"
     },
@@ -178,8 +178,8 @@ test("only an owner in the allowed conversation can request a Compose update", a
   expect(withoutUpdater(provider, owner, ignore)).toBe(
     "Chat updates are available in the Compose deployment.",
   )
-  expect(await execute(provider, owner, ignore)).toBe("Update requested")
-  expect(await execute(provider, owner, ignore)).toBeUndefined()
+  expect(execute(provider, owner, ignore)).toBe("Update requested")
+  expect(execute(provider, owner, ignore)).toBeUndefined()
   expect(requests).toEqual([
     {
       providerId: "ops",

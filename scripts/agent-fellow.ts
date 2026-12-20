@@ -73,7 +73,7 @@ async function dockerOutput(args: string[]) {
   return code === 0 ? text.trim() : null
 }
 
-async function showStatus(compose: string[], json: boolean) {
+async function showStatus(compose: string[], mode: "text" | "json" | "wait") {
   const output = await dockerOutput([
     ...compose,
     "ps",
@@ -98,7 +98,7 @@ async function showStatus(compose: string[], json: boolean) {
     ({ Service, State }) => Service === serviceName && State === "running",
   )
   const status = running && ["exec", running.ID, ...operatorCommand, "status"]
-  if (json) {
+  if (mode === "json") {
     const monitor = status
       ? await dockerOutput([...status, "--json"])
           .then((summary) => {
@@ -120,13 +120,13 @@ async function showStatus(compose: string[], json: boolean) {
     const details = Health || (State === "exited" ? `exit ${ExitCode}` : "")
     console.log(`${Service}: ${State}${details ? ` (${details})` : ""}`)
   }
-  if (status) return docker(status)
+  if (status) return docker(mode === "wait" ? [...status, "--wait"] : status)
   console.log(
     containers.length
       ? "The monitor container is waiting or stopped."
       : "No deployment containers found. Run setup to start.",
   )
-  return 0
+  return mode === "wait" ? 1 : 0
 }
 
 async function doctor() {
@@ -332,17 +332,9 @@ async function startDeployment(compose: string[], path: string, mode: Mode) {
     return setup
   }
   console.log("Waiting for startup checks and monitor results.")
-  const code = await docker([
-    ...compose,
-    "exec",
-    "-T",
-    serviceName,
-    ...operatorCommand,
-    "status",
-    "--wait",
-  ])
+  const code = await showStatus(compose, "wait")
   console.log(
-    `Status: docker compose exec -T agent-fellow bun --no-env-file scripts/operator-container.ts status\nLogs: docker compose logs -f agent-fellow\nStop: docker compose stop${bundled ? "" : " agent-fellow"}`,
+    `Logs: docker compose logs -f agent-fellow\nStop: docker compose stop${bundled ? "" : " agent-fellow"}`,
   )
   return code
 }
@@ -370,7 +362,8 @@ async function run() {
   )
     throw new Error(commandUsage)
   const compose = composeArguments()
-  if (command === "status") return showStatus(compose, !!values.json)
+  if (command === "status")
+    return showStatus(compose, values.json ? "json" : "text")
   if (command === "logs") return docker([...compose, "logs", "-f", serviceName])
   const path = resolve(process.env.AGENT_FELLOW_CONFIG || "config.ts")
   if (command === "test-chat" && route)

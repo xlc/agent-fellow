@@ -3,6 +3,7 @@ import {
   type BestHeadEvent,
   ChainError,
   type HeadEvent,
+  isDirectChild,
   type PinnedBlock,
   type StateSource,
 } from "../chain/source.ts"
@@ -53,10 +54,7 @@ export class BestHeadBuffer {
     if (!last) return this.#recover("startup")
     if (head.block.number > last.block.number + 1)
       return this.#recover("head-gap")
-    if (
-      head.block.parentHash !== last.block.hash ||
-      head.block.number !== last.block.number + 1
-    )
+    if (!isDirectChild(head.block, last.block))
       return this.#recover("branch-change")
     if (this.#queued.length >= this.limits.maxBufferedHeads)
       return this.#recover("overflow")

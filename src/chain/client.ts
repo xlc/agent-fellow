@@ -31,6 +31,7 @@ import {
   type PinnedHead,
   type RuntimeDescriptor,
   type StateSource,
+  sameBlock,
   type WatchPlan,
 } from "./source.ts"
 import { StorageFeed } from "./storage-feed.ts"
@@ -236,11 +237,7 @@ class ChainSource {
         target.hash,
         this.#deadline(pinned.signal),
       )
-      if (
-        historical.parentHash !== target.parentHash ||
-        historical.number !== target.number ||
-        historical.stateRoot !== target.stateRoot
-      ) {
+      if (!sameBlock(historical, target)) {
         throw new ChainError(
           "incomplete",
           "Header methods disagree about the selected block",

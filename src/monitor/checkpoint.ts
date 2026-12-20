@@ -4,6 +4,7 @@ import { TargetAncestry } from "../chain/ancestry.ts"
 import {
   type BlockRef,
   ChainError,
+  isDirectChild,
   type PinnedBlock,
   type StateSource,
   type StorageChange,
@@ -263,7 +264,7 @@ async function preparePinnedGeneration(
         from: context(base.block, prior),
         to: best,
         undo,
-        kind: best.parentHash === base.block.hash ? "direct" : "net",
+        kind: isDirectChild(best, base.block) ? "direct" : "net",
       }
     }
     const check = await confirmFinality(source, run, ancestry, initialFinality)
@@ -436,10 +437,9 @@ export class MonitorTransitions {
               expected,
               finalized,
               {
-                kind:
-                  endpoint.block.parentHash === finalized.hash
-                    ? "direct"
-                    : "net",
+                kind: isDirectChild(endpoint.block, finalized)
+                  ? "direct"
+                  : "net",
                 from: context(finalized, prepared),
                 to: endpoint.block,
                 undo,
@@ -474,7 +474,7 @@ export class MonitorTransitions {
     if (target.number < active.finalized.number) return true
     let block = active.best.block
     while (block.number > target.number) {
-      if (block.parentHash === target.hash) return true
+      if (isDirectChild(block, target)) return true
       try {
         const edge = rollbackFrom(this.repo, block, active.finalized)
         if (edge.from.block.number < target.number) break
@@ -607,9 +607,7 @@ export class MonitorTransitions {
       return () => {
         check()
         const { accounts } = prepared
-        const direct =
-          best.parentHash === anchor.block.hash &&
-          best.number === anchor.block.number + 1
+        const direct = isDirectChild(best, anchor.block)
         const {
           delta,
           results,
@@ -621,7 +619,7 @@ export class MonitorTransitions {
           {
             blockNumber: best.number,
             observedAt: run.head.observedAt,
-            continuous: best.parentHash === anchor.block.hash,
+            continuous: direct,
             previous,
           },
         )
@@ -659,7 +657,7 @@ export class MonitorTransitions {
         }
         const skipped =
           best.hash !== active.best.block.hash &&
-          best.parentHash !== active.best.block.hash
+          !isDirectChild(best, active.best.block)
         const metadata = descriptors(prepared).filter(
           (runtime) => !anchor.runtimes.includes(runtimeIdentity(runtime)),
         )

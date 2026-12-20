@@ -1,11 +1,12 @@
 import { checkSignal } from "../chain/rpc.ts"
-import type {
-  Hex,
-  PinnedStorage,
-  StateSource,
-  StorageAddress,
-  StorageChange,
-  WatchPlan,
+import {
+  type Hex,
+  isDirectChild,
+  type PinnedStorage,
+  type StateSource,
+  type StorageAddress,
+  type StorageChange,
+  type WatchPlan,
 } from "../chain/source.ts"
 import type { HeadContext } from "../db/state-types.ts"
 import { addressId, canonicalAddress } from "./prefix-index.ts"
@@ -81,11 +82,7 @@ export async function prepareStorage(
   if (updates === "checkpoint") {
     if (previous.block.hash === block.block.hash)
       read = pinnedReads(target, parent)
-  } else if (
-    updates &&
-    block.block.parentHash === previous.block.hash &&
-    block.block.number === previous.block.number + 1
-  ) {
+  } else if (updates && isDirectChild(block.block, previous.block)) {
     const writes = await updates.feed.writesAt(
       block.block.hash,
       watch,

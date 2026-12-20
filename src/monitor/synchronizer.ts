@@ -1,7 +1,11 @@
 import type { TargetAncestry } from "../chain/ancestry.ts"
-import { type BlockRef, ChainError } from "../chain/source.ts"
+import { type BlockRef, ChainError, sameBlock } from "../chain/source.ts"
 import type { StateRepository } from "../db/state-repository.ts"
-import type { ActiveState, Rollback } from "../db/state-types.ts"
+import {
+  type ActiveState,
+  matchesRollbackParent,
+  type Rollback,
+} from "../db/state-types.ts"
 
 export class UnusableRollback extends Error {}
 
@@ -29,20 +33,16 @@ export function rollbackFrom(
   boundary: BlockRef,
 ): Rollback {
   const edge = repo.findRollback(block.hash)
-  if (!edge || edge.to.hash !== block.hash || edge.to.number !== block.number)
+  if (!edge || !sameBlock(edge.to, block))
     throw new UnusableRollback("Missing durable rollback link")
   const from = edge.from.block
   if (
     from.number >= block.number ||
     from.number < boundary.number ||
-    (from.number === boundary.number && from.hash !== boundary.hash)
+    (from.number === boundary.number && !sameBlock(from, boundary))
   )
     throw new UnusableRollback("Durable rollback link crosses finality")
-  if (
-    from.number === block.number - 1
-      ? from.hash !== block.parentHash
-      : edge.kind === "direct"
-  )
+  if (!matchesRollbackParent(edge))
     throw new UnusableRollback(
       "Durable rollback link conflicts with its target",
     )

@@ -30,7 +30,11 @@ import {
 } from "../../src/db/state-types.ts"
 import { assertionOutcome } from "../../src/invariants/expect.ts"
 import { downloadGeneration } from "../../src/monitor/snapshot.ts"
-import { planRollback } from "../../src/monitor/synchronizer.ts"
+import {
+  planRollback,
+  rollbackFrom,
+  UnusableRollback,
+} from "../../src/monitor/synchronizer.ts"
 import {
   migrationProgress,
   migrationStateSchema,
@@ -603,18 +607,6 @@ test("activation and transition failures preserve the prior durable state, inclu
     results: [result],
   })
   const successor = next(best, 3)
-  const disconnected = { ...successor, parentHash: base.hash }
-  expect(() =>
-    repo.commitTransition({
-      expected: committed,
-      anchor: best,
-      best: head(disconnected),
-      finalized: base,
-      path: [edge(head(best), disconnected, [], [], "net")],
-      changes: [],
-      results: [],
-    }),
-  ).toThrowErrorMatchingSnapshot()
   expect(() =>
     repo.commitTransition({
       expected: committed,
@@ -814,6 +806,43 @@ test("same-head watch refresh replaces the final undo and retains the original r
   }
   expect(storedMetadata()).toBeNull()
   expect(reopened.outbox.pending(10)).toHaveLength(2)
+})
+
+test("rollback validation agrees on skipped heights and adjacent parents at commit and recovery", () => {
+  const { repo } = openFixture()
+  const expected = coldStart(repo)
+  const child = next(base, 2)
+  const skipped = next(child, 3)
+  const commit = (link: StagedRollback) =>
+    repo.commitTransition({
+      expected,
+      best: head(link.to),
+      anchor: base,
+      finalized: base,
+      path: [link],
+      changes: [],
+      results: [],
+    })
+  for (const link of [
+    edge(head(base), skipped, []),
+    edge(head(base), { ...child, parentHash: hash(77) }, [], [], "net"),
+    edge(head(base), { ...skipped, parentHash: base.hash }, [], [], "net"),
+  ]) {
+    expect(() => commit(link)).toThrowErrorMatchingInlineSnapshot(
+      `"Rollback link conflicts with its block parent"`,
+    )
+    expect(() =>
+      rollbackFrom({ findRollback: () => link }, link.to, base),
+    ).toThrow(UnusableRollback)
+  }
+  commit(edge(head(base), child, [], [], "net"))
+  expect(rollbackFrom(repo, child, base).from.block).toEqual(base)
+  expect(() =>
+    rollbackFrom(repo, { ...child, stateRoot: hash(78) }, base),
+  ).toThrow(UnusableRollback)
+  expect(() =>
+    rollbackFrom(repo, child, { ...base, stateRoot: hash(79) }),
+  ).toThrow(UnusableRollback)
 })
 
 test("rebases finality inside a net transition with newer undo and can then fork from the rebased boundary", () => {

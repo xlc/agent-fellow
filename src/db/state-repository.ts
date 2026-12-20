@@ -3,10 +3,11 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, gt, inArray, sql } from "drizzle-orm"
-import type {
-  BlockRef,
-  RuntimeDescriptor,
-  StorageChange,
+import {
+  type BlockRef,
+  type RuntimeDescriptor,
+  type StorageChange,
+  sameBlock,
 } from "../chain/source.ts"
 import {
   blockIdentitySchema,
@@ -46,6 +47,7 @@ import {
   type GenerationActivation,
   type MonitorCheckpoint,
   type MonitorPosition,
+  matchesRollbackParent,
   type ObservationChange,
   type Rollback,
   type RuntimeIdentity,
@@ -62,15 +64,6 @@ type StorageRow = {
   trie: Uint8Array
   key: Uint8Array
   value: Uint8Array | null
-}
-
-function sameBlock(left: BlockRef, right: BlockRef): boolean {
-  return (
-    left.hash === right.hash &&
-    left.number === right.number &&
-    left.parentHash === right.parentHash &&
-    left.stateRoot === right.stateRoot
-  )
 }
 
 function assertFinality(previous: BlockRef, next: BlockRef) {
@@ -96,11 +89,7 @@ function assertPath(
     ) {
       throw new Error("Disconnected rollback path")
     }
-    const adjacent = edge.to.number === block.number + 1
-    if (
-      (adjacent && edge.to.parentHash !== block.hash) ||
-      (!adjacent && edge.kind === "direct")
-    ) {
+    if (!matchesRollbackParent(edge)) {
       throw new Error("Rollback link conflicts with its block parent")
     }
     block = edge.to

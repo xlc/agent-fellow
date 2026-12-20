@@ -28,6 +28,19 @@ export type BlockRef = {
   readonly stateRoot: Hex
 }
 
+export function sameBlock(left: BlockRef, right: BlockRef): boolean {
+  return (
+    left.hash === right.hash &&
+    left.number === right.number &&
+    left.parentHash === right.parentHash &&
+    left.stateRoot === right.stateRoot
+  )
+}
+
+export function isDirectChild(child: BlockRef, parent: BlockRef) {
+  return child.number === parent.number + 1 && child.parentHash === parent.hash
+}
+
 export type BestHeadEvent = {
   kind: "best"
   block: BlockRef

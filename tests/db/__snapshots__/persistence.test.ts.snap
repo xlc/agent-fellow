@@ -8,9 +8,7 @@ exports[`restores BLOB identity and removes interrupted imports without changing
 
 exports[`activation and transition failures preserve the prior durable state, including queued frames 1`] = `"Monitor protocol failure (invalid-payload)"`;
 
-exports[`activation and transition failures preserve the prior durable state, including queued frames 2`] = `"Rollback link conflicts with its block parent"`;
-
-exports[`activation and transition failures preserve the prior durable state, including queued frames 3`] = `"Monitor protocol failure (invalid-payload)"`;
+exports[`activation and transition failures preserve the prior durable state, including queued frames 2`] = `"Monitor protocol failure (invalid-payload)"`;
 
 exports[`same-head watch refresh replaces the final undo and retains the original runtime and observations 1`] = `"Same-head state changes require replacement undo"`;
 

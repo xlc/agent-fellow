@@ -4,6 +4,7 @@ import {
   ChainError,
   type HeadSource,
   type Hex,
+  isDirectChild,
 } from "./source.ts"
 
 /** The pinned tip fixes the branch even if the node's current best changes during a lookup. */
@@ -55,10 +56,7 @@ export class TargetAncestry {
       const child = this.#oldest
       const parent = await this.source.headerAt(child.parentHash, this.signal)
       checkSignal(this.signal)
-      if (
-        parent.hash !== child.parentHash ||
-        parent.number !== child.number - 1
-      )
+      if (!isDirectChild(child, parent))
         throw new ChainError(
           "incomplete",
           "Historical header does not link to its child",

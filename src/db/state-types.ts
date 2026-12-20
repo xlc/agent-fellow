@@ -1,9 +1,10 @@
 import type { AccountBalanceChanges } from "../chain/account-balances.ts"
-import type {
-  BlockRef,
-  RuntimeDescriptor,
-  StorageChange,
-  WatchPlan,
+import {
+  type BlockRef,
+  isDirectChild,
+  type RuntimeDescriptor,
+  type StorageChange,
+  type WatchPlan,
 } from "../chain/source.ts"
 import type { ResultFrame } from "../core/protocol.ts"
 import type { BalancePolicy } from "../statistics/outliers.ts"
@@ -69,6 +70,18 @@ type RollbackLink = {
   readonly from: HeadContext
   readonly to: BlockRef
   readonly observations: readonly ObservationChange[]
+}
+
+/** A net link can skip heights only when the target has an intermediate parent. */
+export function matchesRollbackParent(edge: RollbackLink) {
+  const from = edge.from.block
+  const target = edge.to
+  if (isDirectChild(target, from)) return true
+  return (
+    edge.kind === "net" &&
+    target.number > from.number + 1 &&
+    target.parentHash !== from.hash
+  )
 }
 
 export type Rollback = RollbackLink & { readonly undo: Iterable<StorageChange> }

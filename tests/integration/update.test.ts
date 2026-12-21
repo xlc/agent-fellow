@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { validateConfig } from "../../src/config.ts"
-import { readRelease } from "../../src/update/release.ts"
+import { readRelease, writeRelease } from "../../src/update/release.ts"
 import { ReleaseUpdates } from "../../src/update/service.ts"
 
 const base = "a".repeat(40)
@@ -99,6 +99,7 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
       current: string,
       enqueue: boolean,
       delivery: "delivered" | "retryable" | "cancelled" = "delivered",
+      timeoutMs = 4000,
     ) {
       const messages: string[][] = []
       const stop = new AbortController()
@@ -112,15 +113,15 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
         async (...message) => {
           messages.push(message)
           stop.abort()
-          return {
-            status: delivery === "retryable" ? "retryable" : "delivered",
-          }
+          return delivery === "retryable"
+            ? { status: "retryable", retryAfterMs: 30_000 }
+            : { status: "delivered" }
         },
         () => {
           restarted = true
           stop.abort()
         },
-        AbortSignal.any([stop.signal, AbortSignal.timeout(4000)]),
+        AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]),
       )
       return { restarted, messages }
     }
@@ -168,6 +169,14 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
     }
     expect(await run(revision, false, "retryable")).toEqual(confirmation)
     expect(readRelease(directory, base)?.request).toEqual(request)
+    expect(await run(revision, false, "delivered", 20)).toEqual({
+      restarted: false,
+      messages: [],
+    })
+    const delayed = readRelease(directory, base)
+    if (!delayed) throw new Error("Missing delayed confirmation")
+    expect(delayed.retryAt).toBeGreaterThan(Date.now())
+    writeRelease(directory, { ...delayed, retryAt: 0 })
     expect(await run(revision, false)).toEqual(confirmation)
     expect(readRelease(directory, base)?.request).toBeUndefined()
 

@@ -30,6 +30,7 @@ const releaseState = z.object({
   revision: z.string().regex(revisionPattern),
   directory: z.string().regex(releaseName),
   request: updateIdentity.optional(),
+  retryAt: z.int().nonnegative().optional(),
 })
 type ReleaseState = z.output<typeof releaseState>
 

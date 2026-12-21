@@ -46,18 +46,27 @@ export class ReleaseUpdates {
     async function report(
       identity: UpdateIdentity,
       text: string,
-      setPending?: (pending: boolean) => void,
+      saveRetry?: (retryAt?: number) => void,
+      retryAt = 0,
     ) {
       if (signal.aborted) return
       const { providerId, destination, ownerUserId } = identity
       const provider = config.chatProviders.find(({ id }) => id === providerId)
       if (!provider || !isCommandOwner(provider, ownerUserId, destination)) {
-        setPending?.(false)
+        saveRetry?.()
         return
       }
       for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        let remaining = retryAt - Date.now()
+        while (remaining > 0 && !signal.aborted) {
+          await sleep(Math.min(remaining, 2_147_483_647), undefined, {
+            signal,
+          }).catch(() => {})
+          remaining = retryAt - Date.now()
+        }
+        if (signal.aborted) return
         // Claim the message before each send so an uncertain receipt cannot cause a duplicate.
-        setPending?.(false)
+        saveRetry?.()
         const result = await send(providerId, destination, text).catch(() => ({
           status: "unknown" as const,
         }))
@@ -69,10 +78,11 @@ export class ReleaseUpdates {
           )
           return
         }
-        setPending?.(true)
-        await sleep(Math.max(2000, result.retryAfterMs ?? 0), undefined, {
-          signal,
-        }).catch(() => {})
+        retryAt = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          Date.now() + Math.max(2000, result.retryAfterMs ?? 0),
+        )
+        saveRetry?.(retryAt)
       }
     }
 
@@ -80,11 +90,16 @@ export class ReleaseUpdates {
     const active = readRelease(this.directory, this.base)
     if (active?.request && active.revision === this.revision) {
       this.status = "Agent Fellow updated and started."
-      await report(active.request, `${this.status}\n${snapshot()}`, (pending) =>
-        writeRelease(this.directory, {
-          ...active,
-          request: pending ? active.request : undefined,
-        }),
+      await report(
+        active.request,
+        `${this.status}\n${snapshot()}`,
+        (retryAt) =>
+          writeRelease(this.directory, {
+            ...active,
+            request: retryAt === undefined ? undefined : active.request,
+            retryAt,
+          }),
+        active.retryAt,
       )
     }
     for (const name of await readdir(this.directory)) {

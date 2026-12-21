@@ -121,7 +121,7 @@ export async function startService(
         versionLine,
         ...(updates?.status ? [updates.status] : []),
       ]),
-    requestUpdate: updates && ((identity) => updates.request(identity)),
+    requestUpdate: updates && ((recipient) => updates.request(recipient)),
   })
   const matrix = new Map<string, MatrixCommands>()
   for (const provider of config.chatProviders) {

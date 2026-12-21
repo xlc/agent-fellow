@@ -183,7 +183,6 @@ test("only an owner in the allowed conversation can request a Compose update", (
   expect(requests).toEqual([
     {
       providerId: "ops",
-      eventId: "update-1",
       ownerUserId: "U10",
       destination: "slack:C10",
     },

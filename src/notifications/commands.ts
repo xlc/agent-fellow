@@ -15,7 +15,7 @@ import { chatView } from "../core/chat-views.ts"
 import type { IdleChecks } from "../core/scheduled-checks.ts"
 import type { DatabaseConnection } from "../db/connection.ts"
 import { createLogger } from "../logger.ts"
-import type { UpdateIdentity } from "../update/release.ts"
+import type { UpdateRecipient } from "../update/release.ts"
 
 const log = createLogger()
 
@@ -80,7 +80,7 @@ export function createCommandHandler(
     signal: AbortSignal
     agentStatus: () => string
     idleChecks: Pick<IdleChecks, "get">
-    requestUpdate?: (identity: UpdateIdentity) => string
+    requestUpdate?: (recipient: UpdateRecipient) => string
     minuteMs?: number
   },
 ): CommandHandler {
@@ -113,7 +113,7 @@ export function createCommandHandler(
         if (!requestUpdate)
           return "Chat updates are available in the Compose deployment."
         if (!recordCommand(core, identity, "Update requested")) return
-        return requestUpdate(identity)
+        return requestUpdate({ providerId, destination, ownerUserId })
       case "ack":
       case "unack":
       case "ack-alert":

@@ -11,7 +11,6 @@ const revision = "b".repeat(40)
 const digest = `sha256:${"c".repeat(64)}`
 const request = {
   providerId: "ops",
-  eventId: "request-1",
   ownerUserId: "U10",
   destination: "slack:C10",
 }
@@ -105,9 +104,8 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
       const stop = new AbortController()
       const updates = new ReleaseUpdates(directory, base, current)
       let restarted = false
-      if (enqueue) expect(updates.request(request)).toBe("Update requested.")
       if (delivery === "cancelled") stop.abort()
-      await updates.run(
+      const running = updates.run(
         config,
         () => "Version · fixture\nFixture: synchronizing",
         async (...message) => {
@@ -123,6 +121,11 @@ test ! -f '${fixture}/reject' && touch '${fixture}/verified'
         },
         AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]),
       )
+      if (enqueue) {
+        await Bun.sleep(10)
+        expect(updates.request(request)).toBe("Update requested.")
+      }
+      await running
       return { restarted, messages }
     }
 

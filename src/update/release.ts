@@ -5,7 +5,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises"
+import { copyFile, mkdtemp, rename, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import { containerConfigPath } from "./compose.ts"
@@ -17,22 +17,30 @@ const image = "ghcr.io/xlc/agent-fellow"
 const digestPattern = /^sha256:[0-9a-f]{64}$/
 export const releaseName = /^app-[A-Za-z0-9]{6}$/
 
-const updateIdentity = z.object({
+const updateRecipient = z.object({
   providerId: z.string(),
-  eventId: z.string(),
   ownerUserId: z.string(),
   destination: z.string(),
 })
-export type UpdateIdentity = z.output<typeof updateIdentity>
+export type UpdateRecipient = z.output<typeof updateRecipient>
 
 const releaseState = z.object({
   base: z.string().regex(revisionPattern),
   revision: z.string().regex(revisionPattern),
   directory: z.string().regex(releaseName),
-  request: updateIdentity.optional(),
+  request: updateRecipient.optional(),
   retryAt: z.int().nonnegative().optional(),
 })
-type ReleaseState = z.output<typeof releaseState>
+export type ReleaseState = z.output<typeof releaseState>
+
+function stagedRevision(application: string) {
+  if (
+    statSync(join(application, operatorModule), {
+      throwIfNoEntry: false,
+    })?.isFile()
+  )
+    return readFileSync(join(application, "BUILD_REVISION"), "utf8").trim()
+}
 
 export function readRelease(directory: string, base: string) {
   try {
@@ -41,12 +49,7 @@ export function readRelease(directory: string, base: string) {
     )
     if (!parsed.success || parsed.data.base !== base) return
     const state = parsed.data
-    const application = join(directory, state.directory)
-    if (
-      readFileSync(join(application, "BUILD_REVISION"), "utf8").trim() ===
-        state.revision &&
-      statSync(join(application, operatorModule)).isFile()
-    )
+    if (stagedRevision(join(directory, state.directory)) === state.revision)
       return state
   } catch (error) {
     if (error instanceof SyntaxError) return
@@ -130,7 +133,6 @@ export async function prepareRelease(
     throw new Error("Invalid release revision")
   if (revision === currentRevision) return
 
-  await mkdir(directory, { recursive: true, mode: 0o700 })
   const staged = await mkdtemp(join(directory, "app-"))
   try {
     const archive = Bun.spawn(
@@ -162,13 +164,12 @@ export async function prepareRelease(
     const codes = await Promise.all([archive.exited, unpack.exited])
     if (codes.some((code) => code !== 0))
       throw new Error("Could not unpack the release")
-    if (
-      readFileSync(join(staged, "BUILD_REVISION"), "utf8").trim() !== revision
-    )
-      throw new Error("The extracted release has an unexpected revision")
     // Require the same launcher interface before switching the active release.
-    if (!existsSync(join(staged, operatorModule)))
+    const extracted = stagedRevision(staged)
+    if (extracted === undefined)
       throw new Error("This release requires a Compose image upgrade")
+    if (extracted !== revision)
+      throw new Error("The extracted release has an unexpected revision")
     await output(
       [
         process.execPath,
